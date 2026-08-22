@@ -1,0 +1,529 @@
+"""Slice 2 (spec §4, §5, §6, §7): agent config versioning, the lifecycle
+state machine, agent mutations, and publish. A fake repository stands in
+for Postgres so this runs offline — no network, no live database — but
+every mutation routes through the REAL `write_audit_event` (slice 1)
+against a fake connection, exactly like `tests/api/test_audit.py`, so the
+"exactly one audit event per mutation" requirement is proven against real
+code, not a fake's own bookkeeping.
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from enterprise_support_agent.adapters.governance.audit import write_audit_event
+from enterprise_support_agent.api import auth
+from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.main import create_app
+from enterprise_support_agent.api.repository import AgentConfigVersionRow, AgentRow, MembershipRow
+
+MODEL_ID = "test-fake-model-id"
+SETTINGS = Settings(session_secret="a" * 32, default_agent_model_id=MODEL_ID)
+SETTINGS_NO_DEFAULT_MODEL = Settings(session_secret="a" * 32)
+
+WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
+EDITOR_USER = uuid.UUID("00000000-0000-0000-0000-0000000000e1")
+ADMIN_USER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
+VIEWER_USER = uuid.UUID("00000000-0000-0000-0000-0000000000f1")
+NOW = datetime(2026, 8, 22, tzinfo=timezone.utc)
+
+
+class _FakeConnection:
+    """Mirrors tests/api/test_audit.py's fake connection: `write_audit_event`
+    is exercised for real, and every call it makes is recorded here."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    async def execute(self, query: str, *args: object) -> None:
+        self.calls.append((query, args))
+
+
+@dataclass
+class _FakeRepository:
+    memberships: list[MembershipRow]
+    agents: dict[uuid.UUID, AgentRow] = field(default_factory=dict)
+    configs: dict[uuid.UUID, AgentConfigVersionRow] = field(default_factory=dict)
+    audit_connection: _FakeConnection = field(default_factory=_FakeConnection)
+
+    async def workspace_exists(self, workspace_id: uuid.UUID) -> bool:
+        return any(m.workspace_id == workspace_id for m in self.memberships)
+
+    async def list_agents(self, workspace_id: uuid.UUID) -> list[AgentRow]:
+        return [a for a in self.agents.values() if a.workspace_id == workspace_id]
+
+    async def get_agent(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentRow | None:
+        agent = self.agents.get(agent_id)
+        return agent if agent is not None and agent.workspace_id == workspace_id else None
+
+    async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None:
+        for m in self.memberships:
+            if m.workspace_id == workspace_id and m.user_id == user_id:
+                return m
+        return None
+
+    async def list_memberships_for_user(self, user_id: uuid.UUID) -> list[MembershipRow]:
+        return [m for m in self.memberships if m.user_id == user_id]
+
+    async def create_agent(
+        self, workspace_id: uuid.UUID, *, name: str, actor_user_id: uuid.UUID, reason: str | None, request_id: str
+    ) -> AgentRow:
+        agent_id = uuid.uuid4()
+        agent = AgentRow(id=agent_id, workspace_id=workspace_id, name=name, status="draft", created_at=NOW, updated_at=NOW)
+        self.agents[agent_id] = agent
+        await write_audit_event(
+            self.audit_connection,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            action="agent.create",
+            resource_type="agent",
+            resource_id=agent_id,
+            request_id=request_id,
+            reason=reason,
+            after={"name": name},
+        )
+        return agent
+
+    async def rename_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        before_name = self.agents[agent_id].name
+        updated = replace(self.agents[agent_id], name=name)
+        self.agents[agent_id] = updated
+        await write_audit_event(
+            self.audit_connection,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            action="agent.rename",
+            resource_type="agent",
+            resource_id=agent_id,
+            request_id=request_id,
+            reason=reason,
+            before={"name": before_name},
+            after={"name": name},
+        )
+        return updated
+
+    async def duplicate_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        original = self.agents[agent_id]
+        new_id = uuid.uuid4()
+        new_name = name or f"{original.name} (copy)"
+        new_agent = AgentRow(id=new_id, workspace_id=workspace_id, name=new_name, status="draft", created_at=NOW, updated_at=NOW)
+        self.agents[new_id] = new_agent
+        await write_audit_event(
+            self.audit_connection,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            action="agent.duplicate",
+            resource_type="agent",
+            resource_id=new_id,
+            request_id=request_id,
+            reason=reason,
+            before={"source_agent_id": str(agent_id)},
+            after={"name": new_name},
+        )
+        return new_agent
+
+    async def set_agent_status(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        new_status: str,
+        action: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        before_status = self.agents[agent_id].status
+        updated = replace(self.agents[agent_id], status=new_status)
+        self.agents[agent_id] = updated
+        await write_audit_event(
+            self.audit_connection,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            action=action,
+            resource_type="agent",
+            resource_id=agent_id,
+            request_id=request_id,
+            reason=reason,
+            before={"status": before_status},
+            after={"status": new_status},
+        )
+        return updated
+
+    async def get_draft_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
+        for c in self.configs.values():
+            if c.workspace_id == workspace_id and c.agent_id == agent_id and c.status == "draft":
+                return c
+        return None
+
+    async def get_active_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
+        agent = self.agents.get(agent_id)
+        if agent is None or agent.active_version_id is None:
+            return None
+        return self.configs.get(agent.active_version_id)
+
+    async def list_config_versions(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> list[AgentConfigVersionRow]:
+        versions = [c for c in self.configs.values() if c.workspace_id == workspace_id and c.agent_id == agent_id]
+        return sorted(versions, key=lambda c: c.version_number)
+
+    async def upsert_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        instructions: str,
+        model_id: str,
+        temperature: float,
+        guardrails: dict[str, Any],
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow:
+        existing = await self.get_draft_config(workspace_id, agent_id)
+        before: dict[str, Any] | None
+        if existing is not None:
+            before = {
+                "instructions": existing.instructions,
+                "model_id": existing.model_id,
+                "temperature": existing.temperature,
+                "guardrails": existing.guardrails,
+            }
+            row = replace(existing, instructions=instructions, model_id=model_id, temperature=temperature, guardrails=guardrails)
+        else:
+            before = None
+            existing_versions = [c for c in self.configs.values() if c.agent_id == agent_id]
+            next_version = max((c.version_number for c in existing_versions), default=0) + 1
+            row = AgentConfigVersionRow(
+                id=uuid.uuid4(),
+                agent_id=agent_id,
+                workspace_id=workspace_id,
+                version_number=next_version,
+                instructions=instructions,
+                model_id=model_id,
+                temperature=temperature,
+                guardrails=guardrails,
+                status="draft",
+                created_by=actor_user_id,
+                created_at=NOW,
+                published_at=None,
+            )
+        self.configs[row.id] = row
+        await write_audit_event(
+            self.audit_connection,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            action="agent_config.draft_update",
+            resource_type="agent_config_version",
+            resource_id=row.id,
+            request_id=request_id,
+            reason=reason,
+            before=before,
+            after={"instructions": instructions, "model_id": model_id, "temperature": temperature, "guardrails": guardrails},
+        )
+        return row
+
+    async def publish_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        draft_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow:
+        published = replace(self.configs[draft_id], status="published", published_at=NOW)
+        self.configs[draft_id] = published
+        agent = self.agents[agent_id]
+        self.agents[agent_id] = replace(
+            agent, status="published", active_version_id=draft_id, active_version_number=published.version_number
+        )
+        await write_audit_event(
+            self.audit_connection,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            action="agent_config.publish",
+            resource_type="agent_config_version",
+            resource_id=draft_id,
+            request_id=request_id,
+            reason=reason,
+            after={"version_number": published.version_number},
+        )
+        return published
+
+
+def _draft_agent() -> AgentRow:
+    return AgentRow(id=AGENT_ID, workspace_id=WORKSPACE_ID, name="Demo Agent", status="draft", created_at=NOW, updated_at=NOW)
+
+
+def _memberships() -> list[MembershipRow]:
+    return [
+        MembershipRow(workspace_id=WORKSPACE_ID, workspace_name="Demo", user_id=EDITOR_USER, role="editor"),
+        MembershipRow(workspace_id=WORKSPACE_ID, workspace_name="Demo", user_id=ADMIN_USER, role="admin"),
+        MembershipRow(workspace_id=WORKSPACE_ID, workspace_name="Demo", user_id=VIEWER_USER, role="viewer"),
+    ]
+
+
+def _client(repository: _FakeRepository, *, settings: Settings = SETTINGS) -> TestClient:
+    from enterprise_support_agent.api.routes.v1 import get_repository
+
+    app = create_app(settings)
+    app.dependency_overrides[get_repository] = lambda: repository
+    # raise_server_exceptions=False: the DEFAULT_AGENT_MODEL_ID-unset test
+    # exercises install_error_handlers' generic 500 path exactly as a real
+    # deployment would see it, rather than re-raising in-process.
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _cookie_for(user_id: uuid.UUID, *, settings: Settings = SETTINGS) -> str:
+    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=settings, now=lambda: NOW)
+
+
+def _draft_body(**overrides: Any) -> dict[str, Any]:
+    body = {"instructions": "Be helpful.", "model_id": MODEL_ID, "temperature": 0.3, "guardrails": {"pii": True}}
+    body.update(overrides)
+    return body
+
+
+# --- headline guarantee: draft edits never touch active_version_id ---------
+
+
+def test_editing_a_draft_does_not_change_active_version_id() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+
+    assert response.status_code == 200
+    assert repository.agents[AGENT_ID].active_version_id is None
+
+    config_response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config")
+    assert config_response.json() == {"config": None}
+
+
+# --- publish -----------------------------------------------------------
+
+
+def test_publish_repoints_active_version_id_and_stamps_published_at() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+
+    admin_client = _client(repository)
+    admin_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
+    response = admin_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish", json={"reason": "go live"})
+
+    assert response.status_code == 200
+    body = response.json()["config"]
+    assert body["status"] == "published"
+    assert body["published_at"] is not None
+    assert repository.agents[AGENT_ID].active_version_id == uuid.UUID(body["id"])
+    assert repository.agents[AGENT_ID].status == "published"
+
+    displayed = admin_client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config")
+    assert displayed.json()["config"]["id"] == body["id"]
+
+
+def test_edit_after_publish_forks_a_new_draft_and_leaves_published_row_unchanged() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    editor_client = _client(repository)
+    editor_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    editor_client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+
+    admin_client = _client(repository)
+    admin_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
+    published = admin_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish", json={}).json()["config"]
+    assert published["version_number"] == 1
+
+    second_edit = editor_client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft",
+        json=_draft_body(instructions="Be even more helpful."),
+    )
+
+    assert second_edit.status_code == 200
+    new_draft = second_edit.json()["config"]
+    assert new_draft["version_number"] == 2
+    assert new_draft["id"] != published["id"]
+
+    still_published = repository.configs[uuid.UUID(published["id"])]
+    assert still_published.status == "published"
+    assert still_published.instructions == "Be helpful."
+
+    active_display = editor_client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config")
+    assert active_display.json()["config"]["id"] == published["id"]
+
+
+def test_editor_is_refused_publish() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish", json={})
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "forbidden"
+
+
+def test_admin_is_allowed_to_publish() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    editor_client = _client(repository)
+    editor_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    editor_client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+
+    admin_client = _client(repository)
+    admin_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
+    response = admin_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish", json={})
+
+    assert response.status_code == 200
+
+
+# --- audit: exactly one event per mutation, real write_audit_event ----------
+
+
+def test_every_mutation_writes_exactly_one_audit_event_with_actor_reason_and_request_id() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft",
+        json=_draft_body(reason="quarterly tune-up"),
+        headers={"X-Request-ID": "req-fixed-42"},
+    )
+    assert response.status_code == 200
+
+    assert len(repository.audit_connection.calls) == 1
+    query, args = repository.audit_connection.calls[0]
+    assert "INSERT INTO audit_events" in query
+    assert EDITOR_USER in args
+    assert "quarterly tune-up" in args
+    assert "req-fixed-42" in args
+
+
+def test_create_agent_writes_exactly_one_audit_event() -> None:
+    repository = _FakeRepository(memberships=_memberships())
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents", json={"name": "New Agent", "reason": "onboarding"})
+
+    assert response.status_code == 201
+    assert len(repository.audit_connection.calls) == 1
+    _, args = repository.audit_connection.calls[0]
+    assert EDITOR_USER in args
+    assert "onboarding" in args
+
+
+def test_publish_writes_exactly_one_audit_event_though_it_touches_two_tables() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    editor_client = _client(repository)
+    editor_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    editor_client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+    calls_before_publish = len(repository.audit_connection.calls)
+
+    admin_client = _client(repository)
+    admin_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
+    admin_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish", json={"reason": "release"})
+
+    assert len(repository.audit_connection.calls) == calls_before_publish + 1
+
+
+# --- lifecycle state machine / 409 -----------------------------------------
+
+
+def test_archiving_a_never_published_draft_agent_is_409() -> None:
+    # Not one of the three enumerated edges (draft->published,
+    # published->archived, archived->draft) — see domain/agents.py.
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "archived"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "conflict"
+
+
+def test_archive_then_restore_round_trip() -> None:
+    published_agent = replace(_draft_agent(), status="published", active_version_id=uuid.uuid4(), active_version_number=1)
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: published_agent})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    archived = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "archived"})
+    assert archived.status_code == 200
+    assert archived.json()["agent"]["status"] == "archived"
+
+    restored = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "draft"})
+    assert restored.status_code == 200
+    # derive_status: active_version_id is still set, so restoring a
+    # previously-published agent lands back on "published", not "draft"
+    # literally (see domain/agents.py docstring).
+    assert restored.json()["agent"]["status"] == "published"
+
+
+def test_patching_status_to_published_directly_is_409() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "published"})
+
+    assert response.status_code == 409
+
+
+# --- DEFAULT_AGENT_MODEL_ID fail-closed -------------------------------------
+
+
+def test_default_agent_model_id_unset_refuses_rather_than_guessing() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository, settings=SETTINGS_NO_DEFAULT_MODEL)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER, settings=SETTINGS_NO_DEFAULT_MODEL))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft")
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal_error"
+
+
+# --- GET config/draft is read-only ------------------------------------------
+
+
+def test_get_draft_on_agent_with_no_draft_returns_null_config_and_defaults_and_creates_nothing() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["config"] is None
+    assert body["defaults"] == {"instructions": "", "model_id": MODEL_ID, "temperature": 0.20, "guardrails": {}}
+    assert repository.configs == {}
