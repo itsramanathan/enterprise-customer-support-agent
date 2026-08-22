@@ -183,6 +183,12 @@ class _FakeRepository:
         agent = self.agents.get(agent_id)
         if agent is None or agent.active_version_id is None:
             return None
+        # spec §4 (amended 2b887c6): production serves the active version
+        # only while the agent is 'published'. An archived agent keeps its
+        # pointer (restore needs it) but must not still serve — treat it
+        # as having no active config.
+        if agent.status != "published":
+            return None
         return self.configs.get(agent.active_version_id)
 
     async def list_config_versions(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> list[AgentConfigVersionRow]:
@@ -250,11 +256,20 @@ class _FakeRepository:
         workspace_id: uuid.UUID,
         agent_id: uuid.UUID,
         *,
-        draft_id: uuid.UUID,
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-    ) -> AgentConfigVersionRow:
+    ) -> AgentConfigVersionRow | None:
+        # Looks up the current draft itself rather than accepting a
+        # pre-fetched draft_id from the caller (FIX 2 / TOCTOU): a route
+        # that reads the draft on one call and publishes it by id on a
+        # second call has a window where an editor's concurrent PUT lands
+        # in between, publishing content the admin never saw. Returns
+        # None when there is nothing to publish; the route surfaces 409.
+        draft = await self.get_draft_config(workspace_id, agent_id)
+        if draft is None:
+            return None
+        draft_id = draft.id
         published = replace(self.configs[draft_id], status="published", published_at=NOW)
         self.configs[draft_id] = published
         agent = self.agents[agent_id]
@@ -558,3 +573,174 @@ def test_get_draft_on_agent_with_no_draft_returns_null_config_and_defaults_and_c
     assert body["config"] is None
     assert body["defaults"] == {"instructions": "", "model_id": MODEL_ID, "temperature": 0.20, "guardrails": {}}
     assert repository.configs == {}
+
+
+# --- FIX 1 / FIX 3: request-body validation, a class of bug -----------------
+# Spec §6 makes all four PUT .../config/draft fields required. Route-literal
+# defaults for the missing ones would silently wipe a published agent's
+# instructions/temperature/guardrails on a partial PUT — an admin then
+# publishes the diff they were shown, not what they actually approved.
+
+
+def test_put_draft_missing_instructions_is_422_validation_error() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    body = _draft_body()
+    del body["instructions"]
+
+    response = client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert repository.configs == {}
+
+
+def test_put_draft_missing_temperature_is_422_validation_error() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    body = _draft_body()
+    del body["temperature"]
+
+    response = client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_put_draft_missing_guardrails_is_422_validation_error() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    body = _draft_body()
+    del body["guardrails"]
+
+    response = client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_put_draft_missing_model_id_is_422_validation_error() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    body = _draft_body()
+    del body["model_id"]
+
+    response = client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_put_draft_does_not_silently_wipe_a_published_agents_instructions() -> None:
+    # The exact failure scenario from the review: an editor sends only
+    # model_id, and the fields the review flagged must NOT be silently
+    # zeroed by a route-literal default. This now 422s instead.
+    published = replace(
+        AgentConfigVersionRow(
+            id=uuid.uuid4(),
+            agent_id=AGENT_ID,
+            workspace_id=WORKSPACE_ID,
+            version_number=1,
+            instructions="Escalate billing disputes to tier 2.",
+            model_id=MODEL_ID,
+            temperature=0.2,
+            guardrails={},
+            status="published",
+            created_by=EDITOR_USER,
+            created_at=NOW,
+            published_at=NOW,
+        )
+    )
+    agent = replace(_draft_agent(), status="published", active_version_id=published.id, active_version_number=1)
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: agent}, configs={published.id: published})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json={"model_id": MODEL_ID}
+    )
+
+    assert response.status_code == 422
+    # No draft was ever created, and the published row is untouched.
+    assert repository.configs[published.id].instructions == "Escalate billing disputes to tier 2."
+    assert not any(c.status == "draft" for c in repository.configs.values())
+
+
+def test_put_draft_wrong_type_temperature_is_422_not_a_500() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft",
+        json=_draft_body(temperature="hot"),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_create_agent_missing_name_is_422_validation_error() -> None:
+    repository = _FakeRepository(memberships=_memberships())
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents", json={"reason": "onboarding"})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+# --- FIX 2: publish has no read-then-write TOCTOU window ---------------------
+
+
+def test_publish_with_no_draft_is_409_not_a_500() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish", json={})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "conflict"
+
+
+# --- FIX 4: an archived agent serves no active config ------------------------
+
+
+def test_archived_agent_config_is_null_even_though_active_version_id_is_still_set() -> None:
+    published_id = uuid.uuid4()
+    published = AgentConfigVersionRow(
+        id=published_id,
+        agent_id=AGENT_ID,
+        workspace_id=WORKSPACE_ID,
+        version_number=1,
+        instructions="Escalate billing disputes to tier 2.",
+        model_id=MODEL_ID,
+        temperature=0.2,
+        guardrails={},
+        status="published",
+        created_by=EDITOR_USER,
+        created_at=NOW,
+        published_at=NOW,
+    )
+    archived_agent = replace(
+        _draft_agent(), status="archived", active_version_id=published_id, active_version_number=1
+    )
+    repository = _FakeRepository(
+        memberships=_memberships(), agents={AGENT_ID: archived_agent}, configs={published_id: published}
+    )
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(VIEWER_USER))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config")
+
+    # The pointer is unchanged (restore still needs it) but production must
+    # not serve it while the agent is archived (spec §4, amended 2b887c6).
+    assert response.status_code == 200
+    assert response.json() == {"config": None}
+    assert repository.agents[AGENT_ID].active_version_id == published_id
