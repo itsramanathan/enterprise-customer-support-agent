@@ -28,6 +28,11 @@ Format (unchanged from the frontend's, so the cookie name and shape stay stable)
 - **No `workspace_id` in the token.** Membership is resolved from the database per request,
   so revoking access takes effect immediately instead of at cookie expiry.
 - Cookie flags: `httpOnly`, `sameSite=lax`, `secure` when `ENVIRONMENT != development`.
+- **Logout clears the cookie; it does not revoke the token.** The session is stateless HMAC
+  with a TTL, so a cookie copied before logout stays valid until it expires. This is a
+  property of the design, accepted for this phase and recorded here so it is not mistaken for
+  an oversight. Closing it requires server-side session state (a revocation list or a
+  per-user token version), which is a deliberate Phase 2+ decision, not a patch.
 
 Required backend tests (this is where INV-SEC-0001's proof now lives; the existing
 frontend tests in `frontend/src/lib/auth/session.test.ts` stay until these pass):
@@ -113,6 +118,13 @@ Rules:
   `agents.active_version_id` at it. One transaction.
 - The next edit after a publish **forks a new draft** copied from the active version with
   `version_number + 1`. Published rows are immutable.
+- **Production serves the active version only while the agent is `published`.** Reading
+  `active_version_id` alone is not sufficient: archiving sets `status='archived'` but leaves
+  the pointer in place so that restore can bring the agent back exactly as it was. Any serving
+  path — and `GET .../config` today — must therefore treat an archived agent as having no
+  active config. Without this, archive would not actually take an agent out of production,
+  which would silently re-create the editor-archive-as-unpublish privilege gap that §3's
+  escalation rule exists to close.
 - `agents.status` derives: no `active_version_id` → `draft`; set → `published`; explicit
   archive → `archived`. Allowed transitions: draft→published, draft→archived,
   published→archived, archived→draft (restore). Anything else → 409.
@@ -187,12 +199,20 @@ second copy of §4's default values in a different codebase — two places to dr
 identifier chosen in frontend source, which the home routing rule forbids outright.
 
 `model_id`'s default comes from `DEFAULT_AGENT_MODEL_ID` in the environment, **with no
-fallback literal in source** — the same fail-closed shape as `SESSION_SECRET` (§1) and the
+fallback literal in application source** — the same fail-closed shape as `SESSION_SECRET` (§1) and the
 production identity stub (§2). When it is unset, draft materialization and the `defaults`
 payload refuse rather than substituting a guess. `.env.example` carries an example value; no
 model identifier appears in Python or TypeScript source. `ClaudeReference/model-routing.md`
 prescribes no key for a product-level default, so this one is new; the value it points at
 must be a model id from that table.
+
+The `${DEFAULT_AGENT_MODEL_ID:-...}` fallback in `docker-compose.yml` is deliberate and is
+**not** a violation of the rule above. `ClaudeReference/model-routing.md` explicitly sanctions
+`os.environ.get(KEY, default)`-style fallbacks whose value matches its table, and that compose
+file is the local development path — it already carries a dev-only `SESSION_SECRET` on the
+same terms. The rule the fail-closed contract actually protects is that *application source*
+never picks a model; a developer's `docker compose up` resolving to the canonical id is the
+intended experience, and production does not deploy from this file.
 
 Agent JSON gains two fields on top of Phase 0's shape:
 `active_version_id: string | null`, `active_version_number: number | null`.
