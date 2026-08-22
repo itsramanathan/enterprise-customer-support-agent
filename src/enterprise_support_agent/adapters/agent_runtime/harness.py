@@ -12,7 +12,7 @@ from enterprise_support_agent.domain.plans import AgentPlan, ExecutionResult, To
 from enterprise_support_agent.ports.agent_coordinator import AgentCoordinator
 from enterprise_support_agent.ports.economics_gate import BudgetGate, SemanticCache
 from enterprise_support_agent.ports.evaluation_engine import EvaluationEngine
-from enterprise_support_agent.ports.human_collaboration import ApprovalQueue
+from enterprise_support_agent.ports.human_collaboration import ApprovalQueue, HandoffGateway
 from enterprise_support_agent.ports.tool_registry import ToolExecutor, ToolRegistry
 from enterprise_support_agent.trace import emit
 
@@ -31,6 +31,7 @@ class ScriptedAgentHarness:
         semantic_cache: SemanticCache | None = None,
         evaluation_engine: EvaluationEngine | None = None,
         approval_queue: ApprovalQueue | None = None,
+        handoff_gateway: HandoffGateway | None = None,
     ) -> None:
         self._trace_id = trace_id
         self._session_id = session_id
@@ -42,6 +43,7 @@ class ScriptedAgentHarness:
         self._semantic_cache = semantic_cache
         self._evaluation_engine = evaluation_engine
         self._approval_queue = approval_queue
+        self._handoff_gateway = handoff_gateway
         self._tool_results: list[ToolResult] = []
         self._response_override: str | None = None
         self._dispatch = {
@@ -69,6 +71,7 @@ class ScriptedAgentHarness:
 
     def _run_tool_2pc(self) -> None:
         assert self._tool_registry and self._tool_executor and self._approval_queue
+        assert self._handoff_gateway
         self._tool_registry.lookup_tool("issue_refund")
         prepared_key = self._tool_executor.prepare("issue_refund", self._session_id)
         result = self._tool_executor.confirm(prepared_key)
@@ -92,7 +95,7 @@ class ScriptedAgentHarness:
         if not verified:
             # ADR 0015: unknown/failed verification hands off for remediation
             # rather than ending like a clean commit.
-            self._approval_queue.create_handoff(self._session_id, "verification-failure")
+            self._handoff_gateway.create_handoff(self._session_id, "verification-failure")
             self._response_override = "stub: side effect unverified, handed off for remediation"
         else:
             self._response_override = "stub: tool committed and verified"

@@ -42,6 +42,7 @@ from enterprise_support_agent.adapters.platform.local_platform_runtime import (
     LocalPlatformRuntime,
 )
 from enterprise_support_agent.orchestrator import Orchestrator
+from enterprise_support_agent.ports.interaction_gateway import ChannelAdapter
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ def build(scenario: ScenarioConfig) -> Runtime:
         semantic_cache=semantic_cache,
         evaluation_engine=evaluation_engine,
         approval_queue=approval_queue,
+        handoff_gateway=approval_queue,
         **ctx,
     )
 
@@ -119,7 +121,7 @@ def build(scenario: ScenarioConfig) -> Runtime:
         harness=harness,
     )
 
-    channel_adapters = {
+    channel_adapters: dict[str, ChannelAdapter] = {
         "web_chat": WebChatAdapter(**ctx),
         "email": EmailAdapter(**ctx),
         "sms": SmsAdapter(**ctx),
