@@ -1,0 +1,43 @@
+id: EXP-0005
+scope:
+  repo: enterprise-customer-support-agent
+  area: database-migrations
+  files:
+    - alembic.ini
+trigger:
+  when:
+    - about to edit an existing Alembic revision file in place rather than creating a new one
+    - unsure whether a given revision has already been applied to a live database volume
+    - a change needs to add or alter columns on a table that already has data
+mistake: >
+  Migration `0002` was edited in place on the assumption it had never run.
+  It had already been applied to a live volume, so `alembic_version`
+  recorded it as done and the new columns added by the edit were never
+  actually applied to that database. Endpoints relying on the new columns
+  would fail against the stale schema; unit tests could not catch this
+  because they use a fake repository, not the real database.
+root_cause: >
+  Treated "the revision file was recently authored" as equivalent to "the
+  revision has not been applied anywhere," without checking the actual
+  `alembic_version` state of the live volume. Alembic tracks applied
+  revisions by id, not by content — editing an already-applied revision's
+  file changes nothing about what ran, it only creates a mismatch between
+  the file and the recorded history.
+correct_rule: >
+  An Alembic revision that has been applied is immutable. Once a revision
+  has run against any environment that matters, schema changes must go into
+  a NEW revision — never edit an applied revision's file. Check
+  `alembic_version` (or run `alembic current`) before assuming a revision is
+  still safe to edit.
+required_check: >
+  See INV-DB-0001 — a check comparing revision files against the recorded
+  `alembic_version` state (proof_status: pending, not yet written).
+example_fix: >
+  The stale edit to migration 0002 needs to be reverted and reissued as a
+  new revision; not yet done as of this writing.
+confidence: high
+times_prevented: 0
+created_at: 2026-08-22
+last_verified: 2026-08-22
+superseded_by: null
+state: ACTIVE

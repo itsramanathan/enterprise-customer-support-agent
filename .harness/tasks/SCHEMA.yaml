@@ -1,0 +1,98 @@
+# SCHEMA.yaml — task ledger contract
+#
+# One file per unit of work under .harness/tasks/TASK-NNNN.yaml. This template
+# documents every field a task file may carry, who writes each field, and when.
+# Field names here are load-bearing: scripts read them mechanically, so every
+# task file must use these exact keys.
+
+# TASK-NNNN, zero-padded to 4 digits. Assigned once, at proposal time, by
+# whoever creates the task (human or orchestrator). Never reused.
+id: TASK-0000
+
+# Integer phase number from .harness/product_build_memory.md §6. Set at
+# proposal time from the phase plan; does not change after that.
+phase: 0
+
+# Short human-readable title. Set at proposal time.
+title: "One-line description of the slice"
+
+# Lifecycle state. Written by whichever step just ran:
+#   proposed     - task file created, not yet retrieved       (creator)
+#   retrieved    - retrieval step filled `retrieval`           (retrieval step)
+#   in-progress  - an agent has started work in a worktree     (agent)
+#   gated        - all gate commands have been run             (agent / gate runner)
+#   verified     - gates passed and evidence recorded           (agent / gate runner)
+#   complete     - user_outcome confirmed working, commits+pr recorded (agent / reviewer)
+#   abandoned    - work stopped without completion              (whoever stops it)
+status: proposed
+
+# Plain language: the thing a person can do after this task lands. Not "files
+# exist" — per §8, a phase/task is only done when this outcome is true in the
+# browser against the real service. Written at proposal time; verified (not
+# rewritten) at completion time.
+user_outcome: "Describe what a user can now do that they could not do before."
+
+# Names of cross-cutting contracts (from product_build_memory.md §5) that this
+# task defines or changes. Written at proposal time (predicted) and confirmed
+# at completion time.
+contracts_touched: []
+
+# Paths this task is predicted to create or modify, filled BEFORE coding by
+# whoever proposes/plans the task. This is what the retrieval step matches
+# experiences, invariants, and skills against — it must exist before retrieval
+# runs, not be back-filled after coding.
+predicted_files: []
+
+# Filled by the retrieval step before an agent starts work. Each list holds
+# ids of prior learning artifacts judged relevant to predicted_files /
+# contracts_touched.
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+
+# Filesystem path of the git worktree the agent worked in. Written by the
+# agent (or orchestrator) when work starts (in-progress).
+worktree: null
+
+# Identifier of the agent (name/model/session) that did the work. Written
+# when work starts (in-progress).
+agent: null
+
+# Three required gates. Each is {status, evidence, ran_at}. `status` is one of
+# pass | fail | skipped | pending. `evidence` must be real command output (or
+# a real browser observation), never a description of intent. Written by the
+# agent/gate runner as each gate actually runs, moving the task through
+# in-progress -> gated -> verified.
+gates:
+  developer_loop:
+    status: pending
+    evidence: null
+    ran_at: null
+  agentic_loop:
+    status: pending
+    evidence: null
+    ran_at: null
+  browser_qa:
+    status: pending
+    evidence: null
+    ran_at: null
+
+# Git commit shas that implement this task, in order. Appended by the agent
+# as commits land; finalized at complete.
+commits: []
+
+# URL of the pull request for this task, or null if not opened / not used.
+# Written by the agent when the PR is opened.
+pr: null
+
+# Experience ids (e.g. EXP-0001) produced by working this task — the new
+# lessons this task adds to .harness/learned/. Written at completion time by
+# the agent/reviewer who extracts them.
+learned: []
+
+# ISO-8601 timestamp. Written once, at proposal time, never changed.
+created_at: "1970-01-01T00:00:00Z"
+
+# ISO-8601 timestamp. Rewritten by whichever step last touched the file.
+updated_at: "1970-01-01T00:00:00Z"

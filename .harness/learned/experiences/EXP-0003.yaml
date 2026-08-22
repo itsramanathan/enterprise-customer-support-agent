@@ -1,0 +1,41 @@
+id: EXP-0003
+scope:
+  repo: enterprise-customer-support-agent
+  area: multi-agent-orchestration
+  files: []
+trigger:
+  when:
+    - an orchestrator is about to issue a directive that touches migrations, startup behavior, or any previously-decided architectural concern
+    - a new agent is being briefed on a topic another agent may already have been briefed on differently
+mistake: >
+  The orchestrator told one agent "migrations run at application startup"
+  and later told a second agent to add a one-shot `migrate` compose service
+  — two different, conflicting implementations of the same concern
+  (how/when migrations run) issued to two different agents in the same
+  project.
+root_cause: >
+  The orchestrator issued the second directive without retrieving or
+  checking the first decision. There was no retrieval step before issuing a
+  new directive on a topic the orchestrator itself had already decided
+  earlier in the session.
+correct_rule: >
+  Before issuing any directive that touches an architectural concern
+  (deployment topology, migration strategy, startup sequencing, schema
+  ownership), retrieve prior decisions on that concern first. An agent that
+  receives a directive contradicting what it can see was already decided
+  should flag the conflict rather than silently picking one and proceeding.
+required_check: >
+  No automated check; this is a process discipline. The positive signal
+  worth preserving: the receiving agent in this incident did flag the
+  conflict instead of silently choosing — that behavior is what should be
+  reinforced, not just the orchestrator-side failure.
+example_fix: >
+  Resolved by consolidating on the one-shot `migrate` compose service
+  (see docker-compose.yml `migrate` service) as the single migration
+  mechanism; "runs at startup" framing was retired.
+confidence: medium
+times_prevented: 0
+created_at: 2026-08-22
+last_verified: 2026-08-22
+superseded_by: null
+state: ACTIVE

@@ -1,0 +1,86 @@
+documents:
+  - path: BLUEPRINT.md
+    authoritative_for: >
+      Python ports-and-adapters architecture: hexagonal layering,
+      typing.Protocol ports, one pattern per component, the package
+      tree, and the three-stage scaling narrative.
+  - path: docs/COMPONENT_INVENTORY.md
+    authoritative_for: >
+      The list of 12 named components and what each one is responsible
+      for.
+  - path: docs/COMPONENT_CONNECTIONS.md
+    authoritative_for: >
+      The 44 edges between components, the 8-step request trajectory,
+      and the mermaid diagram of how components connect.
+  - path: ADR/
+    authoritative_for: >
+      Individual architectural decisions (ADR 0001-0036), one file per
+      decision, each with its own scope. The source of truth for "why
+      was X decided this way" — check the relevant ADR before assuming
+      or re-deciding.
+  - path: .harness/product_build_memory.md
+    authoritative_for: >
+      Running build memory for the product across sessions — check
+      before starting new implementation work to avoid re-deciding
+      something already settled.
+  - path: .harness/checkpoints.md
+    authoritative_for: >
+      Append-only per-session checkpoint log: what was built (committed
+      vs. uncommitted), contradiction checks against prior checkpoints,
+      and learned-behavior items. Written by an independent agent, not
+      the session being checkpointed.
+
+component_to_files:
+  api_routes:
+    description: FastAPI v1 router — the versioned HTTP boundary.
+    files:
+      - src/enterprise_support_agent/api/routes/v1.py
+      - src/enterprise_support_agent/api/main.py
+  repository:
+    description: Read-only Protocol + asyncpg implementation over workspaces/agents tables.
+    files:
+      - src/enterprise_support_agent/api/repository.py
+  config:
+    description: Settings loading (env-backed, never hardcoded literals).
+    files:
+      - src/enterprise_support_agent/api/config.py
+  errors:
+    description: Shared AppError base class and status/code conventions.
+    files:
+      - src/enterprise_support_agent/api/errors.py
+  request_context:
+    description: Per-request context plumbing.
+    files:
+      - src/enterprise_support_agent/api/request_context.py
+  seed:
+    description: Dev-only data seeding; talks to the database directly, bypasses repository.py.
+    files:
+      - src/enterprise_support_agent/api/seed.py
+  migrations:
+    description: Alembic migration config and revisions; applied only via the compose `migrate` service.
+    files:
+      - alembic.ini
+  frontend_auth:
+    description: Session cookie issuance/verification, safe-redirect validation, auth API route.
+    files:
+      - frontend/src/lib/auth/session.ts
+      - frontend/src/lib/auth/session-cookie.ts
+      - frontend/src/lib/auth/safe-redirect.ts
+      - frontend/src/app/api/session/route.ts
+      - frontend/middleware.ts
+  frontend_dashboard:
+    description: Authenticated dashboard shell and the /agents list/detail views.
+    files:
+      - frontend/src/app/(dashboard)
+      - frontend/src/app/login
+  frontend_components:
+    description: Shared UI components — agent cards, nav, loading/empty/error states.
+    files:
+      - frontend/src/components
+  frontend_styles:
+    description: Global CSS — source of the collapsed-card layout defect in EXP-0002.
+    files:
+      - frontend/src/app/globals.css
+
+created_at: 2026-08-22
+last_verified: 2026-08-22

@@ -1,0 +1,73 @@
+id: TASK-0002
+phase: 1
+title: "Workspace, users, agents, and safe configuration"
+
+status: proposed
+
+user_outcome: >
+  Before this phase the dashboard is a shell. After it, a team member can
+  create an agent, configure its behavior safely (instructions, guardrails,
+  model choice, temperature), publish a version, and return later without
+  losing it. Cross-workspace access attempts fail closed, config changes do
+  not affect production until published, and the UI displays the active
+  published version.
+
+contracts_touched:
+  - identity/tenancy
+  - role permission matrix
+  - AgentConfigVersion
+  - agent lifecycle state machine
+  - audit event
+
+predicted_files:
+  # Backend: identity/session auth with provider hooks
+  - src/enterprise_support_agent/api/routes/auth.py
+  - src/enterprise_support_agent/api/auth.py
+  - src/enterprise_support_agent/adapters/platform/identity.py
+  # Backend: workspace/membership/agent/config domain + persistence
+  - src/enterprise_support_agent/domain/tenancy.py
+  - src/enterprise_support_agent/domain/agents.py
+  - src/enterprise_support_agent/api/routes/workspaces.py
+  - src/enterprise_support_agent/api/routes/agents.py
+  - src/enterprise_support_agent/api/repository.py # extended, not replaced
+  # Backend: audit events
+  - src/enterprise_support_agent/adapters/governance/audit.py
+  # Frontend: Build > Instructions UI (route already scaffolded as a stub)
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/page.tsx
+  # Frontend: agent list/create/rename/duplicate/archive/select
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/page.tsx
+  # Frontend: auth-aware API client and session wiring
+  - frontend/src/lib/auth/session.ts
+  - frontend/src/lib/api-client.ts
+
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+# Left empty per instructions: filled by the retrieval step before an agent
+# starts work on this task.
+
+worktree: null
+agent: null
+
+gates:
+  developer_loop:
+    status: pending
+    evidence: null
+    ran_at: null
+  agentic_loop:
+    status: pending
+    evidence: null
+    ran_at: null
+  browser_qa:
+    status: pending
+    evidence: null
+    ran_at: null
+
+commits: []
+pr: null
+learned: []
+
+created_at: "2026-08-22T09:30:00-07:00"
+updated_at: "2026-08-22T09:30:00-07:00"

@@ -1,0 +1,39 @@
+id: EXP-0001
+scope:
+  repo: enterprise-customer-support-agent
+  area: frontend-auth
+  files:
+    - frontend/src/lib/auth/session.ts
+    - frontend/src/app/api/session/route.ts
+trigger:
+  when:
+    - about to design or review a session/auth cookie scheme
+    - readSession() or an equivalent decoder is being written or touched
+    - a claim is being made that httpOnly cookies are sufficient for integrity
+mistake: >
+  The session cookie was base64-encoded JSON with no signature. readSession()
+  decoded the base64, parsed the JSON, and trusted the result as an
+  authenticated session — any value that decoded to the right shape was
+  accepted, including one typed by hand into the browser console.
+root_cause: >
+  Confused confidentiality/tamper-visibility properties of httpOnly (blocks
+  script *reads* of the cookie) with integrity (prevents *fabricating* a
+  cookie value). httpOnly does nothing to stop a forged cookie from being set
+  or sent; there was no cryptographic check that the server itself produced
+  the value.
+correct_rule: >
+  Any server-trusted token carried in a cookie must be signed (HMAC-SHA256 or
+  equivalent) at issuance and verified with a constant-time comparison
+  (timingSafeEqual) at read time. A missing or too-short signing secret must
+  refuse to issue or accept sessions rather than degrading to unsigned.
+required_check: >
+  frontend/src/lib/auth/session.test.ts must cover: (a) a well-formed but
+  unsigned cookie is rejected, (b) a tampered payload with a stale signature
+  is rejected, (c) a valid signed cookie is accepted.
+example_fix: "commit 7f2b49b — HMAC-SHA256 signing + timingSafeEqual verification"
+confidence: high
+times_prevented: 0
+created_at: 2026-08-22
+last_verified: 2026-08-22
+superseded_by: null
+state: ACTIVE

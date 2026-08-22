@@ -1,0 +1,21 @@
+id: INV-DB-0001
+statement: >
+  An Alembic revision that has already been applied is immutable. Schema
+  changes on top of an applied revision require a NEW revision file; the
+  applied revision's file must never be edited in place.
+severity: critical
+derived_from:
+  - EXP-0005
+proof:
+  path: tests/harness/test_migration_immutability.py
+  command: pytest -q tests/harness/test_migration_immutability.py
+  # Revisions live in migrations/versions/ (this repo does not use the default
+  # alembic/versions/ layout). Two files exist today: 0001_enable_pgvector.py
+  # and 0002_workspaces_and_agents.py. The check records a content hash per
+  # revision and fails when a hash changes for a revision already recorded in
+  # alembic_version — which is exactly how EXP-0005 slipped through.
+proof_status: pending
+created_at: 2026-08-22
+last_verified: 2026-08-22
+superseded_by: null
+state: ACTIVE

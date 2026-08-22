@@ -1,0 +1,98 @@
+id: TASK-0001
+phase: 0
+title: "Product shell and engineering runway"
+
+status: complete
+
+user_outcome: >
+  Before this phase there was no product to open. After it, a developer can
+  start one local stack and a user can open a polished dashboard shell, see
+  the complete intended journey (Workspace, Agents, Backstage disabled,
+  Playground, Build, Sources, Channels, Activity, Analytics, Helpdesk,
+  Settings), and tell which areas are available or coming next.
+
+contracts_touched:
+  - health/readiness
+  - API error envelope
+  - frontend API client
+  - environment variable contract
+  - migration policy
+
+predicted_files: []
+# Retroactive task: files were not predicted before coding, they are the
+# actual result of the Phase 0 commit range below. Not filled to avoid
+# fabricating a plan that did not exist.
+
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+# Not filled: retrieval as a step did not exist yet when Phase 0 was built.
+
+worktree: null
+agent: "orchestrator (multi-agent Phase 0 build + background security review)"
+
+gates:
+  developer_loop:
+    status: pass
+    evidence: |
+      pytest -q -> 24 passed
+      mypy src/enterprise_support_agent -> clean, 74 source files
+      frontend: npm run test -> 11 passed
+      frontend: npm run lint -> clean
+      frontend: npm run typecheck -> clean
+      frontend: npm run build -> succeeds
+      NOTE: these results are reported by the task brief, not reproduced by
+      this ledger-writing step. Marked pass on the basis of the report;
+      treat as reported-not-reproduced until an independent run confirms.
+    ran_at: null
+  agentic_loop:
+    status: pass
+    evidence: |
+      Reviewed by the orchestrator. A background security review found 3
+      findings in the auth path, all fixed in commit 7f2b49b
+      ("fix(auth): sign session cookies and close the redirect loop").
+      Reported-not-reproduced by this ledger-writing step: the review
+      transcript itself was not re-read here, only the fix commit's
+      existence and message were verified via `git log`.
+    ran_at: null
+  browser_qa:
+    status: pass
+    evidence: |
+      Driven manually in Chrome against the live compose stack: signed in
+      through the real login form; the seeded Demo Agent rendered from
+      Postgres; Playground Overview showed its empty state driven by a real
+      {"config": null} response; Build > Instructions showed a
+      phase-labelled coming-next card.
+      KNOWN LIMITATION: the final CSS fix (commit 70d9acd, "make the agent
+      card fill its grid cell") was verified via a local `next start`, NOT
+      a rebuilt container, because disk space was exhausted at the time.
+      That specific fix has not been confirmed inside the compose stack.
+    ran_at: null
+
+commits:
+  - 37f2bc6 # docs: map the 12 components and their 44 connections
+  - 672f65d # docs: add Python architecture blueprint
+  - 86e3462 # docs: add project guidance for Claude Code
+  - be798f2 # feat: add walking skeleton with 20 traced trajectories
+  - 10e2974 # feat(whiteboard): add Clean Architecture blueprint page
+  - 6a22584 # chore(harness): add checkpoint log and product build memory
+  - 987c7b7 # feat(api): add Phase 0 application API
+  - a3459b1 # feat(frontend): add Phase 0 dashboard shell
+  - 1d71ea5 # feat(infra): add compose stack and CI workflows
+  - 562c923 # fix(skeleton): correct two Protocol type errors
+  - 7f2b49b # fix(auth): sign session cookies and close the redirect loop
+  - 70d9acd # fix(frontend): make the agent card fill its grid cell
+pr: null
+# Not verified: no PR URL is recorded anywhere this step could check; marked
+# null rather than guessed.
+
+learned:
+  - EXP-0001
+  - EXP-0002
+  - EXP-0003
+  - EXP-0004
+  - EXP-0005
+
+created_at: "2026-08-22T08:12:07-07:00" # commit date of 37f2bc6, first commit after the TypeScript pivot (ac03019)
+updated_at: "2026-08-22T09:02:51-07:00" # commit date of 70d9acd, last commit in the Phase 0 range

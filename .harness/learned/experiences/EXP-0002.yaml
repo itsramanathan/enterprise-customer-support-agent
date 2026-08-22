@@ -1,0 +1,47 @@
+id: EXP-0002
+scope:
+  repo: enterprise-customer-support-agent
+  area: frontend-quality-gates
+  files:
+    - frontend/src/app/globals.css
+    - frontend/middleware.ts
+trigger:
+  when:
+    - about to claim a frontend change is verified based on typecheck/lint/build/unit tests alone
+    - a route or component that renders in a real browser has not been opened visually
+    - reviewing whether "tests pass" is sufficient evidence for a UI or auth-redirect change
+mistake: >
+  Three serious defects shipped past typecheck, lint, build, and 24 passing
+  unit tests: (1) the unsigned session cookie (EXP-0001), (2) an infinite
+  redirect loop triggered by any invalid cookie, and (3) an agent card
+  collapsed to a ~40px sliver with clipped, unreadable text. None of the
+  automated gates caught any of the three.
+root_cause: >
+  All three defects live in the gap between what static analysis and unit
+  tests can see (types, syntax, isolated function behavior) and what only
+  manifests at runtime in a browser (redirect chains across requests, actual
+  rendered layout/CSS). No browser-level check existed in the verification
+  loop, so a fully green CI run was treated as sufficient evidence of a
+  working user outcome.
+correct_rule: >
+  Green typecheck + lint + build + unit tests is evidence the code is
+  well-formed, not evidence the user-facing outcome works. Any change
+  touching auth redirects or rendered layout requires a browser-level
+  assertion (Playwright, or manual navigation) before being called done.
+required_check: >
+  See INV-QA-0001 and skills/verify-a-user-outcome.md — a browser-level pass
+  is a mandatory fourth loop, not optional polish.
+example_fix: >
+  Two commits. 7f2b49b closed the redirect loop by moving the signed-in check
+  from middleware, which could only see that a cookie existed, into the Node
+  runtime where the signature is actually verified. 70d9acd fixed the card:
+  the class sat on a Link, which renders an inline anchor, so its background
+  box shrank to fit instead of filling the grid cell.
+  Neither defect was detectable by any check that was passing at the time; a
+  browser-level assertion is what closes this class (see INV-QA-0001).
+confidence: high
+times_prevented: 0
+created_at: 2026-08-22
+last_verified: 2026-08-22
+superseded_by: null
+state: ACTIVE
