@@ -61,6 +61,14 @@ services:
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: development
       CORS_ALLOWED_ORIGINS: http://localhost:${FRONTEND_PORT:-3000}
+      # Phase 1 (docs/specs/phase1-contracts.md §0/§1/§6): the BACKEND now owns identity, so
+      # it is the backend process — not the frontend — that must have these two fail-closed
+      # settings. Missing either one refuses to issue/verify sessions or to materialize a
+      # draft config, by design (api/config.py). Same dev-only value as the frontend's old
+      # local secret below, so both accept the same override; deployments must supply a real
+      # random SESSION_SECRET and never rely on this default.
+      SESSION_SECRET: ${SESSION_SECRET:-local-development-only-session-secret-not-for-deployment}
+      DEFAULT_AGENT_MODEL_ID: ${DEFAULT_AGENT_MODEL_ID:-claude-sonnet-4-6-20260401}
     ports:
       - "${APP_PORT:-8000}:8000"
     depends_on:
