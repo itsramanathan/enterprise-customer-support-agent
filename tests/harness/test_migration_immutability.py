@@ -1,0 +1,103 @@
+"""Proof for INV-DB-0001: an Alembic revision that has already been applied
+must never be edited in place — a schema change on top of it requires a
+new revision file.
+
+This is the exact failure the invariant was written for: migration 0002 was
+edited after `alembic_version` already recorded it as applied, so the
+database believed the revision had run while the file on disk (and the
+columns it was supposed to create) had moved on. A live-database check can't
+catch this offline, and the existing unit tests use a fake repository that
+never touches Alembic at all — so the only thing that can catch an edited,
+already-applied revision in CI is comparing today's file against a hash
+recorded when it was first written.
+
+Runs fully offline: it compares files under migrations/versions/ against a
+manifest of sha256 hashes recorded here, never against a live database.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+VERSIONS_DIR = REPO_ROOT / "migrations" / "versions"
+
+# revision_id -> sha256 of the file's exact bytes, recorded the moment each
+# revision was first written. A revision already in this manifest must never
+# change; recompute and add an entry here only for a brand-new revision.
+MANIFEST: dict[str, str] = {
+    "0001": "166e7d1475ea502b6ff35629dc095c6cc12ebaaa12157a15b0c38d553e35a02a",
+    "0002": "c980a3dfa40635f8b83c3ac5e897968045a1493bcf9558f67164e740d6fb0077",
+}
+
+_REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def _revision_id(path: Path) -> str:
+    match = _REVISION_RE.search(path.read_text(encoding="utf-8"))
+    if not match:
+        raise ValueError(f"{path} has no `revision: str = \"...\"` assignment to identify it by")
+    return match.group(1)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check_revisions(versions_dir: Path, manifest: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Compare every revision file under `versions_dir` against `manifest`.
+
+    Returns (mutated, new):
+      mutated - revision ids in the manifest whose file hash no longer
+                matches — an already-recorded revision was edited in place.
+      new     - revision ids present on disk but absent from the manifest —
+                normal forward progress, not a failure, but the developer
+                still needs to add them.
+    """
+    mutated: list[str] = []
+    new: list[str] = []
+    for path in sorted(versions_dir.glob("*.py")):
+        revision_id = _revision_id(path)
+        current_hash = _sha256(path)
+        if revision_id not in manifest:
+            new.append(revision_id)
+        elif manifest[revision_id] != current_hash:
+            mutated.append(revision_id)
+    return mutated, new
+
+
+def test_no_applied_revision_has_been_edited_since_recorded():
+    mutated, _new = check_revisions(VERSIONS_DIR, MANIFEST)
+    assert mutated == [], (
+        f"revision(s) {mutated} no longer match the hash recorded in MANIFEST — "
+        "an already-applied Alembic revision was edited in place. Add a NEW "
+        "revision file for the schema change instead of editing this one."
+    )
+
+
+def test_new_revision_not_in_manifest_is_forward_progress_not_a_failure(tmp_path):
+    versions_dir = tmp_path / "versions"
+    versions_dir.mkdir()
+    (versions_dir / "0001_first.py").write_text('revision: str = "0001"\n', encoding="utf-8")
+    manifest = {"0001": _sha256(versions_dir / "0001_first.py")}
+    (versions_dir / "0002_second.py").write_text('revision: str = "0002"\n', encoding="utf-8")
+
+    mutated, new = check_revisions(versions_dir, manifest)
+
+    assert mutated == []  # the recorded revision is untouched
+    assert new == ["0002"]  # the new one is flagged separately, not as a mutation
+
+
+def test_editing_a_recorded_revision_is_detected_as_mutated(tmp_path):
+    versions_dir = tmp_path / "versions"
+    versions_dir.mkdir()
+    revision_path = versions_dir / "0001_first.py"
+    revision_path.write_text('revision: str = "0001"\noriginal = True\n', encoding="utf-8")
+    manifest = {"0001": _sha256(revision_path)}
+
+    revision_path.write_text('revision: str = "0001"\noriginal = False\n', encoding="utf-8")
+    mutated, new = check_revisions(versions_dir, manifest)
+
+    assert mutated == ["0001"]
+    assert new == []

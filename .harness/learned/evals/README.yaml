@@ -12,8 +12,8 @@ evals:
     proves: >
       An applied Alembic revision's file has not been edited since it
       was recorded as applied.
-    location: not yet written — another agent owns this
-    status: pending
+    location: tests/harness/test_migration_immutability.py
+    status: passing
   - invariant: INV-QA-0001
     proves: >
       /agents renders the seeded agent inside its card at the DOM
