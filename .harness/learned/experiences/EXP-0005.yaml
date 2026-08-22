@@ -1,4 +1,6 @@
 id: EXP-0005
+related:
+  - EXP-0006  # the enforcement-coverage half of this lesson
 scope:
   repo: enterprise-customer-support-agent
   area: database-migrations
@@ -30,11 +32,16 @@ correct_rule: >
   `alembic_version` (or run `alembic current`) before assuming a revision is
   still safe to edit.
 required_check: >
-  See INV-DB-0001 — a check comparing revision files against the recorded
-  `alembic_version` state (proof_status: pending, not yet written).
+  `pytest -q tests/harness/test_migration_immutability.py` — the check exists
+  now and passes (INV-DB-0001's proof_status is `passing`, no longer pending).
+  It hashes every revision and fails when one changes. Note the companion
+  failure in EXP-0006: hashing only protects revisions the manifest covers, so
+  the same suite must also fail on an UNPINNED revision.
 example_fix: >
-  The stale edit to migration 0002 needs to be reverted and reissued as a
-  new revision; not yet done as of this writing.
+  The stale edit to migration 0002 was reverted and reissued as a new
+  revision, and 0002 is now hash-pinned. Phase 1 added 0003 and 0004 as new
+  revisions rather than editing either predecessor, which is the rule working
+  as intended.
 confidence: high
 times_prevented: 0
 created_at: 2026-08-22

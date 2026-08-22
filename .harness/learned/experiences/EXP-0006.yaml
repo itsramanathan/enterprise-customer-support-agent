@@ -1,0 +1,58 @@
+id: EXP-0006
+scope:
+  repo: enterprise-customer-support-agent
+  area: guards-that-discard-their-own-signal
+  files:
+    - tests/harness/test_migration_immutability.py
+trigger:
+  when:
+    - a guard or check computes more than one result and the caller destructures only some of them
+    - a check is driven by a manifest, allowlist or registry that is maintained by hand
+    - an invariant is described as enforced and the enforcing test is passing
+    - adding a file of a kind that an existing check tracks by name or hash
+mistake: >
+  `check_revisions` returns (mutated, new) — revisions whose hash changed,
+  and revisions absent from the manifest. The enforcing test destructured it
+  as `mutated, _new`, discarding the second half. Migration 0003
+  (users, workspace_memberships, audit_events — the schema the entire tenancy
+  boundary reads) was never added to the manifest, so it was unprotected by
+  INV-DB-0001 and could be edited in place with the whole suite green. It
+  survived four parallel slices and three review rounds, and was found by a
+  person reading the manifest by eye.
+related:
+  - EXP-0005  # same file, different defect: that one is about editing an applied
+              # revision; this one is about the guard failing to cover a revision
+              # at all. Read together before changing migrations/ or its checks.
+root_cause: >
+  A hash pin protects only what the pin set covers, and nothing enforced
+  coverage. The function had already computed the coverage gap — it was
+  returned and thrown away — so the failure was not missing information but
+  unreported information. That is worse than an absent check: a passing test
+  named for an invariant produces the confidence of enforcement without the
+  enforcement, so nobody goes looking. Hand-maintained manifests decay by
+  default because adding the artifact and registering it are two steps and
+  only the first is forced by the work.
+correct_rule: >
+  A guard must fail on the absence of coverage, not only on a detected
+  violation. When a check returns a "not covered" signal, assert on it in the
+  same suite that asserts on violations; never destructure it into a discard
+  variable. Where a check is driven by a hand-maintained manifest, add a test
+  that every artifact of that kind on disk appears in the manifest, so
+  forgetting to register one fails loudly instead of silently opting out.
+required_check: >
+  `pytest -q tests/harness/test_migration_immutability.py` — includes
+  `test_every_revision_on_disk_is_pinned_in_the_manifest`, which fails when a
+  file in migrations/versions/ is absent from MANIFEST. More generally: grep
+  the repo for tuple-returning guards destructured with a leading underscore
+  (`_new`, `_unchecked`, `_skipped`) and confirm each discarded element is
+  genuinely not a finding.
+example_fix: >
+  Commit 422bfaa adds the coverage test (RED, failing on 0003's absence);
+  a407bfa pins 0003's sha256. The class fix is the test, not the pin — the
+  missing pin was the symptom, the unreported `new` list was the defect.
+confidence: high
+times_prevented: 0
+created_at: 2026-08-22
+last_verified: 2026-08-22
+superseded_by: null
+state: ACTIVE
