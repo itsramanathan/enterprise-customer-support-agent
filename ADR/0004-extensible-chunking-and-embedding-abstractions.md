@@ -31,23 +31,27 @@ $$f_{\text{chunk}}: \mathcal{D} \to \{c_1, c_2, \dots, c_k\}$$
 
 We enforce the **Strategy Pattern** via a clean interface abstraction:
 
-```typescript
-export interface ChunkingOptions {
-  maxChunkSize: number;
-  overlapSize: number;
-  preserveHeaders?: boolean;
-}
+```python
+@dataclass(frozen=True)
+class ChunkingOptions:
+    max_chunk_size: int
+    overlap_size: int
+    preserve_headers: bool = False
 
-export interface Chunk {
-  id: string;
-  content: string;
-  metadata: Record<string, unknown>;
-}
 
-export interface IChunkingStrategy {
-  readonly strategyName: string;
-  chunk(document: RawDocument, options?: ChunkingOptions): Promise<Chunk[]>;
-}
+@dataclass(frozen=True)
+class Chunk:
+    id: str
+    content: str
+    metadata: Mapping[str, object]
+
+
+class ChunkingStrategy(Protocol):
+    strategy_name: str
+
+    def chunk(
+        self, document: RawDocument, options: ChunkingOptions | None = None
+    ) -> Sequence[Chunk]: ...
 ```
 
 #### Strategy Implementations:
@@ -65,18 +69,22 @@ export interface IChunkingStrategy {
 
 We formulate Vector Embedding as an abstract mapping $E: \mathcal{C} \to \mathbb{R}^d$:
 
-```typescript
-export interface EmbeddingResult {
-  embedding: number[];
-  dimensions: number;
-  modelName: string;
-}
+```python
+@dataclass(frozen=True)
+class EmbeddingResult:
+    embedding: Sequence[float]
+    dimensions: int
+    model_name: str
 
-export interface IEmbeddingProvider {
-  readonly providerName: string;
-  generateEmbedding(text: string): Promise<EmbeddingResult>;
-  generateBatchEmbeddings(texts: string[]): Promise<EmbeddingResult[]>;
-}
+
+class EmbeddingProvider(Protocol):
+    provider_name: str
+
+    def generate_embedding(self, text: str) -> EmbeddingResult: ...
+
+    def generate_batch_embeddings(
+        self, texts: Sequence[str]
+    ) -> Sequence[EmbeddingResult]: ...
 ```
 
 #### Provider Implementations:
