@@ -45,12 +45,16 @@ from enterprise_support_agent.domain.agents import AgentTransitionError, apply_t
 # DraftConfigBody below). These deliberately mirror
 # migrations/versions/0004_agent_config_versions.py's column defaults;
 # that migration is applied and immutable (INV-DB-0001) so it can't
-# import these, and every INSERT this module makes always supplies
-# explicit values — the DB defaults are a defensive fallback that's never
-# actually exercised, and this module's constants are the values the API
-# contract (and any drift check) should be read against. Only `model_id`
-# is externally configured (DEFAULT_AGENT_MODEL_ID) — these are literal,
-# not model ids.
+# import these, and the dependency direction would be wrong anyway (a
+# migration importing application code). The two are kept in sync by
+# tests/api/test_config_defaults_drift.py instead, which parses the
+# migration's DDL and compares — an unexercised DB default is still a
+# drift hazard (a future seed, backfill, ops INSERT, or `ALTER COLUMN
+# ... SET DEFAULT` can pick it up and silently disagree with the API
+# contract), not a reason to skip guarding it just because nothing in
+# this codebase currently relies on it (agentic_loop review round 3).
+# Only `model_id` is externally configured (DEFAULT_AGENT_MODEL_ID) —
+# these are literal, not model ids.
 DEFAULT_INSTRUCTIONS = ""
 DEFAULT_TEMPERATURE = 0.20
 DEFAULT_GUARDRAILS: dict[str, Any] = {}
