@@ -1,5 +1,5 @@
-import { UserMessage, AgentIntent, AgentPlan, ToolResult } from '../types/domain';
-import { KnowledgeChunk } from '../types/domain';
+import { UserMessage, AgentIntent, AgentPlan, ToolResult } from '../types/domain.js';
+import { KnowledgeChunk } from '../types/domain.js';
 
 /**
  * Agent Runtime Engine Contract

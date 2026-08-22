@@ -1,4 +1,4 @@
-import { KnowledgeChunk, ContextSelectionResult, ConflictEvent } from '../types/domain';
+import { KnowledgeChunk, ContextSelectionResult, ConflictEvent } from '../types/domain.js';
 
 /**
  * Knowledge Engine Contract (ADRs 0001 - 0005)

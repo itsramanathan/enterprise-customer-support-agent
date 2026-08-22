@@ -1,4 +1,4 @@
-import { ToolDefinition, ToolResult } from '../types/domain';
+import { ToolDefinition, ToolResult } from '../types/domain.js';
 
 /**
  * Action & Tools Module Contract

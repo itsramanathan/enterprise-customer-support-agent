@@ -1,4 +1,4 @@
-import { ChannelEnvelope, ChannelType, UserMessage } from '../types/domain';
+import { ChannelEnvelope, ChannelType, UserMessage } from '../types/domain.js';
 
 /**
  * Interaction & Channel Gateway Contract (ADRs 0025–0027)

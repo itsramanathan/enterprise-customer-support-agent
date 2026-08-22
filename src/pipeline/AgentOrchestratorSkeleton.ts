@@ -1,9 +1,9 @@
-import { UserMessage } from '../types/domain';
-import { IKnowledgeEngine } from '../contracts/IKnowledgeEngine';
-import { IMemoryStateStore } from '../contracts/IMemoryStateStore';
-import { IAgentRuntime } from '../contracts/IAgentRuntime';
-import { IToolRegistry, IToolExecutor } from '../contracts/IToolRegistry';
-import { IGovernanceGuardrail } from '../contracts/IGovernanceGuardrail';
+import { UserMessage } from '../types/domain.js';
+import { IKnowledgeEngine } from '../contracts/IKnowledgeEngine.js';
+import { IMemoryStateStore } from '../contracts/IMemoryStateStore.js';
+import { IAgentRuntime } from '../contracts/IAgentRuntime.js';
+import { IToolRegistry, IToolExecutor } from '../contracts/IToolRegistry.js';
+import { IGovernanceGuardrail } from '../contracts/IGovernanceGuardrail.js';
 
 /**
  * Enterprise Agent Blueprint Orchestrator (Skeleton Architecture)

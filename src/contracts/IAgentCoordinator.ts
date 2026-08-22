@@ -1,4 +1,4 @@
-import { CoordinationConflict, DelegationTask, SpecialistResult } from '../types/domain';
+import { CoordinationConflict, DelegationTask, SpecialistResult } from '../types/domain.js';
 
 /**
  * Agent Coordination Contract (ADRs 0028–0030)

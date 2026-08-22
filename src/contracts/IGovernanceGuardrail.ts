@@ -1,4 +1,4 @@
-import { PolicyDecision, UserMessage } from '../types/domain';
+import { PolicyDecision, UserMessage } from '../types/domain.js';
 
 /**
  * Governance & Safety Contract (ADRs 0021–0024)

@@ -1,4 +1,4 @@
-import { EvaluationSample, PromotionGateResult } from '../types/domain';
+import { EvaluationSample, PromotionGateResult } from '../types/domain.js';
 
 /**
  * Evaluation & Improvement Contract (ADRs 0031–0033)
