@@ -118,16 +118,26 @@ class WorkspaceAgentRepository(Protocol):
         workspace_id: uuid.UUID,
         agent_id: uuid.UUID,
         *,
+        expected_current_status: str,
         new_status: str,
         action: str,
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-    ) -> AgentRow:
+    ) -> AgentRow | None:
         """Persists an already-decided `new_status` (the route validated the
         transition via `domain.agents.apply_transition`/`derive_status`
         before calling this) and writes one audit event with the given
-        `action` ('agent.archive' | 'agent.restore')."""
+        `action` ('agent.archive' | 'agent.restore').
+
+        `expected_current_status` is the status the route's OWN read saw —
+        on a separate, earlier connection, so it can be stale by the time
+        this method's transaction acquires the row lock. This method
+        re-reads and locks the agent row itself and compares; a mismatch
+        (a concurrent mutation landed in between) returns `None` rather
+        than blindly overwriting whatever that concurrent mutation wrote
+        (agentic_loop review round 3, FIX A). The route surfaces `None`
+        as 409."""
         ...
 
     async def get_draft_config(
@@ -187,7 +197,16 @@ class WorkspaceAgentRepository(Protocol):
         (agentic_loop review finding). Looking the draft up inside this
         method's own transaction (`SELECT ... FOR UPDATE`) closes that
         window instead of merely narrowing it. Returns `None` when there
-        is no draft to publish; the route surfaces 409."""
+        is no draft to publish; the route surfaces 409.
+
+        Also re-reads and locks the AGENT row itself before touching
+        anything, for the same reason: the route's own `_require_agent`
+        read happened on a separate, earlier connection and can be stale.
+        Trusting it would let a concurrently-archived agent be silently
+        un-archived and repointed to a new active version — breaking the
+        "archived means out of production" invariant `get_active_config`
+        establishes (agentic_loop review round 3, FIX A). Returns `None`
+        for this case too; the route's 409 message covers both."""
         ...
 
 
@@ -296,7 +315,15 @@ class AsyncpgWorkspaceAgentRepository:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             async with connection.transaction():
-                before = await connection.fetchrow("SELECT name FROM agents WHERE workspace_id = $1 AND id = $2", workspace_id, agent_id)
+                # FOR UPDATE (agentic_loop review round 3, FIX A): rename
+                # has no invariant a stale read could violate the way
+                # publish/archive do, but the class fix is "read the row
+                # you're about to mutate inside your own transaction, and
+                # lock it" — applied here too rather than leaving this as
+                # the next place the same pattern goes missing.
+                before = await connection.fetchrow(
+                    "SELECT name FROM agents WHERE workspace_id = $1 AND id = $2 FOR UPDATE", workspace_id, agent_id
+                )
                 await connection.execute(
                     "UPDATE agents SET name = $1, updated_at = now() WHERE workspace_id = $2 AND id = $3",
                     name,
@@ -370,16 +397,26 @@ class AsyncpgWorkspaceAgentRepository:
         workspace_id: uuid.UUID,
         agent_id: uuid.UUID,
         *,
+        expected_current_status: str,
         new_status: str,
         action: str,
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-    ) -> AgentRow:
+    ) -> AgentRow | None:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             async with connection.transaction():
-                before = await connection.fetchrow("SELECT status FROM agents WHERE workspace_id = $1 AND id = $2", workspace_id, agent_id)
+                # Lock and re-read the agent row fresh (agentic_loop
+                # review round 3, FIX A) rather than trusting the status
+                # the route saw on an earlier, separate connection.
+                current = await connection.fetchrow(
+                    "SELECT status FROM agents WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                )
+                if current is None or current["status"] != expected_current_status:
+                    return None
                 await connection.execute(
                     "UPDATE agents SET status = $1, updated_at = now() WHERE workspace_id = $2 AND id = $3",
                     new_status,
@@ -398,7 +435,7 @@ class AsyncpgWorkspaceAgentRepository:
                     resource_id=agent_id,
                     request_id=request_id,
                     reason=reason,
-                    before={"status": before["status"]} if before is not None else None,
+                    before={"status": expected_current_status},
                     after={"status": new_status},
                 )
             assert row is not None
@@ -565,6 +602,20 @@ class AsyncpgWorkspaceAgentRepository:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             async with connection.transaction():
+                # Lock and re-read the AGENT row fresh, first — before
+                # touching the draft at all (agentic_loop review round 3,
+                # FIX A). The route's own agent read happened on a
+                # separate, earlier connection: trusting it would let a
+                # concurrently-archived agent be silently un-archived and
+                # repointed to a new active version by the UPDATE below.
+                agent_row = await connection.fetchrow(
+                    "SELECT status FROM agents WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                )
+                if agent_row is None or agent_row["status"] == "archived":
+                    return None
+
                 # Look the draft up and lock it inside THIS transaction
                 # rather than accepting a pre-fetched id from the caller
                 # (agentic_loop review finding — see the Protocol
@@ -594,7 +645,7 @@ class AsyncpgWorkspaceAgentRepository:
                     return None
                 await connection.execute(
                     "UPDATE agents SET active_version_id = $1, status = 'published', updated_at = now() "
-                    "WHERE workspace_id = $2 AND id = $3",
+                    "WHERE workspace_id = $2 AND id = $3 AND status <> 'archived'",
                     draft_id,
                     workspace_id,
                     agent_id,
