@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useState } from "react";
+import { resolveSafeRedirect } from "@/lib/auth/safe-redirect";
 
 export function LoginForm() {
   const router = useRouter();
@@ -29,7 +30,7 @@ export function LoginForm() {
       return;
     }
 
-    const destination = searchParams.get("from") ?? "/agents";
+    const destination = resolveSafeRedirect(searchParams.get("from"));
     router.push(destination);
     router.refresh();
   }

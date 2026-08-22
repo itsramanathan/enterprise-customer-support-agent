@@ -87,6 +87,10 @@ services:
       # neither needs to be a build arg.
       API_BASE_URL: http://app:8000
       DEMO_WORKSPACE_ID: 00000000-0000-0000-0000-000000000001
+      # Signs the local session cookie. Without it the sign-in route fails closed and the
+      # dashboard is unreachable, so the local stack must supply one. Deployments override
+      # this with a real random secret; it is never a source-level default.
+      SESSION_SECRET: ${SESSION_SECRET:-local-development-only-session-secret-not-for-deployment}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:
