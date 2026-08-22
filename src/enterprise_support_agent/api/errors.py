@@ -32,6 +32,33 @@ class AppError(Exception):
         self.details = details
 
 
+class UnauthenticatedError(AppError):
+    """No valid session at all (spec §6). Distinct from `ForbiddenError`:
+    a valid session for the wrong workspace is always 404, never 401/403."""
+
+    status_code = status.HTTP_401_UNAUTHORIZED
+    code = "unauthenticated"
+
+
+class ForbiddenError(AppError):
+    """A real member whose role is below the route's requirement (spec §3
+    gap: only non-membership is specified as 404; a known member already
+    knows the workspace exists, so 403 leaks nothing new here)."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    code = "forbidden"
+
+
+class NotFoundError(AppError):
+    """Shared by `routes/v1.py` and `api/tenancy.py`'s `require_membership`
+    so non-membership and "this workspace/agent doesn't exist" always
+    raise the exact same type — same status, same code, same message
+    shape — never distinguishable to a caller (spec §3)."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    code = "not_found"
+
+
 def _envelope(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
     body: dict[str, Any] = {"code": code, "message": message, "request_id": get_request_id()}
     if details is not None:

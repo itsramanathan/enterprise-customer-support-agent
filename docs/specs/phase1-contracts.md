@@ -132,7 +132,7 @@ these endpoints later without reshaping them.
     PATCH  /api/v1/workspaces/{ws}/agents/{id} {name?, status?, reason?} -> {agent}
     POST   /api/v1/workspaces/{ws}/agents/{id}/duplicate {name?, reason?} -> {agent}             201
     GET    /api/v1/workspaces/{ws}/agents/{id}/config          -> {config: <active published version> | null}
-    GET    /api/v1/workspaces/{ws}/agents/{id}/config/draft    -> {config: <draft version>}
+    GET    /api/v1/workspaces/{ws}/agents/{id}/config/draft    -> {config: <draft version> | null}
     PUT    /api/v1/workspaces/{ws}/agents/{id}/config/draft
              {instructions, model_id, temperature, guardrails, reason?}   -> {config: <draft>}
     POST   /api/v1/workspaces/{ws}/agents/{id}/config/publish  {reason?}  -> {config: <published>}
@@ -140,6 +140,13 @@ these endpoints later without reshaping them.
 
 `GET .../config` deliberately keeps returning the **active published** version — that is
 what "does not affect production until published" means, and it is what the UI displays.
+
+`GET .../config/draft` returns `{"config": null}` when no draft exists — **not** 404, and it
+never creates one. A read must not write, and "no draft yet" is a normal state on a freshly
+created agent, not an error; 404 would make the ordinary first-edit path indistinguishable
+from a genuinely missing agent. `PUT .../config/draft` is what materializes a draft: it
+forks from the active published version when one exists, otherwise from the §4 defaults
+(empty instructions, temperature 0.20, empty guardrails).
 
 Agent JSON gains two fields on top of Phase 0's shape:
 `active_version_id: string | null`, `active_version_number: number | null`.

@@ -22,6 +22,7 @@ from __future__ import annotations
 from enum import Enum
 from functools import lru_cache
 
+from fastapi import Request
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -55,3 +56,13 @@ def get_settings() -> Settings:
     """Process-wide settings singleton. Tests construct `Settings(...)`
     directly instead of mutating the environment and calling this."""
     return Settings()
+
+
+def get_request_settings(request: Request) -> Settings:
+    """The `Settings` instance `create_app` was actually built with
+    (`app.state.settings`), rather than the process-wide `get_settings()`
+    singleton. Request handlers that need to agree with `create_app`'s
+    identity-provider/session-secret choices (e.g. a test passing a
+    `Settings(...)` explicitly) must depend on this, not `get_settings`,
+    or they'll silently read a different (real-env) `Settings` instance."""
+    return request.app.state.settings  # type: ignore[no-any-return]

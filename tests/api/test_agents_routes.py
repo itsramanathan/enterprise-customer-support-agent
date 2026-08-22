@@ -1,7 +1,12 @@
 """The three read-only endpoints the frontend dashboard calls
 (`frontend/src/lib/api-client.ts`): agent list, agent detail, agent
 config. A fake repository stands in for Postgres so this runs offline —
-no network, no live database."""
+no network, no live database.
+
+Slice 1 (spec §3) put these behind `require_membership`: `_client` now
+issues a real signed session and seeds the fake repository with a
+membership so the caller is a member of `WORKSPACE_ID`, matching what a
+real request would need to reach these handlers at all."""
 from __future__ import annotations
 
 import uuid
@@ -9,10 +14,13 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
+from enterprise_support_agent.api import auth
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.main import create_app
-from enterprise_support_agent.api.repository import AgentRow
+from enterprise_support_agent.api.repository import AgentRow, MembershipRow
 
+SETTINGS = Settings(session_secret="a" * 32)
+CALLER_USER_ID = uuid.UUID("00000000-0000-0000-0000-0000000000cc")
 WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 OTHER_WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000099")
 AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
@@ -46,13 +54,29 @@ class _FakeRepository:
                 return agent
         return None
 
+    async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None:
+        if user_id == CALLER_USER_ID and workspace_id in self._workspaces:
+            return MembershipRow(workspace_id=workspace_id, workspace_name="Demo", user_id=user_id, role="owner")
+        return None
+
+    async def list_memberships_for_user(self, user_id: uuid.UUID) -> list[MembershipRow]:
+        if user_id != CALLER_USER_ID:
+            return []
+        return [
+            MembershipRow(workspace_id=ws, workspace_name="Demo", user_id=user_id, role="owner")
+            for ws in self._workspaces
+        ]
+
 
 def _client(repository: _FakeRepository) -> TestClient:
     from enterprise_support_agent.api.routes.v1 import get_repository
 
-    app = create_app(Settings())
+    app = create_app(SETTINGS)
     app.dependency_overrides[get_repository] = lambda: repository
-    return TestClient(app)
+    client = TestClient(app)
+    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS, now=lambda: _NOW)
+    client.cookies.set(auth.SESSION_COOKIE, cookie)
+    return client
 
 
 def test_list_agents_returns_the_seeded_agent() -> None:

@@ -11,26 +11,21 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
-from enterprise_support_agent.api.config import Settings, get_settings
-from enterprise_support_agent.api.errors import AppError
+from enterprise_support_agent.api.config import Settings, get_request_settings
+from enterprise_support_agent.api.errors import NotFoundError
 from enterprise_support_agent.api.repository import (
     AgentRow,
-    AsyncpgWorkspaceAgentRepository,
+    MembershipRow,
     WorkspaceAgentRepository,
 )
+from enterprise_support_agent.api.tenancy import (
+    get_repository_for_tenancy as get_repository,
+)
+from enterprise_support_agent.api.tenancy import require_membership, require_session
 
 router = APIRouter(prefix="/api/v1")
-
-
-class NotFoundError(AppError):
-    status_code = 404
-    code = "not_found"
-
-
-def get_repository(settings: Settings = Depends(get_settings)) -> WorkspaceAgentRepository:
-    return AsyncpgWorkspaceAgentRepository(settings)
 
 
 def _serialize_agent(agent: AgentRow) -> dict[str, object]:
@@ -44,15 +39,13 @@ def _serialize_agent(agent: AgentRow) -> dict[str, object]:
     }
 
 
-async def _require_workspace(repository: WorkspaceAgentRepository, workspace_id: uuid.UUID) -> None:
-    if not await repository.workspace_exists(workspace_id):
-        raise NotFoundError(f"Workspace {workspace_id} was not found.")
+def _serialize_membership(membership: MembershipRow) -> dict[str, object]:
+    return {"id": str(membership.workspace_id), "name": membership.workspace_name, "role": membership.role}
 
 
 async def _require_agent(
     repository: WorkspaceAgentRepository, workspace_id: uuid.UUID, agent_id: uuid.UUID
 ) -> AgentRow:
-    await _require_workspace(repository, workspace_id)
     agent = await repository.get_agent(workspace_id, agent_id)
     if agent is None:
         raise NotFoundError(f"Agent {agent_id} was not found.")
@@ -64,12 +57,23 @@ async def v1_root() -> dict[str, str]:
     return {"version": "v1"}
 
 
+@router.get("/workspaces")
+async def list_workspaces(
+    request: Request,
+    settings: Settings = Depends(get_request_settings),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, list[dict[str, object]]]:
+    session = require_session(request, settings)
+    memberships = await repository.list_memberships_for_user(session.user_id)
+    return {"workspaces": [_serialize_membership(m) for m in memberships]}
+
+
 @router.get("/workspaces/{workspace_id}/agents")
 async def list_agents(
     workspace_id: uuid.UUID,
+    membership: MembershipRow = Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, list[dict[str, object]]]:
-    await _require_workspace(repository, workspace_id)
     agents = await repository.list_agents(workspace_id)
     return {"agents": [_serialize_agent(agent) for agent in agents]}
 
@@ -78,6 +82,7 @@ async def list_agents(
 async def get_agent(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
+    membership: MembershipRow = Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
     agent = await _require_agent(repository, workspace_id, agent_id)
@@ -88,6 +93,7 @@ async def get_agent(
 async def get_agent_config(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
+    membership: MembershipRow = Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, None]:
     await _require_agent(repository, workspace_id, agent_id)

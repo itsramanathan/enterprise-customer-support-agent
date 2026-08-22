@@ -150,6 +150,7 @@ def test_viewer_is_refused_a_mutation() -> None:
         agents=[],
     )
     app = FastAPI()
+    app.state.settings = SETTINGS
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
@@ -174,6 +175,7 @@ def test_editor_passes_an_editor_gated_route() -> None:
         agents=[],
     )
     app = FastAPI()
+    app.state.settings = SETTINGS
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
