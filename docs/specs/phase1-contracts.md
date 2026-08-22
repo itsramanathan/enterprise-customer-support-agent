@@ -116,6 +116,16 @@ Rules:
   `agents.active_version_id`, so a draft edit provably cannot change served behavior.
 - Publish: draft `status -> 'published'`, stamp `published_at`, point
   `agents.active_version_id` at it. One transaction.
+
+  **Deferred, deliberately: publish carries no expected-version token.** Publish takes
+  whatever the draft holds when it acquires its lock. An editor's save that lands between the
+  moment an admin loads the diff and the moment they click Publish is what goes live, so the
+  admin approves a version number, not the exact bytes they read. The underlying race is
+  closed — publish locks the draft row and mutates it in one transaction — but "the approver
+  saw precisely what shipped" is a stronger guarantee that needs an ETag or expected-version
+  parameter the client sends back. That is a product decision about the approval contract
+  (and touches DEC-10's future approval layer), not a patch, so it is recorded here rather
+  than improvised in this phase.
 - The next edit after a publish **forks a new draft** copied from the active version with
   `version_number + 1`. Published rows are immutable.
 - **Production serves the active version only while the agent is `published`.** Reading
