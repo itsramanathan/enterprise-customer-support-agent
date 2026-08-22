@@ -314,14 +314,24 @@ button {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
+  list-style: none;
 }
 
 .agent-card {
+  display: block;
+  width: 100%;
   border: 1px solid var(--paper-200);
   background: var(--paper-0);
   border-radius: var(--radius);
   padding: 20px;
   font-family: system-ui, sans-serif;
+}
+
+/* .agent-card is also used on the Playground Overview <dl>, which needs no link-specific
+   rules below — this only affects the anchor rendered by the agents list. */
+a.agent-card:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
 }
 
 .agent-card__name {
