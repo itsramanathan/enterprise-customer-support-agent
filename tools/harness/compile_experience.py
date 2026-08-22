@@ -1,0 +1,171 @@
+"""Draft a candidate experience from a task's evidence.
+
+    python3 -m tools.harness.compile_experience TASK-0001
+
+This is the write-back half of the loop: it turns what a task's commits and
+gates actually show into a candidate for .harness/learned/experiences/, so a
+lesson does not die with the session transcript. It is deliberately NOT the
+whole loop — it drafts evidence, it does not invent insight. Judgment fields
+(mistake, root_cause, correct_rule, trigger.when) are emitted as placeholders
+for a human or reviewing agent to fill in; a script has no way to know what
+was actually learned, only what changed.
+
+Output goes to .harness/learned/_candidates/, never into experiences/
+directly — promotion is verify_experience.py's job plus a human decision,
+never this script's.
+
+If a task shows no failed gate and no correction commit, it taught nothing
+mechanically detectable. Writing a placeholder entry anyway is exactly the
+learned-slop failure this design exists to prevent, so it writes nothing and
+says so.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from tools.harness._store import load_yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
+EXPERIENCES_DIR = REPO_ROOT / ".harness" / "learned" / "experiences"
+CANDIDATES_DIR = REPO_ROOT / ".harness" / "learned" / "_candidates"
+
+_CORRECTION_RE = re.compile(r"\bfix\b", re.IGNORECASE)
+
+
+def _dump_yaml(path: Path, data: Any) -> str:
+    import yaml
+
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=88)
+
+
+def _next_experience_id() -> str:
+    existing_ids: set[int] = set()
+    for path in EXPERIENCES_DIR.glob("EXP-*.yaml"):
+        match = re.match(r"EXP-(\d+)", path.stem)
+        if match:
+            existing_ids.add(int(match.group(1)))
+    for path in CANDIDATES_DIR.glob("EXP-*.yaml"):
+        match = re.match(r"EXP-(\d+)", path.stem)
+        if match:
+            existing_ids.add(int(match.group(1)))
+    next_n = max(existing_ids, default=0) + 1
+    return f"EXP-{next_n:04d}"
+
+
+def _diff_files(commits: list[str]) -> list[str]:
+    """Union of files touched across the task's commits, via `git show`."""
+    if not commits:
+        return []
+    files: set[str] = set()
+    for sha in commits:
+        # commits list entries look like "7f2b49b # comment" in some task
+        # files; take only the leading token as the actual sha.
+        sha_token = sha.split()[0]
+        proc = subprocess.run(
+            ["git", "show", "--name-only", "--pretty=format:", sha_token],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            continue
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if line:
+                files.add(line)
+    return sorted(files)
+
+
+def _commit_subject(sha: str) -> str:
+    """Real commit subject line — task YAML only stores bare shas (any trailing
+    `# comment` after a sha is a YAML comment, stripped by the parser, not
+    part of the value), so the message has to come from git itself."""
+    proc = subprocess.run(
+        ["git", "log", "-1", "--format=%s", sha],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _has_correction(task: dict[str, Any]) -> bool:
+    for commit in task.get("commits") or []:
+        sha_token = str(commit).split()[0]
+        if _CORRECTION_RE.search(_commit_subject(sha_token)):
+            return True
+    return False
+
+
+def _has_failed_gate(task: dict[str, Any]) -> bool:
+    gates = task.get("gates") or {}
+    return any((gate or {}).get("status") == "fail" for gate in gates.values())
+
+
+def compile_experience(task_id: str) -> Path | None:
+    task_path = TASKS_DIR / f"{task_id}.yaml"
+    if not task_path.exists():
+        raise FileNotFoundError(f"no task file at {task_path}")
+    task = load_yaml(task_path)
+
+    if not _has_failed_gate(task) and not _has_correction(task):
+        print(f"{task_id}: no lesson detected (no failed gate, no correction commit) — writing nothing")
+        return None
+
+    CANDIDATES_DIR.mkdir(parents=True, exist_ok=True)
+    exp_id = _next_experience_id()
+    commits = task.get("commits") or []
+    files = _diff_files(commits)
+    now = datetime.now(timezone.utc).date().isoformat()
+
+    candidate: dict[str, Any] = {
+        "id": exp_id,
+        "_source_task": task_id,
+        "_prepared_by": "compile_experience.py — evidence only, not insight",
+        "scope": {
+            "repo": REPO_ROOT.name,
+            "area": "PLACEHOLDER — name the subsystem (e.g. frontend-auth)",
+            "files": files,
+        },
+        "trigger": {
+            "when": [
+                "PLACEHOLDER — describe the recurring situation that should "
+                "surface this experience, not just this one incident",
+            ],
+        },
+        "mistake": "PLACEHOLDER — requires human/reviewing-agent judgment: what went wrong?",
+        "root_cause": "PLACEHOLDER — requires human/reviewing-agent judgment: why did it go wrong?",
+        "correct_rule": "PLACEHOLDER — requires human/reviewing-agent judgment: what rule prevents recurrence?",
+        "required_check": "PLACEHOLDER — name a check that could actually be run to enforce correct_rule",
+        "example_fix": f"task {task_id}, commits: {', '.join(c.split()[0] for c in commits) or 'none'}",
+        "confidence": "PLACEHOLDER — low until a human confirms this generalizes",
+        "times_prevented": 0,
+        "created_at": now,
+        "last_verified": now,
+        "superseded_by": None,
+        "state": "ACTIVE",
+    }
+
+    out_path = CANDIDATES_DIR / f"{exp_id}.yaml"
+    out_path.write_text(_dump_yaml(out_path, candidate), encoding="utf-8")
+    print(f"{task_id}: wrote candidate {out_path}")
+    return out_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("task_id", help="e.g. TASK-0001")
+    args = parser.parse_args(argv)
+    compile_experience(args.task_id)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

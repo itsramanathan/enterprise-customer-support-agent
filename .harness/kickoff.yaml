@@ -1,0 +1,103 @@
+# kickoff.yaml — the resume file.
+#
+# Answers "where are we, what is next" without reading a transcript. Written
+# by hand at build time; kept current by whoever finishes a phase or resolves
+# a decision. tools/harness/kickoff.py reads this file read-only and reports
+# on it — it never writes it.
+
+project: enterprise-customer-support-agent
+updated: "2026-08-22"
+
+git:
+  branch: dev
+  last_verified_commit: e7b1ae2
+
+# One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
+# is the only phase with a completion record; it lives in the task ledger
+# (.harness/tasks/TASK-0001.yaml), not as a completion block appended to
+# product_build_memory.md (none has been appended there yet).
+phases:
+  - id: 0
+    name: "Product shell and engineering runway"
+    status: complete
+    completion_record: .harness/tasks/TASK-0001.yaml
+  - id: 1
+    name: "Workspace, users, agents, and safe configuration"
+    status: next
+  - id: 2
+    name: "Knowledge sources and training pipeline"
+    status: not-started
+  - id: 3
+    name: "Playground and grounded conversation runtime"
+    status: not-started
+  - id: 4
+    name: "Website channel and embeddable customer experience"
+    status: not-started
+  - id: 5
+    name: "Activity, feedback, and the improvement loop"
+    status: not-started
+  - id: 6
+    name: "Actions, procedures, approvals, and human handoff"
+    status: not-started
+  - id: 7
+    name: "Enterprise operations, quality gates, and additional channels"
+    status: not-started
+
+# The ten items from product_build_memory.md §10 ("Open product decisions
+# requiring the owner's spec"), in their original order and wording.
+open_decisions:
+  - id: DEC-01
+    question: "Product name and original visual identity."
+    blocks: [0]
+    status: resolved
+  - id: DEC-02
+    question: "Default self-hosted authentication approach and whether anonymous/local-only mode exists."
+    blocks: [1]
+    status: resolved
+  - id: DEC-03
+    question: "Required database/vector stack for the supported reference deployment."
+    blocks: [1, 2]
+    status: resolved
+  - id: DEC-04
+    question: "First supported model providers and whether local models are a first-release requirement."
+    blocks: [3]
+    status: open
+  - id: DEC-05
+    question: "Data retention defaults and regulated-industry target for 1.0."
+    # Phase 5 needs the redaction and export machinery to exist, which can be
+    # built against a reversible default (no automatic enforcement, manual
+    # deletion). Phase 7 is where retention/deletion/export policy is named as
+    # a deliverable, so that is where the decision actually bites.
+    blocks: [7]
+    influences: [5]
+    status: open
+  - id: DEC-06
+    question: "Whether billing/subscriptions are out of scope for the open-source core; usage accounting is still required."
+    blocks: [7]
+    status: open
+  - id: DEC-07
+    question: "Exact first action integration and first helpdesk integration."
+    blocks: [6]
+    status: open
+  - id: DEC-08
+    question: "Which channel follows the website widget."
+    blocks: [7]
+    status: open
+  - id: DEC-09
+    question: "License and contributor governance."
+    blocks: [7]
+    status: open
+  - id: DEC-10
+    question: "Whether Backstage/operator copilot is a 1.0 feature or post-1.0; its approval contract should still influence earlier mutation APIs."
+    # Backstage itself ships in 7, so that is what it blocks. The decision only
+    # *influences* the mutation APIs in 1 and 6 — §10 says an open decision means
+    # "choose reversible local-development defaults", not "stop". Treating an
+    # influence as a block would stall a phase the plan says can proceed.
+    blocks: [7]
+    influences: [1, 6]
+    status: open
+
+active_tasks:
+  - .harness/tasks/TASK-0002.yaml
+
+last_checkpoint: .harness/checkpoints.md
