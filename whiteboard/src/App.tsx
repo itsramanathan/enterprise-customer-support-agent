@@ -1393,6 +1393,552 @@ function buildKnowledgeDeepDivePage(editor: Editor) {
   editor.sendToBack(ids)
 }
 
+// ---------------------------------------------------------------------------
+// Python Blueprint — Clean Architecture, built on its own tldraw PAGE (like
+// the Knowledge deep-dive page above). Source of truth is BLUEPRINT.md at
+// the repo root. Draws: (1) the concentric domain/ports/adapters rings with
+// inward-only dependency arrows, (2) the real file tree from §3 grouped by
+// ring, (3) the 8-step request trajectory from §1, (4) composition_root.py
+// called out as the single scaling seam across BLUEPRINT.md §4's three
+// stages. Nothing on Page 1 or the Knowledge page is touched.
+// ---------------------------------------------------------------------------
+
+const PBP_PAD = 18
+
+// Concentric rings — each inset from the one around it by a fixed gutter,
+// so nesting is exact and the gutter itself is where that ring's own file
+// list lives (the part of the ring not covered by the ring inside it).
+const PBP_ADAPTERS = { x: -300, y: -300, w: 3600, h: 2500 }
+const PBP_GUTTER_1 = 450 // adapters -> ports inset
+const PBP_PORTS = {
+  x: PBP_ADAPTERS.x + PBP_GUTTER_1,
+  y: PBP_ADAPTERS.y + PBP_GUTTER_1,
+  w: PBP_ADAPTERS.w - PBP_GUTTER_1 * 2,
+  h: PBP_ADAPTERS.h - PBP_GUTTER_1 * 2,
+}
+const PBP_GUTTER_2 = 350 // ports -> domain inset
+const PBP_DOMAIN = {
+  x: PBP_PORTS.x + PBP_GUTTER_2,
+  y: PBP_PORTS.y + PBP_GUTTER_2,
+  w: PBP_PORTS.w - PBP_GUTTER_2 * 2,
+  h: PBP_PORTS.h - PBP_GUTTER_2 * 2,
+}
+
+type PBPFileGroup = { heading: string; files: string[] }
+
+const pbpAdapterGroups: PBPFileGroup[] = [
+  { heading: 'adapters/knowledge/', files: ['chunking_fixed_window.py', 'embedding_managed_platform.py', 'in_memory_knowledge_engine.py'] },
+  { heading: 'adapters/memory/', files: ['in_memory_store.py'] },
+  { heading: 'adapters/agent_runtime/', files: ['intent_classifier.py', 'planner.py', 'harness.py'] },
+  { heading: 'adapters/action_tools/', files: ['registry.py', 'two_phase_executor.py'] },
+  { heading: 'adapters/governance/', files: ['rails/*.py (input/dialog/execution/output)', 'guardrail_cascade.py'] },
+  { heading: 'adapters/interaction/', files: ['web_chat_, email_, sms_, voice_, slack_adapter.py', 'gateway.py'] },
+  { heading: 'adapters/coordination/', files: ['capability_router.py'] },
+  { heading: 'adapters/human_collaboration/', files: ['in_memory_approval_queue.py'] },
+  { heading: 'adapters/evaluation/', files: ['shadow_harness.py'] },
+  { heading: 'adapters/observability/', files: ['stdout_sink.py'] },
+  { heading: 'adapters/economics/', files: ['in_memory_budget_gate.py'] },
+  { heading: 'adapters/platform/', files: ['local_platform_runtime.py'] },
+]
+
+const pbpPortFiles: string[] = [
+  'knowledge_engine.py',
+  'memory_state_store.py',
+  'agent_runtime.py',
+  'tool_registry.py',
+  'governance_guardrail.py',
+  'interaction_gateway.py',
+  'agent_coordinator.py',
+  'human_collaboration.py',
+  'evaluation_engine.py',
+  'observability_sink.py',
+  'economics_gate.py',
+  'platform_runtime.py',
+]
+
+const pbpDomainFiles: PBPFileGroup[] = [
+  { heading: 'domain/messages.py', files: ['UserMessage, ChannelEnvelope, AgentIntent'] },
+  { heading: 'domain/knowledge.py', files: ['KnowledgeChunk, ContextSelectionResult, ChunkingOptions'] },
+  { heading: 'domain/memory.py', files: ['SessionTurn, UserProfileMemory'] },
+  { heading: 'domain/plans.py', files: ['AgentPlan, ToolResult, DelegationTask, SpecialistResult'] },
+  { heading: 'domain/governance.py', files: ['GuardrailCheckResult, PolicyEvaluationRequest, PolicyDecision'] },
+]
+
+function pbpTwoColumnList(
+  editor: Editor,
+  groups: PBPFileGroup[],
+  colX: [number, number],
+  y: number,
+  colW: number,
+  ids: TLShapeId[]
+) {
+  const perCol = Math.ceil(groups.length / 2)
+  groups.forEach((g, i) => {
+    const col = i < perCol ? 0 : 1
+    const row = i < perCol ? i : i - perCol
+    const lineY = y + row * (PBP_LIST_ROW_H)
+    const headingId = createShapeId()
+    ids.push(headingId)
+    editor.createShape({
+      id: headingId,
+      type: 'text',
+      x: colX[col],
+      y: lineY,
+      props: { w: colW, color: 'black', font: 'sans', size: 's', textAlign: 'start', richText: toRichText(g.heading) },
+    })
+    const filesId = createShapeId()
+    ids.push(filesId)
+    editor.createShape({
+      id: filesId,
+      type: 'text',
+      x: colX[col],
+      y: lineY + 24,
+      props: { w: colW, color: 'grey', font: 'sans', size: 's', textAlign: 'start', richText: toRichText(g.files.join(' · ')) },
+    })
+  })
+}
+
+const PBP_LIST_ROW_H = 52
+
+function buildPbpRings(editor: Editor, ids: TLShapeId[]) {
+  // Outer ring: Adapters — one adapter package per component, the outside world.
+  const adaptersId = createShapeId()
+  ids.push(adaptersId)
+  editor.createShape({
+    id: adaptersId,
+    type: 'geo',
+    x: PBP_ADAPTERS.x,
+    y: PBP_ADAPTERS.y,
+    props: {
+      geo: 'rectangle',
+      w: PBP_ADAPTERS.w,
+      h: PBP_ADAPTERS.h,
+      color: 'blue',
+      fill: 'none',
+      dash: 'solid',
+      size: 'l',
+      font: 'sans',
+      align: 'start',
+      verticalAlign: 'start',
+      richText: toRichText('ADAPTERS (outermost) — I/O, frameworks, transports; one package per component'),
+    },
+  })
+  const adaptersColW = (PBP_ADAPTERS.w - PBP_PAD * 3) / 2
+  pbpTwoColumnList(
+    editor,
+    pbpAdapterGroups,
+    [PBP_ADAPTERS.x + PBP_PAD, PBP_ADAPTERS.x + PBP_PAD * 2 + adaptersColW],
+    PBP_ADAPTERS.y + TITLE_H + PBP_PAD,
+    adaptersColW,
+    ids
+  )
+
+  // Middle ring: Ports — typing.Protocol interfaces, one per component boundary.
+  const portsId = createShapeId()
+  ids.push(portsId)
+  editor.createShape({
+    id: portsId,
+    type: 'geo',
+    x: PBP_PORTS.x,
+    y: PBP_PORTS.y,
+    props: {
+      geo: 'rectangle',
+      w: PBP_PORTS.w,
+      h: PBP_PORTS.h,
+      color: 'violet',
+      fill: 'none',
+      dash: 'solid',
+      size: 'l',
+      font: 'sans',
+      align: 'start',
+      verticalAlign: 'start',
+      richText: toRichText('PORTS — typing.Protocol interfaces, one per component boundary'),
+    },
+  })
+  const portsColW = (PBP_PORTS.w - PBP_PAD * 3) / 2
+  const portGroups: PBPFileGroup[] = pbpPortFiles.map((f) => ({ heading: f, files: [] }))
+  portGroups.forEach((g, i) => {
+    const col = i < 6 ? 0 : 1
+    const row = i < 6 ? i : i - 6
+    const x = col === 0 ? PBP_PORTS.x + PBP_PAD : PBP_PORTS.x + PBP_PAD * 2 + portsColW
+    const y = PBP_PORTS.y + TITLE_H + PBP_PAD + row * 26
+    const id = createShapeId()
+    ids.push(id)
+    editor.createShape({
+      id,
+      type: 'text',
+      x,
+      y,
+      props: { w: portsColW, color: 'black', font: 'sans', size: 's', textAlign: 'start', richText: toRichText(g.heading) },
+    })
+  })
+
+  // orchestrator.py sits in the ports->domain gutter: it is the Mediator that
+  // calls ports, but it is not itself a port or an adapter — it belongs to
+  // neither ring, which is exactly why it gets called out on its own here.
+  const orchestratorId = createShapeId()
+  ids.push(orchestratorId)
+  editor.createShape({
+    id: orchestratorId,
+    type: 'geo',
+    x: PBP_DOMAIN.x,
+    y: PBP_DOMAIN.y - 110,
+    props: {
+      geo: 'rectangle',
+      w: PBP_DOMAIN.w,
+      h: 90,
+      color: 'violet',
+      fill: 'solid',
+      dash: 'solid',
+      size: 'm',
+      font: 'sans',
+      align: 'middle',
+      verticalAlign: 'middle',
+      richText: toRichText('orchestrator.py — Mediator: the 8-step handle_user_request trajectory (calls ports only)'),
+    },
+  })
+
+  // Innermost ring: Domain — frozen dataclasses, no behavior, no imports
+  // from ports/ or adapters/.
+  const domainId = createShapeId()
+  ids.push(domainId)
+  editor.createShape({
+    id: domainId,
+    type: 'geo',
+    x: PBP_DOMAIN.x,
+    y: PBP_DOMAIN.y,
+    props: {
+      geo: 'rectangle',
+      w: PBP_DOMAIN.w,
+      h: PBP_DOMAIN.h,
+      color: 'green',
+      fill: 'none',
+      dash: 'solid',
+      size: 'l',
+      font: 'sans',
+      align: 'start',
+      verticalAlign: 'start',
+      richText: toRichText('DOMAIN (innermost) — shared value types, frozen dataclasses, no behavior'),
+    },
+  })
+  pbpDomainFiles.forEach((g, i) => {
+    const y = PBP_DOMAIN.y + TITLE_H + PBP_PAD * 2 + i * 62
+    const headingId = createShapeId()
+    ids.push(headingId)
+    editor.createShape({
+      id: headingId,
+      type: 'text',
+      x: PBP_DOMAIN.x + PBP_PAD,
+      y,
+      props: { w: PBP_DOMAIN.w - PBP_PAD * 2, color: 'black', font: 'sans', size: 'm', textAlign: 'start', richText: toRichText(g.heading) },
+    })
+    const filesId = createShapeId()
+    ids.push(filesId)
+    editor.createShape({
+      id: filesId,
+      type: 'text',
+      x: PBP_DOMAIN.x + PBP_PAD,
+      y: y + 28,
+      props: { w: PBP_DOMAIN.w - PBP_PAD * 2, color: 'grey', font: 'sans', size: 's', textAlign: 'start', richText: toRichText(g.files.join('')) },
+    })
+  })
+
+  // Dependency direction — two short inward arrows in the left gutter of
+  // each ring, both crossing the same horizontal midline so the "inward
+  // only" direction reads as one continuous line of travel.
+  const midY = PBP_PORTS.y + PBP_PORTS.h / 2
+  const arrow1Id = createShapeId()
+  ids.push(arrow1Id)
+  editor.createShape({
+    id: arrow1Id,
+    type: 'arrow',
+    x: 0,
+    y: 0,
+    props: {
+      color: 'red',
+      dash: 'solid',
+      size: 'l',
+      font: 'sans',
+      arrowheadStart: 'none',
+      arrowheadEnd: 'arrow',
+      richText: toRichText('Adapters -> Ports (depends on)'),
+      start: { x: PBP_ADAPTERS.x + 40, y: midY },
+      end: { x: PBP_PORTS.x - 10, y: midY },
+    },
+  })
+  const arrow2Id = createShapeId()
+  ids.push(arrow2Id)
+  editor.createShape({
+    id: arrow2Id,
+    type: 'arrow',
+    x: 0,
+    y: 0,
+    props: {
+      color: 'red',
+      dash: 'solid',
+      size: 'l',
+      font: 'sans',
+      arrowheadStart: 'none',
+      arrowheadEnd: 'arrow',
+      richText: toRichText('Ports -> Domain (depends on)'),
+      start: { x: PBP_PORTS.x + 40, y: midY },
+      end: { x: PBP_DOMAIN.x - 10, y: midY },
+    },
+  })
+}
+
+type PBPStageCard = { title: string; body: string }
+
+const pbpScalingStages: PBPStageCard[] = [
+  {
+    title: 'Stage 1 — single agent, one process',
+    body: 'composition_root.py imports every adapter from adapters/* directly and constructs Orchestrator(knowledge=InMemoryKnowledgeEngine(), memory=InMemoryMemoryStateStore(), ...). Every port call is a plain synchronous function call, same thread, same process.',
+  },
+  {
+    title: 'Stage 2 — multi-agent with coordination',
+    body: 'capability_router.py and human_collaboration/* start carrying real traffic through AgentCoordinator.route, still in-process, still the same ports/agent_coordinator.py Protocol. Async edges (publish_conflict_event, record_shadow_sample) move onto a background worker. No port signature changes.',
+  },
+  {
+    title: 'Stage 3 — hundreds of agents, cloud fleet',
+    body: 'composition_root.py is replaced, not the ports: it backs KnowledgeEngine, AgentCoordinator, etc. with gRPC/HTTP transport adapters and a message-bus publisher, all still satisfying the identical synchronous Protocol signature. orchestrator.py, ports/, and domain/ are untouched.',
+  },
+]
+
+function buildPbpScalingSeam(editor: Editor, ids: TLShapeId[]) {
+  const seamX = PBP_ADAPTERS.x + PBP_ADAPTERS.w + 150
+  const seamY = PBP_ADAPTERS.y
+  const seamW = 1100
+  const seamH = PBP_ADAPTERS.h
+
+  const seamBoxId = createShapeId()
+  ids.push(seamBoxId)
+  editor.createShape({
+    id: seamBoxId,
+    type: 'geo',
+    x: seamX,
+    y: seamY,
+    props: { geo: 'rectangle', w: seamW, h: seamH, color: 'red', fill: 'none', dash: 'solid', size: 'xl' },
+  })
+
+  const headerId = createShapeId()
+  ids.push(headerId)
+  editor.createShape({
+    id: headerId,
+    type: 'text',
+    x: seamX + PBP_PAD,
+    y: seamY + PBP_PAD,
+    props: { w: seamW - PBP_PAD * 2, color: 'red', font: 'sans', size: 'xl', textAlign: 'start', richText: toRichText('composition_root.py') },
+  })
+  const subheaderId = createShapeId()
+  ids.push(subheaderId)
+  editor.createShape({
+    id: subheaderId,
+    type: 'text',
+    x: seamX + PBP_PAD,
+    y: seamY + PBP_PAD + 50,
+    props: {
+      w: seamW - PBP_PAD * 2,
+      color: 'black',
+      font: 'sans',
+      size: 'm',
+      textAlign: 'start',
+      richText: toRichText('THE scaling seam — the one file that changes across all three stages below. Everything else in the tree is unmoved.'),
+    },
+  })
+
+  let cursorY = seamY + 190
+  const cardH = 700
+  for (const stage of pbpScalingStages) {
+    const cardId = createShapeId()
+    ids.push(cardId)
+    editor.createShape({
+      id: cardId,
+      type: 'geo',
+      x: seamX + PBP_PAD,
+      y: cursorY,
+      props: { geo: 'rectangle', w: seamW - PBP_PAD * 2, h: cardH, color: 'orange', fill: 'none', dash: 'solid', size: 'm' },
+    })
+    const titleId = createShapeId()
+    ids.push(titleId)
+    editor.createShape({
+      id: titleId,
+      type: 'text',
+      x: seamX + PBP_PAD * 2,
+      y: cursorY + PBP_PAD,
+      props: { w: seamW - PBP_PAD * 4, color: 'orange', font: 'sans', size: 'm', textAlign: 'start', richText: toRichText(stage.title) },
+    })
+    wrapLines(stage.body, 42).forEach((line, i) => {
+      const lineId = createShapeId()
+      ids.push(lineId)
+      editor.createShape({
+        id: lineId,
+        type: 'text',
+        x: seamX + PBP_PAD * 2,
+        y: cursorY + PBP_PAD + 44 + i * 26,
+        props: { w: seamW - PBP_PAD * 4, color: 'black', font: 'sans', size: 's', textAlign: 'start', richText: toRichText(line) },
+      })
+    })
+    cursorY += cardH + 40
+  }
+
+  return { seamX, seamW }
+}
+
+type PBPTrajectoryStep = { title: string; component: string }
+
+const pbpTrajectorySteps: PBPTrajectoryStep[] = [
+  { title: '1 · guardrail', component: 'verify_input_message' },
+  { title: '2 · memory', component: 'read conversation state' },
+  { title: '3 · intent', component: 'IntentClassifier.classify' },
+  { title: '4 · knowledge', component: 'retrieve_candidates / select_context' },
+  { title: '5 · plan', component: 'Planner.build_plan' },
+  { title: '6 · execute', component: 'ToolExecutor.execute_tool' },
+  { title: '7 · guardrail', component: 'verify_output_message' },
+  { title: '8 · memory', component: 'append conversation turn' },
+]
+
+function buildPbpTrajectory(editor: Editor, y: number, totalW: number, ids: TLShapeId[]) {
+  const stageW = 550
+  const gap = 40
+  const startX = PBP_ADAPTERS.x
+
+  const labelId = createShapeId()
+  ids.push(labelId)
+  editor.createShape({
+    id: labelId,
+    type: 'text',
+    x: startX,
+    y: y - 60,
+    props: {
+      w: totalW,
+      color: 'black',
+      font: 'sans',
+      size: 'l',
+      textAlign: 'start',
+      richText: toRichText(
+        'The 8-step request trajectory — one call chain through orchestrator.py -> ports/ -> adapters/ (BLUEPRINT.md §1)'
+      ),
+    },
+  })
+
+  const centers: number[] = []
+  pbpTrajectorySteps.forEach((s, i) => {
+    const x = startX + i * (stageW + gap)
+    centers.push(x + stageW / 2)
+    const boxId = createShapeId()
+    ids.push(boxId)
+    editor.createShape({
+      id: boxId,
+      type: 'geo',
+      x,
+      y,
+      props: {
+        geo: 'rectangle',
+        w: stageW,
+        h: 130,
+        color: 'blue',
+        fill: 'none',
+        dash: 'solid',
+        size: 'm',
+        font: 'sans',
+        align: 'middle',
+        verticalAlign: 'middle',
+        richText: toRichText(`${s.title}\n${s.component}`),
+      },
+    })
+  })
+
+  for (let i = 0; i < centers.length - 1; i++) {
+    const arrowId = createShapeId()
+    ids.push(arrowId)
+    editor.createShape({
+      id: arrowId,
+      type: 'arrow',
+      x: 0,
+      y: 0,
+      props: {
+        color: 'blue',
+        dash: 'solid',
+        size: 's',
+        font: 'sans',
+        arrowheadStart: 'none',
+        arrowheadEnd: 'arrow',
+        richText: toRichText(''),
+        start: { x: centers[i] + stageW / 2, y: y + 65 },
+        end: { x: centers[i + 1] - stageW / 2, y: y + 65 },
+      },
+    })
+  }
+}
+
+function buildPythonBlueprintPage(editor: Editor) {
+  const ids: TLShapeId[] = []
+
+  const headerId = createShapeId()
+  ids.push(headerId)
+  editor.createShape({
+    id: headerId,
+    type: 'text',
+    x: PBP_ADAPTERS.x,
+    y: PBP_ADAPTERS.y - 150,
+    props: {
+      w: PBP_ADAPTERS.w + 1300,
+      color: 'black',
+      font: 'sans',
+      size: 'xl',
+      textAlign: 'start',
+      richText: toRichText('Python Blueprint — Clean Architecture (BLUEPRINT.md)'),
+    },
+  })
+  const subheaderId = createShapeId()
+  ids.push(subheaderId)
+  editor.createShape({
+    id: subheaderId,
+    type: 'text',
+    x: PBP_ADAPTERS.x,
+    y: PBP_ADAPTERS.y - 90,
+    props: {
+      w: PBP_ADAPTERS.w + 1300,
+      color: 'black',
+      font: 'sans',
+      size: 's',
+      textAlign: 'start',
+      richText: toRichText(
+        'Ports-and-adapters (hexagonal) per §1: dependencies point INWARD only, Adapters -> Ports -> Domain, never the reverse. §3 is the real src/enterprise_support_agent/ tree, grouped by ring. §4 names composition_root.py as the single seam that changes across the three scaling stages, called out at right.'
+      ),
+    },
+  })
+
+  buildPbpRings(editor, ids)
+  const { seamX, seamW } = buildPbpScalingSeam(editor, ids)
+
+  const trajectoryY = PBP_ADAPTERS.y + PBP_ADAPTERS.h + 220
+  buildPbpTrajectory(editor, trajectoryY, seamX + seamW - PBP_ADAPTERS.x, ids)
+
+  // Legend
+  const legendY = trajectoryY + 130 + 100
+  const legendId = createShapeId()
+  ids.push(legendId)
+  editor.createShape({
+    id: legendId,
+    type: 'text',
+    x: PBP_ADAPTERS.x,
+    y: legendY,
+    props: {
+      w: seamX + seamW - PBP_ADAPTERS.x,
+      color: 'black',
+      font: 'sans',
+      size: 's',
+      textAlign: 'start',
+      richText: toRichText(
+        'Legend — blue ring/boxes: Adapters & the runtime trajectory through them. Violet ring/box: Ports (Protocol interfaces) and orchestrator.py, the Mediator that calls them. Green ring: Domain (frozen dataclasses, no behavior). Red arrows: the inward-only dependency direction. Red/orange box at right: the composition_root.py scaling seam and its three stages — the single most important idea on this page.'
+      ),
+    },
+  })
+
+  editor.sendToBack(ids)
+}
+
 function buildShapes(editor: Editor) {
   const boxIds: TLShapeId[] = []
 
@@ -1540,6 +2086,7 @@ function buildShapes(editor: Editor) {
 }
 
 const KNOWLEDGE_PAGE_NAME = 'Knowledge — Low-Level Design'
+const PYTHON_BLUEPRINT_PAGE_NAME = 'Python Blueprint — Clean Architecture'
 
 function handleMount(editor: Editor) {
   // React 18/19 dev-mode StrictMode double-invokes onMount on the same editor
@@ -1562,6 +2109,21 @@ function handleMount(editor: Editor) {
       editor.setCurrentPage(knowledgePage)
       editor.run(() => {
         buildKnowledgeDeepDivePage(editor)
+      })
+      editor.selectAll()
+      editor.zoomToFit({ animation: { duration: 0 } })
+      editor.selectNone()
+    }
+  }
+
+  const existingBlueprintPage = editor.getPages().find((p) => p.name === PYTHON_BLUEPRINT_PAGE_NAME)
+  if (!existingBlueprintPage) {
+    editor.createPage({ name: PYTHON_BLUEPRINT_PAGE_NAME })
+    const blueprintPage = editor.getPages().find((p) => p.name === PYTHON_BLUEPRINT_PAGE_NAME)
+    if (blueprintPage) {
+      editor.setCurrentPage(blueprintPage)
+      editor.run(() => {
+        buildPythonBlueprintPage(editor)
       })
       editor.selectAll()
       editor.zoomToFit({ animation: { duration: 0 } })
