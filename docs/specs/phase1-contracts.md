@@ -132,7 +132,7 @@ these endpoints later without reshaping them.
     PATCH  /api/v1/workspaces/{ws}/agents/{id} {name?, status?, reason?} -> {agent}
     POST   /api/v1/workspaces/{ws}/agents/{id}/duplicate {name?, reason?} -> {agent}             201
     GET    /api/v1/workspaces/{ws}/agents/{id}/config          -> {config: <active published version> | null}
-    GET    /api/v1/workspaces/{ws}/agents/{id}/config/draft    -> {config: <draft version> | null}
+    GET    /api/v1/workspaces/{ws}/agents/{id}/config/draft    -> {config: <draft version> | null, defaults: {...}}
     PUT    /api/v1/workspaces/{ws}/agents/{id}/config/draft
              {instructions, model_id, temperature, guardrails, reason?}   -> {config: <draft>}
     POST   /api/v1/workspaces/{ws}/agents/{id}/config/publish  {reason?}  -> {config: <published>}
@@ -141,12 +141,26 @@ these endpoints later without reshaping them.
 `GET .../config` deliberately keeps returning the **active published** version — that is
 what "does not affect production until published" means, and it is what the UI displays.
 
-`GET .../config/draft` returns `{"config": null}` when no draft exists — **not** 404, and it
-never creates one. A read must not write, and "no draft yet" is a normal state on a freshly
-created agent, not an error; 404 would make the ordinary first-edit path indistinguishable
-from a genuinely missing agent. `PUT .../config/draft` is what materializes a draft: it
-forks from the active published version when one exists, otherwise from the §4 defaults
-(empty instructions, temperature 0.20, empty guardrails).
+`GET .../config/draft` returns `{"config": null, "defaults": {...}}` when no draft exists —
+**not** 404, and it never creates one. A read must not write, and "no draft yet" is a normal
+state on a freshly created agent, not an error; 404 would make the ordinary first-edit path
+indistinguishable from a genuinely missing agent. `PUT .../config/draft` is what materializes
+a draft: it forks from the active published version when one exists, otherwise from the
+defaults below.
+
+**The backend always supplies `defaults`; the frontend never fabricates a config version.**
+`defaults` carries `{instructions, model_id, temperature, guardrails}` and the client renders
+`config ?? defaults`. Without this the frontend would have to invent a `model_id` and keep a
+second copy of §4's default values in a different codebase — two places to drift, and a model
+identifier chosen in frontend source, which the home routing rule forbids outright.
+
+`model_id`'s default comes from `DEFAULT_AGENT_MODEL_ID` in the environment, **with no
+fallback literal in source** — the same fail-closed shape as `SESSION_SECRET` (§1) and the
+production identity stub (§2). When it is unset, draft materialization and the `defaults`
+payload refuse rather than substituting a guess. `.env.example` carries an example value; no
+model identifier appears in Python or TypeScript source. `ClaudeReference/model-routing.md`
+prescribes no key for a product-level default, so this one is new; the value it points at
+must be a model id from that table.
 
 Agent JSON gains two fields on top of Phase 0's shape:
 `active_version_id: string | null`, `active_version_number: number | null`.
