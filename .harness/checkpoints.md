@@ -166,3 +166,172 @@ real once that capture habit exists upstream of the checkpoint write.
 - `none this session`. The 6 blueprint revisions were corrections of a subagent's draft,
   not of the user — no instance of the assistant correcting the user was found in the
   record. Recorded explicitly rather than omitted, per schema.
+
+---
+
+## Checkpoint 002 — 2026-08-22
+
+**Scope**: The Phase 0 build (three parallel agents: FastAPI app, Next.js dashboard shell,
+compose stack with one-shot migrate service), its defects and fixes, and the learned-harness
+build that followed. Written after implementation was explicitly approved by the user,
+superseding Checkpoint 001's session-scoped "no implementation" constraint (see
+Contradiction check).
+**Git anchor**: `37f2bc6`..`a1464ee` (verified via `git log --oneline 37f2bc6..dev`; `dev` HEAD
+is `a1464ee`). Working tree is clean (`git status --short` empty) — everything below is
+committed.
+
+### What was built
+
+**Committed**:
+- `987c7b7` feat(api): add Phase 0 application API.
+- `a3459b1` feat(frontend): add Phase 0 dashboard shell.
+- `1d71ea5` feat(infra): add compose stack and CI workflows.
+- `562c923` fix(skeleton): correct two Protocol type errors.
+- `7f2b49b` fix(auth): sign session cookies and close the redirect loop — verified by reading
+  the commit body and diff: replaces unsigned base64-JSON cookies with HMAC-SHA256 + constant-
+  time comparison, refuses to issue/accept sessions without `SESSION_SECRET`, restricts the
+  post-login redirect to same-origin relative paths (closing the open `?from=` redirect), adds
+  `secure` outside local dev, and moves the signed-in check from Edge to Node runtime (the Edge
+  runtime cannot verify signatures, so it had been treating cookie presence as proof of a valid
+  session — any invalid cookie produced an infinite login/dashboard redirect loop). This fourth
+  defect (the redirect loop) is documented in the same commit as found and fixed alongside the
+  three requested findings, consistent with "found unprompted."
+- `70d9acd` fix(frontend): make the agent card fill its grid cell — verified: a 10-line CSS
+  diff in `frontend/src/app/globals.css`; commit message confirms the `Link`-renders-inline-
+  anchor root cause and a missing `list-style` reset, plus an added focus ring.
+- `e7b1ae2` ci(frontend): run the test suite.
+- `5332f0e` feat(harness): seed learned memory and the task ledger.
+- `b535177` feat(harness): add kickoff, retrieval, gate, and experience compiler.
+- `e9fc9e9` feat(e2e): add browser QA gate.
+- `d75e53a` chore(gitignore): ignore Playwright caches and reports.
+- `8215d81` test(harness): enforce migration immutability.
+- `85124c7` fix(ci): install pyproject `[dev]` extra in python-ci instead of a duplicated tool
+  list — verified: `pyproject.toml` `[project.optional-dependencies].dev` includes `httpx`, and
+  `python-ci.yml`'s own header comment states this replaced a hardcoded list that had dropped
+  `httpx` and broken `starlette.TestClient`.
+- `a1464ee` fix(ci): bump frontend-ci Node to 20.19.5 to match rolldown's engines range —
+  verified: `frontend-ci.yml` pins `node-version: "20.19.5"` with an inline comment explaining
+  rolldown's `^20.19.0 || >=22.12.0` engines range and why 20.18.1 silently produced no native
+  binding.
+- `285dffc` chore(gitignore): ignore Python build, cache, and trace-log artifacts — this commit
+  as committed is clean (only `.gitignore`, 12 lines added); it does not itself show the
+  reported "swept staged TypeScript deletions into an unrelated commit" defect, which is
+  consistent with that defect having been caught and reset *before* this commit was made (see
+  ORCHESTRATOR ERROR below — unverifiable from final history by construction, since a caught
+  mistake leaves no trace once split out).
+
+**On disk, uncommitted**: none — `git status --short` returned empty.
+
+**Independently re-verified in this checkpoint** (not merely re-stated from the session record):
+- `.venv/bin/python -m pytest -q` → 53 passed, 1 warning (pytest/starlette deprecation notice
+  only), 0.59s.
+- `.venv/bin/python -m mypy src tools/harness` → Success: no issues found in 81 source files.
+- `docker ps` showed the compose stack (postgres, redis, app, frontend) already up and healthy;
+  `cd e2e && npx playwright test` against that live stack → 5 passed (1.9s): forged-cookie,
+  agents-list, login-wall, playground-empty-state, build-coming-next.
+- `gh run list --branch dev --limit 4` → latest `python-ci` and `frontend-ci` (sha `a1464ee`)
+  both `completed / success`; the push immediately before (`d75e53a`) shows both `completed /
+  failure` — CI was red before the two CI-fix commits and green by the anchor's end.
+- `gh run list --workflow=harness-gate.yml --branch dev --limit 5` → no runs at all; confirmed
+  via `gh api .../branches/main/protection` that required contexts are only
+  `test-and-typecheck` and `lint-typecheck-build` — `harness-gate` is not a required check.
+- `DEC-05` confirmed present in `.harness/kickoff.yaml:65`.
+
+### Contradiction check
+
+Checked against Checkpoint 001. Checkpoint 001 recorded a session-scoped constraint: no
+implementation, subagents generate only, this agent orchestrates/reviews only. This checkpoint
+covers a session in which implementation *did* happen (Phase 0 build, fixes, harness build).
+**Verdict: resolved contradiction, not a violation** — the user explicitly approved
+implementation after Checkpoint 001 was written; Checkpoint 001 itself flagged its constraint
+as the state as of that session, not a permanent rule. No other prior checkpoint exists to
+check against.
+
+### Token cost
+
+`not-instrumented`. Checkpoint 001 asked future sessions to capture `/cost` or `ctx_stats`
+output at task boundaries and paste it here verbatim. That capture habit was not present in
+this session's record — no such output appears anywhere in the raw record handed to this
+checkpoint. Gap persists; not invented here.
+
+### Learned behavior
+
+**Item 1 — Type: `assistant-mistake` — Corrector: `subagent`**
+- **Incident**: The orchestrator told one agent migrations run at application startup, then
+  separately told another agent to add a one-shot `migrate` compose service — two conflicting
+  implementations of the same concern. The first agent flagged the conflict instead of
+  silently picking one; the orchestrator reversed its own directive, deleting working, tested
+  code rather than the subagent's.
+  Lesson: when two directives from the same orchestrator conflict, the correct subagent
+  response is to surface the conflict, not silently resolve it in either direction — silent
+  resolution hides the orchestrator error instead of forcing it to be fixed at the source.
+  Applies when: a subagent notices its assigned work would duplicate or contradict another
+  in-flight or already-completed task from the same orchestrator.
+
+**Item 2 — Type: `assistant-mistake` — Corrector: `self`**
+- **Incident**: A `git add .gitignore && git commit` swept already-staged TypeScript deletions
+  into an unrelated commit. Caught on inspection, reset, and split into separate commits (final
+  history shows `285dffc` as gitignore-only, consistent with the split having happened).
+  Lesson: a scoped-looking git add command is not scoped by its argument list alone when other
+  files are already staged — check `git status`/`git diff --cached` immediately before any
+  commit, not just before staging.
+  Applies when: committing after any prior staging activity in the same session, especially
+  when the commit message implies a narrow, single-purpose change.
+
+**Item 3 — Type: `assistant-mistake` — Corrector: `user`**
+- **Incident**: The orchestrator added a CI step to run the frontend test suite and described
+  it as closing a coverage gap, when that step had never once passed; it then nearly configured
+  branch protection requiring two checks that were failing at the time.
+  Lesson: describing a newly added but never-green CI step as "closing a gap" misrepresents
+  status as capability — a check must be observed passing before it is described as closing
+  anything, and before it is proposed as a required branch-protection check.
+  Applies when: adding or wiring a CI check that has not yet produced a passing run, especially
+  right before proposing it as a required/blocking gate.
+
+**Item 4 — Type: `assistant-mistake` — Corrector: `subagent`**
+- **Incident**: Three agents edited `docker-compose.yml` concurrently; one edit failed
+  mid-write, and dead `NEXT_PUBLIC_*` config survived because two agents each held a
+  correct-but-stale view of the file.
+  Lesson: concurrent edits to one shared file by independent agents can each be locally correct
+  against the view they last read and still leave the merged file inconsistent — either
+  serialize edits to a single shared file or have one agent own it and re-read immediately
+  before each write.
+  Applies when: more than one agent is directed to modify the same file in the same work
+  session without an explicit ownership or serialization rule.
+
+**Item 5 — Type: `assistant-mistake` — Corrector: `self`**
+- **Incident**: A migration was edited in place after it had already been applied to a live
+  volume.
+  Lesson: once a migration has run against any environment's data, it is immutable — a needed
+  change is a new migration, never an edit to the applied one, because downgrade/upgrade
+  history and already-migrated volumes silently desync otherwise. (This is now enforced by
+  `8215d81` test(harness): enforce migration immutability, confirmed present in git history.)
+  Applies when: a migration file that has already been run against any database (local,
+  CI, or shared) needs a correction.
+
+**Item 6 — Type: `assistant-mistake` — Corrector: `subagent`**
+- **Incident**: Two CI failures were invisible locally: `python-ci` installed an ad-hoc tool
+  list instead of the package's own `[dev]` extra, so `httpx` was missing and
+  `starlette.TestClient` broke; `frontend-ci` pinned Node 20.18.1, below the rolldown binding's
+  engines range, so npm silently skipped the optional native dependency. Both fixed and
+  verified present in `python-ci.yml`/`frontend-ci.yml`/`pyproject.toml` above.
+  Lesson: a CI dependency list maintained separately from the project's own dependency
+  manifest will drift from it silently — CI should install the same declared extra/lockfile
+  the project uses locally, not a hand-maintained parallel list, or the two will pass and fail
+  independently of each other.
+  Applies when: writing or reviewing a CI step that installs dependencies for a project that
+  already declares its own dependency manifest/extras.
+
+**Item 7 — Type: `assistant-correction-of-user`**
+- **Incident**: An agent refused to invent an eleventh open decision the orchestrator had
+  wrongly claimed existed; an agent disproved the orchestrator's hypothesis that the lockfile
+  was missing a Linux binding and found the real engines-range cause instead; an agent argued
+  DEC-05 (confirmed present at `.harness/kickoff.yaml:65`) should influence rather than block
+  Phase 5, and was accepted; an agent corrected the orchestrator's claim that a file had not
+  been written when it had. All four accepted by the orchestrator.
+  Lesson: a subagent's disagreement with the orchestrator's stated premise is worth checking
+  before proceeding on that premise — in this session every one of these corrections was
+  right, so the orchestrator's initial claim was the less reliable input in each case, not the
+  subagent's pushback.
+  Applies when: a subagent pushes back on a factual premise, count, or causal claim the
+  orchestrator asserted, rather than complying with the resulting instruction.

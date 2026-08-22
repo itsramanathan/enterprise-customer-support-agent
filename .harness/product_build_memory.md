@@ -263,6 +263,29 @@ Each phase is a vertical slice. Backend and frontend move together. A phase is c
 
 **Definition of done:** one documented start command, clean install, dashboard loads with no hidden manual steps, health checks pass, and empty/error/loading states are visible and tested.
 
+```text
+Implementation status: complete
+Git anchor: 37f2bc6..a1464ee
+Contracts delivered: health/readiness; API error envelope {code, message, request_id, details?}; frontend API client; environment variable contract; migration policy.
+Migrations delivered: 0001_enable_pgvector, 0002_workspaces_and_agents
+User journey verified: a developer runs `docker compose up -d --build`, the postgres/redis/migrate/app/frontend stack comes up, and a browser session at localhost:3000 hits a login wall, signs in, and sees a seeded Demo Agent card rendered from Postgres via the app API.
+Automated evidence:
+- `.venv/bin/python -m pytest -q` -> 53 passed, 1 warning (starlette TestClient/httpx deprecation notice only), 0.59s.
+- `.venv/bin/python -m mypy src tools/harness` -> Success: no issues found in 81 source files.
+- `cd e2e && npx playwright test` -> 5 passed (1.9s), run against the actual live compose stack (verified `docker ps` showed app/frontend/redis/postgres all healthy before the run): forged-cookie, agents-list, login-wall, playground-empty-state, build-coming-next.
+- GitHub Actions on `dev`, confirmed via `gh run list --branch dev --limit 4`: latest `python-ci` and `frontend-ci` runs (sha a1464ee) both `completed / success`. The immediately prior push ("chore(gitignore): ignore Playwright caches and reports") shows both workflows as `completed / failure` — CI was red before the two CI fixes in this range and is green at the anchor's end.
+Browser evidence: verified via the automated Playwright run above, not a separate manual browser pass in this write-up — login-wall.spec.ts confirms unauthenticated /agents redirects to /login and signing in reaches /agents; agents-list.spec.ts confirms the seeded Demo Agent card renders with non-collapsed layout; playground-empty-state.spec.ts confirms the Playground Overview empty state from a real {"config": null}; build-coming-next.spec.ts confirms the Build > Suggestions phase-labelled coming-next card; forged-cookie.spec.ts confirms a forged session cookie is rejected in a single redirect hop, not a loop. Five tests total, all green against the live stack.
+Known limitations:
+- The final CSS fix (70d9acd, agent-card grid-cell fill) was verified via a local `next start` at the time, not a rebuilt container, because disk was exhausted; this checkpoint independently reran the full suite against a rebuilt/running container and it still passes, but that gap in original verification method is recorded as it happened.
+- `harness-gate.yml` (browser QA in CI) has no runs in `gh run list --workflow=harness-gate.yml --branch dev --limit 5` — it has never executed in GitHub Actions and is deliberately not a required status check (confirmed via branch protection on `main`: required contexts are only `test-and-typecheck` and `lint-typecheck-build`).
+- The agentic loop is recorded as `pending` by design; no automated gate certifies it.
+- Phase 0 shipped an unsigned, unvalidated-redirect session cookie (base64-JSON, no HMAC, no secure flag, `?from=` open redirect) that reached a pushed public commit before being fixed in 7f2b49b.
+Learned behavior:
+- Incident: an Edge-runtime middleware treated cookie presence as proof of a valid session because the Edge runtime cannot verify HMAC signatures, producing an infinite redirect loop for any invalid cookie once cookies started being signed (7f2b49b).
+  Lesson: a runtime boundary that can't perform a security check must not stand in for the check — route the verifying logic to a runtime that actually can, rather than approximating it with a weaker proxy (e.g. "cookie exists").
+  Applies when: middleware/edge code needs to assert something (signature validity, cryptographic verification) that the execution environment it runs in cannot compute.
+```
+
 ### Phase 1 — Workspace, users, agents, and safe configuration
 
 **Goal:** create the tenant boundary and the object every later feature belongs to.
