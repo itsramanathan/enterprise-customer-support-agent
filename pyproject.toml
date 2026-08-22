@@ -7,7 +7,27 @@ name = "enterprise-support-agent"
 version = "0.1.0"
 description = "Walking skeleton for the Enterprise AI Customer Support Agent (ports-and-adapters, stdlib only)."
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "fastapi>=0.115",        # HTTP framework for /health, /ready, /api/v1
+    "uvicorn[standard]>=0.30", # ASGI server that runs the FastAPI app
+    "pydantic-settings>=2.4", # typed, validated env-var configuration loading
+    "asyncpg>=0.29",         # async Postgres driver for the readiness check
+    "redis>=5.0",            # async Redis client for the readiness check
+    "alembic>=1.13",         # schema migration tool targeting Postgres+pgvector
+    "psycopg[binary]>=3.1",  # sync Postgres driver alembic uses to run migrations
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",   # test runner
+    "httpx>=0.27",   # required by fastapi.testclient.TestClient
+    "mypy>=1.10",    # static typecheck
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["enterprise_support_agent"]
+ignore_missing_imports = true
