@@ -2,7 +2,7 @@ id: TASK-0002
 phase: 1
 title: "Workspace, users, agents, and safe configuration"
 
-status: proposed
+status: in_progress
 
 user_outcome: >
   Before this phase the dashboard is a shell. After it, a team member can
@@ -42,11 +42,19 @@ predicted_files:
   - frontend/src/lib/api-client.ts
 
 retrieval:
-  experiences: []
-  invariants: []
+  experiences:
+    - EXP-0001  # signed-cookie sessions: sign at issue, constant-time verify at read
+    - EXP-0004  # no concurrent edits to one shared config file across agents
+    - EXP-0003  # retrieve prior architectural decisions before issuing directives
+  invariants:
+    - INV-SEC-0001  # session tokens signed + verified server-side
+    - INV-DB-0001   # applied Alembic revisions are immutable
+    - INV-QA-0001   # persisted-data routes need browser-level assertions
   skills: []
-# Left empty per instructions: filled by the retrieval step before an agent
-# starts work on this task.
+# Filled by `python3 -m tools.harness.retrieve TASK-0002` on 2026-08-22.
+# INV-DB-0001 and INV-QA-0001 were not surfaced by path/keyword matching but
+# both bind this task: it adds migrations on top of an applied revision, and
+# its definition of done is a user-visible published-version display.
 
 worktree: null
 agent: null
@@ -70,4 +78,4 @@ pr: null
 learned: []
 
 created_at: "2026-08-22T09:30:00-07:00"
-updated_at: "2026-08-22T09:30:00-07:00"
+updated_at: "2026-08-22T10:15:00-07:00"
