@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -88,12 +89,19 @@ async def _handle_http_exception(request: Request, exc: Exception) -> JSONRespon
 
 async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
+    # jsonable_encoder, not raw exc.errors(): a field_validator that raises
+    # a bare ValueError (e.g. routes/v1.py's blank-name/model_id checks)
+    # leaves that exception object sitting in ctx.error, and plain
+    # json.dumps can't serialize it. FastAPI's own default handler runs
+    # errors() through jsonable_encoder for exactly this reason; this
+    # custom handler skipped it before anything in this codebase's
+    # validators actually raised inside a field_validator.
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content=_envelope(
             "validation_error",
             "The request could not be validated.",
-            {"errors": exc.errors()},
+            {"errors": jsonable_encoder(exc.errors())},
         ),
     )
 

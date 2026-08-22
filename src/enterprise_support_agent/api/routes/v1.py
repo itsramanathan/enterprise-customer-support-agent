@@ -20,7 +20,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
 from enterprise_support_agent.api.errors import ConflictError, ForbiddenError, NotFoundError
@@ -58,20 +58,51 @@ DEFAULT_GUARDRAILS: dict[str, Any] = {}
 router = APIRouter(prefix="/api/v1")
 
 
+def _reject_blank(value: str) -> str:
+    """A required field must not be whitespace-only (agentic_loop review
+    round 3, FIX D): `Field(min_length=1)` alone counts raw characters, so
+    "   " passed it. Mirrors the pre-refactor `_require_str`'s `.strip()`
+    check, and returns the stripped value so trailing/leading whitespace
+    doesn't survive into storage."""
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("must not be blank")
+    return stripped
+
+
+def _blank_means_absent(value: str | None) -> str | None:
+    """For an OPTIONAL name field (PATCH, duplicate): the pre-refactor
+    route silently treated a whitespace-only name as "no rename/name
+    requested" rather than rejecting it (`isinstance(name, str) and
+    name.strip()`). This restores that exact, narrower semantic —
+    deliberately different from `_reject_blank` above, which is for
+    fields spec §6 makes required (create's `name`, draft's `model_id`)."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 class CreateAgentBody(BaseModel):
-    name: str = Field(min_length=1)
+    name: str
     reason: str | None = None
+
+    _validate_name = field_validator("name")(_reject_blank)
 
 
 class UpdateAgentBody(BaseModel):
-    name: str | None = Field(default=None, min_length=1)
+    name: str | None = None
     status: str | None = None
     reason: str | None = None
 
+    _validate_name = field_validator("name")(_blank_means_absent)
+
 
 class DuplicateAgentBody(BaseModel):
-    name: str | None = Field(default=None, min_length=1)
+    name: str | None = None
     reason: str | None = None
+
+    _validate_name = field_validator("name")(_blank_means_absent)
 
 
 class DraftConfigBody(BaseModel):
@@ -81,13 +112,21 @@ class DraftConfigBody(BaseModel):
     `validation_error` envelope) rather than a route-literal default
     silently substituting for it (agentic_loop review FIX 1: that could
     wipe a published agent's instructions on the next publish) or an
-    unhandled asyncpg type error surfacing as a generic 500 (FIX 3)."""
+    unhandled asyncpg type error surfacing as a generic 500 (FIX 3).
+
+    `temperature` is bounded to [0.0, 2.0] (FIX B): the column is
+    NUMERIC(3,2), max magnitude 9.99, so an out-of-range value used to
+    reach Postgres and 500 rather than 422 at the validation layer — the
+    exact class FIX 3 was meant to close. 0–2 is the conventional
+    sampling range and comfortably fits the column."""
 
     instructions: str
-    model_id: str = Field(min_length=1)
-    temperature: float
+    model_id: str
+    temperature: float = Field(ge=0.0, le=2.0)
     guardrails: dict[str, Any]
     reason: str | None = None
+
+    _validate_model_id = field_validator("model_id")(_reject_blank)
 
 
 class PublishBody(BaseModel):
@@ -260,7 +299,10 @@ async def put_agent_config_draft(
 async def publish_agent_config(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    body: PublishBody,
+    # Default instance, not a required body (agentic_loop review round 3,
+    # FIX C): spec §6's `{reason?}` means the body itself is optional, and
+    # a required Pydantic body param 422s a request with no body at all.
+    body: PublishBody = PublishBody(),
     membership: MembershipRow = Depends(require_membership("admin")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
@@ -327,7 +369,10 @@ async def create_agent(
 async def update_agent(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    body: UpdateAgentBody,
+    # Default instance, not a required body (agentic_loop review round 3,
+    # FIX C): spec §6's `{name?, status?, reason?}` means every field —
+    # and the body itself — is optional.
+    body: UpdateAgentBody = UpdateAgentBody(),
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
@@ -360,15 +405,26 @@ async def update_agent(
             derive_status(agent.active_version_id, archived=False) if target_status == "draft" else "archived"
         )
         action = "agent.restore" if target_status == "draft" else "agent.archive"
-        agent = await repository.set_agent_status(
+        # expected_current_status=agent.status: the repository re-reads
+        # and locks the agent row itself and refuses (returns None) if it
+        # no longer matches — this route's own `agent` came from a
+        # separate, earlier read that can be stale by the time the
+        # mutation's transaction runs (agentic_loop review round 3, FIX
+        # A — see the Protocol docstring for the resurrection this
+        # closes).
+        agent_after_status = await repository.set_agent_status(
             workspace_id,
             agent_id,
+            expected_current_status=agent.status,
             new_status=new_status,
             action=action,
             actor_user_id=membership.user_id,
             reason=body.reason,
             request_id=get_request_id(),
         )
+        if agent_after_status is None:
+            raise ConflictError("Agent state changed concurrently; reload and try again.")
+        agent = agent_after_status
 
     if body.name is not None:
         agent = await repository.rename_agent(
@@ -387,7 +443,9 @@ async def update_agent(
 async def duplicate_agent(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    body: DuplicateAgentBody,
+    # Default instance, not a required body (agentic_loop review round 3,
+    # FIX C): spec §6's `{name?, reason?}` means the body is optional.
+    body: DuplicateAgentBody = DuplicateAgentBody(),
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
