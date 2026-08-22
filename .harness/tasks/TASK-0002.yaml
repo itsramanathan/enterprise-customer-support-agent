@@ -1,7 +1,7 @@
 id: TASK-0002
 phase: 1
 title: Workspace, users, agents, and safe configuration
-status: in_progress
+status: done
 user_outcome: 'Before this phase the dashboard is a shell. After it, a team member can create
   an agent, configure its behavior safely (instructions, guardrails, model choice, temperature),
   publish a version, and return later without losing it. Cross-workspace access attempts fail
@@ -46,67 +46,74 @@ gates:
   developer_loop:
     status: pass
     evidence: "$ pytest -q (cwd=.)\nexit=0\n........................................................................\
-      \ [ 69%]\n................................                                         [100%]\n\
+      \ [ 54%]\n...........................................................              [100%]\n\
       =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
       \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
-      \    from starlette.testclient import TestClient as TestClient  # noqa\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
-      104 passed, 1 warning in 1.00s\n\n\n$ mypy src (cwd=.)\nexit=0\nSuccess: no issues found\
-      \ in 81 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
-      \ lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
-      \ typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
-      \ test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  6 passed (6)\n      Tests  24 passed (24)\n   Start at  10:21:51\n\
-      \   Duration  169ms (transform 223ms, setup 0ms, import 262ms, tests 54ms, environment\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
+      \ 11 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
+      \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
+      \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
+      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n131 passed,\
+      \ 12 warnings in 1.23s\n\n\n$ mypy src (cwd=.)\nexit=0\nSuccess: no issues found in\
+      \ 81 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n\
+      > eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n\
+      > tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n\
+      > vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  6 passed (6)\n      Tests  24 passed (24)\n   Start at  11:00:40\n\
+      \   Duration  125ms (transform 177ms, setup 0ms, import 206ms, tests 36ms, environment\
       \ 0ms)\n\n"
-    ran_at: '2026-08-22T17:22:01.364794+00:00'
+    ran_at: '2026-08-22T18:00:50.452530+00:00'
   agentic_loop:
     status: pass
-    evidence: "Reviewing agent read the full phase diff (79d5d4b..2b887c6, 39 commits) against\n\
-      docs/specs/phase1-contracts.md and the three ACTIVE invariants. VERDICT: PASS.\n\nConfirmed\
-      \ sound by reading, not by running:\n  - Tenancy: every workspace-scoped route resolves\
-      \ membership; no unscoped read\n    found. Non-membership and unknown-workspace share\
-      \ one raise site after one\n    query, so status, envelope, message and timing are indistinguishable.\n\
-      \  - Privilege: in-route admin escalation covers every editor-reachable verb that\n\
-      \    can touch a live agent. duplicate copies no config; PUT writes only drafts.\n \
-      \ - Publish: single transaction over both tables plus the audit row; no path\n    mutates\
-      \ a published row; partial unique index enforces one draft per agent.\n  - Session:\
-      \ compare_digest, length-mismatch returns None rather than 500,\n    refusal under 32\
-      \ chars on both issue and verify, expiry enforced. The\n    frontend session module\
-      \ is deleted with zero remaining importers.\n\nFive must-fix findings, none a hole in\
-      \ the DoD guarantee, all reopened on the\nbackend slice (see the message trail and follow-up\
-      \ commits):\n  1. PUT config/draft treats 3 of 4 required fields as optional -> a partial\n\
-      \     body silently blanks published instructions on the next publish. Not\n     reachable\
-      \ from the UI, so no browser test covers it.\n  2. Publish TOCTOU: draft read on one\
-      \ connection, UPDATE ... WHERE id = $1 on\n     another with no status guard; an editor's\
-      \ save can land in between.\n  3. No request-body validation: type errors surface as\
-      \ 500 internal_error\n     where the contract promises 422 validation_error.\n  4. Archive\
-      \ left active_version_id served, so archive was not unpublish at the\n     data layer\
-      \ -- the assumption the admin-escalation rule rests on.\n  5. Audit before.guardrails\
-      \ double-encoded relative to after.\n\nOverruled by the orchestrator: the docker-compose\
-      \ DEFAULT_AGENT_MODEL_ID\nfallback. ClaudeReference/model-routing.md sanctions env-default\
-      \ fallbacks whose\nvalue matches its table; compose is the dev path. Spec reworded to\
-      \ say\n'application source' (2b887c6).\n\nAccepted limits, recorded in the spec rather\
-      \ than fixed: logout clears the\ncookie but cannot revoke a stateless HMAC token before\
-      \ expiry."
-    ran_at: '2026-08-22T17:29:00+00:00'
+    evidence: "Reviewing agent read the phase diff across three rounds, ending at a407bfa.\n\
+      VERDICT: PASS. Round 1 reviewed 79d5d4b..2b887c6 and raised 5 must-fixes;\nround 2 verified\
+      \ 4 closed and found a defect the fixes had created; round 3\nverified those and found\
+      \ one more. Each verdict was pinned to a commit range,\nand no verdict was carried forward\
+      \ across a code change.\n\nThe three DoD guarantees were confirmed by reading the code,\
+      \ not inferred from\ngreen suites:\n  - Tenancy: no unscoped read; non-membership and\
+      \ unknown-workspace share one\n    raise site after one query, so status, body and timing\
+      \ are identical.\n  - Privilege: admin escalation covers every editor-reachable verb\
+      \ that can\n    touch a live agent; duplicate copies no config; PUT writes only drafts.\n\
+      \  - Publish: locks the agent row, re-reads status under that lock, then locks\n   \
+      \ the draft — all in one transaction. No path mutates a published row.\n\nDefects found\
+      \ and fixed during review (none reachable from the UI, so every\nautomated suite was\
+      \ green over all of them):\n  - a partial PUT body silently blanked published instructions\
+      \ on next publish\n  - publish TOCTOU across two connections\n  - type errors surfaced\
+      \ as 500 where the contract promises 422\n  - archive left the agent serving, breaking\
+      \ 'archived == out of production'\n  - publish could resurrect a concurrently-archived\
+      \ agent and take it live\n  - unbounded temperature overflowed NUMERIC(3,2) into a 500\n\
+      \  - migration 0003 (users, memberships, audit_events) was never hash-pinned,\n    so\
+      \ the schema the tenancy boundary rests on was editable in place with the\n    suite\
+      \ green. Fixed as a class: the manifest check now reports unpinned\n    revisions instead\
+      \ of discarding them.\n\nLock ordering verified for ABBA deadlock: publish_draft_config\
+      \ is the only\ntransaction taking row locks on both tables, consistently agents ->\n\
+      agent_config_versions. Invariant to preserve: agents before\nagent_config_versions.\n\
+      \nAccepted and recorded in the spec rather than fixed: logout cannot revoke a\nstateless\
+      \ token before expiry; publish carries no expected-version token, so an\nadmin approves\
+      \ a version number rather than exact bytes.\n\nShould-fixes carried to the next slice,\
+      \ none touching tenancy, privilege or the\npublish guarantee: upsert_draft_config does\
+      \ not re-check the agent row under\nlock; PATCH treats a blank name as absent rather\
+      \ than 422; the drift guard reads\nonly migration 0004 so a future ALTER COLUMN SET\
+      \ DEFAULT is invisible to it;\nshared default body-model instances are a mutation footgun."
+    ran_at: '2026-08-22T17:58:00+00:00'
   browser_qa:
     status: pass
     evidence: "\nRunning 7 tests using 1 worker\n\n  ✓  1 [chromium] › tests/agents-list.spec.ts:7:5\
-      \ › seeded agent card renders with correct text and non-collapsed layout (2.1s)\n  ✓\
+      \ › seeded agent card renders with correct text and non-collapsed layout (1.3s)\n  ✓\
       \  2 [chromium] › tests/build-coming-next.spec.ts:6:5 › Build > Suggestions renders\
-      \ its phase-labelled coming-next card (915ms)\n  ✓  3 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.2s)\n\
+      \ its phase-labelled coming-next card (902ms)\n  ✓  3 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (3.0s)\n\
       \  ✓  4 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (731ms)\n  ✓  5 [chromium] › tests/forged-cookie.spec.ts:14:5\
-      \ › a forged session cookie is rejected in a single redirect hop, not a loop (311ms)\n\
+      \ renders the not-found surface, not the agent's data (784ms)\n  ✓  5 [chromium] › tests/forged-cookie.spec.ts:14:5\
+      \ › a forged session cookie is rejected in a single redirect hop, not a loop (309ms)\n\
       \  ✓  6 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
-      \ to /login, and signing in reaches /agents (731ms)\n  ✓  7 [chromium] › tests/playground-empty-state.spec.ts:7:5\
-      \ › Playground Overview shows the no-published-configuration empty state (773ms)\n\n\
-      \  7 passed (9.4s)\n"
-    ran_at: '2026-08-22T17:22:01.364794+00:00'
+      \ to /login, and signing in reaches /agents (732ms)\n  ✓  7 [chromium] › tests/playground-empty-state.spec.ts:7:5\
+      \ › Playground Overview shows the no-published-configuration empty state (793ms)\n\n\
+      \  7 passed (8.8s)\n"
+    ran_at: '2026-08-22T18:00:50.452530+00:00'
 commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-22T17:22:01.364794+00:00'
+updated_at: '2026-08-22T18:00:50.452530+00:00'
