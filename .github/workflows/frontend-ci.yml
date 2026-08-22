@@ -19,7 +19,15 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20.18.1"
+          # rolldown's platform-specific optional bindings (e.g.
+          # @rolldown/binding-linux-x64-gnu, pulled in by vitest) declare
+          # engines "^20.19.0 || >=22.12.0". npm skips installing an optional
+          # dependency whose engines range the running Node doesn't satisfy,
+          # so 20.18.1 silently produced a node_modules/rolldown with no
+          # native binding on ubuntu-latest, and vitest fell through to a
+          # wasi fallback that isn't installed either. 20.19.5 is the same
+          # Node line already used for local development.
+          node-version: "20.19.5"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
