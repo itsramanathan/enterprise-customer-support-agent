@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
-from enterprise_support_agent.api.errors import AppError, ConflictError, NotFoundError
+from enterprise_support_agent.api.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from enterprise_support_agent.api.repository import (
     AgentConfigVersionRow,
     AgentRow,
@@ -34,7 +34,7 @@ from enterprise_support_agent.api.request_context import get_request_id
 from enterprise_support_agent.api.tenancy import (
     get_repository_for_tenancy as get_repository,
 )
-from enterprise_support_agent.api.tenancy import require_membership, require_session
+from enterprise_support_agent.api.tenancy import ROLE_LEVELS, require_membership, require_session
 from enterprise_support_agent.domain.agents import AgentTransitionError, apply_transition, derive_status
 
 # Default config values a brand-new draft forks from when the agent has
@@ -314,7 +314,7 @@ async def update_agent(
     if target_status is not None:
         # PATCH never sets "published" directly — that state is only
         # reachable through POST .../config/publish (spec §4's "status
-        # derives" rule); anything else not one of the three enumerated
+        # derives" rule); anything else not one of the four enumerated
         # edges is a 409 too (domain.agents module docstring).
         if target_status not in ("archived", "draft"):
             raise ConflictError(f"Cannot set agent status to {target_status!r} directly.")
@@ -322,6 +322,17 @@ async def update_agent(
             apply_transition(agent.status, target_status)
         except AgentTransitionError as exc:
             raise ConflictError(str(exc)) from exc
+
+        # Roles gate by production impact, not by verb (spec §3, amended
+        # by commit 291e15a): archiving/restoring an agent with
+        # active_version_id set has the same impact as publish/unpublish,
+        # so it requires admin even though archive/restore sit at editor
+        # tier for a never-published agent. The required role isn't
+        # knowable until the agent is loaded, so this escalates here
+        # rather than through a second static dependency.
+        if agent.active_version_id is not None and ROLE_LEVELS[membership.role] < ROLE_LEVELS["admin"]:
+            raise ForbiddenError(f"Role {membership.role!r} cannot archive or restore a published agent.")
+
         new_status = (
             derive_status(agent.active_version_id, archived=False) if target_status == "draft" else "archived"
         )
