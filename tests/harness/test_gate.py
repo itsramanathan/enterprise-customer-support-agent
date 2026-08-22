@@ -30,6 +30,27 @@ def test_browser_qa_dry_run_does_not_execute(tmp_path, monkeypatch):
     assert "[dry-run]" in result.evidence
 
 
+def test_browser_qa_runs_headed(tmp_path, monkeypatch):
+    """The browser gate must drive a real, visible browser. Headless can pass
+    on rendering, focus and visibility failures that a compositor would
+    expose, and INV-QA-0001 exists because green automated gates are not
+    evidence a user-facing outcome works. Asserted on the dry-run command so
+    this holds without launching a browser in the unit suite."""
+    (tmp_path / "e2e").mkdir()
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    result = gate.run_browser_qa(dry_run=True)
+    assert "--headed" in result.evidence
+
+
+def test_browser_qa_runs_single_worker(tmp_path, monkeypatch):
+    """Headed workers open real windows that steal focus from each other, so
+    parallelism turns into flake the moment the run is visible."""
+    (tmp_path / "e2e").mkdir()
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    result = gate.run_browser_qa(dry_run=True)
+    assert "--workers=1" in result.evidence
+
+
 def test_agentic_loop_is_never_pass():
     result = gate.run_agentic_loop(dry_run=False)
     assert result.status == "pending"
