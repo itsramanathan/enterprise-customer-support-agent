@@ -52,6 +52,13 @@ route.
 distinguishes "exists but not yours" from "does not exist", which is a workspace
 enumeration oracle.
 
+**A member whose role is too low for the route gets 403, not 404.** The two cases are
+different and the distinction is deliberate: a non-member must not learn the workspace
+exists, but a member already knows it exists — they can read it — so 403 leaks nothing a
+successful GET has not already told them, and it gives them an actionable error instead of
+a confusing "not found" for a resource they can see. 404 is for "you have no business
+knowing"; 403 is for "you're in, but not for this."
+
 Role matrix (`viewer < editor < admin < owner`):
 
 | Action | viewer | editor | admin | owner |
@@ -166,8 +173,10 @@ Agent JSON gains two fields on top of Phase 0's shape:
 `active_version_id: string | null`, `active_version_number: number | null`.
 
 Errors use the existing envelope (`{code, message, request_id}`).
-`not_found` 404 · `validation_error` 422 · `conflict` 409 · `unauthenticated` 401.
-401 only when there is no valid session at all; everything tenancy-related is 404.
+`not_found` 404 · `validation_error` 422 · `conflict` 409 · `unauthenticated` 401 ·
+`forbidden` 403.
+401 only when there is no valid session at all. Non-membership is always 404; 403 is
+reserved for an authenticated member whose role is insufficient.
 
 ## 7. Migrations
 
