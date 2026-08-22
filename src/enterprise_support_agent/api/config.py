@@ -12,10 +12,17 @@ Env vars:
   SESSION_SECRET          HMAC-SHA256 signing secret for `ecsa_session` (spec §1), minimum 32
                            chars. Missing or short => session issue/verify both refuse (fail
                            closed, INV-SEC-0001). No default: this must be set explicitly.
+  DEFAULT_AGENT_MODEL_ID   Model id an agent's config draft/defaults fall back to when nothing
+                           has been chosen yet (spec §6). No fallback literal in source, same
+                           fail-closed discipline as SESSION_SECRET: unset => draft
+                           materialization and the `defaults` payload refuse rather than
+                           substitute a guess. Value must be a model id from
+                           ClaudeReference/model-routing.md.
 
-No model identifiers live here: Phase 0 makes no model calls, so there is
-nothing to route through config yet. When a phase adds one, it resolves the
-model id through this module — never a string literal at the call site.
+No other model identifiers live here: Phase 0 makes no model calls, so there
+is nothing else to route through config yet. When a phase adds one, it
+resolves the model id through this module — never a string literal at the
+call site.
 """
 from __future__ import annotations
 
@@ -45,6 +52,12 @@ class Settings(BaseSettings):
         validation_alias="CORS_ALLOWED_ORIGINS",
     )
     session_secret: str | None = None
+    # No explicit alias needed: pydantic-settings already derives the env
+    # var name DEFAULT_AGENT_MODEL_ID by uppercasing the field name, same
+    # as session_secret/SESSION_SECRET. An explicit validation_alias here
+    # would (as it briefly did) make the field unsettable by its own
+    # keyword in tests, since extra="ignore" swallows the mismatch silently.
+    default_agent_model_id: str | None = None
 
     @property
     def cors_allowed_origins(self) -> list[str]:

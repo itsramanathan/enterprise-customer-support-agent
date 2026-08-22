@@ -29,6 +29,7 @@ VERSIONS_DIR = REPO_ROOT / "migrations" / "versions"
 MANIFEST: dict[str, str] = {
     "0001": "166e7d1475ea502b6ff35629dc095c6cc12ebaaa12157a15b0c38d553e35a02a",
     "0002": "c980a3dfa40635f8b83c3ac5e897968045a1493bcf9558f67164e740d6fb0077",
+    "0004": "7c62b13440983e465b8c9cb9a22473d736e4c968c6257feb6ef116bd4e61e190",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)

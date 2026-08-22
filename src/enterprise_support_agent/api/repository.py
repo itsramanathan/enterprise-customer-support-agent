@@ -11,16 +11,25 @@ Extended (slice 1, spec §3) with membership reads backing
 `GET /api/v1/workspaces` endpoint. Still read-only: writes to
 `workspace_memberships` are Phase 1's membership-management surface,
 which is out of this slice's frozen §6 API.
+
+Extended again (slice 2, spec §4/§6/§7) with the agent lifecycle
+mutations and `agent_config_versions` persistence. Every mutating method
+here opens one connection, runs its SQL and exactly one
+`write_audit_event` call inside a single `connection.transaction()`
+block, and commits together — "same transaction as the mutation" (spec
+§5) means the audit row and the mutation succeed or fail as one unit.
 """
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 import asyncpg
 
+from enterprise_support_agent.adapters.governance.audit import write_audit_event
 from enterprise_support_agent.api.config import Settings
 
 
@@ -32,6 +41,8 @@ class AgentRow:
     status: str
     created_at: datetime
     updated_at: datetime
+    active_version_id: uuid.UUID | None = None
+    active_version_number: int | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,31 @@ class MembershipRow:
     workspace_name: str
     user_id: uuid.UUID
     role: str
+
+
+@dataclass(frozen=True)
+class AgentConfigVersionRow:
+    id: uuid.UUID
+    agent_id: uuid.UUID
+    workspace_id: uuid.UUID
+    version_number: int
+    instructions: str
+    model_id: str
+    temperature: float
+    guardrails: dict[str, Any]
+    status: str
+    created_by: uuid.UUID
+    created_at: datetime
+    published_at: datetime | None
+
+
+class DefaultModelIdMissingError(Exception):
+    """Raised when a draft/defaults computation needs
+    `DEFAULT_AGENT_MODEL_ID` and it is unset (spec §6) — same fail-closed
+    discipline as `auth.SessionSecretMissingError`. Never caught by a
+    route: it surfaces as the generic 500 `internal_error` envelope,
+    since §6's error-code list is frozen and has no dedicated code for a
+    misconfigured deployment."""
 
 
 class WorkspaceAgentRepository(Protocol):
@@ -52,6 +88,125 @@ class WorkspaceAgentRepository(Protocol):
     async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None: ...
 
     async def list_memberships_for_user(self, user_id: uuid.UUID) -> list[MembershipRow]: ...
+
+    async def create_agent(
+        self, workspace_id: uuid.UUID, *, name: str, actor_user_id: uuid.UUID, reason: str | None, request_id: str
+    ) -> AgentRow: ...
+
+    async def rename_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow: ...
+
+    async def duplicate_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow: ...
+
+    async def set_agent_status(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        new_status: str,
+        action: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        """Persists an already-decided `new_status` (the route validated the
+        transition via `domain.agents.apply_transition`/`derive_status`
+        before calling this) and writes one audit event with the given
+        `action` ('agent.archive' | 'agent.restore')."""
+        ...
+
+    async def get_draft_config(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID
+    ) -> AgentConfigVersionRow | None: ...
+
+    async def get_active_config(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID
+    ) -> AgentConfigVersionRow | None: ...
+
+    async def list_config_versions(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID
+    ) -> list[AgentConfigVersionRow]: ...
+
+    async def upsert_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        instructions: str,
+        model_id: str,
+        temperature: float,
+        guardrails: dict[str, Any],
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow: ...
+
+    async def publish_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        draft_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow:
+        """Publishes the already-identified draft (the route fetched it via
+        `get_draft_config` and confirmed one exists before calling this):
+        draft -> published, `published_at` stamped, `agents.active_version_id`
+        repointed, `agents.status` set to 'published' — one transaction, one
+        audit event, even though it touches two tables (spec §4)."""
+        ...
+
+
+_AGENT_SELECT_SQL = """
+    SELECT a.id, a.workspace_id, a.name, a.status, a.created_at, a.updated_at,
+           a.active_version_id, v.version_number AS active_version_number
+    FROM agents a
+    LEFT JOIN agent_config_versions v ON v.id = a.active_version_id
+"""
+
+_CONFIG_VERSION_COLUMNS = """
+    id, agent_id, workspace_id, version_number, instructions, model_id, temperature,
+    guardrails, status, created_by, created_at, published_at
+"""
+
+
+def _config_row(record: asyncpg.Record) -> AgentConfigVersionRow:
+    guardrails = record["guardrails"]
+    if isinstance(guardrails, str):
+        guardrails = json.loads(guardrails)
+    return AgentConfigVersionRow(
+        id=record["id"],
+        agent_id=record["agent_id"],
+        workspace_id=record["workspace_id"],
+        version_number=record["version_number"],
+        instructions=record["instructions"],
+        model_id=record["model_id"],
+        temperature=float(record["temperature"]),
+        guardrails=guardrails,
+        status=record["status"],
+        created_by=record["created_by"],
+        created_at=record["created_at"],
+        published_at=record["published_at"],
+    )
 
 
 @dataclass
@@ -70,10 +225,7 @@ class AsyncpgWorkspaceAgentRepository:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             rows = await connection.fetch(
-                """
-                SELECT id, workspace_id, name, status, created_at, updated_at
-                FROM agents WHERE workspace_id = $1 ORDER BY created_at
-                """,
+                _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 ORDER BY a.created_at",
                 workspace_id,
             )
             return [AgentRow(**row) for row in rows]
@@ -84,14 +236,345 @@ class AsyncpgWorkspaceAgentRepository:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             row = await connection.fetchrow(
-                """
-                SELECT id, workspace_id, name, status, created_at, updated_at
-                FROM agents WHERE workspace_id = $1 AND id = $2
-                """,
+                _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 AND a.id = $2",
                 workspace_id,
                 agent_id,
             )
             return AgentRow(**row) if row is not None else None
+        finally:
+            await connection.close()
+
+    async def create_agent(
+        self, workspace_id: uuid.UUID, *, name: str, actor_user_id: uuid.UUID, reason: str | None, request_id: str
+    ) -> AgentRow:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            async with connection.transaction():
+                agent_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO agents (id, workspace_id, name, status) VALUES ($1, $2, $3, 'draft')",
+                    agent_id,
+                    workspace_id,
+                    name,
+                )
+                row = await connection.fetchrow(
+                    _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 AND a.id = $2", workspace_id, agent_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="agent.create",
+                    resource_type="agent",
+                    resource_id=agent_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"name": name, "status": "draft"},
+                )
+            assert row is not None
+            return AgentRow(**row)
+        finally:
+            await connection.close()
+
+    async def rename_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            async with connection.transaction():
+                before = await connection.fetchrow("SELECT name FROM agents WHERE workspace_id = $1 AND id = $2", workspace_id, agent_id)
+                await connection.execute(
+                    "UPDATE agents SET name = $1, updated_at = now() WHERE workspace_id = $2 AND id = $3",
+                    name,
+                    workspace_id,
+                    agent_id,
+                )
+                row = await connection.fetchrow(
+                    _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 AND a.id = $2", workspace_id, agent_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="agent.rename",
+                    resource_type="agent",
+                    resource_id=agent_id,
+                    request_id=request_id,
+                    reason=reason,
+                    before={"name": before["name"]} if before is not None else None,
+                    after={"name": name},
+                )
+            assert row is not None
+            return AgentRow(**row)
+        finally:
+            await connection.close()
+
+    async def duplicate_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            async with connection.transaction():
+                original = await connection.fetchrow("SELECT name FROM agents WHERE workspace_id = $1 AND id = $2", workspace_id, agent_id)
+                new_id = uuid.uuid4()
+                new_name = name or f"{original['name']} (copy)" if original is not None else name or "Untitled (copy)"
+                await connection.execute(
+                    "INSERT INTO agents (id, workspace_id, name, status) VALUES ($1, $2, $3, 'draft')",
+                    new_id,
+                    workspace_id,
+                    new_name,
+                )
+                row = await connection.fetchrow(
+                    _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 AND a.id = $2", workspace_id, new_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="agent.duplicate",
+                    resource_type="agent",
+                    resource_id=new_id,
+                    request_id=request_id,
+                    reason=reason,
+                    before={"source_agent_id": str(agent_id)},
+                    after={"name": new_name},
+                )
+            assert row is not None
+            return AgentRow(**row)
+        finally:
+            await connection.close()
+
+    async def set_agent_status(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        new_status: str,
+        action: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            async with connection.transaction():
+                before = await connection.fetchrow("SELECT status FROM agents WHERE workspace_id = $1 AND id = $2", workspace_id, agent_id)
+                await connection.execute(
+                    "UPDATE agents SET status = $1, updated_at = now() WHERE workspace_id = $2 AND id = $3",
+                    new_status,
+                    workspace_id,
+                    agent_id,
+                )
+                row = await connection.fetchrow(
+                    _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 AND a.id = $2", workspace_id, agent_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action=action,
+                    resource_type="agent",
+                    resource_id=agent_id,
+                    request_id=request_id,
+                    reason=reason,
+                    before={"status": before["status"]} if before is not None else None,
+                    after={"status": new_status},
+                )
+            assert row is not None
+            return AgentRow(**row)
+        finally:
+            await connection.close()
+
+    async def get_draft_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            row = await connection.fetchrow(
+                f"SELECT {_CONFIG_VERSION_COLUMNS} FROM agent_config_versions "
+                "WHERE workspace_id = $1 AND agent_id = $2 AND status = 'draft'",
+                workspace_id,
+                agent_id,
+            )
+            return _config_row(row) if row is not None else None
+        finally:
+            await connection.close()
+
+    async def get_active_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            row = await connection.fetchrow(
+                f"""
+                SELECT {", ".join(f"v.{c.strip()}" for c in _CONFIG_VERSION_COLUMNS.split(","))}
+                FROM agents a
+                JOIN agent_config_versions v ON v.id = a.active_version_id
+                WHERE a.workspace_id = $1 AND a.id = $2
+                """,
+                workspace_id,
+                agent_id,
+            )
+            return _config_row(row) if row is not None else None
+        finally:
+            await connection.close()
+
+    async def list_config_versions(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> list[AgentConfigVersionRow]:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            rows = await connection.fetch(
+                f"SELECT {_CONFIG_VERSION_COLUMNS} FROM agent_config_versions "
+                "WHERE workspace_id = $1 AND agent_id = $2 ORDER BY version_number",
+                workspace_id,
+                agent_id,
+            )
+            return [_config_row(r) for r in rows]
+        finally:
+            await connection.close()
+
+    async def upsert_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        instructions: str,
+        model_id: str,
+        temperature: float,
+        guardrails: dict[str, Any],
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            async with connection.transaction():
+                existing = await connection.fetchrow(
+                    "SELECT id, instructions, model_id, temperature, guardrails FROM agent_config_versions "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND status = 'draft' FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                )
+                guardrails_json = json.dumps(guardrails)
+                if existing is not None:
+                    before: dict[str, Any] | None = {
+                        "instructions": existing["instructions"],
+                        "model_id": existing["model_id"],
+                        "temperature": float(existing["temperature"]),
+                        "guardrails": existing["guardrails"],
+                    }
+                    row = await connection.fetchrow(
+                        f"""
+                        UPDATE agent_config_versions
+                        SET instructions = $1, model_id = $2, temperature = $3, guardrails = $4::jsonb
+                        WHERE id = $5
+                        RETURNING {_CONFIG_VERSION_COLUMNS}
+                        """,
+                        instructions,
+                        model_id,
+                        temperature,
+                        guardrails_json,
+                        existing["id"],
+                    )
+                else:
+                    before = None
+                    next_version = await connection.fetchval(
+                        "SELECT COALESCE(MAX(version_number), 0) + 1 FROM agent_config_versions "
+                        "WHERE workspace_id = $1 AND agent_id = $2",
+                        workspace_id,
+                        agent_id,
+                    )
+                    new_id = uuid.uuid4()
+                    row = await connection.fetchrow(
+                        f"""
+                        INSERT INTO agent_config_versions
+                            (id, agent_id, workspace_id, version_number, instructions, model_id, temperature,
+                             guardrails, status, created_by)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'draft', $9)
+                        RETURNING {_CONFIG_VERSION_COLUMNS}
+                        """,
+                        new_id,
+                        agent_id,
+                        workspace_id,
+                        next_version,
+                        instructions,
+                        model_id,
+                        temperature,
+                        guardrails_json,
+                        actor_user_id,
+                    )
+                assert row is not None
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="agent_config.draft_update",
+                    resource_type="agent_config_version",
+                    resource_id=row["id"],
+                    request_id=request_id,
+                    reason=reason,
+                    before=before,
+                    after={
+                        "instructions": instructions,
+                        "model_id": model_id,
+                        "temperature": temperature,
+                        "guardrails": guardrails,
+                    },
+                )
+            return _config_row(row)
+        finally:
+            await connection.close()
+
+    async def publish_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        draft_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            async with connection.transaction():
+                row = await connection.fetchrow(
+                    f"""
+                    UPDATE agent_config_versions SET status = 'published', published_at = now()
+                    WHERE id = $1
+                    RETURNING {_CONFIG_VERSION_COLUMNS}
+                    """,
+                    draft_id,
+                )
+                assert row is not None
+                await connection.execute(
+                    "UPDATE agents SET active_version_id = $1, status = 'published', updated_at = now() "
+                    "WHERE workspace_id = $2 AND id = $3",
+                    draft_id,
+                    workspace_id,
+                    agent_id,
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="agent_config.publish",
+                    resource_type="agent_config_version",
+                    resource_id=draft_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"version_number": row["version_number"]},
+                )
+            return _config_row(row)
         finally:
             await connection.close()
 

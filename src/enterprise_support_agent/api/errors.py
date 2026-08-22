@@ -49,6 +49,15 @@ class ForbiddenError(AppError):
     code = "forbidden"
 
 
+class ConflictError(AppError):
+    """An illegal lifecycle transition (spec §4's state machine, "anything
+    else -> 409") or another mutation that would violate the config
+    versioning invariants — e.g. publishing with no draft to publish."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "conflict"
+
+
 class NotFoundError(AppError):
     """Shared by `routes/v1.py` and `api/tenancy.py`'s `require_membership`
     so non-membership and "this workspace/agent doesn't exist" always

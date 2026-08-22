@@ -1,29 +1,48 @@
 """The `/api/v1` mount point (Phase 0 gap register item 3: "Application
-API — versioned HTTP/realtime boundary"). Beyond the version root, this
-carries exactly the read-only agent endpoints the dashboard shell needs
-to render something real for the seeded demo workspace/agent — list,
-detail, and config. Everything mutating (create/rename/duplicate/archive,
-RBAC, real `AgentConfigVersion` persistence) is Phase 1's; the config
-endpoint always answers `{"config": null}` because nothing can be
-published yet.
+API — versioned HTTP/realtime boundary"). Slice 1 added auth/tenancy and
+the read-only agent endpoints. Slice 2 (spec §4, §6, §7) adds the real
+lifecycle — create/rename/duplicate/archive/restore — and
+`AgentConfigVersion` persistence: draft edits never touch
+`agents.active_version_id`, so a draft edit provably cannot change served
+behavior until `POST .../config/publish` repoints it.
+
+Every mutating handler here does the same three things: (1) validate the
+requested transition against `domain.agents` before touching the
+repository, since `apply_transition`/`derive_status` are the one place
+the state machine's "anything else -> 409" rule lives; (2) call one
+repository method that performs the mutation and writes exactly one
+audit event in the same transaction (spec §5); (3) return the fresh
+`AgentRow`/`AgentConfigVersionRow`, serialized.
 """
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
-from enterprise_support_agent.api.errors import NotFoundError
+from enterprise_support_agent.api.errors import AppError, ConflictError, NotFoundError
 from enterprise_support_agent.api.repository import (
+    AgentConfigVersionRow,
     AgentRow,
+    DefaultModelIdMissingError,
     MembershipRow,
     WorkspaceAgentRepository,
 )
+from enterprise_support_agent.api.request_context import get_request_id
 from enterprise_support_agent.api.tenancy import (
     get_repository_for_tenancy as get_repository,
 )
 from enterprise_support_agent.api.tenancy import require_membership, require_session
+from enterprise_support_agent.domain.agents import AgentTransitionError, apply_transition, derive_status
+
+# Default config values a brand-new draft forks from when the agent has
+# never been published (spec §4, §6). Only `model_id` is externally
+# configured (DEFAULT_AGENT_MODEL_ID) — these are literal, not model ids.
+DEFAULT_INSTRUCTIONS = ""
+DEFAULT_TEMPERATURE = 0.20
+DEFAULT_GUARDRAILS: dict[str, Any] = {}
 
 router = APIRouter(prefix="/api/v1")
 
@@ -36,7 +55,61 @@ def _serialize_agent(agent: AgentRow) -> dict[str, object]:
         "status": agent.status,
         "created_at": agent.created_at.isoformat(),
         "updated_at": agent.updated_at.isoformat(),
+        "active_version_id": str(agent.active_version_id) if agent.active_version_id else None,
+        "active_version_number": agent.active_version_number,
     }
+
+
+def _serialize_config_version(version: AgentConfigVersionRow) -> dict[str, object]:
+    return {
+        "id": str(version.id),
+        "agent_id": str(version.agent_id),
+        "version_number": version.version_number,
+        "instructions": version.instructions,
+        "model_id": version.model_id,
+        "temperature": version.temperature,
+        "guardrails": version.guardrails,
+        "status": version.status,
+        "created_by": str(version.created_by),
+        "created_at": version.created_at.isoformat(),
+        "published_at": version.published_at.isoformat() if version.published_at else None,
+    }
+
+
+def _config_fields(version: AgentConfigVersionRow) -> dict[str, object]:
+    return {
+        "instructions": version.instructions,
+        "model_id": version.model_id,
+        "temperature": version.temperature,
+        "guardrails": version.guardrails,
+    }
+
+
+def _default_config_fields(settings: Settings) -> dict[str, object]:
+    if not settings.default_agent_model_id:
+        raise DefaultModelIdMissingError(
+            "DEFAULT_AGENT_MODEL_ID is not configured; refusing to substitute a guessed model id."
+        )
+    return {
+        "instructions": DEFAULT_INSTRUCTIONS,
+        "model_id": settings.default_agent_model_id,
+        "temperature": DEFAULT_TEMPERATURE,
+        "guardrails": DEFAULT_GUARDRAILS,
+    }
+
+
+async def _body(request: Request) -> dict[str, Any]:
+    if not await request.body():
+        return {}
+    payload = await request.json()
+    return payload if isinstance(payload, dict) else {}
+
+
+def _require_str(payload: dict[str, Any], key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise AppError(f"{key!r} is required.")
+    return value
 
 
 def _serialize_membership(membership: MembershipRow) -> dict[str, object]:
@@ -95,9 +168,205 @@ async def get_agent_config(
     agent_id: uuid.UUID,
     membership: MembershipRow = Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
-) -> dict[str, None]:
+) -> dict[str, dict[str, object] | None]:
     await _require_agent(repository, workspace_id, agent_id)
-    # Phase 1 owns AgentConfigVersion persistence; no version can exist
-    # yet, so a found agent always means "reachable, nothing published"
-    # rather than a failure.
-    return {"config": None}
+    # Deliberately the ACTIVE PUBLISHED version, never the draft — this is
+    # what "no effect until published" means (spec §4, §6) and what the UI
+    # displays. Editing a draft never changes this response.
+    active = await repository.get_active_config(workspace_id, agent_id)
+    return {"config": _serialize_config_version(active) if active is not None else None}
+
+
+@router.get("/workspaces/{workspace_id}/agents/{agent_id}/config/draft")
+async def get_agent_config_draft(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    settings: Settings = Depends(get_request_settings),
+    membership: MembershipRow = Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+    draft = await repository.get_draft_config(workspace_id, agent_id)
+    active = await repository.get_active_config(workspace_id, agent_id)
+    # A read must not write (spec §6): this never materializes a draft,
+    # even when none exists yet on a freshly created agent.
+    defaults = _config_fields(active) if active is not None else _default_config_fields(settings)
+    return {
+        "config": _serialize_config_version(draft) if draft is not None else None,
+        "defaults": defaults,
+    }
+
+
+@router.put("/workspaces/{workspace_id}/agents/{agent_id}/config/draft")
+async def put_agent_config_draft(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    request: Request,
+    membership: MembershipRow = Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, dict[str, object]]:
+    agent = await _require_agent(repository, workspace_id, agent_id)
+    if agent.status == "archived":
+        raise ConflictError("An archived agent's config cannot be edited; restore it first.")
+
+    payload = await _body(request)
+    instructions = payload.get("instructions", DEFAULT_INSTRUCTIONS)
+    model_id = _require_str(payload, "model_id")
+    temperature = payload.get("temperature", DEFAULT_TEMPERATURE)
+    guardrails = payload.get("guardrails", DEFAULT_GUARDRAILS)
+    reason = payload.get("reason")
+
+    draft = await repository.upsert_draft_config(
+        workspace_id,
+        agent_id,
+        instructions=instructions,
+        model_id=model_id,
+        temperature=temperature,
+        guardrails=guardrails,
+        actor_user_id=membership.user_id,
+        reason=reason,
+        request_id=get_request_id(),
+    )
+    return {"config": _serialize_config_version(draft)}
+
+
+@router.post("/workspaces/{workspace_id}/agents/{agent_id}/config/publish")
+async def publish_agent_config(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    request: Request,
+    membership: MembershipRow = Depends(require_membership("admin")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, dict[str, object]]:
+    agent = await _require_agent(repository, workspace_id, agent_id)
+    if agent.status == "archived":
+        raise ConflictError("An archived agent cannot be published; restore it first.")
+
+    draft = await repository.get_draft_config(workspace_id, agent_id)
+    if draft is None:
+        raise ConflictError("There is no draft to publish.")
+
+    if agent.status == "draft":
+        # Only the very first publish is an actual state transition; a
+        # republish of an already-published agent leaves `status`
+        # unchanged while a new version becomes active (see
+        # domain.agents module docstring).
+        try:
+            apply_transition("draft", "published")
+        except AgentTransitionError as exc:  # pragma: no cover - defensive, edges are static
+            raise ConflictError(str(exc)) from exc
+
+    payload = await _body(request)
+    published = await repository.publish_draft_config(
+        workspace_id,
+        agent_id,
+        draft_id=draft.id,
+        actor_user_id=membership.user_id,
+        reason=payload.get("reason"),
+        request_id=get_request_id(),
+    )
+    return {"config": _serialize_config_version(published)}
+
+
+@router.get("/workspaces/{workspace_id}/agents/{agent_id}/config/versions")
+async def list_agent_config_versions(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    membership: MembershipRow = Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, list[dict[str, object]]]:
+    await _require_agent(repository, workspace_id, agent_id)
+    versions = await repository.list_config_versions(workspace_id, agent_id)
+    return {"versions": [_serialize_config_version(v) for v in versions]}
+
+
+@router.post("/workspaces/{workspace_id}/agents", status_code=201)
+async def create_agent(
+    workspace_id: uuid.UUID,
+    request: Request,
+    membership: MembershipRow = Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, dict[str, object]]:
+    payload = await _body(request)
+    name = _require_str(payload, "name")
+    agent = await repository.create_agent(
+        workspace_id,
+        name=name,
+        actor_user_id=membership.user_id,
+        reason=payload.get("reason"),
+        request_id=get_request_id(),
+    )
+    return {"agent": _serialize_agent(agent)}
+
+
+@router.patch("/workspaces/{workspace_id}/agents/{agent_id}")
+async def update_agent(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    request: Request,
+    membership: MembershipRow = Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, dict[str, object]]:
+    agent = await _require_agent(repository, workspace_id, agent_id)
+    payload = await _body(request)
+
+    target_status = payload.get("status")
+    if target_status is not None:
+        # PATCH never sets "published" directly — that state is only
+        # reachable through POST .../config/publish (spec §4's "status
+        # derives" rule); anything else not one of the three enumerated
+        # edges is a 409 too (domain.agents module docstring).
+        if target_status not in ("archived", "draft"):
+            raise ConflictError(f"Cannot set agent status to {target_status!r} directly.")
+        try:
+            apply_transition(agent.status, target_status)
+        except AgentTransitionError as exc:
+            raise ConflictError(str(exc)) from exc
+        new_status = (
+            derive_status(agent.active_version_id, archived=False) if target_status == "draft" else "archived"
+        )
+        action = "agent.restore" if target_status == "draft" else "agent.archive"
+        agent = await repository.set_agent_status(
+            workspace_id,
+            agent_id,
+            new_status=new_status,
+            action=action,
+            actor_user_id=membership.user_id,
+            reason=payload.get("reason"),
+            request_id=get_request_id(),
+        )
+
+    name = payload.get("name")
+    if isinstance(name, str) and name.strip():
+        agent = await repository.rename_agent(
+            workspace_id,
+            agent_id,
+            name=name,
+            actor_user_id=membership.user_id,
+            reason=payload.get("reason"),
+            request_id=get_request_id(),
+        )
+
+    return {"agent": _serialize_agent(agent)}
+
+
+@router.post("/workspaces/{workspace_id}/agents/{agent_id}/duplicate", status_code=201)
+async def duplicate_agent(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    request: Request,
+    membership: MembershipRow = Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, dict[str, object]]:
+    await _require_agent(repository, workspace_id, agent_id)
+    payload = await _body(request)
+    name = payload.get("name")
+    agent = await repository.duplicate_agent(
+        workspace_id,
+        agent_id,
+        name=name if isinstance(name, str) and name.strip() else None,
+        actor_user_id=membership.user_id,
+        reason=payload.get("reason"),
+        request_id=get_request_id(),
+    )
+    return {"agent": _serialize_agent(agent)}

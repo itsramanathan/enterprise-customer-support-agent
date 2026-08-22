@@ -54,6 +54,13 @@ class _FakeRepository:
                 return agent
         return None
 
+    async def get_active_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> None:
+        # None of this file's fixtures ever publish a version (Phase 1
+        # ships no persistence for that yet at the time these tests were
+        # written) — slice 2's own tests in test_agent_config_and_lifecycle.py
+        # cover the populated case.
+        return None
+
     async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None:
         if user_id == CALLER_USER_ID and workspace_id in self._workspaces:
             return MembershipRow(workspace_id=workspace_id, workspace_name="Demo", user_id=user_id, role="owner")
