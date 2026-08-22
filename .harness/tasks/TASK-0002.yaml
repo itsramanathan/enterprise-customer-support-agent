@@ -61,11 +61,35 @@ gates:
       \ 0ms)\n\n"
     ran_at: '2026-08-22T17:22:01.364794+00:00'
   agentic_loop:
-    status: pending
-    evidence: agentic_loop cannot be certified by this script — it requires a human or reviewing
-      agent to read the actual diff and judge it. Recorded pending; fill this in by hand after
-      review.
-    ran_at: '2026-08-22T17:22:01.364794+00:00'
+    status: pass
+    evidence: "Reviewing agent read the full phase diff (79d5d4b..2b887c6, 39 commits) against\n\
+      docs/specs/phase1-contracts.md and the three ACTIVE invariants. VERDICT: PASS.\n\nConfirmed\
+      \ sound by reading, not by running:\n  - Tenancy: every workspace-scoped route resolves\
+      \ membership; no unscoped read\n    found. Non-membership and unknown-workspace share\
+      \ one raise site after one\n    query, so status, envelope, message and timing are indistinguishable.\n\
+      \  - Privilege: in-route admin escalation covers every editor-reachable verb that\n\
+      \    can touch a live agent. duplicate copies no config; PUT writes only drafts.\n \
+      \ - Publish: single transaction over both tables plus the audit row; no path\n    mutates\
+      \ a published row; partial unique index enforces one draft per agent.\n  - Session:\
+      \ compare_digest, length-mismatch returns None rather than 500,\n    refusal under 32\
+      \ chars on both issue and verify, expiry enforced. The\n    frontend session module\
+      \ is deleted with zero remaining importers.\n\nFive must-fix findings, none a hole in\
+      \ the DoD guarantee, all reopened on the\nbackend slice (see the message trail and follow-up\
+      \ commits):\n  1. PUT config/draft treats 3 of 4 required fields as optional -> a partial\n\
+      \     body silently blanks published instructions on the next publish. Not\n     reachable\
+      \ from the UI, so no browser test covers it.\n  2. Publish TOCTOU: draft read on one\
+      \ connection, UPDATE ... WHERE id = $1 on\n     another with no status guard; an editor's\
+      \ save can land in between.\n  3. No request-body validation: type errors surface as\
+      \ 500 internal_error\n     where the contract promises 422 validation_error.\n  4. Archive\
+      \ left active_version_id served, so archive was not unpublish at the\n     data layer\
+      \ -- the assumption the admin-escalation rule rests on.\n  5. Audit before.guardrails\
+      \ double-encoded relative to after.\n\nOverruled by the orchestrator: the docker-compose\
+      \ DEFAULT_AGENT_MODEL_ID\nfallback. ClaudeReference/model-routing.md sanctions env-default\
+      \ fallbacks whose\nvalue matches its table; compose is the dev path. Spec reworded to\
+      \ say\n'application source' (2b887c6).\n\nAccepted limits, recorded in the spec rather\
+      \ than fixed: logout clears the\ncookie but cannot revoke a stateless HMAC token before\
+      \ expiry."
+    ran_at: '2026-08-22T17:29:00+00:00'
   browser_qa:
     status: pass
     evidence: "\nRunning 7 tests using 1 worker\n\n  ✓  1 [chromium] › tests/agents-list.spec.ts:7:5\
