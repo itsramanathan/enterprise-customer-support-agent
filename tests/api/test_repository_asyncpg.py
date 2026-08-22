@@ -126,3 +126,64 @@ def test_upsert_draft_config_audit_before_guardrails_is_a_dict_not_double_encode
     after = json.loads(str(args[8]))
     assert before["guardrails"] == {"pii": False}
     assert after["guardrails"] == {"pii": True}
+
+
+def test_publish_draft_config_refuses_when_agent_is_archived_at_lock_time(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # Round-3 review finding (FIX A): admin A's route reads the agent as
+    # status='draft' on one connection; admin B archives it before A's
+    # publish call acquires the row lock on a second connection. The old
+    # code trusted the caller and repointed active_version_id
+    # unconditionally, silently un-archiving the agent. publish_draft_config
+    # must re-read and lock the agent row itself and refuse when that
+    # fresh read shows 'archived' — proven here by giving the fake
+    # connection only ONE queued result (the agent lock read): if the
+    # method tried to go any further (fetch the draft, update anything),
+    # it would either IndexError or show up in `executed`.
+    connection = _FakeAsyncpgConnection([{"status": "archived"}])
+
+    async def _fake_connect(dsn: str) -> _FakeAsyncpgConnection:
+        return connection
+
+    monkeypatch.setattr("enterprise_support_agent.api.repository.asyncpg.connect", _fake_connect)
+    repository = AsyncpgWorkspaceAgentRepository(settings=SETTINGS)
+
+    result = asyncio.run(
+        repository.publish_draft_config(
+            WORKSPACE_ID, AGENT_ID, actor_user_id=ACTOR_ID, reason=None, request_id="req-2"
+        )
+    )
+
+    assert result is None
+    assert connection.executed == []
+
+
+def test_set_agent_status_refuses_when_agent_status_changed_concurrently(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The route validated an archive/restore transition against a status
+    # it read earlier, which can be stale by the time this transaction
+    # acquires the row lock. Only ONE fetchrow result is queued (the lock
+    # read, showing a status the caller did not expect); if the method
+    # proceeded to write anyway it would either IndexError fetching a
+    # second row or show up in `executed`.
+    connection = _FakeAsyncpgConnection([{"status": "archived"}])
+
+    async def _fake_connect(dsn: str) -> _FakeAsyncpgConnection:
+        return connection
+
+    monkeypatch.setattr("enterprise_support_agent.api.repository.asyncpg.connect", _fake_connect)
+    repository = AsyncpgWorkspaceAgentRepository(settings=SETTINGS)
+
+    result = asyncio.run(
+        repository.set_agent_status(
+            WORKSPACE_ID,
+            AGENT_ID,
+            expected_current_status="published",
+            new_status="archived",
+            action="agent.archive",
+            actor_user_id=ACTOR_ID,
+            reason=None,
+            request_id="req-3",
+        )
+    )
+
+    assert result is None
+    assert connection.executed == []

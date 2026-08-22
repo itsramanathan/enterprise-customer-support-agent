@@ -150,14 +150,23 @@ class _FakeRepository:
         workspace_id: uuid.UUID,
         agent_id: uuid.UUID,
         *,
+        expected_current_status: str,
         new_status: str,
         action: str,
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-    ) -> AgentRow:
-        before_status = self.agents[agent_id].status
-        updated = replace(self.agents[agent_id], status=new_status)
+    ) -> AgentRow | None:
+        # FIX A (agentic_loop review round 3): the caller's `new_status`
+        # was decided against a status the ROUTE read on an earlier call,
+        # which can be stale by the time this runs. Refuse rather than
+        # blindly overwrite if the agent's actual current status no
+        # longer matches what the route validated the transition
+        # against — the route surfaces this as 409.
+        current = self.agents[agent_id]
+        if current.status != expected_current_status:
+            return None
+        updated = replace(current, status=new_status)
         self.agents[agent_id] = updated
         await write_audit_event(
             self.audit_connection,
@@ -168,7 +177,7 @@ class _FakeRepository:
             resource_id=agent_id,
             request_id=request_id,
             reason=reason,
-            before={"status": before_status},
+            before={"status": expected_current_status},
             after={"status": new_status},
         )
         return updated
@@ -266,6 +275,12 @@ class _FakeRepository:
         # second call has a window where an editor's concurrent PUT lands
         # in between, publishing content the admin never saw. Returns
         # None when there is nothing to publish; the route surfaces 409.
+        #
+        # FIX A (round 3): also re-checks the AGENT's current status here,
+        # not just what the route observed earlier — publishing an agent
+        # a concurrent admin just archived would silently un-archive it.
+        if self.agents[agent_id].status == "archived":
+            return None
         draft = await self.get_draft_config(workspace_id, agent_id)
         if draft is None:
             return None
@@ -744,3 +759,171 @@ def test_archived_agent_config_is_null_even_though_active_version_id_is_still_se
     assert response.status_code == 200
     assert response.json() == {"config": None}
     assert repository.agents[AGENT_ID].active_version_id == published_id
+
+
+# --- FIX A: set_agent_status refuses on a stale expected_current_status ----
+
+
+async def _call_set_agent_status_directly(repository: "_FakeRepository", *, expected: str, new_status: str) -> AgentRow | None:
+    return await repository.set_agent_status(
+        WORKSPACE_ID,
+        AGENT_ID,
+        expected_current_status=expected,
+        new_status=new_status,
+        action="agent.archive",
+        actor_user_id=ADMIN_USER,
+        reason=None,
+        request_id="req-direct",
+    )
+
+
+def test_set_agent_status_refuses_when_the_expected_current_status_is_stale() -> None:
+    import asyncio
+
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _published_agent()})
+    # Simulate a concurrent mutation: by the time this call's transaction
+    # would run, the agent is no longer "published" as the caller expects.
+    repository.agents[AGENT_ID] = replace(repository.agents[AGENT_ID], status="archived")
+
+    result = asyncio.run(_call_set_agent_status_directly(repository, expected="published", new_status="archived"))
+
+    assert result is None
+    calls_before = len(repository.audit_connection.calls)
+    assert calls_before == 0  # no audit event for a refused mutation
+
+
+# --- FIX B: temperature is bounded to fit NUMERIC(3,2) ----------------------
+
+
+def test_put_draft_temperature_above_upper_bound_is_422() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft",
+        json=_draft_body(temperature=10.0),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_put_draft_temperature_below_lower_bound_is_422() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft",
+        json=_draft_body(temperature=-3.0),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_put_draft_temperature_at_bounds_is_accepted() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    low = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body(temperature=0.0)
+    )
+    high = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body(temperature=2.0)
+    )
+
+    assert low.status_code == 200
+    assert high.status_code == 200
+
+
+# --- FIX C: reason-only-optional routes tolerate an absent body ------------
+
+
+def test_publish_with_no_body_at_all_is_not_422() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    editor_client = _client(repository)
+    editor_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+    editor_client.put(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft", json=_draft_body())
+
+    admin_client = _client(repository)
+    admin_client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
+    response = admin_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/publish")
+
+    assert response.status_code == 200
+
+
+def test_duplicate_with_no_body_at_all_is_not_422() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/duplicate")
+
+    assert response.status_code == 201
+
+
+def test_patch_agent_with_no_body_at_all_is_not_422() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}")
+
+    assert response.status_code == 200
+
+
+# --- FIX D: whitespace-only required fields are rejected, not accepted -----
+
+
+def test_create_agent_whitespace_only_name_is_422() -> None:
+    repository = _FakeRepository(memberships=_memberships())
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents", json={"name": "   "})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_put_draft_whitespace_only_model_id_is_422() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.put(
+        f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/config/draft",
+        json=_draft_body(model_id="   "),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_create_agent_name_is_stripped() -> None:
+    repository = _FakeRepository(memberships=_memberships())
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/agents", json={"name": "  Support Bot  "})
+
+    assert response.status_code == 201
+    assert response.json()["agent"]["name"] == "Support Bot"
+
+
+def test_patch_agent_whitespace_only_name_is_treated_as_not_provided() -> None:
+    # PATCH's `name` is optional, unlike CreateAgentBody.name /
+    # DraftConfigBody.model_id: the pre-refactor route silently treated a
+    # blank name as "no rename requested" rather than rejecting it, and
+    # this restores that exact semantic rather than newly rejecting it.
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"name": "   "})
+
+    assert response.status_code == 200
+    assert response.json()["agent"]["name"] == "Demo Agent"
