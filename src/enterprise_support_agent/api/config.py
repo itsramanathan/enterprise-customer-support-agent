@@ -9,6 +9,9 @@ Env vars:
                            postgresql://support_agent:support_agent_dev_only@localhost:5432/support_agent)
   REDIS_URL               Redis DSN, e.g. redis://host:6379/0 (default: redis://localhost:6379/0)
   CORS_ALLOWED_ORIGINS    Comma-separated origins (default: http://localhost:3000,http://localhost:5173)
+  SESSION_SECRET          HMAC-SHA256 signing secret for `ecsa_session` (spec §1), minimum 32
+                           chars. Missing or short => session issue/verify both refuse (fail
+                           closed, INV-SEC-0001). No default: this must be set explicitly.
 
 No model identifiers live here: Phase 0 makes no model calls, so there is
 nothing to route through config yet. When a phase adds one, it resolves the
@@ -40,6 +43,7 @@ class Settings(BaseSettings):
         default="http://localhost:3000,http://localhost:5173",
         validation_alias="CORS_ALLOWED_ORIGINS",
     )
+    session_secret: str | None = None
 
     @property
     def cors_allowed_origins(self) -> list[str]:

@@ -17,8 +17,7 @@ NOW = datetime(2026, 8, 22, tzinfo=timezone.utc)
 
 
 def _settings(*, secret: str | None = VALID_SECRET) -> Settings:
-    kwargs = {} if secret is None else {"session_secret": secret}
-    return Settings(**kwargs)
+    return Settings(session_secret=secret)
 
 
 def test_round_trips_a_correctly_signed_cookie() -> None:
