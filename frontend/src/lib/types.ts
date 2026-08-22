@@ -40,23 +40,54 @@ export interface Agent {
   workspace_id: string;
   name: string;
   status: AgentConfigStatus;
+  // Phase 1 additions (docs/specs/phase1-contracts.md §6): production reads
+  // active_version_id, never the draft — this is what "no effect until published" means.
+  active_version_id: string | null;
+  active_version_number: number | null;
   created_at: string;
   updated_at: string;
 }
 
+// Mirrors agent_config_versions (phase1-contracts.md §4) exactly — field names are the wire
+// shape, not a frontend convenience shape. Do not rename to camelCase or restructure
+// model fields; `model_id` is resolved through config/env on the backend, never a literal.
 export interface AgentConfigVersion {
   id: string;
   workspace_id: string;
   agent_id: string;
-  version: number;
+  version_number: number;
   status: AgentConfigStatus;
   instructions: string;
-  guardrails: string;
-  model_config: {
-    provider: string;
-    model: string;
-    temperature: number;
-  };
+  model_id: string;
+  temperature: number;
+  guardrails: Record<string, unknown>;
   created_by: string;
   created_at: string;
+  published_at: string | null;
+}
+
+export interface UserRecord {
+  id: string;
+  email: string;
+}
+
+export type WorkspaceRole = "viewer" | "editor" | "admin" | "owner";
+
+export interface WorkspaceMembership {
+  id: string;
+  name: string;
+  role: WorkspaceRole;
+}
+
+export interface AuthMeResponse {
+  user: UserRecord;
+  workspaces: WorkspaceMembership[];
+}
+
+export interface AgentConfigVersionSummary {
+  id: string;
+  version_number: number;
+  status: AgentConfigStatus;
+  created_at: string;
+  published_at: string | null;
 }
