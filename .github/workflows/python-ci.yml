@@ -1,0 +1,31 @@
+# Python tests + type check, per .harness/product_build_memory.md §6 Phase 0
+# ("Add CI checks for Python tests/type checks"). Runs on any change under
+# the Python package; installs mypy/pytest directly rather than editing
+# pyproject.toml, since that file is owned by the API slice.
+name: python-ci
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  test-and-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and test tooling
+        run: |
+          pip install --no-cache-dir -e .
+          pip install --no-cache-dir pytest mypy
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Run type check
+        run: mypy src
