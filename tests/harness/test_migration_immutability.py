@@ -68,6 +68,30 @@ def check_revisions(versions_dir: Path, manifest: dict[str, str]) -> tuple[list[
     return mutated, new
 
 
+def test_every_revision_on_disk_is_pinned_in_the_manifest():
+    """A revision missing from MANIFEST is invisible to the immutability
+    check: `check_revisions` sorts it into `new`, and the mutation test
+    discards that half of the tuple, so an unpinned revision can be edited
+    in place with the whole suite green.
+
+    That is not hypothetical — it is how `0003_identity_tenancy_audit`
+    (users, workspace_memberships, audit_events, i.e. the schema the entire
+    tenancy boundary rests on) went unprotected while 0001, 0002 and 0004
+    were pinned. Discovering it required a human reading the manifest, which
+    is exactly the kind of check that should not depend on someone looking.
+
+    In this repo every revision on disk is applied — the compose `migrate`
+    service runs them on startup — so "on disk but unpinned" always means
+    "applied but unprotected".
+    """
+    _mutated, new = check_revisions(VERSIONS_DIR, MANIFEST)
+    assert new == [], (
+        f"revision(s) {new} exist on disk but are absent from MANIFEST, so "
+        "INV-DB-0001 is not enforced for them and they could be edited in "
+        "place undetected. Record each one's sha256 in MANIFEST."
+    )
+
+
 def test_no_applied_revision_has_been_edited_since_recorded():
     mutated, _new = check_revisions(VERSIONS_DIR, MANIFEST)
     assert mutated == [], (
