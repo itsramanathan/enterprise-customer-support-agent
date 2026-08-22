@@ -32,5 +32,11 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      # Covers the session-signing and open-redirect tests. Without this step the
+      # auth suite exists but gates nothing, which is how the unsigned-cookie bug
+      # reached a pushed commit (see .harness/learned/experiences/EXP-0001).
+      - name: Test
+        run: npm run test
+
       - name: Build
         run: npm run build
