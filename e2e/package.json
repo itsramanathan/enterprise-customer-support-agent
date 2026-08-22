@@ -1,0 +1,12 @@
+{
+  "name": "enterprise-customer-support-agent-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Browser QA gate — Playwright suite run against the docker-compose stack. Kept out of frontend/'s dependency tree deliberately.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.1"
+  }
+}

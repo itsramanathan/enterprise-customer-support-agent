@@ -1,0 +1,79 @@
+# Browser QA gate. python-ci.yml and frontend-ci.yml check units, lint, types, and build —
+# none of them open a browser, and three real defects (unsigned session cookie, a /login <->
+# /agents redirect loop on an invalid cookie, and a collapsed agent card) passed all three and
+# were only caught by hand. This workflow is the missing layer: it stands up the real compose
+# stack and drives it with Playwright.
+name: harness-gate
+
+on:
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  browser-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the compose stack
+        run: docker compose up -d --build
+
+      - name: Wait for frontend and API health
+        run: |
+          for service in app frontend; do
+            echo "Waiting on $service..."
+            for i in $(seq 1 60); do
+              status=$(docker inspect --format='{{.State.Health.Status}}' "enterprise-customer-support-agent-${service}-1" 2>/dev/null || echo "starting")
+              if [ "$status" = "healthy" ]; then
+                echo "$service is healthy"
+                break
+              fi
+              if [ "$i" = "60" ]; then
+                echo "$service did not become healthy in time" >&2
+                docker compose logs "$service" >&2
+                exit 1
+              fi
+              sleep 5
+            done
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.18.1"
+          cache: npm
+          cache-dependency-path: e2e/package.json
+
+      - name: Install Playwright suite
+        working-directory: e2e
+        run: npm install
+
+      - name: Install Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright suite
+        working-directory: e2e
+        env:
+          E2E_BASE_URL: http://localhost:3000
+        run: npx playwright test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          retention-days: 14
+
+      - name: Upload failure traces and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Tear down the compose stack
+        if: always()
+        run: docker compose down -v
