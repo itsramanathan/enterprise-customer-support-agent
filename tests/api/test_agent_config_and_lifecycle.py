@@ -457,24 +457,55 @@ def test_publish_writes_exactly_one_audit_event_though_it_touches_two_tables() -
 # --- lifecycle state machine / 409 -----------------------------------------
 
 
-def test_archiving_a_never_published_draft_agent_is_409() -> None:
-    # Not one of the three enumerated edges (draft->published,
-    # published->archived, archived->draft) — see domain/agents.py.
+def test_editor_can_archive_a_never_published_draft_agent() -> None:
+    # draft->archived: allowed per spec amendment 291e15a. Archiving an
+    # agent that never published changes nothing anyone can see, so it
+    # stays editor tier (§3's amended role matrix gates by production
+    # impact, not by verb).
     repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _draft_agent()})
     client = _client(repository)
     client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
 
     response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "archived"})
 
-    assert response.status_code == 409
-    assert response.json()["code"] == "conflict"
+    assert response.status_code == 200
+    assert response.json()["agent"]["status"] == "archived"
 
 
-def test_archive_then_restore_round_trip() -> None:
-    published_agent = replace(_draft_agent(), status="published", active_version_id=uuid.uuid4(), active_version_number=1)
-    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: published_agent})
+def _published_agent() -> AgentRow:
+    return replace(_draft_agent(), status="published", active_version_id=uuid.uuid4(), active_version_number=1)
+
+
+def test_editor_is_refused_archiving_a_published_agent() -> None:
+    # Archiving a live agent takes it out of production — the same impact
+    # as unpublishing — so it requires admin even though "archive" sits at
+    # editor tier for a never-published agent.
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _published_agent()})
     client = _client(repository)
     client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "archived"})
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "forbidden"
+
+
+def test_editor_is_refused_restoring_a_previously_published_agent() -> None:
+    archived_but_was_published = replace(_published_agent(), status="archived")
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: archived_but_was_published})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(EDITOR_USER))
+
+    response = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "draft"})
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "forbidden"
+
+
+def test_admin_archive_then_restore_round_trip_on_a_published_agent() -> None:
+    repository = _FakeRepository(memberships=_memberships(), agents={AGENT_ID: _published_agent()})
+    client = _client(repository)
+    client.cookies.set(auth.SESSION_COOKIE, _cookie_for(ADMIN_USER))
 
     archived = client.patch(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}", json={"status": "archived"})
     assert archived.status_code == 200
