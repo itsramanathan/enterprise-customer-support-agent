@@ -84,6 +84,17 @@ export interface AuthMeResponse {
   workspaces: WorkspaceMembership[];
 }
 
+// GET .../config/draft's `defaults` (docs/specs/phase1-contracts.md §6): the backend-supplied
+// starting point for a not-yet-materialized draft. The frontend renders `config ?? defaults`
+// and never invents these values itself — model_id in particular is resolved server-side from
+// DEFAULT_AGENT_MODEL_ID, never a frontend literal.
+export interface DraftConfigDefaults {
+  instructions: string;
+  model_id: string;
+  temperature: number;
+  guardrails: Record<string, unknown>;
+}
+
 export interface AgentConfigVersionSummary {
   id: string;
   version_number: number;
