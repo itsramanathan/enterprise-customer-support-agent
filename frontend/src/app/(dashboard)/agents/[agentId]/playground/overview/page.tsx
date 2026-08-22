@@ -1,5 +1,5 @@
 import { apiClient } from "@/lib/api-client";
-import { DEMO_WORKSPACE_ID } from "@/lib/workspace";
+import { getCurrentWorkspace } from "@/lib/workspace";
 import { EmptyState } from "@/components/states/EmptyState";
 import { ErrorState } from "@/components/states/ErrorState";
 
@@ -8,7 +8,8 @@ export default async function PlaygroundOverviewPage({ params }: { params: Promi
 
   let config;
   try {
-    ({ config } = await apiClient.getAgentConfig(DEMO_WORKSPACE_ID, agentId));
+    const workspace = await getCurrentWorkspace();
+    ({ config } = await apiClient.getAgentConfig(workspace.id, agentId));
   } catch (error) {
     return <ErrorState error={error} />;
   }
@@ -26,13 +27,11 @@ export default async function PlaygroundOverviewPage({ params }: { params: Promi
   return (
     <dl className="agent-card">
       <dt>Model</dt>
-      <dd>
-        {config.model_config.provider} / {config.model_config.model}
-      </dd>
+      <dd>{config.model_id}</dd>
       <dt>Temperature</dt>
-      <dd>{config.model_config.temperature}</dd>
+      <dd>{config.temperature}</dd>
       <dt>Published version</dt>
-      <dd>{config.version}</dd>
+      <dd>{config.version_number}</dd>
     </dl>
   );
 }
