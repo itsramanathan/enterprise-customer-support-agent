@@ -1,37 +1,19 @@
-import { AgentConfigVersion } from "./types";
-
-// docs/specs/phase1-contracts.md §4 defaults, used only when an agent has neither a draft
-// row nor an active published version yet.
-const CONTRACT_DEFAULTS: Pick<AgentConfigVersion, "instructions" | "model_id" | "temperature" | "guardrails"> = {
-  instructions: "",
-  model_id: "",
-  temperature: 0.2,
-  guardrails: {},
-};
+import { AgentConfigVersion, DraftConfigDefaults } from "./types";
 
 /**
- * GET .../config/draft returns `{"config": null}` when the agent has no draft row yet — a
- * read must not write, so the backend never materializes one just to answer a GET (§6). This
- * seeds the SAME behavior client-side for the *editor's initial state*: fork the active
- * published version's content when one exists, otherwise the §4 defaults. Nothing here calls
- * the API — the real draft row is only created when the user actually saves, via
- * PUT .../config/draft.
+ * GET .../config/draft returns `{"config": null, "defaults": {...}}` when the agent has no
+ * draft row yet — a read must not write, so the backend never materializes one to answer a
+ * GET (docs/specs/phase1-contracts.md §6). The backend always supplies `defaults`; this is
+ * just `config ?? defaults`, wrapped with the row scaffolding (id, version_number, timestamps)
+ * the editor needs to treat a not-yet-saved draft the same shape as a real one. It never
+ * invents business defaults (temperature, model_id, guardrails) itself.
  */
 export function resolveDraftConfig(
   draft: AgentConfigVersion | null,
-  active: AgentConfigVersion | null,
+  defaults: DraftConfigDefaults,
   context: { agentId: string; workspaceId: string },
 ): AgentConfigVersion {
   if (draft) return draft;
-
-  const seed = active
-    ? {
-        instructions: active.instructions,
-        model_id: active.model_id,
-        temperature: active.temperature,
-        guardrails: active.guardrails,
-      }
-    : CONTRACT_DEFAULTS;
 
   return {
     id: "",
@@ -42,6 +24,6 @@ export function resolveDraftConfig(
     created_by: "",
     created_at: "",
     published_at: null,
-    ...seed,
+    ...defaults,
   };
 }

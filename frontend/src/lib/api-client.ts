@@ -7,6 +7,7 @@ import {
   AgentConfigVersion,
   AgentConfigVersionSummary,
   AuthMeResponse,
+  DraftConfigDefaults,
 } from "./types";
 import { SESSION_COOKIE } from "./auth/session-cookie";
 
@@ -147,10 +148,12 @@ export const apiClient = {
     request<{ config: AgentConfigVersion | null }>(
       `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config`,
     ),
-  // Returns {config: null} when the agent has no draft row yet — a read must not write, so
-  // this never materializes one. PUT below is what actually creates a draft.
+  // Returns {config: null, defaults: {...}} when the agent has no draft row yet — a read
+  // must not write, so this never materializes one. `defaults` is always backend-supplied
+  // (never fabricated here — see src/lib/draft-config.ts). PUT below is what actually
+  // creates a draft.
   getDraftConfig: (workspaceId: string, agentId: string) =>
-    request<{ config: AgentConfigVersion | null }>(
+    request<{ config: AgentConfigVersion | null; defaults: DraftConfigDefaults }>(
       `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config/draft`,
     ),
   putDraftConfig: (workspaceId: string, agentId: string, input: DraftConfigInput) =>

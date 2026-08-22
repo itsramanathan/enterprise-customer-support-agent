@@ -22,13 +22,13 @@ export default async function BuildInstructionsPage({
       apiClient.getDraftConfig(workspace.id, agentId),
     ]);
 
-    // GET .../config/draft returns {config: null} when the agent has no draft row yet — not
-    // 404 (docs/specs/phase1-contracts.md §6: a read must not write, and "no draft yet" is
-    // the normal state of a freshly created agent). resolveDraftConfig seeds the editor's
-    // initial state the same way PUT would materialize it: fork the active published version,
-    // or the §4 defaults. It does not itself write anything.
+    // GET .../config/draft returns {config: null, defaults: {...}} when the agent has no
+    // draft row yet — not 404 (docs/specs/phase1-contracts.md §6: a read must not write, and
+    // "no draft yet" is the normal state of a freshly created agent). `defaults` is always
+    // backend-supplied; resolveDraftConfig only renders config ?? defaults, it never
+    // fabricates a model_id or duplicates the temperature/guardrails defaults itself.
     loaded = {
-      draft: resolveDraftConfig(draftResult.config, activeResult.config, {
+      draft: resolveDraftConfig(draftResult.config, draftResult.defaults, {
         agentId,
         workspaceId: workspace.id,
       }),
