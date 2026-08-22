@@ -77,6 +77,110 @@ Not present in either the Codex RCA or the Fable draft:
   those obligations explicit first; the tension is real and is recorded here
   rather than resolved silently.
 
+## AMENDMENT 1 — the missing layer: invariants, universally quantified
+
+The owner's objection, accepted: **the plan below is still incident-shaped.** It
+inverts retrieval from incidents to risks, which is an improvement, but every
+mechanism it proposes is quantified over *things somebody declared*. The risk
+YAML enumerates surfaces a person wrote down. The generators fire on those
+surfaces. If a surface is never declared, nothing fires — and failing to declare
+is the ordinary failure mode, not an exotic one. A declaration-driven harness
+covers exactly what someone remembered, which is the same weakness as an
+incident-driven one wearing a better hat.
+
+An invariant is different in kind, not degree. It is a property that must hold
+for **every** instance in the system — including instances that do not exist yet
+— and it is true whether or not any bug ever demonstrated it. Tests written from
+bugs cover the bugs. The system runs as a whole.
+
+### Enforcement strength, strongest first
+
+| Level | Mechanism | Example |
+|---|---|---|
+| 1 | Impossible by construction | DB constraint, NOT NULL, partial unique index, transaction |
+| 2 | **Universally checked** — one check ranging over every instance discovered *from code* | "every workspace-scoped route has a membership dependency" |
+| 3 | Per-instance tested | a test for this route |
+| 4 | Reviewed | an agent read the diff |
+| 5 | Documented | the spec says so |
+
+The plan below operates at levels 3-5. Invariants belong at 1-2. The distinction
+that matters: a level-2 check needs **no YAML entry when a new route is added** —
+the new route is discovered by enumeration and must satisfy the property or the
+suite fails. Coverage grows with the system instead of with the diligence of
+whoever filled in a form.
+
+The one true invariant in the harness today proves the shape works:
+`test_every_revision_on_disk_is_pinned_in_the_manifest` ranges over
+`migrations/versions/*` and fails on anything unpinned. It caught nothing until
+it was generalized from "0003 is missing" to "everything on disk must be
+covered" — the exact move this amendment argues for, applied once, by accident.
+
+### Feasibility — verified, not assumed
+
+FastAPI's route table is introspectable, so level-2 checks are ~20 lines. Run
+against HEAD while writing this:
+
+```
+total APIRoutes discovered from code: 17
+workspace-scoped routes:              10
+without a membership dependency:       0
+```
+
+(FastAPI 0.141's `app.routes` wraps included routers in `_IncludedRouter`;
+reach the `APIRoute` objects via `route.original_router.routes`, then walk
+`route.dependant.dependencies` recursively.)
+
+### Candidate invariant set — deliberately small
+
+Admission test, all three required: **(a)** non-negotiable regardless of phase,
+**(b)** mechanically checkable over *all* instances, **(c)** stable as the system
+grows. Anything needing per-case judgment is a risk item, not an invariant. Cap
+the set near ten; forty aspirational invariants is the same failure as a long
+checklist.
+
+| Id | Invariant | Universal check | Level |
+|---|---|---|---|
+| I1 | Every workspace-scoped route resolves membership | enumerate routes; assert a membership dependency in each dependant tree | 2 |
+| I2 | Non-membership is indistinguishable from non-existence | for **every** workspace-scoped route, assert the two response bodies are byte-identical | 2 |
+| I3 | Every mutating route parses a typed body model | enumerate routes; assert no raw `Request`/`dict` body param | 2 |
+| I4 | A read-then-write on one row happens under a lock in one transaction | AST-walk repository methods; flag any containing both a SELECT and a write to the same table without `transaction()` + `FOR UPDATE` | 2 |
+| I5 | A published config version is never mutated | DB-level: forbid UPDATE of rows with `status='published'` | **1** |
+| I6 | Every mutating route emits an audit event | enumerate mutating routes; assert each maps to an audit action | 2 |
+| I7 | Every required setting is supplied to every service that constructs it | introspect `Settings` fields without defaults vs compose env per service | 2 |
+| I8 | Every applied migration is hash-pinned | exists today | 2 |
+
+I2 is the instructive one. Phase 1 has exactly **one** hand-written test asserting
+byte-identical 404s, on **one** route. As an invariant it is written once and
+ranges over all ten — and over the eleventh, added next phase by someone who
+never read this document. That is the difference the owner is pointing at.
+
+I5 shows why level 1 beats level 2 where it is available: a database that refuses
+the UPDATE cannot be talked out of it by a future code path, and needs no test to
+stay true.
+
+### What this changes in the plan below
+
+- **New Phase A0, ahead of everything**: build the invariant runner and I1-I3
+  (~1 day; I1 is verified above at ~20 lines). Highest generative value per hour
+  in the whole plan, because it is the only layer that covers surfaces nobody
+  declared.
+- The risk YAML (Phase B) **stays**, with its role narrowed and made honest: it
+  is for what is *specific* to a change — this state machine, these actors, this
+  contended pair. It is no longer asked to be the primary coverage mechanism,
+  because a per-task artifact structurally cannot be.
+- `check.py` (A3) additionally asserts every invariant record has an executable
+  universal check, not a per-instance test. `INV-SEC-0001`'s current
+  `proof.path` pointing at a single deleted file is precisely the anti-pattern:
+  a system-wide property proven by one file's existence.
+
+### The trap this must avoid
+
+Do not promote a phase-local convention to an invariant. That is exactly how
+`add-api-route.md` turned a Phase 0 simplification into a rule that later *caused*
+a defect (fact F). An invariant that stops being true when the architecture
+matures was never an invariant — it was a convention, and conventions belong in
+skills with `expires_when:` set.
+
 ---
 
 # Harness Redesign Plan (Fable)
