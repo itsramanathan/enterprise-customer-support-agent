@@ -64,11 +64,25 @@ Role matrix (`viewer < editor < admin < owner`):
 | Action | viewer | editor | admin | owner |
 |---|---|---|---|---|
 | read agents / config / versions | yes | yes | yes | yes |
-| create / rename / duplicate / archive agent | no | yes | yes | yes |
+| create / rename / duplicate agent | no | yes | yes | yes |
+| archive / restore an agent that has NEVER published | no | yes | yes | yes |
+| **archive / restore an agent with `active_version_id` set** | no | no | yes | yes |
 | edit draft config | no | yes | yes | yes |
 | **publish a version** | no | no | yes | yes |
 | manage members | no | no | yes | yes |
 | delete workspace, transfer ownership | no | no | no | yes |
+
+**Roles gate by production impact, not by verb.** Archiving an agent that is live takes it
+out of production, and restoring it puts it back — the same impact as publishing and
+unpublishing, reached through a different verb. Leaving those at editor tier while publish
+requires admin would let an editor unpublish anything they could not have published. So the
+check is on the agent's state, not the endpoint's name: an agent with `active_version_id`
+set requires admin to archive or restore; one that has never published stays editor tier,
+because archiving it changes nothing a user can see.
+
+Implement this by escalating inside the route after loading the agent, not with a second
+static dependency — the required role is not known until the agent's state is.
+
 
 ## 4. Agent config versioning — "no effect until published"
 
@@ -100,15 +114,26 @@ Rules:
 - The next edit after a publish **forks a new draft** copied from the active version with
   `version_number + 1`. Published rows are immutable.
 - `agents.status` derives: no `active_version_id` → `draft`; set → `published`; explicit
-  archive → `archived`. Transitions draft→published→archived, archived→draft (restore).
-  Anything else → 409.
+  archive → `archived`. Allowed transitions: draft→published, draft→archived,
+  published→archived, archived→draft (restore). Anything else → 409.
+
+  `draft→archived` is explicitly allowed: abandoning an agent that never published is an
+  ordinary thing to do, the UI offers archive on every row, and refusing it would 409 in the
+  browser for a user who simply changed their mind. Restore re-derives status from
+  `active_version_id` rather than forcing `draft`, so an agent that was published before
+  being archived returns as `published` — which is precisely why restore is admin-gated
+  above.
 
 ## 5. Audit event — DEC-10's approval contract
 
 DEC-10 default: **Backstage/operator copilot is post-1.0, but its approval contract lands
-now.** Every mutating endpoint carries an actor and an optional reason and emits exactly
-one audit event in the same transaction as the mutation, so an approval layer can wrap
-these endpoints later without reshaping them.
+now.** Every mutating endpoint carries an actor and an optional reason and emits one audit
+event **per mutation** — in the same transaction as that mutation — so an approval layer can
+wrap them later without reshaping the endpoints.
+
+Per mutation, not per request: a `PATCH` that changes a name and a status performs two
+mutations and writes two events. That is the more useful granularity anyway, since an
+approval layer approves changes, not HTTP verbs.
 
     audit_events(
       id uuid pk,
