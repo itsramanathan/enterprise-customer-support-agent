@@ -20,9 +20,10 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
-from enterprise_support_agent.api.errors import AppError, ConflictError, ForbiddenError, NotFoundError
+from enterprise_support_agent.api.errors import ConflictError, ForbiddenError, NotFoundError
 from enterprise_support_agent.api.repository import (
     AgentConfigVersionRow,
     AgentRow,
@@ -37,14 +38,60 @@ from enterprise_support_agent.api.tenancy import (
 from enterprise_support_agent.api.tenancy import ROLE_LEVELS, require_membership, require_session
 from enterprise_support_agent.domain.agents import AgentTransitionError, apply_transition, derive_status
 
-# Default config values a brand-new draft forks from when the agent has
-# never been published (spec §4, §6). Only `model_id` is externally
-# configured (DEFAULT_AGENT_MODEL_ID) — these are literal, not model ids.
+# Default config values GET .../config/draft's `defaults` payload falls
+# back to when the agent has never published (spec §4, §6) — surfaced to
+# the client, never substituted for a missing PUT field (agentic_loop
+# review FIX 1/3: all four config fields are required on PUT, see
+# DraftConfigBody below). These deliberately mirror
+# migrations/versions/0004_agent_config_versions.py's column defaults;
+# that migration is applied and immutable (INV-DB-0001) so it can't
+# import these, and every INSERT this module makes always supplies
+# explicit values — the DB defaults are a defensive fallback that's never
+# actually exercised, and this module's constants are the values the API
+# contract (and any drift check) should be read against. Only `model_id`
+# is externally configured (DEFAULT_AGENT_MODEL_ID) — these are literal,
+# not model ids.
 DEFAULT_INSTRUCTIONS = ""
 DEFAULT_TEMPERATURE = 0.20
 DEFAULT_GUARDRAILS: dict[str, Any] = {}
 
 router = APIRouter(prefix="/api/v1")
+
+
+class CreateAgentBody(BaseModel):
+    name: str = Field(min_length=1)
+    reason: str | None = None
+
+
+class UpdateAgentBody(BaseModel):
+    name: str | None = Field(default=None, min_length=1)
+    status: str | None = None
+    reason: str | None = None
+
+
+class DuplicateAgentBody(BaseModel):
+    name: str | None = Field(default=None, min_length=1)
+    reason: str | None = None
+
+
+class DraftConfigBody(BaseModel):
+    """Spec §6: all four fields are required on PUT — no partial-update
+    semantic exists. A missing or wrong-typed field 422s (FastAPI's own
+    RequestValidationError handler, already installed, produces spec §6's
+    `validation_error` envelope) rather than a route-literal default
+    silently substituting for it (agentic_loop review FIX 1: that could
+    wipe a published agent's instructions on the next publish) or an
+    unhandled asyncpg type error surfacing as a generic 500 (FIX 3)."""
+
+    instructions: str
+    model_id: str = Field(min_length=1)
+    temperature: float
+    guardrails: dict[str, Any]
+    reason: str | None = None
+
+
+class PublishBody(BaseModel):
+    reason: str | None = None
 
 
 def _serialize_agent(agent: AgentRow) -> dict[str, object]:
@@ -96,20 +143,6 @@ def _default_config_fields(settings: Settings) -> dict[str, object]:
         "temperature": DEFAULT_TEMPERATURE,
         "guardrails": DEFAULT_GUARDRAILS,
     }
-
-
-async def _body(request: Request) -> dict[str, Any]:
-    if not await request.body():
-        return {}
-    payload = await request.json()
-    return payload if isinstance(payload, dict) else {}
-
-
-def _require_str(payload: dict[str, Any], key: str) -> str:
-    value = payload.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise AppError(f"{key!r} is required.")
-    return value
 
 
 def _serialize_membership(membership: MembershipRow) -> dict[str, object]:
@@ -201,7 +234,7 @@ async def get_agent_config_draft(
 async def put_agent_config_draft(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    request: Request,
+    body: DraftConfigBody,
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
@@ -209,22 +242,15 @@ async def put_agent_config_draft(
     if agent.status == "archived":
         raise ConflictError("An archived agent's config cannot be edited; restore it first.")
 
-    payload = await _body(request)
-    instructions = payload.get("instructions", DEFAULT_INSTRUCTIONS)
-    model_id = _require_str(payload, "model_id")
-    temperature = payload.get("temperature", DEFAULT_TEMPERATURE)
-    guardrails = payload.get("guardrails", DEFAULT_GUARDRAILS)
-    reason = payload.get("reason")
-
     draft = await repository.upsert_draft_config(
         workspace_id,
         agent_id,
-        instructions=instructions,
-        model_id=model_id,
-        temperature=temperature,
-        guardrails=guardrails,
+        instructions=body.instructions,
+        model_id=body.model_id,
+        temperature=body.temperature,
+        guardrails=body.guardrails,
         actor_user_id=membership.user_id,
-        reason=reason,
+        reason=body.reason,
         request_id=get_request_id(),
     )
     return {"config": _serialize_config_version(draft)}
@@ -234,17 +260,13 @@ async def put_agent_config_draft(
 async def publish_agent_config(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    request: Request,
+    body: PublishBody,
     membership: MembershipRow = Depends(require_membership("admin")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
     agent = await _require_agent(repository, workspace_id, agent_id)
     if agent.status == "archived":
         raise ConflictError("An archived agent cannot be published; restore it first.")
-
-    draft = await repository.get_draft_config(workspace_id, agent_id)
-    if draft is None:
-        raise ConflictError("There is no draft to publish.")
 
     if agent.status == "draft":
         # Only the very first publish is an actual state transition; a
@@ -256,15 +278,19 @@ async def publish_agent_config(
         except AgentTransitionError as exc:  # pragma: no cover - defensive, edges are static
             raise ConflictError(str(exc)) from exc
 
-    payload = await _body(request)
+    # No separate get_draft_config call: publish_draft_config looks up and
+    # locks the draft inside its own transaction (agentic_loop review FIX
+    # 2 — see its Protocol docstring for the race this closes) and
+    # returns None when there is nothing to publish.
     published = await repository.publish_draft_config(
         workspace_id,
         agent_id,
-        draft_id=draft.id,
         actor_user_id=membership.user_id,
-        reason=payload.get("reason"),
+        reason=body.reason,
         request_id=get_request_id(),
     )
+    if published is None:
+        raise ConflictError("There is no draft to publish.")
     return {"config": _serialize_config_version(published)}
 
 
@@ -283,17 +309,15 @@ async def list_agent_config_versions(
 @router.post("/workspaces/{workspace_id}/agents", status_code=201)
 async def create_agent(
     workspace_id: uuid.UUID,
-    request: Request,
+    body: CreateAgentBody,
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
-    payload = await _body(request)
-    name = _require_str(payload, "name")
     agent = await repository.create_agent(
         workspace_id,
-        name=name,
+        name=body.name,
         actor_user_id=membership.user_id,
-        reason=payload.get("reason"),
+        reason=body.reason,
         request_id=get_request_id(),
     )
     return {"agent": _serialize_agent(agent)}
@@ -303,14 +327,13 @@ async def create_agent(
 async def update_agent(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    request: Request,
+    body: UpdateAgentBody,
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
     agent = await _require_agent(repository, workspace_id, agent_id)
-    payload = await _body(request)
 
-    target_status = payload.get("status")
+    target_status = body.status
     if target_status is not None:
         # PATCH never sets "published" directly — that state is only
         # reachable through POST .../config/publish (spec §4's "status
@@ -343,18 +366,17 @@ async def update_agent(
             new_status=new_status,
             action=action,
             actor_user_id=membership.user_id,
-            reason=payload.get("reason"),
+            reason=body.reason,
             request_id=get_request_id(),
         )
 
-    name = payload.get("name")
-    if isinstance(name, str) and name.strip():
+    if body.name is not None:
         agent = await repository.rename_agent(
             workspace_id,
             agent_id,
-            name=name,
+            name=body.name,
             actor_user_id=membership.user_id,
-            reason=payload.get("reason"),
+            reason=body.reason,
             request_id=get_request_id(),
         )
 
@@ -365,19 +387,17 @@ async def update_agent(
 async def duplicate_agent(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    request: Request,
+    body: DuplicateAgentBody,
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, dict[str, object]]:
     await _require_agent(repository, workspace_id, agent_id)
-    payload = await _body(request)
-    name = payload.get("name")
     agent = await repository.duplicate_agent(
         workspace_id,
         agent_id,
-        name=name if isinstance(name, str) and name.strip() else None,
+        name=body.name,
         actor_user_id=membership.user_id,
-        reason=payload.get("reason"),
+        reason=body.reason,
         request_id=get_request_id(),
     )
     return {"agent": _serialize_agent(agent)}
