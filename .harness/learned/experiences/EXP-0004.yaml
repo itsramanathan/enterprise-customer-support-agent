@@ -1,27 +1,42 @@
 id: EXP-0004
 scope:
   repo: enterprise-customer-support-agent
-  area: multi-agent-concurrent-editing
+  area: multi-agent-shared-working-tree
   files:
     - docker-compose.yml
+    - .git/index
 trigger:
   when:
     - multiple agents are about to edit the same file concurrently in a shared working tree
     - an edit against a shared config file (compose, env, schema) fails mid-write or reports a stale-state conflict
     - a config value's default happens to be correct and is being used as evidence nothing is wrong
+    - any commit is made while another agent may be working in the same tree
+    - a commit is about to run as `git add <paths> && git commit`
+    - a commit's file list is wider than what its message describes
 mistake: >
-  Three agents edited docker-compose.yml concurrently in a shared working
-  tree. An edit failed mid-write against a concurrent change, and dead
-  NEXT_PUBLIC_* config survived because two agents each held a
-  correct-but-stale view of the file. The defect was masked because the
-  fallback default happened to be correct, so nothing visibly broke.
+  Two incidents, one cause. (1) Three agents edited docker-compose.yml
+  concurrently in a shared working tree. An edit failed mid-write against a
+  concurrent change, and dead NEXT_PUBLIC_* config survived because two
+  agents each held a correct-but-stale view of the file. The defect was
+  masked because the fallback default happened to be correct, so nothing
+  visibly broke. (2) The orchestrator ran
+  `git add docs/specs/phase1-contracts.md && git commit` while a backend
+  agent had its implementation staged in the same tree. `git commit` commits
+  the INDEX, not the paths just added, so ten of that agent's source files
+  were swept into a commit titled and messaged as a docs-only change.
 root_cause: >
-  Concurrent agents mutating one shared file with no coordination or lock
-  produces lost updates and stale reads; each agent's edit is only valid
-  against the file state it last read, and that assumption silently breaks
-  under concurrency. A masked failure (correct-by-luck default) is worse
-  than a visible one because it removes the signal that would have
-  triggered investigation.
+  A working tree holds shared mutable state, and the git index is part of it
+  — not just the files. Concurrent agents mutating one shared file produce
+  lost updates and stale reads: each edit is only valid against the state it
+  last read, and that assumption breaks silently under concurrency. The same
+  is true of the index. `git add X && git commit` reads as "commit X" but is
+  two independent operations: the add stages X, the bare commit takes
+  everything already staged regardless of who staged it. In a single-writer
+  tree the index only ever holds one writer's work, so the idiom is
+  indistinguishable from correct — which is why it survives review. Both
+  incidents were also masked at the time: git reported success, and the
+  compose default happened to be right. A failure that removes its own
+  signal is worse than one that breaks loudly.
 correct_rule: >
   Do not let multiple agents concurrently edit the same shared config file
   in one working tree without isolation (worktrees, sequencing, or a single
@@ -29,17 +44,33 @@ correct_rule: >
   config left behind by a stale view, even if current behavior looks
   correct — "looks correct" from a default is not evidence the config
   itself is coherent.
+  Commits obey the same discipline: always scope them to explicit paths,
+  `git commit -F <msgfile> -- <paths>`, so the pathspec bounds the commit no
+  matter what else sits in the index. Never bare `git commit` or
+  `git commit -a` while another agent may be working in the tree. This is
+  strictly safer in a single-writer tree too, so apply it unconditionally
+  rather than deciding case by case.
 required_check: >
-  No automated check; this is a coordination discipline. Manual check after
-  any multi-agent session touching docker-compose.yml: diff the file
-  against what each agent intended, and grep for env vars no service
-  actually consumes.
+  After every commit in a multi-agent session, run
+  `git show --stat --oneline HEAD` and confirm each file listed is one the
+  message actually describes; a wider file list is this bug's signature.
+  Catch it before further commits stack on top — once they do, the honest
+  fix is a note in the record, not a rewrite of shared history.
+  For the shared-config half there is no automated check: after any
+  multi-agent session touching docker-compose.yml, diff the file against
+  what each agent intended and grep for env vars no service consumes.
 example_fix: >
   Dead NEXT_PUBLIC_* entries were identified and removed from
-  docker-compose.yml after the concurrent-edit incident.
-confidence: medium
+  docker-compose.yml after the concurrent-edit incident. For the index half:
+  commit cab261f, messaged as a docs-only change, also contains slice 1's
+  tenancy.py, routes/auth.py, audit.py and identity.py wiring. History was
+  left intact because later commits already depended on it, and the
+  contamination is documented instead. The next commit, cfce533, used
+  `git commit -F <msgfile> -- <4 explicit paths>` and correctly left three
+  files another agent had staged mid-edit untouched.
+confidence: high
 times_prevented: 0
 created_at: 2026-08-22
-last_verified: 2026-08-22
+last_verified: 2026-08-22  # merged EXP-0006 candidate (shared git index) in on 2026-08-22
 superseded_by: null
 state: ACTIVE
