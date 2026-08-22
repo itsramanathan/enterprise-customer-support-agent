@@ -79,8 +79,6 @@ class DefaultModelIdMissingError(Exception):
 
 
 class WorkspaceAgentRepository(Protocol):
-    async def workspace_exists(self, workspace_id: uuid.UUID) -> bool: ...
-
     async def list_agents(self, workspace_id: uuid.UUID) -> list[AgentRow]: ...
 
     async def get_agent(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentRow | None: ...
@@ -138,7 +136,15 @@ class WorkspaceAgentRepository(Protocol):
 
     async def get_active_config(
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID
-    ) -> AgentConfigVersionRow | None: ...
+    ) -> AgentConfigVersionRow | None:
+        """The version production serves — spec §4 (amended 2b887c6):
+        this is `active_version_id` gated on the agent actually being
+        `published`, not the pointer alone. Archiving leaves the pointer
+        in place (restore needs it) but must stop serving it; this method
+        is the one place that "archived == out of production" is
+        enforced, so every caller (GET .../config today) gets it for
+        free."""
+        ...
 
     async def list_config_versions(
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID
@@ -163,16 +169,25 @@ class WorkspaceAgentRepository(Protocol):
         workspace_id: uuid.UUID,
         agent_id: uuid.UUID,
         *,
-        draft_id: uuid.UUID,
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-    ) -> AgentConfigVersionRow:
-        """Publishes the already-identified draft (the route fetched it via
-        `get_draft_config` and confirmed one exists before calling this):
-        draft -> published, `published_at` stamped, `agents.active_version_id`
-        repointed, `agents.status` set to 'published' — one transaction, one
-        audit event, even though it touches two tables (spec §4)."""
+    ) -> AgentConfigVersionRow | None:
+        """Looks up and publishes the current draft ATOMICALLY, inside its
+        own transaction: draft -> published, `published_at` stamped,
+        `agents.active_version_id` repointed, `agents.status` set to
+        'published' — one transaction, one audit event, even though it
+        touches two tables (spec §4).
+
+        Deliberately does NOT take a pre-fetched `draft_id`. An earlier
+        version had the route call `get_draft_config` and pass its id
+        here on a second connection — a read-then-write pair with a
+        window in between where an editor's concurrent PUT could commit,
+        so an admin's publish would stamp content they never reviewed
+        (agentic_loop review finding). Looking the draft up inside this
+        method's own transaction (`SELECT ... FOR UPDATE`) closes that
+        window instead of merely narrowing it. Returns `None` when there
+        is no draft to publish; the route surfaces 409."""
         ...
 
 
@@ -212,14 +227,6 @@ def _config_row(record: asyncpg.Record) -> AgentConfigVersionRow:
 @dataclass
 class AsyncpgWorkspaceAgentRepository:
     settings: Settings
-
-    async def workspace_exists(self, workspace_id: uuid.UUID) -> bool:
-        connection = await asyncpg.connect(self.settings.database_url)
-        try:
-            found = await connection.fetchval("SELECT 1 FROM workspaces WHERE id = $1", workspace_id)
-            return found is not None
-        finally:
-            await connection.close()
 
     async def list_agents(self, workspace_id: uuid.UUID) -> list[AgentRow]:
         connection = await asyncpg.connect(self.settings.database_url)
@@ -420,7 +427,7 @@ class AsyncpgWorkspaceAgentRepository:
                 SELECT {", ".join(f"v.{c.strip()}" for c in _CONFIG_VERSION_COLUMNS.split(","))}
                 FROM agents a
                 JOIN agent_config_versions v ON v.id = a.active_version_id
-                WHERE a.workspace_id = $1 AND a.id = $2
+                WHERE a.workspace_id = $1 AND a.id = $2 AND a.status = 'published'
                 """,
                 workspace_id,
                 agent_id,
@@ -466,11 +473,23 @@ class AsyncpgWorkspaceAgentRepository:
                 )
                 guardrails_json = json.dumps(guardrails)
                 if existing is not None:
+                    existing_guardrails = existing["guardrails"]
+                    if isinstance(existing_guardrails, str):
+                        # asyncpg returns jsonb as a raw string with no
+                        # custom codec registered, same as `_config_row`
+                        # already accounts for on read. Skipping this
+                        # here (agentic_loop review finding) meant the
+                        # audit `before` snapshot passed the string
+                        # straight to write_audit_event, which then
+                        # json.dumps()d an already-JSON string —
+                        # `before.guardrails` came out double-encoded
+                        # while `after.guardrails` was a plain object.
+                        existing_guardrails = json.loads(existing_guardrails)
                     before: dict[str, Any] | None = {
                         "instructions": existing["instructions"],
                         "model_id": existing["model_id"],
                         "temperature": float(existing["temperature"]),
-                        "guardrails": existing["guardrails"],
+                        "guardrails": existing_guardrails,
                     }
                     row = await connection.fetchrow(
                         f"""
@@ -539,23 +558,40 @@ class AsyncpgWorkspaceAgentRepository:
         workspace_id: uuid.UUID,
         agent_id: uuid.UUID,
         *,
-        draft_id: uuid.UUID,
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-    ) -> AgentConfigVersionRow:
+    ) -> AgentConfigVersionRow | None:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             async with connection.transaction():
+                # Look the draft up and lock it inside THIS transaction
+                # rather than accepting a pre-fetched id from the caller
+                # (agentic_loop review finding — see the Protocol
+                # docstring): that closes the race where an editor's
+                # concurrent PUT lands between a separate read and write.
+                draft = await connection.fetchrow(
+                    "SELECT id FROM agent_config_versions "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND status = 'draft' FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                )
+                if draft is None:
+                    return None
+                draft_id = draft["id"]
                 row = await connection.fetchrow(
                     f"""
                     UPDATE agent_config_versions SET status = 'published', published_at = now()
-                    WHERE id = $1
+                    WHERE id = $1 AND status = 'draft'
                     RETURNING {_CONFIG_VERSION_COLUMNS}
                     """,
                     draft_id,
                 )
-                assert row is not None
+                if row is None:
+                    # Belt-and-suspenders: the row lock above should make
+                    # this unreachable, but a failed guard here is "no
+                    # draft to publish", never a 500 from an unmet assert.
+                    return None
                 await connection.execute(
                     "UPDATE agents SET active_version_id = $1, status = 'published', updated_at = now() "
                     "WHERE workspace_id = $2 AND id = $3",

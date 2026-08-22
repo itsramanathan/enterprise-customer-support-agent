@@ -122,7 +122,7 @@ def test_upsert_draft_config_audit_before_guardrails_is_a_dict_not_double_encode
     _, args = audit_calls[0]
     # write_audit_event's positional order: id, workspace_id, actor_user_id,
     # action, resource_type, resource_id, reason, before, after, request_id.
-    before = json.loads(args[7])
-    after = json.loads(args[8])
+    before = json.loads(str(args[7]))
+    after = json.loads(str(args[8]))
     assert before["guardrails"] == {"pii": False}
     assert after["guardrails"] == {"pii": True}
