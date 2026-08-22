@@ -1,81 +1,88 @@
 id: TASK-0002
 phase: 1
-title: "Workspace, users, agents, and safe configuration"
-
+title: Workspace, users, agents, and safe configuration
 status: in_progress
+user_outcome: 'Before this phase the dashboard is a shell. After it, a team member can create
+  an agent, configure its behavior safely (instructions, guardrails, model choice, temperature),
+  publish a version, and return later without losing it. Cross-workspace access attempts fail
+  closed, config changes do not affect production until published, and the UI displays the
+  active published version.
 
-user_outcome: >
-  Before this phase the dashboard is a shell. After it, a team member can
-  create an agent, configure its behavior safely (instructions, guardrails,
-  model choice, temperature), publish a version, and return later without
-  losing it. Cross-workspace access attempts fail closed, config changes do
-  not affect production until published, and the UI displays the active
-  published version.
-
+  '
 contracts_touched:
-  - identity/tenancy
-  - role permission matrix
-  - AgentConfigVersion
-  - agent lifecycle state machine
-  - audit event
-
+- identity/tenancy
+- role permission matrix
+- AgentConfigVersion
+- agent lifecycle state machine
+- audit event
 predicted_files:
-  # Backend: identity/session auth with provider hooks
-  - src/enterprise_support_agent/api/routes/auth.py
-  - src/enterprise_support_agent/api/auth.py
-  - src/enterprise_support_agent/adapters/platform/identity.py
-  # Backend: workspace/membership/agent/config domain + persistence
-  - src/enterprise_support_agent/domain/tenancy.py
-  - src/enterprise_support_agent/domain/agents.py
-  - src/enterprise_support_agent/api/routes/workspaces.py
-  - src/enterprise_support_agent/api/routes/agents.py
-  - src/enterprise_support_agent/api/repository.py # extended, not replaced
-  # Backend: audit events
-  - src/enterprise_support_agent/adapters/governance/audit.py
-  # Frontend: Build > Instructions UI (route already scaffolded as a stub)
-  - frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/page.tsx
-  # Frontend: agent list/create/rename/duplicate/archive/select
-  - frontend/src/app/(dashboard)/agents/page.tsx
-  - frontend/src/app/(dashboard)/agents/[agentId]/page.tsx
-  # Frontend: auth-aware API client and session wiring
-  - frontend/src/lib/auth/session.ts
-  - frontend/src/lib/api-client.ts
-
+- src/enterprise_support_agent/api/routes/auth.py
+- src/enterprise_support_agent/api/auth.py
+- src/enterprise_support_agent/adapters/platform/identity.py
+- src/enterprise_support_agent/domain/tenancy.py
+- src/enterprise_support_agent/domain/agents.py
+- src/enterprise_support_agent/api/routes/workspaces.py
+- src/enterprise_support_agent/api/routes/agents.py
+- src/enterprise_support_agent/api/repository.py
+- src/enterprise_support_agent/adapters/governance/audit.py
+- frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/page.tsx
+- frontend/src/app/(dashboard)/agents/page.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/page.tsx
+- frontend/src/lib/auth/session.ts
+- frontend/src/lib/api-client.ts
 retrieval:
   experiences:
-    - EXP-0001  # signed-cookie sessions: sign at issue, constant-time verify at read
-    - EXP-0004  # no concurrent edits to one shared config file across agents
-    - EXP-0003  # retrieve prior architectural decisions before issuing directives
+  - EXP-0001
+  - EXP-0004
+  - EXP-0003
   invariants:
-    - INV-SEC-0001  # session tokens signed + verified server-side
-    - INV-DB-0001   # applied Alembic revisions are immutable
-    - INV-QA-0001   # persisted-data routes need browser-level assertions
+  - INV-SEC-0001
+  - INV-DB-0001
+  - INV-QA-0001
   skills: []
-# Filled by `python3 -m tools.harness.retrieve TASK-0002` on 2026-08-22.
-# INV-DB-0001 and INV-QA-0001 were not surfaced by path/keyword matching but
-# both bind this task: it adds migrations on top of an applied revision, and
-# its definition of done is a user-visible published-version display.
-
 worktree: null
 agent: null
-
 gates:
   developer_loop:
-    status: pending
-    evidence: null
-    ran_at: null
+    status: pass
+    evidence: "$ pytest -q (cwd=.)\nexit=0\n........................................................................\
+      \ [ 69%]\n................................                                         [100%]\n\
+      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
+      \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      104 passed, 1 warning in 1.00s\n\n\n$ mypy src (cwd=.)\nexit=0\nSuccess: no issues found\
+      \ in 81 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
+      \ lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
+      \ typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
+      \ test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  6 passed (6)\n      Tests  24 passed (24)\n   Start at  10:21:51\n\
+      \   Duration  169ms (transform 223ms, setup 0ms, import 262ms, tests 54ms, environment\
+      \ 0ms)\n\n"
+    ran_at: '2026-08-22T17:22:01.364794+00:00'
   agentic_loop:
     status: pending
-    evidence: null
-    ran_at: null
+    evidence: agentic_loop cannot be certified by this script — it requires a human or reviewing
+      agent to read the actual diff and judge it. Recorded pending; fill this in by hand after
+      review.
+    ran_at: '2026-08-22T17:22:01.364794+00:00'
   browser_qa:
-    status: pending
-    evidence: null
-    ran_at: null
-
+    status: pass
+    evidence: "\nRunning 7 tests using 1 worker\n\n  ✓  1 [chromium] › tests/agents-list.spec.ts:7:5\
+      \ › seeded agent card renders with correct text and non-collapsed layout (2.1s)\n  ✓\
+      \  2 [chromium] › tests/build-coming-next.spec.ts:6:5 › Build > Suggestions renders\
+      \ its phase-labelled coming-next card (915ms)\n  ✓  3 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (3.2s)\n\
+      \  ✓  4 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
+      \ renders the not-found surface, not the agent's data (731ms)\n  ✓  5 [chromium] › tests/forged-cookie.spec.ts:14:5\
+      \ › a forged session cookie is rejected in a single redirect hop, not a loop (311ms)\n\
+      \  ✓  6 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
+      \ to /login, and signing in reaches /agents (731ms)\n  ✓  7 [chromium] › tests/playground-empty-state.spec.ts:7:5\
+      \ › Playground Overview shows the no-published-configuration empty state (773ms)\n\n\
+      \  7 passed (9.4s)\n"
+    ran_at: '2026-08-22T17:22:01.364794+00:00'
 commits: []
 pr: null
 learned: []
-
-created_at: "2026-08-22T09:30:00-07:00"
-updated_at: "2026-08-22T10:15:00-07:00"
+created_at: '2026-08-22T09:30:00-07:00'
+updated_at: '2026-08-22T17:22:01.364794+00:00'
