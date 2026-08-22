@@ -1,4 +1,14 @@
-import { ApiError, ApiErrorEnvelope, ApiUnreachableError, Agent, AgentConfigVersion } from "./types";
+import { cookies } from "next/headers";
+import {
+  ApiError,
+  ApiErrorEnvelope,
+  ApiUnreachableError,
+  Agent,
+  AgentConfigVersion,
+  AgentConfigVersionSummary,
+  AuthMeResponse,
+} from "./types";
+import { SESSION_COOKIE } from "./auth/session-cookie";
 
 // Base URL always comes from environment configuration — never hardcoded, per §5 and §8.
 // Deliberately NOT a NEXT_PUBLIC_* var: every caller of this client is a server component or
@@ -20,18 +30,37 @@ function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
   );
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
+// Phase 1 (docs/specs/phase1-contracts.md §0/§6): the backend owns identity, so every
+// workspace-scoped call must forward the caller's session cookie — Node's server-side fetch
+// does not automatically forward the incoming browser request's cookies the way a browser
+// fetch would. `cookies()` only resolves inside a Next.js request scope (a server component,
+// route handler, or server action); outside one it throws, and that must degrade to "send no
+// cookie" rather than crash the caller (e.g. build-time analysis, or a stray unit test).
+async function sessionCookieHeader(): Promise<Record<string, string>> {
   try {
-    response = await fetch(`${apiBaseUrl()}${path}`, {
+    const store = await cookies();
+    const raw = store.get(SESSION_COOKIE)?.value;
+    return raw ? { Cookie: `${SESSION_COOKIE}=${raw}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function rawRequest(path: string, init?: RequestInit): Promise<Response> {
+  const cookieHeader = await sessionCookieHeader();
+  try {
+    return await fetch(`${apiBaseUrl()}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: { "Content-Type": "application/json", ...cookieHeader, ...init?.headers },
       cache: "no-store",
     });
   } catch (cause) {
     throw new ApiUnreachableError(cause);
   }
+}
 
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await rawRequest(path, init);
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
@@ -51,14 +80,89 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+function json(body: unknown): RequestInit {
+  return { body: JSON.stringify(body) };
+}
+
+export interface DraftConfigInput {
+  instructions: string;
+  model_id: string;
+  temperature: number;
+  guardrails: Record<string, unknown>;
+  reason?: string;
+}
+
 export const apiClient = {
   health: () => request<{ status: string }>("/health"),
+
+  // --- Auth (§6) ---
+  getMe: () => request<AuthMeResponse>("/api/v1/auth/me"),
+  // Login and logout are NOT proxied through this shared `request` helper by their callers —
+  // they need the raw Response to relay the backend's Set-Cookie header to the browser. See
+  // frontend/src/app/api/session/route.ts.
+  loginRaw: (email: string, secret?: string) =>
+    rawRequest("/api/v1/auth/login", { method: "POST", ...json({ email, secret }) }),
+  logoutRaw: () => rawRequest("/api/v1/auth/logout", { method: "POST" }),
+
+  // --- Workspaces ---
+  listWorkspaces: () =>
+    request<{ workspaces: AuthMeResponse["workspaces"] }>("/api/v1/workspaces"),
+
+  // --- Agents ---
   listAgents: (workspaceId: string) =>
     request<{ agents: Agent[] }>(`/api/v1/workspaces/${workspaceId}/agents`),
   getAgent: (workspaceId: string, agentId: string) =>
     request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`),
+  createAgent: (workspaceId: string, name: string, reason?: string) =>
+    request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents`, {
+      method: "POST",
+      ...json(reason ? { name, reason } : { name }),
+    }),
+  renameAgent: (workspaceId: string, agentId: string, name: string, reason?: string) =>
+    request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`, {
+      method: "PATCH",
+      ...json(reason ? { name, reason } : { name }),
+    }),
+  archiveAgent: (workspaceId: string, agentId: string, reason?: string) =>
+    request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`, {
+      method: "PATCH",
+      ...json(reason ? { status: "archived", reason } : { status: "archived" }),
+    }),
+  restoreAgent: (workspaceId: string, agentId: string, reason?: string) =>
+    request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`, {
+      method: "PATCH",
+      ...json(reason ? { status: "draft", reason } : { status: "draft" }),
+    }),
+  duplicateAgent: (workspaceId: string, agentId: string, name?: string, reason?: string) =>
+    request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}/duplicate`, {
+      method: "POST",
+      ...json({ ...(name ? { name } : {}), ...(reason ? { reason } : {}) }),
+    }),
+
+  // --- Agent config versioning (§4) ---
+  // Deliberately keeps returning the ACTIVE PUBLISHED version — never the draft. This is
+  // what "no effect until published" means, and it is what the Playground/production
+  // surfaces must display.
   getAgentConfig: (workspaceId: string, agentId: string) =>
     request<{ config: AgentConfigVersion | null }>(
       `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config`,
+    ),
+  getDraftConfig: (workspaceId: string, agentId: string) =>
+    request<{ config: AgentConfigVersion }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config/draft`,
+    ),
+  putDraftConfig: (workspaceId: string, agentId: string, input: DraftConfigInput) =>
+    request<{ config: AgentConfigVersion }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config/draft`,
+      { method: "PUT", ...json(input) },
+    ),
+  publishConfig: (workspaceId: string, agentId: string, reason?: string) =>
+    request<{ config: AgentConfigVersion }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config/publish`,
+      { method: "POST", ...json(reason ? { reason } : {}) },
+    ),
+  listVersions: (workspaceId: string, agentId: string) =>
+    request<{ versions: AgentConfigVersionSummary[] }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config/versions`,
     ),
 };
