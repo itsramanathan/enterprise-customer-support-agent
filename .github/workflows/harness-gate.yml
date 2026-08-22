@@ -51,11 +51,15 @@ jobs:
         working-directory: e2e
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright suite
+      # Headed, matching tools/harness/gate.py's browser_qa gate — the local gate
+      # and CI must run the same thing, or CI stops being evidence about the gate.
+      # GitHub's runners have no display, so xvfb-run supplies a virtual one;
+      # `playwright install --with-deps` above already pulls xvfb in.
+      - name: Run Playwright suite (headed)
         working-directory: e2e
         env:
           E2E_BASE_URL: http://localhost:3000
-        run: npx playwright test
+        run: xvfb-run -a npx playwright test --headed --workers=1
 
       - name: Upload Playwright report
         if: always()

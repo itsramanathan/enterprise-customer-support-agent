@@ -108,6 +108,20 @@ def run_agentic_loop(dry_run: bool) -> GateResult:
     return GateResult(status="pending", evidence=note)
 
 
+# The browser gate always runs headed. Headless can pass on rendering, focus
+# and visibility failures that only surface once a compositor is involved, and
+# INV-QA-0001 exists because green automated gates are not evidence a
+# user-facing outcome works — a browser gate that never shows a browser makes a
+# weaker claim than it appears to. `--workers=1` is part of the same decision
+# rather than a performance knob: headed workers open real windows that steal
+# focus from one another, so parallelism becomes flake the moment the run is
+# visible.
+#
+# On a headless Linux host (CI) this requires a virtual display; the workflow
+# wraps the same invocation in `xvfb-run`. See .github/workflows/harness-gate.yml.
+HEADED_ARGS = ["--headed", "--workers=1"]
+
+
 def run_browser_qa(dry_run: bool) -> GateResult:
     e2e_dir = REPO_ROOT / "e2e"
     if not e2e_dir.exists():
@@ -115,7 +129,8 @@ def run_browser_qa(dry_run: bool) -> GateResult:
         return GateResult(status="skipped", evidence=reason)
 
     npx = shutil.which("npx")
-    cmd = ["npx", "playwright", "test"] if npx else ["playwright", "test"]
+    base = ["npx", "playwright", "test"] if npx else ["playwright", "test"]
+    cmd = base + HEADED_ARGS
     if dry_run:
         return GateResult(status="pending", evidence=f"[dry-run] would run: {' '.join(cmd)} (cwd={e2e_dir})")
 
