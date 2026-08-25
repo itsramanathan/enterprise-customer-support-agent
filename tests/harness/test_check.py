@@ -1480,15 +1480,29 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # gate-recording commit is the tip when check.py next runs, not a sign of
 # a deeper problem — but still real and still theirs, so it stays sanctioned
 # until it does.
-_STALE_BROWSER_QA_REASON = (
-    "browser_qa recorded at a real commit but stale against current HEAD — not "
-    "reachable through task-ledger-only commits, since other agents' unrelated "
-    "commits keep landing in between. U12 owns re-recording it fresh; expected to "
-    "clear once their gate-recording commit is the tip at check time."
+#
+# TASK-0001.browser_qa cleared (team-lead re-ran it in a freeze window;
+# confirmed genuinely gone, not flapping, across 3 consecutive real-repo
+# runs before deleting the entry). TASK-0002.browser_qa remains, but for a
+# different, expected reason now: tree_clean=False while team-lead is
+# mid-sequence in the same freeze window — real, theirs, temporary.
+# TASK-0002.agentic_loop is a NEW, different, real seam defect: review.py
+# writes `reviewer` but never `implementer`, so gate_is_valid_pass can
+# never accept an agentic_loop verdict it produces — routed to U2, not a
+# .harness/ data problem to wait out like the other two.
+_FREEZE_WINDOW_BROWSER_QA_REASON = (
+    "tree_clean=False while team-lead is mid-sequence re-recording TASK-0002's "
+    "gates in a freeze window — real and expected, not a defect; clears when the "
+    "sequence finishes and the tree is committed clean."
 )
 SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _STALE_BROWSER_QA_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _STALE_BROWSER_QA_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.agentic_loop"): (
+        "review.py writes `reviewer` but never `implementer` on the agentic_loop "
+        "block it produces, so gate_is_valid_pass's 'both reviewer and implementer "
+        "must be set' rule can never accept it — a real seam defect in review.py, "
+        "routed to U2 (not a check.py or .harness/ data problem)."
+    ),
+    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _FREEZE_WINDOW_BROWSER_QA_REASON,
 }
 
 
