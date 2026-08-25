@@ -319,6 +319,105 @@ def test_proof_liveness_passes_for_a_real_passing_proof(tmp_path: Path) -> None:
     assert findings == []
 
 
+def test_static_proof_kind_actually_executes_and_catches_a_failure(tmp_path: Path) -> None:
+    """CRITICAL regression test, encoding the adversarial-review incident
+    directly: proof_kind: static used to short-circuit to a path-exists-
+    only check ("no runtime to collect/run") and restamp `passing` under
+    --write, with the real proof.command NEVER RUN. Team-lead's decisive
+    experiment: neuter every assert in the real proof for a critical
+    invariant to `pass` and run check.py — exit 0, 0 findings, 0.12s, for
+    all three ACTIVE invariants (every one was `proof_kind: static`). The
+    premise was simply wrong: these "static" proofs are pytest tests
+    (static describes what they ANALYSE — source, not a running system —
+    not that they need no execution). This test proves the fix: a
+    proof_kind: static invariant pointing at a REAL, currently-failing
+    pytest test must be caught as proof.broken, not silently reported
+    passing."""
+    test_file = tmp_path / "tests" / "test_neutered.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_should_fail():\n    assert False\n", encoding="utf-8")
+    inv = _active_invariant(
+        "INV-SEC-0001",
+        "tests/test_neutered.py",
+        "pytest -q tests/test_neutered.py",
+        proof_kind="static",
+        severity="critical",
+    )
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.broken"
+
+
+def test_static_proof_kind_actually_executes_and_stays_clean_when_it_genuinely_passes(
+    tmp_path: Path,
+) -> None:
+    """The other half of the same regression test: a proof_kind: static
+    invariant pointing at a REAL, currently-passing pytest test must still
+    report clean — the fix makes static proofs execute, it does not make
+    them fail unconditionally."""
+    test_file = tmp_path / "tests" / "test_real.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_should_pass():\n    assert True\n", encoding="utf-8")
+    inv = _active_invariant(
+        "INV-SEC-0001", "tests/test_real.py", "pytest -q tests/test_real.py", proof_kind="static"
+    )
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert findings == []
+
+
+def test_proof_liveness_flags_skipped_tests_as_broken_not_passing(tmp_path: Path) -> None:
+    """A second, related finding from the review: pytest/playwright exit 0
+    on an all-skipped run, and the old dispatch code only checked the exit
+    code — so a proof whose test was skipped (deliberately or by
+    accident) was reported `passing`, having verified nothing."""
+    test_file = tmp_path / "tests" / "test_skipped.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text(
+        "import pytest\n\n@pytest.mark.skip(reason='demo')\ndef test_x():\n    assert False\n",
+        encoding="utf-8",
+    )
+    inv = _active_invariant("INV-TEST-0060", "tests/test_skipped.py", "pytest -q tests/test_skipped.py")
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.broken"
+    assert "skipped" in findings[0].message
+
+
+def test_execution_non_vacuous_finding_fires_when_active_but_nothing_ran_and_no_explanation() -> None:
+    """Unit test for the aggregate execution non-vacuity assertion,
+    extracted as a pure function specifically so it's testable without
+    needing to reproduce (or re-break) the whole collect+run loop. This is
+    the direct guard against a FUTURE version of the "static" bug: some
+    new branch silently short-circuits execution while returning as if it
+    had checked something, and there's no per-record finding explaining
+    why."""
+    finding = check._execution_non_vacuous_finding(3, 0, other_findings_present=False)
+    assert finding is not None
+    assert finding.check_id == "discovery.vacuous"
+    assert finding.record == "proof_liveness.execution"
+
+
+def test_execution_non_vacuous_finding_silent_when_other_findings_explain_it() -> None:
+    """A dead_path or skipped_blocking finding already explains why
+    nothing ran for that record — the aggregate check must not duplicate
+    that explanation."""
+    assert check._execution_non_vacuous_finding(1, 0, other_findings_present=True) is None
+
+
+def test_execution_non_vacuous_finding_silent_when_something_executed() -> None:
+    assert check._execution_non_vacuous_finding(3, 2, other_findings_present=False) is None
+
+
+def test_execution_non_vacuous_finding_silent_when_no_active_invariants() -> None:
+    assert check._execution_non_vacuous_finding(0, 0, other_findings_present=False) is None
+
+
 def test_proof_liveness_ignores_non_active_invariants(tmp_path: Path) -> None:
     inv = _active_invariant("INV-TEST-0005", "does/not/exist.py", "pytest x", state="SUPERSEDED")
     findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
@@ -644,6 +743,57 @@ def test_stale_memory_skips_records_with_no_last_verified_sha() -> None:
     assert check.check_stale_memory([inv], repo_root=REPO_ROOT) == []
 
 
+def test_stale_memory_flags_a_forged_or_garbage_last_verified_sha(tmp_path: Path) -> None:
+    """MEDIUM finding from the adversarial review: `git diff <bad-sha>
+    HEAD` exits nonzero for a sha that doesn't resolve (forged, hand-
+    typed, or garbage). The original code only branched on "confirmed
+    changed" vs. everything else, so an unresolvable sha silently fell
+    into "not stale" — and after the auto-clear fix, would have actively
+    CLEARED `stale` on input that was never actually verified. This must
+    be its own loud, blocking finding instead."""
+    repo = _init_git_repo(tmp_path)
+    inv = {"id": "INV-TEST-0047", "last_verified_sha": "not-a-real-sha-0000000", "proof": {"path": "README.md"}}
+
+    findings = check.check_stale_memory([inv], repo_root=repo)
+
+    assert findings == [
+        check.Finding(
+            True,
+            "memory.unverifiable_sha",
+            "INV-TEST-0047",
+            "last_verified_sha='not-a-real-sha-0000000' does not resolve in this repo "
+            "(git diff exit 128) — cannot confirm currency, not treating unresolvable "
+            "input as either stale or current",
+        )
+    ]
+
+
+def test_stale_memory_does_not_auto_clear_stale_on_a_forged_sha(tmp_path: Path) -> None:
+    """The dangerous direction specifically: a record already flagged
+    `stale: true` must NOT be cleared just because the (forged) sha fails
+    to resolve — that would be worse than the original bug, since it
+    actively asserts currency for something never checked."""
+    repo = _init_git_repo(tmp_path)
+    harness_dir = tmp_path / ".harness"
+    inv_id = "INV-TEST-0048"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        {
+            "id": inv_id,
+            "last_verified_sha": "not-a-real-sha-0000000",
+            "proof": {"path": "README.md"},
+            "stale": True,
+            "stale_reason": "some earlier drift",
+        },
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    check.check_stale_memory(invariants, repo_root=repo, harness_dir=harness_dir, write=True)
+
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["stale"] is True  # NOT cleared on unverifiable input
+
+
 def test_stale_memory_write_mode_persists_stale_flag_for_retrieve_py(tmp_path: Path) -> None:
     """retrieve.py (U4) withholds a record on ANY of `stale: true`,
     `proof_status: broken`, or `state: STALE` — this check writes the
@@ -896,6 +1046,28 @@ def test_kickoff_contradiction_flags_next_phase_with_a_passing_task() -> None:
 def test_kickoff_no_contradiction_when_phase_genuinely_not_started() -> None:
     kickoff = {"phases": [{"id": 1, "name": "Phase 1", "status": "next"}]}
     task = {"id": "TASK-0002", "phase": 1, "gates": {"developer_loop": _gate(status="pending")}}
+    assert check.check_kickoff_consistency(kickoff, [task]) == []
+
+
+def test_kickoff_contradiction_flags_not_started_phase_with_a_passing_task() -> None:
+    """MEDIUM finding from the adversarial review: f9ff680 renamed
+    kickoff.yaml's live vocabulary from 'next' to
+    'not-started'/'in-progress'/'complete' without this check's match
+    condition following — it went dead against live data, since no phase
+    can carry the literal string 'next' any more. NOT_STARTED_STATUSES
+    covers both spellings."""
+    kickoff = {"phases": [{"id": 2, "name": "Phase 2", "status": "not-started"}]}
+    task = {"id": "TASK-0009", "phase": 2, "gates": {"developer_loop": _gate(status="pass")}}
+
+    findings = check.check_kickoff_consistency(kickoff, [task])
+
+    assert len(findings) == 1
+    assert "not-started" in findings[0].message
+
+
+def test_kickoff_no_contradiction_when_not_started_phase_has_no_passing_task() -> None:
+    kickoff = {"phases": [{"id": 2, "name": "Phase 2", "status": "not-started"}]}
+    task = {"id": "TASK-0009", "phase": 2, "gates": {"developer_loop": _gate(status="pending")}}
     assert check.check_kickoff_consistency(kickoff, [task]) == []
 
 

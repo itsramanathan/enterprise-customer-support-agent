@@ -88,6 +88,10 @@ GATE_PROVENANCE_FIELDS = (
 
 PYTEST_COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected")
 PLAYWRIGHT_TOTAL_RE = re.compile(r"Total:\s*(\d+)\s+tests?")
+# Both pytest ("1 passed, 1 skipped in 0.00s") and Playwright ("1 skipped
+# (1.2s)") report a skip count in their run summary with exit 0 — a skip is
+# not a pass, it's the test declining to verify anything at all.
+SKIPPED_RE = re.compile(r"(\d+)\s+skipped")
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -271,7 +275,7 @@ def _infra_available(repo_root: Path) -> bool:
 # THIS is the failure mode check_proof_liveness reclassifies as
 # proof.not_reproducible rather than proof.broken (see team-lead's
 # NOT-REPRODUCIBLE/ENVIRONMENT-DEPENDENT directive).
-FailureMode = str  # "" | "collect_zero" | "run_failed"
+FailureMode = str  # "" | "collect_zero" | "run_failed" | "skipped"
 
 
 def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
@@ -288,6 +292,14 @@ def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str, Failure
     run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
         return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
+    skip_match = SKIPPED_RE.search(run_out)
+    if skip_match and int(skip_match.group(1)) > 0:
+        return (
+            False,
+            f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
+            f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
+            "skipped",
+        )
     return True, run_out, ""
 
 
@@ -304,6 +316,14 @@ def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str, Fai
     run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
         return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
+    skip_match = SKIPPED_RE.search(run_out)
+    if skip_match and int(skip_match.group(1)) > 0:
+        return (
+            False,
+            f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
+            f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
+            "skipped",
+        )
     return True, run_out, ""
 
 
@@ -340,9 +360,12 @@ def check_proof_liveness(
     repo_root: Path = REPO_ROOT,
 ) -> list[Finding]:
     findings: list[Finding] = []
+    active_count = 0
+    executed_count = 0
     for inv in invariants:
         if inv.get("state") != "ACTIVE":
             continue
+        active_count += 1
         iid = inv.get("id", "?")
         proof = inv.get("proof") or {}
         path = proof.get("path")
@@ -368,35 +391,48 @@ def check_proof_liveness(
             )
             continue
 
-        if proof_kind == "static":
-            # No runtime to collect/run — the path-exists check above is the
-            # whole proof for a static/lint-style invariant. Restamp
-            # passing here too: proof_status must not be a one-way latch
-            # (see the elif write branch below for the full rationale).
-            if write:
-                _stamp_invariant(harness_dir, iid, proof_status="passing", last_verified_sha=current_head)
-            continue
-
+        # `proof_kind` used to branch here for "static" and skip collect+run
+        # entirely — "no runtime to collect/run, the path-exists check above
+        # is the whole proof." That premise was wrong: every proof in this
+        # repo, "static" or not, is a pytest test, which always has a
+        # runtime. "static" describes what the proof ANALYSES (source, not
+        # a running system) — it does not mean the proof needs no
+        # execution. The bug made proof-liveness inert the moment all three
+        # ACTIVE invariants were backfilled to proof_kind: static: check.py
+        # ran in 0.12s and reported 0 findings regardless of whether the
+        # underlying test passed, failed, or had every assertion replaced
+        # with `pass` (the adversarial-review experiment that caught this).
+        # `proof_kind` now affects ONLY environment gating (infra
+        # availability) and message classification (not_reproducible for
+        # browser/infra); which dispatcher runs is decided purely by the
+        # command's own shape below, and every branch that reaches this
+        # point WILL execute something — see the executed_count assertion
+        # after this loop, which exists specifically so a future branch
+        # that reintroduces a silent skip fails loudly instead of quietly.
         if proof_kind == "browser":
             ok, detail, failure_mode = _collect_and_run_playwright(command, repo_root)
         elif re.search(r"\bpytest\b", command):
             ok, detail, failure_mode = _collect_and_run_pytest(command, repo_root)
         else:
             ok, detail, failure_mode = _run_generic(command, repo_root)
+        executed_count += 1
 
         if not ok:
-            # A collect_zero failure is a structural property of the command
-            # itself — reproducible, not state-dependent — and is always
-            # proof.broken. A run_failed proof whose proof_kind depends on
-            # external mutable state (browser: shared DB/UI state; infra:
-            # shared Postgres data) is classified separately: the proof
-            # ran, but what it observed is a STATE, not a REVISION, and
-            # that state can flip with no code change at all (see
-            # INV-QA-0001: the exact defect the migration-immutability
-            # invariant was written for, recurring one level up — evidence
-            # that describes a fixture rather than a commit). Conflating
-            # "this proof is dead" with "this proof's fixture drifted"
-            # would bury the first inside the noise of the second.
+            # A collect_zero or skipped failure is a structural property of
+            # the command itself — reproducible, not state-dependent — and
+            # is always proof.broken (a skip is the test declining to
+            # verify anything at all; it must never read as a pass just
+            # because pytest/playwright exit 0 on an all-skipped run). Only
+            # a run_failed proof whose proof_kind depends on external
+            # mutable state (browser: shared DB/UI state; infra: shared
+            # Postgres data) is classified separately: the proof ran, but
+            # what it observed is a STATE, not a REVISION, and that state
+            # can flip with no code change at all (see INV-QA-0001: the
+            # exact defect the migration-immutability invariant was written
+            # for, recurring one level up — evidence that describes a
+            # fixture rather than a commit). Conflating "this proof is
+            # dead" with "this proof's fixture drifted" would bury the
+            # first inside the noise of the second.
             if proof_kind in ("browser", "infra") and failure_mode == "run_failed":
                 check_id = "proof.not_reproducible"
             else:
@@ -435,7 +471,46 @@ def check_proof_liveness(
                 _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
             else:
                 _stamp_invariant(harness_dir, iid, proof_status="passing", last_verified_sha=current_head)
+
+    vacuous = _execution_non_vacuous_finding(active_count, executed_count, other_findings_present=bool(findings))
+    if vacuous is not None:
+        findings.append(vacuous)
     return findings
+
+
+def _execution_non_vacuous_finding(
+    active_count: int, executed_count: int, *, other_findings_present: bool
+) -> Finding | None:
+    """Non-vacuity of EXECUTION, not just of discovery (team-lead directive
+    after the adversarial review found proof-liveness inert — the exact
+    incident: all 3 ACTIVE invariants declared `proof_kind: static`, the
+    now-deleted `static` branch skipped collect+run entirely and restamped
+    `passing`, and check.py returned exit 0 with 0 findings in 0.12s
+    regardless of whether the underlying test passed, failed, or had every
+    assertion replaced with `pass`).
+
+    Extracted as its own pure function specifically so this aggregate
+    safety net is unit-testable on its own terms, without needing to
+    reproduce (or re-break) the whole collect+run loop to exercise it.
+
+    Defense in depth against a FUTURE version of the same bug: some new
+    branch silently short-circuiting past execution while
+    check_proof_liveness still returns as if it had checked something,
+    with NOTHING to say why. Gated on `other_findings_present=False` on
+    purpose: a dead_path or skipped_blocking record already produces its
+    own loud, specific finding explaining exactly why nothing ran for THAT
+    invariant — this check exists for the genuinely silent case, not to
+    duplicate an explanation that already exists."""
+    if active_count > 0 and executed_count == 0 and not other_findings_present:
+        return Finding(
+            True,
+            "discovery.vacuous",
+            "proof_liveness.execution",
+            f"processed {active_count} ACTIVE invariant(s) but executed ZERO proof "
+            "commands — a clean report with nothing actually run is not evidence "
+            "anything is verified",
+        )
+    return None
 
 
 # --- 4. quantification mismatch ---------------------------------------------
@@ -612,7 +687,17 @@ def check_stale_memory(
     invariant's OWN proof_status also currently reads `passing` (i.e. this
     same run — or the ordering fix in run_all() that reloads invariants
     after check_proof_liveness's restamp — has already established the
-    proof is not just unchanged but actually verified)."""
+    proof is not just unchanged but actually verified).
+
+    A `last_verified_sha` that doesn't resolve in this repo (forged,
+    hand-typed, or garbage — a MEDIUM finding from the adversarial review)
+    is a THIRD outcome, distinct from both "confirmed unchanged" and
+    "confirmed changed": `git diff <bad-sha> HEAD` exits nonzero, and the
+    original code silently treated any non-("changed") outcome as "not
+    stale," which (after the auto-clear fix above) would have actively
+    CLEARED `stale` on unverifiable input — the exact opposite of caution.
+    An unresolvable sha can never confirm currency, so it's reported as its
+    own blocking finding and never used to clear or set `stale`."""
     findings: list[Finding] = []
     for inv in invariants:
         sha = inv.get("last_verified_sha")
@@ -621,7 +706,19 @@ def check_stale_memory(
             continue
         iid = inv.get("id", "?")
         rc, out = _run_shell(f"git diff --name-only {sha} HEAD -- {path}", repo_root)
-        if rc == 0 and out.strip():
+        if rc != 0:
+            findings.append(
+                Finding(
+                    True,
+                    "memory.unverifiable_sha",
+                    iid,
+                    f"last_verified_sha={sha!r} does not resolve in this repo (git diff "
+                    f"exit {rc}) — cannot confirm currency, not treating unresolvable input "
+                    "as either stale or current",
+                )
+            )
+            continue
+        if out.strip():
             reason = f"{path} changed since last_verified_sha={sha}; stale, withheld from retrieval until re-verified"
             findings.append(Finding(False, "memory.stale", iid, reason))
             if write and harness_dir is not None:
@@ -720,6 +817,18 @@ def check_doc_pointers(
 # --- 8. kickoff/ledger contradiction -------------------------------------------
 
 
+# Statuses kickoff.yaml has used, or is documented as using, to mean "this
+# phase has not started yet." f9ff680 renamed the live vocabulary from
+# "next" to "not-started"/"in-progress"/"complete" without check.py's own
+# match condition being updated to follow — the check went dead against
+# live data (a MEDIUM finding from the adversarial review): it would never
+# fire again no matter what kickoff.yaml said, because no phase can carry
+# the literal string "next" any more. Match on the SET of not-started
+# spellings, not one literal, so a future vocabulary rename doesn't quietly
+# repeat this.
+NOT_STARTED_STATUSES = frozenset({"next", "not-started"})
+
+
 def check_kickoff_consistency(
     kickoff: dict[str, Any], tasks: list[dict[str, Any]]
 ) -> list[Finding]:
@@ -739,14 +848,14 @@ def check_kickoff_consistency(
             for t in phase_tasks
             if any((t.get("gates") or {}).get(g, {}).get("status") == "pass" for g in REQUIRED_GATES)
         ]
-        if phase_status == "next" and passing_task_ids:
+        if phase_status in NOT_STARTED_STATUSES and passing_task_ids:
             findings.append(
                 Finding(
                     True,
                     "kickoff.contradiction",
                     f"phase {phase_id}",
-                    f"kickoff.yaml marks phase {phase_id} as 'next' (not started) but "
-                    f"task(s) {passing_task_ids} in that phase already have a passing gate",
+                    f"kickoff.yaml marks phase {phase_id} as {phase_status!r} (not started) "
+                    f"but task(s) {passing_task_ids} in that phase already have a passing gate",
                 )
             )
     return findings
