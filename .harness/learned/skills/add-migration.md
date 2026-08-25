@@ -3,6 +3,19 @@
 Policy, not a how-to-write-SQL guide. See `INV-DB-0001` and `EXP-0005`
 for why this is strict.
 
+## Applicability
+
+- **preconditions:** any revision under `migrations/versions/` is in
+  scope — this is not phase-limited.
+- **not_applicable_when:** never (immutability of an applied revision is
+  a durable rule, not a Phase 0 convenience — unlike
+  `add-api-route.md`'s connection-per-call note).
+- **expires_when:** no natural expiry identified; re-review if the
+  migration tooling changes away from Alembic or the `migrate`
+  compose service.
+- **last_verified_sha:** ddd0c2d3d3e79d68c6021bf9b15eaed12cc8df4a
+- **risk_tags:** migration, state-transition
+
 ## Rules
 
 1. **Forward-only.** Never edit a migration file that has already been
@@ -29,5 +42,6 @@ for why this is strict.
 
 ## Required check
 
-`INV-DB-0001` (proof_status: pending) is the automated version of rule
-3 — until it exists, rule 3 is enforced by review discipline only.
+`INV-DB-0001` (proof_status: passing — `tests/harness/test_migration_immutability.py`,
+now enumerating every revision on disk, not just a named one) is the
+automated version of rule 3.

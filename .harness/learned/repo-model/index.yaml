@@ -37,7 +37,12 @@ component_to_files:
       - src/enterprise_support_agent/api/routes/v1.py
       - src/enterprise_support_agent/api/main.py
   repository:
-    description: Read-only Protocol + asyncpg implementation over workspaces/agents tables.
+    description: >
+      Protocol + asyncpg implementation over workspaces/agents tables. NOT
+      read-only: as of TASK-0002 (slice 1) it carries six mutating methods
+      (create_agent, rename_agent, duplicate_agent, set_agent_status,
+      upsert_draft_config, publish_draft_config) alongside the read methods
+      — corrected here after check.py/U7 found this description stale.
     files:
       - src/enterprise_support_agent/api/repository.py
   config:
@@ -61,13 +66,25 @@ component_to_files:
     files:
       - alembic.ini
   frontend_auth:
-    description: Session cookie issuance/verification, safe-redirect validation, auth API route.
+    description: >
+      Cookie NAME/shape helpers, safe-redirect validation, and a
+      presence-only middleware check. Session issuance/verification itself
+      moved to the backend in cfce533 (slice 1) — see backend_auth below;
+      frontend/src/lib/auth/session.ts (the old local HMAC
+      issuer/verifier, and INV-SEC-0001's original proof path) was deleted
+      then, and this record is corrected to stop naming it.
     files:
-      - frontend/src/lib/auth/session.ts
       - frontend/src/lib/auth/session-cookie.ts
       - frontend/src/lib/auth/safe-redirect.ts
-      - frontend/src/app/api/session/route.ts
+      - frontend/src/lib/auth/forward-set-cookie.ts
       - frontend/middleware.ts
+  backend_auth:
+    description: >
+      Session cookie issuance/verification (HMAC-signed, server-side) and
+      the /api/v1/auth/login route. INV-SEC-0001's real proof
+      (tests/api/test_auth_session.py) targets this component.
+    files:
+      - src/enterprise_support_agent/api/auth.py
   frontend_dashboard:
     description: Authenticated dashboard shell and the /agents list/detail views.
     files:
@@ -83,4 +100,4 @@ component_to_files:
       - frontend/src/app/globals.css
 
 created_at: 2026-08-22
-last_verified: 2026-08-22
+last_verified: 2026-08-25

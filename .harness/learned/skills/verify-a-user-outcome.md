@@ -5,6 +5,18 @@ three serious defects (unsigned cookie, infinite redirect loop, a
 collapsed unreadable card) passed typecheck, lint, build, and 24 unit
 tests, and were only found by opening a browser.
 
+## Applicability
+
+- **preconditions:** the task's `user_outcome` is browser-observable
+  (per SCHEMA.yaml, true almost always).
+- **not_applicable_when:** a task's `user_outcome` is purely internal/
+  non-UI (e.g. a migration, a CLI tool) with no browser surface to
+  check — `gates.browser_qa` is then not applicable rather than skipped.
+- **expires_when:** no natural expiry — this is a durable methodology
+  rule, not a scoped convenience.
+- **last_verified_sha:** ddd0c2d3d3e79d68c6021bf9b15eaed12cc8df4a
+- **risk_tags:** state-transition, seed-fixture
+
 ## The three loops, in order
 
 1. **Developer loop.** `ruff` (lint), `mypy` (types), `pytest` (unit,
