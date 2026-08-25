@@ -65,19 +65,36 @@ class PageRoute:
     url_path: str  # e.g. "/agents/[agentId]/build/instructions"
 
 
+@dataclass(frozen=True)
+class LayoutRoute:
+    layout_file: Path
+    url_path: str  # the subtree root this layout wraps, e.g. "/agents/[agentId]"; "/" for the root layout
+
+
+def _file_to_url_path(file: Path, app_dir: Path) -> str:
+    rel_parts = file.relative_to(app_dir).parent.parts
+    segments = [p for p in rel_parts if not (p.startswith("(") and p.endswith(")"))]
+    return "/" + "/".join(segments) if segments else "/"
+
+
 def iter_page_routes(app_dir: Path) -> list[PageRoute]:
     """Every `page.tsx` under `app_dir`, converted to its URL path per the
     Next.js App Router convention: directories are path segments, a
     `(group)` segment is elided (it affects file organization only, never
     the URL), and `[param]` segments are kept literally (routes are matched
     by static suffix, not by resolving the param)."""
-    routes = []
-    for page_file in sorted(app_dir.rglob("page.tsx")):
-        rel_parts = page_file.relative_to(app_dir).parent.parts
-        segments = [p for p in rel_parts if not (p.startswith("(") and p.endswith(")"))]
-        url_path = "/" + "/".join(segments) if segments else "/"
-        routes.append(PageRoute(page_file=page_file, url_path=url_path))
-    return routes
+    return [PageRoute(page_file=f, url_path=_file_to_url_path(f, app_dir)) for f in sorted(app_dir.rglob("page.tsx"))]
+
+
+def iter_layout_routes(app_dir: Path) -> list[LayoutRoute]:
+    """Every `layout.tsx` under `app_dir`, converted to the URL path of the
+    subtree it wraps (same convention as `iter_page_routes`). A layout has
+    no page of its own — its `url_path` is the root of everything nested
+    under its directory, including that directory's own `page.tsx` if one
+    exists."""
+    return [
+        LayoutRoute(layout_file=f, url_path=_file_to_url_path(f, app_dir)) for f in sorted(app_dir.rglob("layout.tsx"))
+    ]
 
 
 def route_static_suffix(url_path: str) -> str | None:
@@ -123,14 +140,19 @@ def _resolve_local_import(spec: str, from_file: Path, src_root: Path) -> Path | 
     return None
 
 
-def page_renders_persisted_data(page_file: Path, src_root: Path) -> bool:
-    """True if `page_file`, or any local file it imports (transitively,
+def page_renders_persisted_data(source_file: Path, src_root: Path) -> bool:
+    """True if `source_file`, or any local file it imports (transitively,
     following only relative/`@/` imports — never into `node_modules` or
     across a `layout.tsx` boundary, since layouts aren't imported, they're
     convention-applied), calls `apiClient.<method>(...)`. See module
-    docstring point 1 for why layout ancestors are deliberately excluded."""
+    docstring point 1 for why layout ANCESTORS are deliberately excluded
+    when this is called with a `page.tsx`. The check itself is generic over
+    any single `.tsx` entry point — it's also called with a `layout.tsx`
+    directly (a layout's OWN `apiClient` calls, e.g. `(dashboard)/layout.tsx`
+    rendering the workspace header) to check the layout as its own unit; see
+    `iter_layout_routes` and the layout-coverage test."""
     visited: set[Path] = set()
-    stack = [page_file]
+    stack = [source_file]
     while stack:
         current = stack.pop()
         if current in visited:

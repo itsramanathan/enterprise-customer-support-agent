@@ -64,8 +64,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from ._frontend_discovery import (
+    LayoutRoute,
     PageRoute,
     extract_goto_targets,
+    iter_layout_routes,
     iter_page_routes,
     page_renders_persisted_data,
     read_navigable_e2e_targets,
@@ -83,6 +85,30 @@ def _route_is_covered(url_path: str, navigable_targets: str) -> bool:
     if suffix is None:
         return False
     return suffix in navigable_targets
+
+
+def _layout_subtree_is_covered(layout_url_path: str, page_routes: list[PageRoute], navigable_targets: str) -> bool:
+    # RED stub (INV-QA-0001 layout coverage): always reports a layout's
+    # subtree as uncovered, so the fixture test proving discrimination
+    # (a genuinely-navigated subtree must NOT be flagged) fails until this
+    # is implemented for real.
+    return False
+
+
+def uncovered_data_rendering_layouts(
+    layouts: list[LayoutRoute], page_routes: list[PageRoute], src_root: Path, navigable_targets: str
+) -> list[LayoutRoute]:
+    """The layout analogue of `uncovered_data_rendering_routes`: a layout
+    that calls `apiClient` itself (its OWN import closure — see
+    `page_renders_persisted_data`'s docstring on why this deliberately does
+    not walk into descendant layouts or pages) with no navigated route
+    anywhere in its subtree."""
+    return [
+        l
+        for l in layouts
+        if page_renders_persisted_data(l.layout_file, src_root)
+        and not _layout_subtree_is_covered(l.url_path, page_routes, navigable_targets)
+    ]
 
 
 def uncovered_data_rendering_routes(
@@ -277,3 +303,66 @@ def test_a_fully_dynamic_route_is_not_auto_covered_by_an_unrelated_goto_red(tmp_
     violations = uncovered_data_rendering_routes(routes, src_root, navigable_targets)
 
     assert [r.url_path for r in violations] == ["/workspaces/[wsId]"]
+
+
+def test_a_data_rendering_layout_with_no_navigated_route_in_its_subtree_is_detected_red(tmp_path: Path) -> None:
+    """RED case for layout coverage (raised in review: a page fed persisted
+    data only through its LAYOUT — via context/children, no import edge —
+    is invisible to the page-only check above; excluding layouts from
+    `page_renders_persisted_data`'s import closure was the right call for
+    pages, per that function's docstring, but it leaves layouts themselves
+    uncovered as a class). A layout has no URL of its own, so "covered"
+    means "some route in its subtree was actually navigated to" — not
+    "this layout renders persisted data AND is itself a covered route".
+
+    Three fixture layouts exercise the cases that must be discriminated:
+      - `covered/layout.tsx`   fetches data, a page IN ITS SUBTREE is
+                                navigated to by a spec  -> not flagged
+      - `uncovered/layout.tsx` fetches data, NOTHING in its subtree is
+                                navigated to             -> flagged
+      - `static/layout.tsx`    renders no persisted data at all -> not flagged,
+                                regardless of subtree coverage
+    """
+    app_dir = tmp_path / "app"
+    src_root = tmp_path / "src"
+    e2e_dir = tmp_path / "e2e"
+
+    for name in ("covered", "uncovered", "static"):
+        (app_dir / name).mkdir(parents=True)
+        (app_dir / name / "page.tsx").write_text(
+            "export default function Page() { return null; }\n"
+        )  # a plain static child page — the layout is what's under test, not this page
+
+    (app_dir / "covered" / "layout.tsx").write_text(
+        'import { apiClient } from "@/lib/api-client";\n'
+        "export default async function Layout({ children }: { children: React.ReactNode }) {\n"
+        "  const x = await apiClient.getMe();\n"
+        "  return children;\n"
+        "}\n"
+    )
+    (app_dir / "uncovered" / "layout.tsx").write_text(
+        'import { apiClient } from "@/lib/api-client";\n'
+        "export default async function Layout({ children }: { children: React.ReactNode }) {\n"
+        "  const x = await apiClient.getMe();\n"
+        "  return children;\n"
+        "}\n"
+    )
+    (app_dir / "static" / "layout.tsx").write_text(
+        "export default function Layout({ children }: { children: React.ReactNode }) { return children; }\n"
+    )
+
+    (src_root / "lib").mkdir(parents=True)
+    (src_root / "lib" / "api-client.ts").write_text("export const apiClient = {};\n")
+
+    e2e_dir.mkdir(parents=True)
+    # Navigates into /covered's subtree (its own page.tsx) but nowhere under /uncovered.
+    (e2e_dir / "covered.spec.ts").write_text('test("x", async ({ page }) => { await page.goto("/covered"); });\n')
+
+    layouts = iter_layout_routes(app_dir)
+    page_routes = iter_page_routes(app_dir)
+    assert len(layouts) == 3 and len(page_routes) == 3  # fixture sanity
+
+    navigable_targets = read_navigable_e2e_targets(e2e_dir)
+    violations = uncovered_data_rendering_layouts(layouts, page_routes, src_root, navigable_targets)
+
+    assert [l.url_path for l in violations] == ["/uncovered"]
