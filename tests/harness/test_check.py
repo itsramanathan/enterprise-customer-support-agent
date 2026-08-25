@@ -842,45 +842,57 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # --- the real-repo acceptance test ---------------------------------------------
 
 
-# The five findings this unit was scoped to catch (docs/harness-fix-plan.md
-# U1 acceptance bar): TASK-0002's illegal status, the INV-SEC-0001 dead
-# proof path, evals/README.yaml's drift on INV-QA-0001, the missing
-# IMPLEMENTATION_LOOP.md doc pointer, and kickoff.yaml's phase-1
-# contradiction.
-KNOWN_BROKEN = {
-    ("schema.status", "TASK-0002"),
-    ("proof.dead_path", "INV-SEC-0001"),
-    ("evals.drift", "INV-QA-0001"),
-    ("doc.pointer", "IMPLEMENTATION_LOOP.md"),
-    ("kickoff.contradiction", "phase 1"),
+# PROPERTY, not a snapshot of ledger state (team-lead directive, reopening
+# U1 after U7's repairs). The prior version of this test hardcoded the five
+# records check.py caught before anyone fixed them and asserted equality —
+# right at the time (it proved the mechanism worked BEFORE the specimen was
+# repaired, which was the whole point of the rollout ordering), but bound to
+# a fact about a particular day rather than a property of check.py. U7
+# completing its repair unit necessarily broke an assertion of that shape.
+# That is the same defect class as INV-QA-0001 itself: evidence describing a
+# STATE rather than a REVISION, so it rots the moment the state moves with
+# no code change.
+#
+# Restated as a property: check.py must produce NO findings beyond a small,
+# NAMED, OWNED exception set. Each entry below states who is fixing it and
+# what clears it — an exception with no owner is an allowlist entry, and an
+# allowlist that accumulates unexamined is how a validator dies. Re-verify
+# this set at read time (it is expected to shrink as owners land fixes, not
+# to be treated as permanent), not by trusting what a stale comment says.
+#
+# Current sanctioned set, verified against real HEAD output at the time
+# this was last edited — see the GREEN commit message for the verbatim run:
+SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("proof.not_reproducible", "INV-QA-0001"): (
+        "INV-QA-0001's declared proof.command runs the whole e2e suite against the live "
+        "compose stack; it flips pass/fail with no code change because the shared dev "
+        "DB's seeded Demo Agent's status is mutable state other agents' in-flight work "
+        "keeps touching. U8 owns the real repair: the e2e suite must own its fixtures "
+        "instead of depending on shared seed state. Observed flapping pass/fail across "
+        "consecutive runs of this same test while U8's work is still landing."
+    ),
+    ("quantification.mismatch", "INV-QA-0001"): (
+        "statement ('Any route that renders persisted data must have a browser-level "
+        "assertion...') is phrased universally but the proof (proof.path) covers one "
+        "route only — U5 is writing the universal proof (enumerate every route that "
+        "renders persisted data) that clears this legitimately; see docs/harness-fix-plan.md M4."
+    ),
+    ("quantification.mismatch", "INV-SEC-0001"): (
+        "statement ('Session tokens must be signed and verified server-side...') is "
+        "phrased universally but the proof (tests/api/test_auth_session.py) covers one "
+        "code path — U5 is writing the universal proof that clears this legitimately; "
+        "see docs/harness-fix-plan.md M4."
+    ),
 }
 
-# One additional, currently-live finding this unit's proof-liveness check
-# correctly and independently discovered while building it: INV-QA-0001's
-# declared proof.command (`cd e2e && npx playwright test`, the whole suite,
-# run for real against the live compose stack per M1.2) currently fails —
-# `agents-list.spec.ts` expects the seeded Demo Agent to render "draft" but
-# the shared dev stack's copy now reads "published". Other agents in this
-# session (slice1-backend-identity, slice2-config-versions, slice3-frontend,
-# slice4-browser-qa) are concurrently doing live phase-1 work against this
-# same stack, which is the far more likely explanation than a static ledger
-# defect — reported to team-lead. This is classified proof.not_reproducible,
-# not proof.broken (see check_proof_liveness): INV-QA-0001's proof_kind
-# infers to `browser`, so a run failure here means the proof depends on
-# external mutable state, not that it's dead. Asserting a fixed pass/fail
-# for it here would make this test flaky (green or red depending purely on
-# what a sibling agent's in-flight task has done to the shared DB at the
-# moment this runs), so it's the one check_id allowed but not required
-# below, rather than baked into the required set.
-_LIVE_ENV_DEPENDENT = ("proof.not_reproducible", "INV-QA-0001")
 
-
-def test_check_against_real_repo_matches_known_broken_set() -> None:
+def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
     findings = check.run_all(repo_root=REPO_ROOT, write=False)
     seen = {(f.check_id, f.record) for f in findings}
 
-    missing = KNOWN_BROKEN - seen
-    assert not missing, f"check.py did not catch: {missing}"
-
-    unexpected = seen - KNOWN_BROKEN - {_LIVE_ENV_DEPENDENT}
-    assert not unexpected, f"check.py raised finding(s) outside the known-broken set: {unexpected}"
+    unsanctioned = seen - set(SANCTIONED_EXCEPTIONS)
+    assert not unsanctioned, (
+        f"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. "
+        "Either this is a real defect (fix it, or route it to whoever owns the "
+        "affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS."
+    )
