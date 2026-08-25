@@ -273,3 +273,57 @@ def test_cli_main_returns_zero_on_accept(tmp_path, monkeypatch):
         ]
     )
     assert rc == 0
+
+
+def test_refuses_when_task_agent_is_unset(tmp_path, monkeypatch):
+    """The bug found by running the whole mechanism end to end: both
+    TASK-0001 and TASK-0002 have `agent: null`, and review.py used to write
+    `implementer: null` into the verdict it produced — a record its own
+    validator (_gate_provenance.gate_is_valid_pass) then rejects, because it
+    requires both reviewer and implementer to be set. Refusing up front,
+    with an actionable message, is better than writing a verdict nothing
+    can accept."""
+    repo, task_path, task_id, base_sha = _setup(tmp_path, monkeypatch, agent=None)
+    head_sha = _head_sha(repo)
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{base_sha}..{head_sha}",
+        reviewer="reviewer-agent",
+        evidence="lgtm",
+    )
+
+    assert result.ok is False
+    assert "agent is not set" in result.message
+    written = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert written["gates"]["agentic_loop"]["status"] == "pending"
+
+
+def test_end_to_end_review_output_is_accepted_by_gate_is_valid_pass(tmp_path, monkeypatch):
+    """The seam that broke in production: two components tested in
+    isolation (review.py asserts the fields it writes; provenance tests
+    construct gate dicts by hand) never proved the OUTPUT of one satisfies
+    the INPUT contract of the other. This runs review.py for real against a
+    scripted repo, reads back exactly what it wrote, and feeds that through
+    _gate_provenance.gate_is_valid_pass — the same function gate.py and
+    check.py call — asserting it is accepted."""
+    from tools.harness import _gate_provenance
+
+    repo, task_path, task_id, base_sha = _setup(tmp_path, monkeypatch)
+    head_sha = _head_sha(repo)
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{base_sha}..{head_sha}",
+        reviewer="reviewer-agent",
+        evidence="Read the diff; looks correct.",
+    )
+    assert result.ok is True, result.message
+
+    written = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    agentic_loop_gate = written["gates"]["agentic_loop"]
+
+    ok, reason = _gate_provenance.gate_is_valid_pass("agentic_loop", agentic_loop_gate, head_sha, repo)
+    assert ok is True, reason
