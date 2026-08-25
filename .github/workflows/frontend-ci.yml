@@ -9,7 +9,14 @@ on:
   pull_request:
 
 jobs:
+  # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
+  # browser/compose, so a broken harness ledger fails fast. See
+  # harness-check.yml for the enforcement-vs-report split.
+  harness-check:
+    uses: ./.github/workflows/harness-check.yml
+
   lint-typecheck-build:
+    needs: harness-check
     runs-on: ubuntu-latest
     defaults:
       run:

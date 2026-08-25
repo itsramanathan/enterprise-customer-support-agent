@@ -1,0 +1,59 @@
+# Fast ledger gate, shared by python-ci.yml, frontend-ci.yml, and
+# harness-gate.yml (docs/harness-fix-plan.md M3/U6). No browser, no compose —
+# seconds, not minutes — so a broken harness ledger fails the whole run
+# before any of the slower jobs (build, browser QA) even start.
+#
+# ENFORCEMENT vs REPORT — read before touching either step:
+#
+# `python3 -m tools.harness.check` exits 1 at HEAD right now, on a single,
+# known, honestly-open finding (INV-QA-0001: a universal invariant backed by
+# a per-instance proof — the enumerating check for it hasn't been written
+# yet). That finding is deliberately NOT suppressed by relaxing check.py or
+# editing the invariant.
+#
+# So the two steps below have different jobs and neither one is redundant:
+#   - "Enforce: no unsanctioned blocking findings" runs the pytest property
+#     test (tests/harness/test_check.py::…sanctioned_exceptions) that
+#     diffs check.py's blocking findings against a small, named, owned
+#     SANCTIONED_EXCEPTIONS allowlist. THIS is the gate: it fails the job
+#     the moment a NEW blocking finding appears anywhere that isn't already
+#     named and owned. It passes today because INV-QA-0001 is on that list.
+#   - "Report: harness ledger status" runs check.py directly for its
+#     human-readable output, with continue-on-error so its non-zero exit
+#     (from the sanctioned finding above) does not fail the job — it is
+#     diagnostics only.
+#
+# Do NOT "fix" the report step into a failing one (that reintroduces the
+# permanently-red gate this ordering exists to avoid), and do NOT delete the
+# pytest property test on the theory that the report step already covers it
+# (the report step's exit code is deliberately ignored — it enforces
+# nothing on its own).
+name: harness-check
+
+on:
+  workflow_call:
+
+jobs:
+  harness-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and test tooling
+        run: pip install --no-cache-dir -e ".[dev]"
+
+      # `python3 -m pytest`, not bare `pytest`: tests/ has no tests/__init__.py,
+      # so pytest's prepend import mode roots at tests/, not repo root, and a
+      # bare `pytest` invocation cannot import `tools.harness` (verified: bare
+      # `pytest` ImportErrors on this repo in a clean venv). `-m` puts the cwd
+      # on sys.path first, which is what makes the import resolve.
+      - name: "Enforce: no unsanctioned blocking findings"
+        run: python3 -m pytest -q tests/harness/test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions
+
+      - name: "Report: harness ledger status (diagnostics only, not a gate)"
+        continue-on-error: true
+        run: python3 -m tools.harness.check

@@ -11,8 +11,39 @@ on:
   pull_request:
 
 jobs:
+  # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
+  # browser/compose, so a broken harness ledger fails fast. See
+  # harness-check.yml for the enforcement-vs-report split.
+  harness-check:
+    uses: ./.github/workflows/harness-check.yml
+
   test-and-typecheck:
+    needs: harness-check
     runs-on: ubuntu-latest
+    # Real compose Postgres for tests/api/test_infra_semantics.py (@infra
+    # marker) — docs/harness-fix-plan.md M8. Without this service the infra
+    # suite SKIPs loudly (see tests/api/conftest.py) rather than actually
+    # proving the FK/rollback/locking claims, which would make this job a
+    # false green. Credentials match docker-compose.yml's postgres service
+    # defaults; DATABASE_URL is set explicitly below rather than relied on
+    # api/config.py's default so this job doesn't silently break if that
+    # default ever changes.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: support_agent
+          POSTGRES_PASSWORD: support_agent_dev_only
+          POSTGRES_DB: support_agent
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U support_agent -d support_agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://support_agent:support_agent_dev_only@localhost:5432/support_agent
     steps:
       - uses: actions/checkout@v4
 
@@ -23,8 +54,31 @@ jobs:
       - name: Install package and test tooling
         run: pip install --no-cache-dir -e ".[dev]"
 
+      # docker-compose.yml gets this for free via ./docker/postgres/init.sql
+      # mounted at container start; a GHA service container has no repo
+      # checked out yet at that point, so the extension is created
+      # explicitly here instead, matching what init.sql does.
+      - name: Enable pgvector extension on the service Postgres
+        run: python3 -c "import psycopg; c = psycopg.connect('${DATABASE_URL}', autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector')"
+
+      - name: Apply migrations to the service Postgres
+        run: alembic upgrade head
+
+      # `python3 -m pytest`, not bare `pytest`: tests/ has no tests/__init__.py,
+      # so pytest's prepend import mode roots at tests/, not repo root, and a
+      # bare `pytest` invocation cannot import `tools.harness` (verified: bare
+      # `pytest` ImportErrors collecting tests/harness/test_check.py on this
+      # repo, in a clean venv, independent of any local environment quirk).
+      # `-m` puts the cwd on sys.path first, which is what makes it resolve.
       - name: Run tests
-        run: pytest -q
+        run: python3 -m pytest -q 2>&1 | tee /tmp/pytest-output.log
+
+      - name: Assert the infra suite actually ran (not a silent skip)
+        run: |
+          if grep -q "SKIPPED-BLOCKING" /tmp/pytest-output.log; then
+            echo "::error::tests/api/test_infra_semantics.py skipped in CI — compose Postgres was not reachable, so this run does not demonstrate the infra claims it exists to prove." >&2
+            exit 1
+          fi
 
       - name: Run type check
         run: mypy src tools/harness

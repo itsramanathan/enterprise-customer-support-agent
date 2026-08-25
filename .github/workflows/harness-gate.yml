@@ -10,7 +10,15 @@ on:
     branches: [main, dev]
 
 jobs:
+  # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
+  # browser/compose, so a broken harness ledger fails before the expensive
+  # compose-stack + Playwright job below even starts. See harness-check.yml
+  # for the enforcement-vs-report split.
+  harness-check:
+    uses: ./.github/workflows/harness-check.yml
+
   browser-qa:
+    needs: harness-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
