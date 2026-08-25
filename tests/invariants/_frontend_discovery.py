@@ -21,13 +21,28 @@ Two judgment calls this module bakes in, both explained where they're used:
    since flagging static pages is exactly the false-positive failure mode
    that kills trust in this check.
 
-2. "Covered" (`route_static_suffix` + substring search) matches by the route's
-   trailing static path segments (e.g. `/build/instructions` for
-   `/agents/[agentId]/build/instructions`), because every spec in
-   `e2e/tests/**` navigates dynamic routes via a runtime value spliced into a
-   template literal (`` `${href}/build/instructions` ``), never a literal
-   `[agentId]` placeholder. Matching the static tail is the only substring
-   that can appear verbatim in spec source for a dynamic route.
+2. "Covered" (`route_static_suffix` + `extract_goto_targets`) matches by the
+   route's trailing static path segments (e.g. `/build/instructions` for
+   `/agents/[agentId]/build/instructions`) appearing inside the ARGUMENT of an
+   actually-executed `page.goto(...)` call — not anywhere in spec source. A
+   plain substring search over raw file text is satisfied by a route path
+   sitting in a comment, inside a `test.skip(...)`/`test.fixme(...)` block
+   that never runs, or in any unrelated string literal; none of those prove a
+   browser visited the route. `extract_goto_targets` strips comments and
+   skipped-test bodies first, then pulls out only `page.goto(...)` call
+   arguments, so the corpus it returns is "strings a browser was actually
+   driven to." Every dynamic route in this repo is navigated via a runtime
+   value spliced into a template literal (`` `${href}/build/instructions` ``),
+   never a literal `[agentId]` placeholder — matching the static tail inside
+   that argument is what recognises the indirection without requiring the
+   caller to resolve `href`.
+
+   Known residual gap, deliberately not solved here: a `page.goto(...)` call
+   inside a helper function that itself is never called by any test would
+   still count as coverage — that requires call-graph reachability across
+   files, which risks new fragility (indirect calls, re-exports) for a case
+   this repo doesn't currently have (both navigation helpers in `helpers.ts`,
+   `signIn` and `createAgent`, are called by every spec that imports them).
 """
 from __future__ import annotations
 
@@ -38,6 +53,7 @@ from pathlib import Path
 _IMPORT_RE = re.compile(r"""from\s+["']([^"']+)["']""")
 _API_CLIENT_CALL_RE = re.compile(r"\bapiClient\.\w+\(")
 _LOCAL_EXTENSIONS = (".tsx", ".ts")
+_GOTO_CALL_RE = re.compile(r"\bpage\.goto\s*\(([^)]*)\)")
 
 
 @dataclass(frozen=True)
@@ -122,4 +138,25 @@ def read_e2e_sources(e2e_dir: Path) -> str:
         if "node_modules" in f.parts:
             continue
         chunks.append(f.read_text())
+    return "\n".join(chunks)
+
+
+def extract_goto_targets(text: str) -> str:
+    # RED stub (INV-QA-0001 coverage tightening): does not strip comments or
+    # test.skip(...)/test.fixme(...) bodies first, so a route path that only
+    # ever appears inside a comment or a disabled test's page.goto(...) call
+    # is wrongly returned as "navigated to" — proving the fixture test below
+    # actually exercises the gap instead of vacuously passing.
+    return "\n".join(_GOTO_CALL_RE.findall(text))
+
+
+def read_navigable_e2e_targets(e2e_dir: Path) -> str:
+    """The concatenated `page.goto(...)` call arguments across every spec
+    file — the corpus `_route_is_covered` matches against. See module
+    docstring point 2."""
+    chunks = []
+    for f in sorted(e2e_dir.rglob("*.ts")):
+        if "node_modules" in f.parts:
+            continue
+        chunks.append(extract_goto_targets(f.read_text()))
     return "\n".join(chunks)

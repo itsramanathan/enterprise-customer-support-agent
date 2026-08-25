@@ -31,15 +31,23 @@ e2e spec. Two judgment calls this file bakes in, both load-bearing:
 
 2. "Covered" (`_route_is_covered` below) matches by the route's trailing
    static path segments (`route_static_suffix`, e.g. `/build/instructions`
-   for `/agents/[agentId]/build/instructions`), because every spec in
-   `e2e/tests/**` navigates dynamic routes via a runtime value spliced into
-   a template literal (`` `${href}/build/instructions` ``), never a literal
-   `[agentId]` placeholder. Matching the static tail is the only substring
-   that can appear verbatim in spec source for a dynamic route. The search
-   is corpus-wide across all of `e2e/tests/**`, not per-spec-file:
+   for `/agents/[agentId]/build/instructions`) appearing inside the argument
+   of an actually-executed `page.goto(...)` call, not anywhere in spec
+   source — `read_navigable_e2e_targets` (in `_frontend_discovery.py`) strips
+   comments and `test.skip(...)`/`test.fixme(...)` bodies first, so a route
+   path sitting in a comment or a disabled test does not count. Every spec in
+   `e2e/tests/**` navigates dynamic routes via a runtime value spliced into a
+   template literal (`` `${href}/build/instructions` ``), never a literal
+   `[agentId]` placeholder — matching the static tail inside the `goto`
+   argument is what recognises that indirection without resolving `href`.
+   The search is corpus-wide across all of `e2e/tests/**`, not per-spec-file:
    `helpers.ts`'s `signIn` is what actually navigates to `/login` on behalf
    of every spec that calls it, so requiring the literal to live in the same
-   file as the `test(...)` block would miss real coverage.
+   file as the `test(...)` block would miss real coverage. This stops short
+   of requiring an assertion after the navigation — see
+   `_frontend_discovery.py`'s module docstring for the residual gap that
+   leaves (an unreachable helper's `page.goto` would still count) and why it
+   isn't solved here.
 """
 from __future__ import annotations
 
@@ -47,19 +55,20 @@ from pathlib import Path
 
 from ._frontend_discovery import (
     PageRoute,
+    extract_goto_targets,
     iter_page_routes,
     page_renders_persisted_data,
-    read_e2e_sources,
+    read_navigable_e2e_targets,
     route_static_suffix,
 )
 
 
-def _route_is_covered(url_path: str, e2e_sources: str) -> bool:
-    return route_static_suffix(url_path) in e2e_sources
+def _route_is_covered(url_path: str, navigable_targets: str) -> bool:
+    return route_static_suffix(url_path) in navigable_targets
 
 
 def uncovered_data_rendering_routes(
-    routes: list[PageRoute], src_root: Path, e2e_sources: str
+    routes: list[PageRoute], src_root: Path, navigable_targets: str
 ) -> list[PageRoute]:
     """The check itself, factored out so the RED fixture and the real app
     tree run the identical logic — proving the fixture actually exercises
@@ -67,7 +76,7 @@ def uncovered_data_rendering_routes(
     return [
         r
         for r in routes
-        if page_renders_persisted_data(r.page_file, src_root) and not _route_is_covered(r.url_path, e2e_sources)
+        if page_renders_persisted_data(r.page_file, src_root) and not _route_is_covered(r.url_path, navigable_targets)
     ]
 
 
@@ -79,17 +88,22 @@ _E2E_DIR = _REPO_ROOT / "e2e" / "tests"
 
 def test_every_data_rendering_page_at_head_has_a_covering_e2e_spec() -> None:
     routes = iter_page_routes(_APP_DIR)
-    e2e_sources = read_e2e_sources(_E2E_DIR)
+    navigable_targets = read_navigable_e2e_targets(_E2E_DIR)
 
     # Non-vacuity floor (.harness/learned/experiences/EXP-0006: this exact
     # shape of silent-empty-pass has broken checks in this repo four times
     # already). If either count drops to (near) zero, the enumeration
     # mechanism itself is broken and must be looked at before trusting a "0
     # violations" result. Verified counts at HEAD: 33 page.tsx files
-    # discovered, 4 of them data-rendering, e2e/tests/**/*.ts source well
-    # over 1000 characters.
+    # discovered, 4 of them data-rendering, 15 page.goto(...) calls across
+    # e2e/tests/**/*.ts.
     assert len(routes) >= 20, f"expected at least 20 page.tsx routes, found {len(routes)}: {[r.url_path for r in routes]}"
-    assert len(e2e_sources) >= 1000, f"expected substantial e2e/tests source, found only {len(e2e_sources)} chars"
+    assert len(navigable_targets) >= 100, (
+        f"expected a substantial corpus of page.goto(...) call arguments, found only "
+        f"{len(navigable_targets)} chars: {navigable_targets!r}. If this dropped near 0, "
+        "extract_goto_targets/read_navigable_e2e_targets is broken, not that every e2e spec "
+        "stopped navigating anywhere."
+    )
 
     data_pages = [r for r in routes if page_renders_persisted_data(r.page_file, _SRC_ROOT)]
     assert len(data_pages) >= 3, (
@@ -98,7 +112,7 @@ def test_every_data_rendering_page_at_head_has_a_covering_e2e_spec() -> None:
         "or import resolution is broken, not that the app stopped fetching data."
     )
 
-    violations = uncovered_data_rendering_routes(routes, _SRC_ROOT, e2e_sources)
+    violations = uncovered_data_rendering_routes(routes, _SRC_ROOT, navigable_targets)
 
     assert not violations, (
         "Route(s) that render persisted data (their page.tsx, or a local component/helper it "
@@ -153,7 +167,50 @@ def test_a_data_rendering_page_with_no_covering_spec_is_detected_red(tmp_path: P
     routes = iter_page_routes(app_dir)
     assert len(routes) == 3  # fixture sanity: all three pages actually discovered
 
-    e2e_sources = read_e2e_sources(e2e_dir)
-    violations = uncovered_data_rendering_routes(routes, src_root, e2e_sources)
+    navigable_targets = read_navigable_e2e_targets(e2e_dir)
+    violations = uncovered_data_rendering_routes(routes, src_root, navigable_targets)
 
     assert [r.url_path for r in violations] == ["/uncovered"]
+
+
+def test_a_route_mentioned_only_in_a_comment_or_skipped_test_is_not_covered_red() -> None:
+    """RED case for the coverage-tightening (raised in review: a plain
+    substring search over raw e2e source is satisfied by a route path that
+    was never actually navigated to). Both directions must hold or the
+    tightening just traded false positives for false negatives:
+      - commented-out code containing `page.goto("/build/instructions")`
+        must NOT count as coverage — nothing runs it.
+      - a `page.goto(...)` call inside a `test.skip(...)` body must NOT
+        count — the spec that would drive a browser there never executes.
+      - the real indirection every live spec in this repo actually uses —
+        page.goto with a template literal built from a variable href — MUST
+        still count, or the tightening broke real, working coverage.
+    """
+    commented_out = (
+        "// left here as a note, never actually run:\n"
+        '// await page.goto("/build/instructions");\n'
+    )
+    skipped_test = (
+        'test.skip("disabled pending backend work", async ({ page }) => {\n'
+        '  await page.goto("/build/instructions");\n'
+        "});\n"
+    )
+    real_indirect_navigation = (
+        'test("build instructions renders the draft form", async ({ page }) => {\n'
+        '  const href = "/agents/abc-123";\n'
+        "  await page.goto(`${href}/build/instructions`);\n"
+        "});\n"
+    )
+
+    assert "/build/instructions" not in extract_goto_targets(commented_out), (
+        "a commented-out page.goto(...) call must not be treated as a browser having "
+        "navigated there"
+    )
+    assert "/build/instructions" not in extract_goto_targets(skipped_test), (
+        "a page.goto(...) call inside test.skip(...) must not be treated as coverage — "
+        "the spec containing it never runs"
+    )
+    assert "/build/instructions" in extract_goto_targets(real_indirect_navigation), (
+        "a real page.goto(`${href}/build/instructions`) call — the exact pattern this "
+        "repo's specs use for dynamic routes — must still be recognised as coverage"
+    )
