@@ -263,6 +263,7 @@ def find_read_then_write_violations(root: Path) -> list[Violation]:
                     continue  # write-only, or the read came after the write (e.g. a return-value re-fetch) — not the hazard
                 locked = has_tx and any(o.for_update for o in preceding_reads)
                 if not locked:
+                    assert op.table is not None  # SqlOp.table is None only skipped before appending to ops
                     violations.append(
                         Violation(
                             module=module_path,
@@ -294,9 +295,8 @@ def find_lock_ordering_violations(root: Path) -> list[LockOrderViolation]:
             ops = _sql_ops_in_order(method, constants)
             locked_tables: list[str] = []
             for op in ops:
-                if op.kind == "read" and op.for_update and (not locked_tables or locked_tables[-1] != op.table):
-                    if op.table not in locked_tables:
-                        locked_tables.append(op.table)
+                if op.kind == "read" and op.for_update and op.table is not None and op.table not in locked_tables:
+                    locked_tables.append(op.table)
             site = f"{module_path}::{cls.name}.{method.name}"
             for a, b in zip(locked_tables, locked_tables[1:]):
                 reverse = (b, a)
