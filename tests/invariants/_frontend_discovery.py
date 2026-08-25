@@ -49,6 +49,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NewType
 
 _IMPORT_RE = re.compile(r"""from\s+["']([^"']+)["']""")
 _API_CLIENT_CALL_RE = re.compile(r"\bapiClient\.\w+\(")
@@ -168,15 +169,6 @@ def page_renders_persisted_data(source_file: Path, src_root: Path) -> bool:
     return False
 
 
-def read_e2e_sources(e2e_dir: Path) -> str:
-    chunks = []
-    for f in sorted(e2e_dir.rglob("*.ts")):
-        if "node_modules" in f.parts:
-            continue
-        chunks.append(f.read_text())
-    return "\n".join(chunks)
-
-
 def _strip_comments(text: str) -> str:
     """Removes `/* ... */` and `// ...` comments, so a `page.goto(...)` call
     only present as commented-out code can't satisfy coverage. Safe as a
@@ -220,13 +212,27 @@ def extract_goto_targets(text: str) -> str:
     return "\n".join(_GOTO_CALL_RE.findall(cleaned))
 
 
-def read_navigable_e2e_targets(e2e_dir: Path) -> str:
+# A distinct nominal type, not a `str` alias (raised in review): before this,
+# both this function and a since-deleted `read_e2e_sources(e2e_dir) -> str`
+# returned plain `str`, so the coverage checker's `navigable_targets: str`
+# parameter accepted either one — passing raw, unstripped e2e source where
+# the extracted-and-stripped corpus belonged type-checked, ran, and silently
+# reproduced the exact "path string present anywhere" bug the coverage
+# tightening removed. `NewType` makes that substitution a mypy error: a
+# plain `str` (from `Path.read_text()`, an f-string, anything) can no longer
+# be passed where `NavigableTargets` is expected without an explicit,
+# visible `NavigableTargets(...)` cast — the mistake has to be deliberate to
+# compile, not merely avoided by remembering to call the right function.
+NavigableTargets = NewType("NavigableTargets", str)
+
+
+def read_navigable_e2e_targets(e2e_dir: Path) -> NavigableTargets:
     """The concatenated `page.goto(...)` call arguments across every spec
-    file — the corpus `_route_is_covered` matches against. See module
+    file — the ONLY corpus `_route_is_covered` accepts. See module
     docstring point 2."""
     chunks = []
     for f in sorted(e2e_dir.rglob("*.ts")):
         if "node_modules" in f.parts:
             continue
         chunks.append(extract_goto_targets(f.read_text()))
-    return "\n".join(chunks)
+    return NavigableTargets("\n".join(chunks))

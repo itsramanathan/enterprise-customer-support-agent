@@ -71,6 +71,21 @@ e2e spec. Two judgment calls this file bakes in, both load-bearing:
    data-rendering page ends in a dynamic segment, so this doesn't change
    HEAD's result — it exists so the next one that does can't be silently
    exempted from an invariant that claims to be universal.
+
+   The "navigable targets" corpus `_route_is_covered`/
+   `_layout_subtree_is_covered` match against is `NavigableTargets`, a
+   `NewType` over `str` (in `_frontend_discovery.py`) — not a plain `str`.
+   Before this, a since-deleted `read_e2e_sources(e2e_dir) -> str` returned
+   raw, unstripped file text with the exact same type as
+   `read_navigable_e2e_targets`'s output (also `str` at the time), so
+   passing raw sources where the stripped, goto-only corpus belonged
+   type-checked and ran, silently reproducing the pre-tightening "path
+   string present anywhere" bug (a reviewer hit this by accident and briefly
+   concluded the tightening hadn't worked). Deleting the unused raw-sources
+   function and giving the real corpus a distinct type makes that
+   substitution a mypy error instead of a footgun one call away from the
+   canonical path — see `NavigableTargets`'s docstring for the concrete
+   before/after.
 """
 from __future__ import annotations
 
@@ -78,6 +93,7 @@ from pathlib import Path
 
 from ._frontend_discovery import (
     LayoutRoute,
+    NavigableTargets,
     PageRoute,
     extract_goto_targets,
     iter_layout_routes,
@@ -88,7 +104,7 @@ from ._frontend_discovery import (
 )
 
 
-def _route_is_covered(url_path: str, navigable_targets: str) -> bool:
+def _route_is_covered(url_path: str, navigable_targets: NavigableTargets) -> bool:
     # A route whose last segment is dynamic has no static tail to match
     # against (route_static_suffix returns None) — there is nothing this
     # substring-based mechanism can safely check, so it fails closed rather
@@ -100,7 +116,9 @@ def _route_is_covered(url_path: str, navigable_targets: str) -> bool:
     return suffix in navigable_targets
 
 
-def _layout_subtree_is_covered(layout_url_path: str, page_routes: list[PageRoute], navigable_targets: str) -> bool:
+def _layout_subtree_is_covered(
+    layout_url_path: str, page_routes: list[PageRoute], navigable_targets: NavigableTargets
+) -> bool:
     """A layout has no URL of its own, so "covered" means something
     different than for a page: since a layout renders on EVERY request to a
     route nested under its directory (including its own directory's
@@ -119,7 +137,7 @@ def _layout_subtree_is_covered(layout_url_path: str, page_routes: list[PageRoute
 
 
 def uncovered_data_rendering_layouts(
-    layouts: list[LayoutRoute], page_routes: list[PageRoute], src_root: Path, navigable_targets: str
+    layouts: list[LayoutRoute], page_routes: list[PageRoute], src_root: Path, navigable_targets: NavigableTargets
 ) -> list[LayoutRoute]:
     """The layout analogue of `uncovered_data_rendering_routes`: a layout
     that calls `apiClient` itself (its OWN import closure — see
@@ -135,7 +153,7 @@ def uncovered_data_rendering_layouts(
 
 
 def uncovered_data_rendering_routes(
-    routes: list[PageRoute], src_root: Path, navigable_targets: str
+    routes: list[PageRoute], src_root: Path, navigable_targets: NavigableTargets
 ) -> list[PageRoute]:
     """The check itself, factored out so the RED fixture and the real app
     tree run the identical logic — proving the fixture actually exercises
