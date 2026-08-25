@@ -96,30 +96,23 @@ gates:
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
     ran_at: '2026-08-25T21:56:15.667653+00:00'
   agentic_loop:
-    status: pending
-    evidence: 'RETIRED (2026-08-25, U12): original verdict (''pass'') carried no provenance
-      (no base_sha/head_sha/tree_clean/command/evidence_digest, no reviewer/diff_sha256) and
-      cannot be reproduced or verified against current HEAD. Not backfilled -- see SCHEMA.yaml''s
-      status-gate entailment rule. Original evidence text preserved below for the historical
-      record.
-
-
-      --- original evidence ---
-
-      Reviewed by the orchestrator. A background security review found 3
-
-      findings in the auth path, all fixed in commit 7f2b49b
-
-      ("fix(auth): sign session cookies and close the redirect loop").
-
-      Reported-not-reproduced by this ledger-writing step: the review
-
-      transcript itself was not re-read here, only the fix commit''s
-
-      existence and message were verified via `git log`.
-
-      '
-    ran_at: null
+    status: pass
+    base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
+    head_sha: a5a6adc55a56cc59a9c9835b22f674b13cec291f
+    tree_clean: true
+    command: review.py TASK-0001 --verdict pass --range ac03019..HEAD --reviewer phase1-independent-reviewer
+      (fable)
+    evidence: 'PASS. Reviewed ac03019..70d9acd, outcome re-confirmed live at 319ca25 (independent
+      reviewer ran pytest in a clean worktree at 319ca25: 320 passed; full Playwright suite
+      10/10; check.py run). Verdict re-bound by U12 to current HEAD after verifying `git log
+      319ca25..HEAD -- src frontend e2e migrations` is empty (zero product commits since the
+      confirmed revision) — see phase1-independent-reviewer transcript relayed by team-lead
+      for full findings, including 3 auth-path findings fixed in 7f2b49b.'
+    evidence_digest: 6292efc7a4d28b9a9a6508a8486caf25acee06cd72ce4e7386235d3849254531
+    diff_sha256: 6569c0a41a06f028ff8b3a963b3722f58ef00ba400ce9c17ecd6ff2c848d90f2
+    reviewer: phase1-independent-reviewer (fable)
+    implementer: orchestrator (multi-agent Phase 0 build + background security review)
+    ran_at: '2026-08-25T22:00:56.365771+00:00'
   browser_qa:
     status: pass
     base_sha: 8013f0c93e648d1e5dc67637c3b0161b4492f9d7
@@ -169,4 +162,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-25T21:56:15.667653+00:00'
+updated_at: '2026-08-25T22:00:56.365771+00:00'
