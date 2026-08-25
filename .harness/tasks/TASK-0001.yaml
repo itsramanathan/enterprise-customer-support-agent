@@ -1,7 +1,20 @@
 id: TASK-0001
 phase: 0
 title: Product shell and engineering runway
-status: complete
+status: gated
+retro_normalized:
+  from: complete
+  by: U12
+  date: '2026-08-25'
+  note: >-
+    Normalized from complete because the required reconciliation block was
+    never written (SCHEMA.yaml requires it present for status: complete,
+    not merely restated user_outcome) and agentic_loop's pass verdict was
+    retired for lacking provenance (see gates.agentic_loop.evidence).
+    developer_loop and browser_qa were re-run and pass at head_sha
+    cba8686a6b235d7c832a6b29ccaabe218805c316 (tree_clean: false — see
+    those gates' evidence). gated is the honest status until a
+    provenance-complete agentic_loop verdict lands.
 user_outcome: 'Before this phase there was no product to open. After it, a developer can start
   one local stack and a user can open a polished dashboard shell, see the complete intended
   journey (Workspace, Agents, Backstage disabled, Playground, Build, Sources, Channels, Activity,
@@ -57,8 +70,17 @@ gates:
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
     ran_at: '2026-08-25T21:50:50.528794+00:00'
   agentic_loop:
-    status: pass
-    evidence: 'Reviewed by the orchestrator. A background security review found 3
+    status: pending
+    evidence: 'RETIRED (2026-08-25, U12): original verdict (''pass'') carried no provenance
+      (no base_sha/head_sha/tree_clean/command/evidence_digest, no reviewer/diff_sha256) and
+      cannot be reproduced or verified against current HEAD. Not backfilled -- see SCHEMA.yaml''s
+      status-gate entailment rule. Original evidence text preserved below for the historical
+      record.
+
+
+      --- original evidence ---
+
+      Reviewed by the orchestrator. A background security review found 3
 
       findings in the auth path, all fixed in commit 7f2b49b
 

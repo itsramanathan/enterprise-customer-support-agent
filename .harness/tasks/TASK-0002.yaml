@@ -105,38 +105,43 @@ gates:
     implementer: null
     ran_at: '2026-08-25T21:54:01.104833+00:00'
   agentic_loop:
-    status: pass
-    evidence: "Reviewing agent read the phase diff across three rounds, ending at a407bfa.\n\
-      VERDICT: PASS. Round 1 reviewed 79d5d4b..2b887c6 and raised 5 must-fixes;\nround 2 verified\
-      \ 4 closed and found a defect the fixes had created; round 3\nverified those and found\
-      \ one more. Each verdict was pinned to a commit range,\nand no verdict was carried forward\
-      \ across a code change.\n\nThe three DoD guarantees were confirmed by reading the code,\
-      \ not inferred from\ngreen suites:\n  - Tenancy: no unscoped read; non-membership and\
-      \ unknown-workspace share one\n    raise site after one query, so status, body and timing\
-      \ are identical.\n  - Privilege: admin escalation covers every editor-reachable verb\
-      \ that can\n    touch a live agent; duplicate copies no config; PUT writes only drafts.\n\
-      \  - Publish: locks the agent row, re-reads status under that lock, then locks\n   \
-      \ the draft — all in one transaction. No path mutates a published row.\n\nDefects found\
-      \ and fixed during review (none reachable from the UI, so every\nautomated suite was\
-      \ green over all of them):\n  - a partial PUT body silently blanked published instructions\
-      \ on next publish\n  - publish TOCTOU across two connections\n  - type errors surfaced\
-      \ as 500 where the contract promises 422\n  - archive left the agent serving, breaking\
-      \ 'archived == out of production'\n  - publish could resurrect a concurrently-archived\
-      \ agent and take it live\n  - unbounded temperature overflowed NUMERIC(3,2) into a 500\n\
-      \  - migration 0003 (users, memberships, audit_events) was never hash-pinned,\n    so\
-      \ the schema the tenancy boundary rests on was editable in place with the\n    suite\
-      \ green. Fixed as a class: the manifest check now reports unpinned\n    revisions instead\
-      \ of discarding them.\n\nLock ordering verified for ABBA deadlock: publish_draft_config\
-      \ is the only\ntransaction taking row locks on both tables, consistently agents ->\n\
-      agent_config_versions. Invariant to preserve: agents before\nagent_config_versions.\n\
-      \nAccepted and recorded in the spec rather than fixed: logout cannot revoke a\nstateless\
-      \ token before expiry; publish carries no expected-version token, so an\nadmin approves\
-      \ a version number rather than exact bytes.\n\nShould-fixes carried to the next slice,\
-      \ none touching tenancy, privilege or the\npublish guarantee: upsert_draft_config does\
-      \ not re-check the agent row under\nlock; PATCH treats a blank name as absent rather\
-      \ than 422; the drift guard reads\nonly migration 0004 so a future ALTER COLUMN SET\
-      \ DEFAULT is invisible to it;\nshared default body-model instances are a mutation footgun."
-    ran_at: '2026-08-22T17:58:00+00:00'
+    status: pending
+    evidence: "RETIRED (2026-08-25, U12): original verdict ('pass') carried no provenance\
+      \ (no base_sha/head_sha/tree_clean/command/evidence_digest) and cannot be reproduced\
+      \ or verified against current HEAD. Not backfilled -- see SCHEMA.yaml's status-gate\
+      \ entailment rule. Original evidence text preserved below for the historical record.\n\
+      \n--- original evidence ---\nReviewing agent read the phase diff across three rounds,\
+      \ ending at a407bfa.\nVERDICT: PASS. Round 1 reviewed 79d5d4b..2b887c6 and raised 5\
+      \ must-fixes;\nround 2 verified 4 closed and found a defect the fixes had created; round\
+      \ 3\nverified those and found one more. Each verdict was pinned to a commit range,\n\
+      and no verdict was carried forward across a code change.\n\nThe three DoD guarantees\
+      \ were confirmed by reading the code, not inferred from\ngreen suites:\n  - Tenancy:\
+      \ no unscoped read; non-membership and unknown-workspace share one\n    raise site after\
+      \ one query, so status, body and timing are identical.\n  - Privilege: admin escalation\
+      \ covers every editor-reachable verb that can\n    touch a live agent; duplicate copies\
+      \ no config; PUT writes only drafts.\n  - Publish: locks the agent row, re-reads status\
+      \ under that lock, then locks\n    the draft — all in one transaction. No path mutates\
+      \ a published row.\n\nDefects found and fixed during review (none reachable from the\
+      \ UI, so every\nautomated suite was green over all of them):\n  - a partial PUT body\
+      \ silently blanked published instructions on next publish\n  - publish TOCTOU across\
+      \ two connections\n  - type errors surfaced as 500 where the contract promises 422\n\
+      \  - archive left the agent serving, breaking 'archived == out of production'\n  - publish\
+      \ could resurrect a concurrently-archived agent and take it live\n  - unbounded temperature\
+      \ overflowed NUMERIC(3,2) into a 500\n  - migration 0003 (users, memberships, audit_events)\
+      \ was never hash-pinned,\n    so the schema the tenancy boundary rests on was editable\
+      \ in place with the\n    suite green. Fixed as a class: the manifest check now reports\
+      \ unpinned\n    revisions instead of discarding them.\n\nLock ordering verified for\
+      \ ABBA deadlock: publish_draft_config is the only\ntransaction taking row locks on both\
+      \ tables, consistently agents ->\nagent_config_versions. Invariant to preserve: agents\
+      \ before\nagent_config_versions.\n\nAccepted and recorded in the spec rather than fixed:\
+      \ logout cannot revoke a\nstateless token before expiry; publish carries no expected-version\
+      \ token, so an\nadmin approves a version number rather than exact bytes.\n\nShould-fixes\
+      \ carried to the next slice, none touching tenancy, privilege or the\npublish guarantee:\
+      \ upsert_draft_config does not re-check the agent row under\nlock; PATCH treats a blank\
+      \ name as absent rather than 422; the drift guard reads\nonly migration 0004 so a future\
+      \ ALTER COLUMN SET DEFAULT is invisible to it;\nshared default body-model instances\
+      \ are a mutation footgun."
+    ran_at: null
   browser_qa:
     status: pass
     base_sha: cba8686a6b235d7c832a6b29ccaabe218805c316
