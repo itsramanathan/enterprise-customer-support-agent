@@ -440,3 +440,65 @@ def test_a_data_rendering_layout_with_no_navigated_route_in_its_subtree_is_detec
     violations = uncovered_data_rendering_layouts(layouts, page_routes, src_root, navigable_targets)
 
     assert [l.url_path for l in violations] == ["/uncovered"]
+
+
+def test_a_raw_str_corpus_cannot_be_substituted_for_navigable_targets() -> None:
+    """Proves the footgun fix (raised in review) mechanically instead of by
+    prose: `NavigableTargets` exists specifically so that passing a plain
+    `str` — raw file text, an f-string, a resurrected `read_e2e_sources` —
+    where the extracted, stripped corpus belongs is a mypy error, not merely
+    a convention someone has to remember. `NewType` is erased at runtime
+    (`NavigableTargets` IS `str` when the program actually executes), so
+    this can't be proven by calling the function and checking for a runtime
+    TypeError — there isn't one. It can only be proven by asking the type
+    checker, which is what this test does: it writes a throwaway probe
+    module INSIDE `tests/invariants/` (a real relative import,
+    `from ._frontend_discovery import NavigableTargets`, has to resolve for
+    the check to mean anything — a probe file elsewhere would silently
+    degrade the import to `Any` and this test would pass for the wrong
+    reason), runs mypy against it, and deletes it immediately after. A
+    positive-control probe (the correctly-typed call) is checked first, so a
+    mypy misconfiguration that made everything "pass" would be caught before
+    it could produce a false green on the negative case.
+    """
+    from mypy import api as mypy_api
+
+    probe_path = Path(__file__).parent / "_footgun_probe_generated.py"
+    ok_source = (
+        "from __future__ import annotations\n"
+        "from ._frontend_discovery import NavigableTargets\n"
+        "def _wants_navigable_targets(x: NavigableTargets) -> bool:\n"
+        "    return len(x) > 0\n"
+        "def _ok(t: NavigableTargets) -> None:\n"
+        "    _wants_navigable_targets(t)\n"
+    )
+    footgun_source = (
+        "from __future__ import annotations\n"
+        "from ._frontend_discovery import NavigableTargets\n"
+        "def _wants_navigable_targets(x: NavigableTargets) -> bool:\n"
+        "    return len(x) > 0\n"
+        "def _footgun(raw: str) -> None:\n"
+        "    _wants_navigable_targets(raw)\n"
+    )
+
+    try:
+        probe_path.write_text(ok_source)
+        ok_stdout, _, ok_status = mypy_api.run([str(probe_path)])
+        assert ok_status == 0, (
+            "positive control failed: a correctly-typed NavigableTargets call was rejected by "
+            f"mypy, so the negative case below can't be trusted. mypy output:\n{ok_stdout}"
+        )
+
+        probe_path.write_text(footgun_source)
+        footgun_stdout, _, footgun_status = mypy_api.run([str(probe_path)])
+    finally:
+        probe_path.unlink(missing_ok=True)
+
+    assert footgun_status != 0, (
+        "expected mypy to reject passing a plain str where NavigableTargets is required "
+        f"(the exact footgun raised in review), but it exited 0 — the type distinction is "
+        f"decorative, not load-bearing. mypy output:\n{footgun_stdout}"
+    )
+    assert "NavigableTargets" in footgun_stdout and "incompatible type" in footgun_stdout, (
+        f"expected an incompatible-type error naming NavigableTargets, got:\n{footgun_stdout}"
+    )
