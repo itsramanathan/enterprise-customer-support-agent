@@ -166,10 +166,28 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
     vocab = schema.get("vocabularies") or {}
     status_vocab = set(vocab.get("status") or [])
     gate_status_vocab = set(vocab.get("gate_status") or [])
+
+    # Non-vacuity: an empty vocabulary must not read as "nothing to
+    # validate" — the old `if status_vocab and status not in status_vocab`
+    # guard silently no-ops the instant SCHEMA.yaml's vocabularies key goes
+    # missing or empty, which is exactly the shape of defect this unit
+    # exists to close (a coverage-emptying bug reading as "all clean").
+    if not status_vocab or not gate_status_vocab:
+        findings.append(
+            Finding(
+                True,
+                "discovery.vacuous",
+                "SCHEMA.yaml",
+                "vocabularies.status/gate_status is empty or missing — schema conformance "
+                "cannot be trusted against an empty vocabulary",
+            )
+        )
+        return findings
+
     for task in tasks:
         tid = task.get("id", "?")
         status = task.get("status")
-        if status_vocab and status not in status_vocab:
+        if status not in status_vocab:
             findings.append(
                 Finding(
                     True,
@@ -180,7 +198,7 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
             )
         for gate_name, gate in (task.get("gates") or {}).items():
             gstatus = (gate or {}).get("status")
-            if gate_status_vocab and gstatus not in gate_status_vocab:
+            if gstatus not in gate_status_vocab:
                 findings.append(
                     Finding(
                         True,
@@ -257,7 +275,18 @@ def _infra_available(repo_root: Path) -> bool:
     return rc == 0 and "postgres" in out
 
 
-def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str]:
+# Failure mode a collect+run dispatcher can report, distinct from whether it
+# succeeded: "collect_zero" is a structural property of the command itself
+# (reproducible, not state-dependent) and always classifies as proof.broken.
+# "run_failed" is what actually running the proof produced — for a
+# browser/infra proof_kind that ran against live, externally-mutable state,
+# THIS is the failure mode check_proof_liveness reclassifies as
+# proof.not_reproducible rather than proof.broken (see team-lead's
+# NOT-REPRODUCIBLE/ENVIRONMENT-DEPENDENT directive).
+FailureMode = str  # "" | "collect_zero" | "run_failed"
+
+
+def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
     # Insert --collect-only only — NOT another -q. proof.command already
     # carries whatever verbosity flags it wants (typically -q); doubling -q
     # flips pytest into an even-quieter summary format ("path: N") that
@@ -267,14 +296,14 @@ def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str]:
     match = PYTEST_COLLECTED_RE.search(out)
     collected = int(match.group(1)) if match else 0
     if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}"
+        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}", "collect_zero"
     run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}"
-    return True, run_out
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
+    return True, run_out, ""
 
 
-def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str]:
+def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
     if "npx playwright test" in command:
         list_cmd = command.replace("npx playwright test", "npx playwright test --list", 1)
     else:
@@ -283,22 +312,22 @@ def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str]:
     match = PLAYWRIGHT_TOTAL_RE.search(out)
     collected = int(match.group(1)) if match else 0
     if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}"
+        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}", "collect_zero"
     run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}"
-    return True, run_out
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
+    return True, run_out, ""
 
 
-def _run_generic(command: str, cwd: Path) -> tuple[bool, str]:
+def _run_generic(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
     """No well-defined "collect" step for this command shape (e.g. an npm/
     vitest invocation) — fall back to running it and requiring a clean
     exit. Collection-count enforcement for these shapes is left to a future
     unit rather than guessed at here."""
     rc, out = _run_shell(command, cwd)
     if rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={rc}\n{out}"
-    return True, out
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={rc}\n{out}", "run_failed"
+    return True, out, ""
 
 
 def _invariant_path(harness_dir: Path, invariant_id: str) -> Path:
@@ -359,15 +388,37 @@ def check_proof_liveness(
             continue
 
         if proof_kind == "browser":
-            ok, detail = _collect_and_run_playwright(command, repo_root)
+            ok, detail, failure_mode = _collect_and_run_playwright(command, repo_root)
         elif re.search(r"\bpytest\b", command):
-            ok, detail = _collect_and_run_pytest(command, repo_root)
+            ok, detail, failure_mode = _collect_and_run_pytest(command, repo_root)
         else:
-            ok, detail = _run_generic(command, repo_root)
+            ok, detail, failure_mode = _run_generic(command, repo_root)
 
         if not ok:
-            findings.append(Finding(True, "proof.broken", iid, detail))
+            # A collect_zero failure is a structural property of the command
+            # itself — reproducible, not state-dependent — and is always
+            # proof.broken. A run_failed proof whose proof_kind depends on
+            # external mutable state (browser: shared DB/UI state; infra:
+            # shared Postgres data) is classified separately: the proof
+            # ran, but what it observed is a STATE, not a REVISION, and
+            # that state can flip with no code change at all (see
+            # INV-QA-0001: the exact defect the migration-immutability
+            # invariant was written for, recurring one level up — evidence
+            # that describes a fixture rather than a commit). Conflating
+            # "this proof is dead" with "this proof's fixture drifted"
+            # would bury the first inside the noise of the second.
+            if proof_kind in ("browser", "infra") and failure_mode == "run_failed":
+                check_id = "proof.not_reproducible"
+            else:
+                check_id = "proof.broken"
+            findings.append(Finding(True, check_id, iid, detail))
             if write:
+                # proof_status stays in the existing passing|broken|pending
+                # vocabulary (SCHEMA.yaml doesn't define a separate
+                # not_reproducible state, and retrieve.py's staleness
+                # contract keys off proof_status == "broken" — see U4's
+                # note) even though the finding above reports the sharper
+                # NOT-REPRODUCIBLE classification for a human to read.
                 _stamp_invariant(harness_dir, iid, proof_status="broken")
         elif write:
             _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
@@ -490,12 +541,19 @@ def emit_evals_readme(harness_dir: Path, invariants: list[dict[str, Any]]) -> No
 
 
 def check_stale_memory(
-    invariants: list[dict[str, Any]], repo_root: Path = REPO_ROOT
+    invariants: list[dict[str, Any]],
+    repo_root: Path = REPO_ROOT,
+    *,
+    harness_dir: Path | None = None,
+    write: bool = False,
 ) -> list[Finding]:
     """Informational, not blocking: `last_verified_sha` on an invariant
     whose proof file has changed since that sha is flagged `stale` so
     retrieval (a later unit) can withhold it — the record itself is never
-    deleted or rewritten here."""
+    deleted or rewritten here (other than the `stale`/`stale_reason` flag
+    itself under --write). retrieve.py (U4) withholds a record on ANY of
+    `stale: true`, `proof_status: broken`, or `state: STALE` — this check
+    writes the first."""
     findings: list[Finding] = []
     for inv in invariants:
         sha = inv.get("last_verified_sha")
@@ -504,15 +562,76 @@ def check_stale_memory(
             continue
         rc, out = _run_shell(f"git diff --name-only {sha} HEAD -- {path}", repo_root)
         if rc == 0 and out.strip():
-            findings.append(
-                Finding(
-                    False,
-                    "memory.stale",
-                    inv.get("id", "?"),
-                    f"{path} changed since last_verified_sha={sha}; stale, withheld from "
-                    "retrieval until re-verified",
-                )
+            iid = inv.get("id", "?")
+            reason = f"{path} changed since last_verified_sha={sha}; stale, withheld from retrieval until re-verified"
+            findings.append(Finding(False, "memory.stale", iid, reason))
+            if write and harness_dir is not None:
+                _stamp_invariant(harness_dir, iid, stale=True, stale_reason=reason)
+    return findings
+
+
+# --- non-vacuity of discovery ------------------------------------------------
+
+
+def check_discovery_non_vacuous(
+    tasks: list[dict[str, Any]],
+    invariants: list[dict[str, Any]],
+    pointers: tuple[tuple[str, str], ...],
+) -> list[Finding]:
+    """Every discovery step above ranges over whatever load_tasks() /
+    load_invariants() / the doc-pointer registry happen to return — and a
+    check that ranges over zero records reports "no violations found"
+    indistinguishably from a genuinely clean ledger. That is precisely the
+    shape of the defect this whole unit exists to close: INV-DB-0001's own
+    history is check_revisions returning `(mutated, new)`, the test
+    destructuring it as `mutated, _new` and discarding the coverage half —
+    so the migration-immutability invariant read as enforced across four
+    slices while the tenancy schema sat editable in place. A validator that
+    silently finds nothing is worse than no validator: it suppresses the
+    investigation that would have found the real problem. So a discovery
+    step returning zero records is a hard FAIL here, independent of and
+    prior to whatever that step concludes."""
+    findings: list[Finding] = []
+    if not tasks:
+        findings.append(
+            Finding(
+                True,
+                "discovery.vacuous",
+                "tasks",
+                "discovered 0 TASK-*.yaml records under .harness/tasks/ — a clean report "
+                "over zero records is not evidence of a clean ledger",
             )
+        )
+    if not invariants:
+        findings.append(
+            Finding(
+                True,
+                "discovery.vacuous",
+                "invariants",
+                "discovered 0 INV-*.yaml records under .harness/learned/invariants/ — proof "
+                "liveness checked nothing",
+            )
+        )
+    elif not any(inv.get("state") == "ACTIVE" for inv in invariants):
+        findings.append(
+            Finding(
+                True,
+                "discovery.vacuous",
+                "invariants.active",
+                "invariant records exist but none are state: ACTIVE — proof liveness (check 3) "
+                "ranged over zero records",
+            )
+        )
+    if not pointers:
+        findings.append(
+            Finding(
+                True,
+                "discovery.vacuous",
+                "doc_pointers",
+                "the authoritative doc-pointer registry is empty — the doc-pointer check would "
+                "trivially pass with nothing to check",
+            )
+        )
     return findings
 
 
@@ -585,12 +704,13 @@ def run_all(
     current_head = _current_head_sha(repo_root)
 
     findings: list[Finding] = []
+    findings += check_discovery_non_vacuous(tasks, invariants, doc_pointers)
     findings += check_schema_conformance(schema, tasks)
     findings += check_status_gate_entailment(tasks, current_head)
     findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
     findings += check_quantification_mismatch(invariants)
     findings += check_evals_drift(harness_dir, invariants)
-    findings += check_stale_memory(invariants, repo_root=repo_root)
+    findings += check_stale_memory(invariants, repo_root=repo_root, harness_dir=harness_dir, write=write)
     findings += check_doc_pointers(repo_root=repo_root, pointers=doc_pointers)
     findings += check_kickoff_consistency(kickoff, tasks)
 

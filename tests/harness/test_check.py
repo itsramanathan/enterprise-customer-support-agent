@@ -251,6 +251,63 @@ def test_proof_liveness_flags_a_failing_proof(tmp_path: Path) -> None:
     assert "fails at HEAD" in findings[0].message
 
 
+def test_proof_liveness_classifies_a_failing_pytest_proof_as_broken_not_not_reproducible(
+    tmp_path: Path,
+) -> None:
+    """Team-lead's directive: proof_kind unit/api/static failures stay
+    `proof.broken` — only browser/infra run failures get the
+    NOT-REPRODUCIBLE classification, since a unit test's pass/fail is a
+    property of the code, not of shared external state."""
+    test_file = tmp_path / "tests" / "test_failing.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_always_fails():\n    assert False\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0003b", "tests/test_failing.py", "pytest -q tests/test_failing.py")
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert findings[0].check_id == "proof.broken"
+
+
+def test_proof_liveness_classifies_a_failing_browser_proof_as_not_reproducible(tmp_path: Path) -> None:
+    """A browser-kind proof's RUN failure depends on external mutable state
+    (a shared DB fixture, a UI's live data) — see team-lead's NOT-
+    REPRODUCIBLE directive, and the real INV-QA-0001 case it's modeled on."""
+    stub = tmp_path / "stub_playwright.py"
+    stub.write_text(
+        "import sys\n"
+        "if '--list' in sys.argv:\n"
+        "    print('Total: 1 tests in 1 files')\n"
+        "else:\n"
+        "    sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    proof_file = tmp_path / "spec.ts"
+    proof_file.write_text("// fixture\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0007b", "spec.ts", f"python3 {stub} --run", proof_kind="browser")
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.not_reproducible"
+
+
+def test_proof_liveness_classifies_a_zero_collected_browser_proof_as_broken(tmp_path: Path) -> None:
+    """Collecting zero tests is a structural property of the command
+    itself, not a state-dependent failure — stays `proof.broken` even for
+    a browser-kind proof."""
+    stub = tmp_path / "stub_playwright_empty.py"
+    stub.write_text("print('Total: 0 tests in 0 files')\n", encoding="utf-8")
+    proof_file = tmp_path / "spec.ts"
+    proof_file.write_text("// fixture\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0007c", "spec.ts", f"python3 {stub} --run", proof_kind="browser")
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.broken"
+    assert "collects 0 tests" in findings[0].message
+
+
 def test_proof_liveness_passes_for_a_real_passing_proof(tmp_path: Path) -> None:
     test_file = tmp_path / "tests" / "test_passing.py"
     test_file.parent.mkdir(parents=True)
@@ -482,6 +539,87 @@ def test_stale_memory_skips_records_with_no_last_verified_sha() -> None:
     assert check.check_stale_memory([inv], repo_root=REPO_ROOT) == []
 
 
+def test_stale_memory_write_mode_persists_stale_flag_for_retrieve_py(tmp_path: Path) -> None:
+    """retrieve.py (U4) withholds a record on ANY of `stale: true`,
+    `proof_status: broken`, or `state: STALE` — this check writes the
+    first, under --write, so U4's contract is satisfied with no further
+    coordination."""
+    repo = _init_git_repo(tmp_path)
+    old_sha = _git("rev-parse", "HEAD", cwd=repo)
+    proof_file = repo / "proof.py"
+    proof_file.write_text("v1\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "add proof", cwd=repo)
+    proof_file.write_text("v2\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "change proof", cwd=repo)
+
+    harness_dir = tmp_path / ".harness"
+    inv_id = "INV-TEST-0043"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        {"id": inv_id, "last_verified_sha": old_sha, "proof": {"path": "proof.py"}},
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    check.check_stale_memory(invariants, repo_root=repo, harness_dir=harness_dir, write=True)
+
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["stale"] is True
+    assert "proof.py" in on_disk["stale_reason"]
+
+
+# --- non-vacuity of discovery (team-lead directive, post-U1-review) -----------
+
+
+def test_discovery_non_vacuous_flags_zero_tasks() -> None:
+    findings = check.check_discovery_non_vacuous([], [{"id": "INV-1", "state": "ACTIVE"}], (("s", "p"),))
+    assert ("discovery.vacuous", "tasks") in {(f.check_id, f.record) for f in findings}
+
+
+def test_discovery_non_vacuous_flags_zero_invariants() -> None:
+    findings = check.check_discovery_non_vacuous([{"id": "T"}], [], (("s", "p"),))
+    assert ("discovery.vacuous", "invariants") in {(f.check_id, f.record) for f in findings}
+
+
+def test_discovery_non_vacuous_flags_invariants_with_no_active_state() -> None:
+    findings = check.check_discovery_non_vacuous(
+        [{"id": "T"}], [{"id": "INV-1", "state": "SUPERSEDED"}], (("s", "p"),)
+    )
+    assert ("discovery.vacuous", "invariants.active") in {(f.check_id, f.record) for f in findings}
+
+
+def test_discovery_non_vacuous_flags_empty_doc_pointer_registry() -> None:
+    findings = check.check_discovery_non_vacuous([{"id": "T"}], [{"id": "INV-1", "state": "ACTIVE"}], ())
+    assert ("discovery.vacuous", "doc_pointers") in {(f.check_id, f.record) for f in findings}
+
+
+def test_discovery_non_vacuous_clean_when_everything_present() -> None:
+    findings = check.check_discovery_non_vacuous(
+        [{"id": "T"}], [{"id": "INV-1", "state": "ACTIVE"}], (("s", "p"),)
+    )
+    assert findings == []
+
+
+def test_schema_conformance_flags_empty_vocabulary_instead_of_silently_passing() -> None:
+    """The bug this directive caught directly: `if status_vocab and status
+    not in status_vocab` used to no-op the instant SCHEMA.yaml's
+    vocabularies key went missing or empty — exactly the
+    check_revisions-returns-(mutated, new)-and-the-test-discards-`new`
+    shape. A task with an obviously bogus status must still be reported,
+    as a vacuous-schema finding, not silently pass."""
+    findings = check.check_schema_conformance({}, [{"id": "TASK-9", "status": "not-a-real-status"}])
+    assert findings == [
+        check.Finding(
+            True,
+            "discovery.vacuous",
+            "SCHEMA.yaml",
+            "vocabularies.status/gate_status is empty or missing — schema conformance "
+            "cannot be trusted against an empty vocabulary",
+        )
+    ]
+
+
 # --- 7. doc pointers -----------------------------------------------------------
 
 
@@ -669,8 +807,22 @@ def test_main_exits_nonzero_when_a_blocking_finding_exists(
 
 
 def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    harness_dir = _make_harness(tmp_path, tasks=[])
-    _write_yaml(harness_dir / "learned" / "evals" / "README.yaml", {"evals": []})
+    """"Clean" means genuinely populated and free of violations — an empty
+    ledger must NOT read as clean (see check_discovery_non_vacuous), so this
+    fixture carries one real task and one real, passing invariant proof."""
+    harness_dir = _make_harness(
+        tmp_path,
+        tasks=[{"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}}],
+    )
+    test_file = tmp_path / "tests" / "test_ok.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_ok(): assert True\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0060", "tests/test_ok.py", "pytest -q tests/test_ok.py")
+    _write_yaml(harness_dir / "learned" / "invariants" / "INV-TEST-0060.yaml", inv)
+    _write_yaml(
+        harness_dir / "learned" / "evals" / "README.yaml",
+        {"evals": [{"invariant": "INV-TEST-0060", "proves": "x", "location": "tests/test_ok.py", "status": "passing"}]},
+    )
     (tmp_path / "IMPLEMENTATION_LOOP.md").write_text("x", encoding="utf-8")
     monkeypatch.setattr(
         "sys.argv",
@@ -712,12 +864,15 @@ KNOWN_BROKEN = {
 # session (slice1-backend-identity, slice2-config-versions, slice3-frontend,
 # slice4-browser-qa) are concurrently doing live phase-1 work against this
 # same stack, which is the far more likely explanation than a static ledger
-# defect — reported to team-lead. Asserting a fixed pass/fail for it here
-# would make this test flaky (green or red depending purely on what a
-# sibling agent's in-flight task has done to the shared DB at the moment
-# this runs), so it's the one check_id allowed but not required below,
-# rather than baked into the required set.
-_LIVE_ENV_DEPENDENT = ("proof.broken", "INV-QA-0001")
+# defect — reported to team-lead. This is classified proof.not_reproducible,
+# not proof.broken (see check_proof_liveness): INV-QA-0001's proof_kind
+# infers to `browser`, so a run failure here means the proof depends on
+# external mutable state, not that it's dead. Asserting a fixed pass/fail
+# for it here would make this test flaky (green or red depending purely on
+# what a sibling agent's in-flight task has done to the shared DB at the
+# moment this runs), so it's the one check_id allowed but not required
+# below, rather than baked into the required set.
+_LIVE_ENV_DEPENDENT = ("proof.not_reproducible", "INV-QA-0001")
 
 
 def test_check_against_real_repo_matches_known_broken_set() -> None:
