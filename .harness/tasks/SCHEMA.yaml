@@ -4,6 +4,13 @@
 # documents every field a task file may carry, who writes each field, and when.
 # Field names here are load-bearing: scripts read them mechanically, so every
 # task file must use these exact keys.
+#
+# This file is itself read by check.py (tools/harness/check.py, landing in a
+# later unit) to validate every TASK-*.yaml against `vocabularies.status` and
+# the entailment rule below. Nothing enforces this schema today except human
+# review and gate.py's comment-level reference to it — that changes when
+# check.py lands. Until then this file is documentation with load-bearing
+# field NAMES, not yet a machine-checked contract.
 
 # TASK-NNNN, zero-padded to 4 digits. Assigned once, at proposal time, by
 # whoever creates the task (human or orchestrator). Never reused.
@@ -16,15 +23,76 @@ phase: 0
 # Short human-readable title. Set at proposal time.
 title: "One-line description of the slice"
 
-# Lifecycle state. Written by whichever step just ran:
-#   proposed     - task file created, not yet retrieved       (creator)
-#   retrieved    - retrieval step filled `retrieval`           (retrieval step)
-#   in-progress  - an agent has started work in a worktree     (agent)
-#   gated        - all gate commands have been run             (agent / gate runner)
-#   verified     - gates passed and evidence recorded           (agent / gate runner)
-#   complete     - user_outcome confirmed working, commits+pr recorded (agent / reviewer)
-#   abandoned    - work stopped without completion              (whoever stops it)
+# --- Machine-checkable vocabularies -----------------------------------------
+# A separate top-level key, not a comment, so check.py can load this file with
+# a YAML parser and validate every task record's `status` against
+# `vocabularies.status` mechanically. A task file with a `status` outside this
+# list, or a `gates.*.status` outside `vocabularies.gate_status`, fails
+# check.py's validation (M1.1) — "done" (TASK-0002's current value) is the
+# worked counter-example: it is not in this list, so it is invalid, and its
+# repair is U7's job (see `retro_normalized` below), not a schema addition.
+vocabularies:
+  status:
+    - proposed     # task file created, not yet retrieved
+    - retrieved    # retrieval step filled `retrieval`
+    - in-progress  # an agent has started work in a worktree
+    - gated        # all gate commands have run; NOT all required gates passed
+    - verified     # all required gates passed, each with full provenance,
+                    # at the task's current head_sha
+    - complete     # user_outcome confirmed working in the browser against the
+                    # real service, AND `reconciliation` block is present
+    - abandoned    # work stopped without completion
+  gate_status:
+    - pending
+    - pass
+    - fail
+    - skipped
+
+# Lifecycle state. Written by whichever step just ran — see per-value notes in
+# `vocabularies.status` above for meaning. Writer per value:
+#   proposed     - creator (human or orchestrator)
+#   retrieved    - retrieve.py
+#   in-progress  - agent / orchestrator, on worktree creation
+#   gated        - gate.py, after running all gate commands
+#   verified     - gate.py / check.py, ONLY when the entailment rule below
+#                  is satisfied — never hand-set
+#   complete     - agent/reviewer, ONLY after reconciliation is written
+#   abandoned    - whoever stops the work
+#
+# --- Status-gate entailment rule (binding, checked by check.py M1.1) -------
+# Status is DERIVED from gate reality; it is never an independent assertion.
+#   - `verified` is legal ONLY when every gate listed as required for this
+#     task's phase (see `gates` below) has `status: pass` AND carries a
+#     complete provenance block (base_sha, head_sha, tree_clean: true,
+#     command, evidence, evidence_digest, ran_at — plus reviewer/diff_sha256
+#     for agentic_loop) at a head_sha equal to current HEAD.
+#   - `gated` means gate commands have run but at least one required gate is
+#     not a provenance-complete `pass` — this is the honest intermediate
+#     state, not `verified`.
+#   - `complete` additionally requires `reconciliation` to be present and
+#     `user_outcome` to have been confirmed (not merely restated).
+#   - A record that claims `verified`/`complete` while failing this rule is
+#     what check.py exits 1 on. There is no flag to accept a pending or
+#     stale-sha gate on this path.
+#   - `pending`/`skipped` on any REQUIRED gate always fails the entailment
+#     rule, regardless of status — see gate.py's fail-closed behavior
+#     (tools/harness/gate.py, M2).
 status: proposed
+
+# Optional. Present ONLY on a record whose status was corrected after the
+# fact rather than derived live (e.g. a legacy `done` normalized to `gated`
+# or `verified` once its real gate history was reconstructed — TASK-0002 is
+# the first instance, repaired under this annotation by U7). Written once, by
+# whoever performs the correction. Never used to justify a status that still
+# fails the entailment rule above — normalization corrects the RECORD to match
+# gate reality, it does not grant an exemption from that reality. Omit this
+# key entirely on a task whose status was never hand-corrected (do not write
+# it as null) — its presence, not its value, is what marks a normalized
+# record. Shape when present:
+retro_normalized:
+  from: null      # the illegal/incorrect prior value, e.g. "done"
+  by: null        # agent-or-human id who performed the correction
+  date: null      # ISO-8601 date of the correction
 
 # Plain language: the thing a person can do after this task lands. Not "files
 # exist" — per §8, a phase/task is only done when this outcome is true in the
@@ -34,18 +102,30 @@ user_outcome: "Describe what a user can now do that they could not do before."
 
 # Names of cross-cutting contracts (from product_build_memory.md §5) that this
 # task defines or changes. Written at proposal time (predicted) and confirmed
-# at completion time.
+# at completion time in `reconciliation.actual_contracts`.
 contracts_touched: []
 
 # Paths this task is predicted to create or modify, filled BEFORE coding by
 # whoever proposes/plans the task. This is what the retrieval step matches
 # experiences, invariants, and skills against — it must exist before retrieval
-# runs, not be back-filled after coding.
+# runs, not be back-filled after coding. Confirmed against reality at
+# completion in `reconciliation.actual_files`.
 predicted_files: []
+
+# Path to this task's risk YAML, relative to .harness/tasks/, e.g.
+# "TASK-0003.risk.yaml" — see RISK-SCHEMA.yaml. Written at proposal time,
+# BEFORE retrieval and before code (it drives retrieval's risk_tags matching
+# — see retrieve.py's --diff mode). Required for every task proposed after
+# risk.py lands (M5). Tasks that predate that mechanism and are already
+# `complete` are exempt and carry the literal string "retro" here instead of
+# a path — the binding rule applies from the next task forward only, per the
+# plan's ancestry rule (the risk YAML's introducing commit must be an
+# ancestor of the task's first `commits` entry).
+risk: null
 
 # Filled by the retrieval step before an agent starts work. Each list holds
 # ids of prior learning artifacts judged relevant to predicted_files /
-# contracts_touched.
+# contracts_touched / risk.surfaces risk_tags. Written by retrieve.py.
 retrieval:
   experiences: []
   invariants: []
@@ -56,30 +136,106 @@ retrieval:
 worktree: null
 
 # Identifier of the agent (name/model/session) that did the work. Written
-# when work starts (in-progress).
+# when work starts (in-progress). This is the `implementer` referenced in
+# each gate's provenance block below, and review.py refuses to accept this
+# same id as a gate's `reviewer`.
 agent: null
 
-# Three required gates. Each is {status, evidence, ran_at}. `status` is one of
-# pass | fail | skipped | pending. `evidence` must be real command output (or
-# a real browser observation), never a description of intent. Written by the
-# agent/gate runner as each gate actually runs, moving the task through
-# in-progress -> gated -> verified.
+# --- Gates -------------------------------------------------------------------
+# Three required gates. `status` is one of `vocabularies.gate_status` above.
+# Each gate carries a PROVENANCE block binding its verdict to a specific
+# commit range and command, not just a status word. `evidence` must be real
+# command output (or a real browser observation), never a description of
+# intent — this requirement is unchanged and non-negotiable.
+#
+# Provenance fields, defined once here and identical in shape across gates:
+#   base_sha        - sha the gate compared/ran against (e.g. branch point,
+#                      or the range's start for agentic_loop)
+#   head_sha         - sha the gate ran AT. A `pass` whose head_sha != current
+#                       HEAD is stale and does not satisfy the entailment
+#                       rule — gate.py refuses to count it (M2).
+#   tree_clean       - boolean; true only if `git status --porcelain` was
+#                       empty at ran_at. review.py refuses to write a verdict
+#                       over a dirty tree.
+#   command          - the normalized command actually run (e.g.
+#                       "pytest -q", "npm test", or review.py's own
+#                       invocation). Not a paraphrase.
+#   evidence         - raw output/observation, as today.
+#   evidence_digest  - a content hash (sha256) of `evidence`, so a record
+#                       can't be edited by hand without the digest going
+#                       stale relative to the text it certifies. Computed by
+#                       whichever tool writes the gate.
+#   reviewer         - identity of who/what rendered THIS verdict. Required
+#                       and non-null on agentic_loop; null on developer_loop
+#                       and browser_qa (no independent review role there).
+#   implementer      - copy of the task's `agent` field at the time this gate
+#                       ran, so a stale/forged `agent` field later doesn't
+#                       silently break the reviewer != implementer check.
+#   ran_at           - ISO-8601 timestamp, as today.
+#
+# diff_sha256 — agentic_loop ONLY, sibling of the block above, not inside it.
+#   sha256 of `git diff base_sha..head_sha`. Computed and written ONLY by
+#   review.py (tools/harness/review.py, M2) — no other tool is sanctioned to
+#   write it. This is the forgery defense: a hand-written verdict can supply
+#   plausible-looking provenance fields, but reproducing a diff_sha256 that is
+#   internally consistent with a real `git diff` over the stated range
+#   requires actually having that diff, which is the level-2 boundary M2
+#   documents (not level-1 impossibility — see the plan's own caveat).
+#   developer_loop and browser_qa do not carry diff_sha256; they are not
+#   diff-range reviews.
+#
+# Per-gate writer and requiredness:
+#   developer_loop - written by gate.py (or the agent invoking it) as local
+#                    dev-loop commands (tests/lint/typecheck) run. reviewer:
+#                    null. Required for every task.
+#   agentic_loop   - written SOLELY by review.py. Any other writer of this
+#                    block is itself a schema violation check.py flags.
+#                    reviewer required, must != implementer. tree_clean must
+#                    be true. Required for every task.
+#   browser_qa     - written by the QA runner (agent or dedicated browser-QA
+#                    process) after a real Playwright/browser run against the
+#                    live service. reviewer: null. Required whenever the
+#                    task's user_outcome is browser-observable (i.e. almost
+#                    always — see IMPLEMENTATION_LOOP.md).
 gates:
   developer_loop:
     status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
     evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
     ran_at: null
   agentic_loop:
     status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
     evidence: null
+    evidence_digest: null
+    diff_sha256: null
+    reviewer: null
+    implementer: null
     ran_at: null
   browser_qa:
     status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
     evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
     ran_at: null
 
 # Git commit shas that implement this task, in order. Appended by the agent
-# as commits land; finalized at complete.
+# as commits land; finalized at complete. The first entry here is what M5's
+# risk-YAML ancestry rule checks `risk`'s introducing commit against.
 commits: []
 
 # URL of the pull request for this task, or null if not opened / not used.
@@ -90,6 +246,35 @@ pr: null
 # lessons this task adds to .harness/learned/. Written at completion time by
 # the agent/reviewer who extracts them.
 learned: []
+
+# --- Reconciliation ----------------------------------------------------------
+# Written ONCE, at completion, by retrieve.py --reconcile TASK-NNNN (M6).
+# Required for status: complete — check.py exits 1 on a `complete` task with
+# no reconciliation block. Exists because `predicted_files` /
+# `contracts_touched` are written before code exists and routinely miss
+# files the work actually touched; this block is the read-back that catches
+# that drift instead of letting it go unrecorded.
+#   predicted_files    - snapshot of the top-level `predicted_files` at
+#                        reconciliation time (so this block is self-contained
+#                        even if predicted_files is edited later).
+#   actual_files       - `git diff --name-only` over every sha in `commits`.
+#   unpredicted        - actual_files not present in predicted_files. A
+#                        non-empty list here triggers retrieve.py to re-run
+#                        retrieval over these files, per M6.
+#   predicted_contracts / actual_contracts / unpredicted_contracts - same
+#                        idea, applied to `contracts_touched`.
+#   ran_at              - ISO-8601 timestamp.
+# Omit this key entirely until reconciliation actually runs (do not write it
+# as null) — check.py's presence check on `complete` is what makes that omission
+# meaningful. Shape when present:
+reconciliation:
+  predicted_files: []
+  actual_files: []
+  unpredicted: []
+  predicted_contracts: []
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: null
 
 # ISO-8601 timestamp. Written once, at proposal time, never changed.
 created_at: "1970-01-01T00:00:00Z"
