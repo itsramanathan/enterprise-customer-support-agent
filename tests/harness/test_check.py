@@ -773,26 +773,6 @@ def test_kickoff_no_contradiction_when_status_already_matches() -> None:
     assert check.check_kickoff_consistency(kickoff, [task]) == []
 
 
-# --- task-record filtering (the TASK-*.risk.yaml glob collision) --------------
-
-
-def test_risk_yaml_sidecar_is_not_treated_as_a_task_record(tmp_path: Path) -> None:
-    """_store.py's load_tasks() globs `TASK-*.yaml`, which also matches
-    M5's `TASK-NNNN.risk.yaml` sidecars — a different record shape (no
-    `id`/`gates`). check.py must not misreport these as a task with a null
-    status."""
-    harness_dir = tmp_path / ".harness"
-    _write_yaml(harness_dir / "tasks" / "TASK-0003.risk.yaml", {"task": "TASK-0003", "surfaces": []})
-    _write_yaml(
-        harness_dir / "tasks" / "TASK-0004.yaml",
-        {"id": "TASK-0004", "phase": 1, "status": "proposed", "gates": {}},
-    )
-
-    records = check._load_task_records(harness_dir)
-
-    assert [r["id"] for r in records] == ["TASK-0004"]
-
-
 # --- kickoff.py's blocking banner (M1.8, kickoff.py stays read-only) ----------
 
 

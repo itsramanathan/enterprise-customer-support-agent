@@ -71,18 +71,6 @@ from tools.harness._store import (
     load_yaml,
 )
 
-def _load_task_records(harness_dir: Path) -> list[dict[str, Any]]:
-    """load_tasks() globs `TASK-*.yaml`, which also matches M5's new
-    `TASK-NNNN.risk.yaml` sidecar files (a different record shape entirely
-    — no `id`/`gates`, see RISK-SCHEMA.yaml) now that they've started
-    landing alongside real task ledger files. That glob lives in
-    tools/harness/_store.py, shared with kickoff.py/retrieve.py and not
-    owned by this unit, so it isn't tightened here — filter defensively
-    instead: a real task ledger record always carries both `id` and
-    `gates`; a risk sidecar carries neither."""
-    return [t for t in load_tasks(harness_dir) if t.get("id") and "gates" in t]
-
-
 REQUIRED_GATES = ("developer_loop", "agentic_loop", "browser_qa")
 
 # Shape defined once in SCHEMA.yaml's "Provenance fields" comment block, and
@@ -751,7 +739,7 @@ def run_all(
     doc_pointers: tuple[tuple[str, str], ...] = AUTHORITATIVE_DOC_POINTERS,
 ) -> list[Finding]:
     schema = load_yaml(harness_dir / "tasks" / "SCHEMA.yaml")
-    tasks = _load_task_records(harness_dir)
+    tasks = load_tasks(harness_dir)
     invariants = load_invariants(harness_dir)
     kickoff_path = harness_dir / "kickoff.yaml"
     kickoff = load_yaml(kickoff_path) if kickoff_path.exists() else {}

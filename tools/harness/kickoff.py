@@ -82,7 +82,7 @@ def _blocking_banner(harness_dir: Path, kickoff: dict[str, Any]) -> list[str]:
     itself runs) so a phase kickoff.yaml calls 'next' while the task ledger
     already shows a passing gate for that phase surfaces here as a blocking
     banner instead of silently reading as "not started"."""
-    tasks = check._load_task_records(harness_dir)
+    tasks = load_tasks(harness_dir)
     contradictions = check.check_kickoff_consistency(kickoff, tasks)
     if not contradictions:
         return []
