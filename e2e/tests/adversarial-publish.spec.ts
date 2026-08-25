@@ -123,11 +123,17 @@ test.describe("adversarial: publish surface", () => {
   // "Live: vN" regardless of `agent.status`, so an archived agent with a formerly-published
   // version still reads "Live: v1". Playground Overview, which reads the real served config
   // (GET .../config), correctly shows "No published configuration" for the same agent — an
-  // API probe during this task confirmed the backend returns {"config": null} for an archived
-  // agent while its `active_version_number` field is still 1. This test pins BOTH observed
-  // behaviors so the disagreement is legible and any change to either surface is caught, per
-  // "whatever the current behavior is, assert it and make it legible."
-  test("archiving a published agent: the two surfaces claiming to know what's live disagree", async ({
+  // An earlier version of this test found the two surfaces disagreeing: the agents-list card
+  // rendered `active_version_number` regardless of `status`, so an archived agent that had
+  // been published still read "Live: v1" — a real misrepresentation, since Playground Overview
+  // (the actual served-config surface) correctly showed nothing was live. Fixed via
+  // frontend/src/lib/agent-status-display.ts::describeAgentLiveStatus (commits d633513/4f1c864),
+  // the single place that decision is now made: "Live: vN" requires `status === "published"`;
+  // an archived agent with a surviving active_version_id (kept so restore can bring it back
+  // exactly as it was, per §4) reads "Archived (was vN)" instead. This test now asserts the
+  // fixed contract: the card must not claim anything is live for an archived agent, and both
+  // surfaces must agree.
+  test("archiving a published agent: the agents-list card and Playground Overview agree nothing is live", async ({
     page,
   }) => {
     await signIn(page);
@@ -154,10 +160,12 @@ test.describe("adversarial: publish surface", () => {
     await expect(row.getByRole("button", { name: "Archive" })).toHaveCount(0);
     await expect(row.getByRole("button", { name: "Rename" })).toHaveCount(0);
 
-    // KNOWN MISREPRESENTATION, pinned as-is: the card still claims "Live: v1".
-    await expect(row.locator(".agent-card__version")).toHaveText("Live: v1");
+    // The card must not claim anything is live: it shows the version was once published, not
+    // that it still is.
+    await expect(row.locator(".agent-card__version")).toHaveText("Archived (was v1)");
+    await expect(row.locator(".agent-card__version")).not.toContainText("Live");
 
-    // The real served-config surface disagrees and tells the truth: nothing is actually live.
+    // The real served-config surface agrees: nothing is actually live.
     const overview = await page.goto(`/agents/${id}/playground/overview`);
     expect(overview?.ok()).toBeTruthy();
     await expect(page.getByText("No published configuration")).toBeVisible();
