@@ -164,6 +164,49 @@ def test_gate_exits_0_only_when_all_required_gates_pass_fresh(tmp_path, monkeypa
     assert written["gates"]["agentic_loop"]["head_sha"] == head
 
 
+def test_ledger_commit_does_not_self_invalidate_but_source_commit_does(tmp_path, monkeypatch):
+    """The regression this test guards against: recording a verdict (or
+    gate.py's own results) requires a commit, and that commit necessarily
+    touches only `.harness/tasks/**`. If freshness required byte-for-byte
+    head_sha equality against current HEAD, THAT VERY COMMIT would
+    immediately stale out the verdict it just recorded, and no committed
+    state could ever pass gate.py — a permanently-red trap identical in
+    shape to the tree_clean one, just displaced by one commit. Round trip:
+    commit the ledger -> still exit 0. Commit a real source change on top
+    -> now exit 1."""
+    repo, tasks_dir, task_id, head = _setup(tmp_path, monkeypatch)
+    _write_task(tasks_dir, task_id, _passing_agentic_loop(head))
+    # This commit touches ONLY the task ledger file.
+    ledger_commit = _commit_all(repo, "record agentic_loop verdict")
+    assert ledger_commit != head
+
+    rc = gate.main([task_id])
+    assert rc == 0, "a ledger-only commit after the verdict must not stale it out"
+
+    written = yaml.safe_load((tasks_dir / f"{task_id}.yaml").read_text(encoding="utf-8"))
+    assert written["gates"]["agentic_loop"]["head_sha"] == head  # untouched, still the original pin
+    assert written["gates"]["developer_loop"]["head_sha"] == ledger_commit  # fresh, matches real HEAD
+
+    # gate.py's own write above also dirtied the ledger file again (new
+    # ran_at/evidence for developer_loop/browser_qa) — commit that too, so
+    # this is still a ledger-only commit chain.
+    ledger_commit_2 = _commit_all(repo, "record dev/browser loop results")
+    assert ledger_commit_2 != ledger_commit
+
+    rc = gate.main([task_id])
+    assert rc == 0, "a SECOND ledger-only commit must still not stale out the original verdict"
+
+    # Now land a real source change — this must invalidate the (still
+    # head-pinned-at-`head`) agentic_loop verdict, because the code it
+    # certified is no longer what's at HEAD.
+    (repo / "app.py").write_text("print('hello')\n", encoding="utf-8")
+    source_commit = _commit_all(repo, "add real source change")
+    assert source_commit != ledger_commit_2
+
+    rc = gate.main([task_id])
+    assert rc != 0, "a source commit after the verdict must stale it out"
+
+
 def test_gate_never_writes_agentic_loop(tmp_path, monkeypatch):
     repo, tasks_dir, task_id, head = _setup(tmp_path, monkeypatch)
     before = yaml.safe_load((tasks_dir / f"{task_id}.yaml").read_text(encoding="utf-8"))["gates"]["agentic_loop"]
