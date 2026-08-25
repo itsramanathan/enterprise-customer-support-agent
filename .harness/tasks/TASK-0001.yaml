@@ -94,17 +94,17 @@ gates:
   agentic_loop:
     status: pass
     base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
-    head_sha: ed692d2670403058892d79d12bf0806b415b4ead
+    head_sha: a1721186bd548da3fe08a35208c571a4b8cde820
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range ac03019..ed692d2670403058892d79d12bf0806b415b4ead
+    command: review.py TASK-0001 --verdict pass --range ac03019..a1721186bd548da3fe08a35208c571a4b8cde820
       --reviewer phase1-independent-reviewer (fable)
     evidence: Independent review, reviewer distinct from implementer; bound to committed product
       state.
     evidence_digest: d61d274c7282322b79472ea7bb43ae787203ec4dbf8602c6daad181f7e8e8f63
-    diff_sha256: a4beb6ba0fe587ac2a07145e6957a54d7cc08b1eaf24fcb9333d0bff6c5285b6
+    diff_sha256: 869cb996c29b18cf8c40eaf81d3ff3634a6c8f6e32e9decf38f07f7b2f5a434a
     reviewer: phase1-independent-reviewer (fable)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T23:11:19.251036+00:00'
+    ran_at: '2026-08-25T23:17:24.314468+00:00'
   browser_qa:
     status: pass
     base_sha: ef27bc745108b38241eae78ccad5c1ff5753e888
@@ -154,4 +154,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-25T23:16:44.095766+00:00'
+updated_at: '2026-08-25T23:17:24.314468+00:00'
