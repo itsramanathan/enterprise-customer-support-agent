@@ -1532,21 +1532,34 @@ def test_sanctioned_exceptions_have_no_dead_entries() -> None:
 def test_bind_interpreter_rewrites_a_bare_pytest_to_the_running_interpreter() -> None:
     """The fix: execute through sys.executable, which is genuinely bound.
     `python3 -m pytest` is NOT sufficient — `python3` also resolves via PATH."""
-    bound = check.bind_interpreter("pytest -q tests/foo.py")
+    bound, hermetic = check.bind_to_interpreter("pytest -q tests/foo.py")
+    assert hermetic is True
     assert bound.startswith(f"{shlex.quote(sys.executable)} -m pytest ")
     assert bound.endswith("-q tests/foo.py")
 
 
 def test_bind_interpreter_rewrites_a_bare_mypy() -> None:
-    bound = check.bind_interpreter("mypy src")
+    bound, hermetic = check.bind_to_interpreter("mypy src")
+    assert hermetic is True
     assert bound.startswith(f"{shlex.quote(sys.executable)} -m mypy ")
+
+
+def test_bind_interpreter_rewrites_python3_dash_m_pytest_too() -> None:
+    """`python3 -m pytest` is PATH-resolved on `python3` itself — NOT
+    sufficient on its own. bind_to_interpreter must still rebind it to
+    sys.executable, not treat it as already hermetic."""
+    bound, hermetic = check.bind_to_interpreter("python3 -m pytest -q tests/foo.py")
+    assert hermetic is True
+    assert bound == f"{shlex.quote(sys.executable)} -m pytest -q tests/foo.py"
 
 
 def test_bind_interpreter_leaves_a_non_python_command_alone() -> None:
     """Playwright is a node tool; binding a Python interpreter to it would be
     wrong. Only Python tools get rebound."""
     cmd = "cd e2e && npx playwright test"
-    assert check.bind_interpreter(cmd) == cmd
+    bound, hermetic = check.bind_to_interpreter(cmd)
+    assert hermetic is False
+    assert bound == cmd
 
 
 def test_non_hermetic_recorded_command_is_flagged() -> None:

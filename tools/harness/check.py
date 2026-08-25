@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -65,6 +64,11 @@ from typing import Any
 import yaml
 
 from tools.harness._gate_provenance import REQUIRED_GATES, gate_is_valid_pass
+from tools.harness._hermetic_exec import (
+    HERMETIC_PYTHON_TOOLS,
+    bind_to_interpreter,
+    interpreter_provenance,
+)
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
@@ -115,50 +119,20 @@ class Finding:
 # --- shell / git helpers ----------------------------------------------------
 
 
-# Python tools that must be bound to THIS interpreter rather than resolved
-# through PATH. See bind_interpreter.
-_PYTHON_TOOLS = ("pytest", "mypy")
-
-
-def bind_interpreter(command: str) -> str:
-    """Rewrite a bare Python-tool invocation to run under `sys.executable`.
-
-    A bare `pytest ...` resolves through PATH to whichever interpreter happens
-    to come first in the caller's shell, so the same proof can pass on one
-    machine and fail on another with no code change — HAR-005, where a test
-    importing mypy passed under anaconda's pytest and failed under the
-    framework Python's. `proof_status: passing` then describes a shell rather
-    than the code.
-
-    `python3 -m pytest` is NOT sufficient: `python3` is itself PATH-resolved.
-    Only `sys.executable` names the interpreter actually running, which is the
-    one `pip install -e '.[dev]'` populated.
-
-    Non-Python commands (e.g. `npx playwright test`) are returned unchanged —
-    binding a Python interpreter to a node tool would be wrong.
-    """
-    stripped = command.lstrip()
-    for tool in _PYTHON_TOOLS:
-        if re.match(rf"{tool}\b", stripped):
-            rest = stripped[len(tool):].lstrip()
-            return f"{shlex.quote(sys.executable)} -m {tool} {rest}".rstrip()
-        # `python3 -m pytest ...` / `python -m mypy ...`: bind the interpreter,
-        # keep the rest verbatim.
-        m = re.match(rf"(python[0-9.]*)\s+-m\s+{tool}\b", stripped)
-        if m:
-            rest = stripped[m.end():].lstrip()
-            return f"{shlex.quote(sys.executable)} -m {tool} {rest}".rstrip()
-    return command
-
-
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
     """An ACTIVE invariant's recorded proof.command must name its interpreter.
 
-    Deliberately a finding rather than a silent rewrite: execution is bound by
-    bind_interpreter regardless, but silently normalising the STORED value
-    would hide exactly the drift this exists to surface. The record should say
-    what it means.
-    """
+    Deliberately a finding rather than a silent rewrite: execution is bound
+    hermetically regardless (see _collect_and_run_pytest/_run_generic,
+    which call bind_to_interpreter), but silently normalising the STORED
+    value would hide exactly the drift this exists to surface. The record
+    should say what it means — a proof.command that reads `pytest -q ...`
+    still describes something PATH-dependent even when the harness happens
+    to execute it correctly.
+
+    Uses tools/harness/_hermetic_exec.HERMETIC_PYTHON_TOOLS as the single
+    list of tools this applies to, so this finding and the execution-time
+    binding never drift apart on which tools are covered."""
     findings: list[Finding] = []
     for inv in invariants:
         if (inv.get("state") or "").upper() != "ACTIVE":
@@ -166,7 +140,7 @@ def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Findi
         command = ((inv.get("proof") or {}).get("command") or "").lstrip()
         if not command:
             continue
-        for tool in _PYTHON_TOOLS:
+        for tool in HERMETIC_PYTHON_TOOLS:
             if re.match(rf"{tool}\b", command):
                 findings.append(
                     Finding(
@@ -187,12 +161,20 @@ def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Findi
 
 
 def _run_shell(command: str, cwd: Path, timeout: int = 600) -> tuple[int, str]:
-    """Run a proof.command exactly as declared (it may contain `&&`/`cd`,
-    which requires a real shell, not list-form subprocess)."""
+    """Run a command exactly as declared (it may contain `&&`/`cd`, which
+    requires a real shell, not list-form subprocess). This is the general
+    shell helper used for git commands, docker checks, etc. as well as
+    proof/gate commands — it does NOT bind Python tools to sys.executable
+    itself; the two callers that run recorded proof.command values
+    (_collect_and_run_pytest, _run_generic) do that explicitly via
+    bind_to_interpreter before calling this, since binding here
+    unconditionally would be surprising for the git/docker commands this
+    function also runs (harmless in practice — none of those start with a
+    bare "pytest"/"mypy" — but explicit at the call site is clearer than
+    implicit here)."""
     try:
         proc = subprocess.run(
-            bind_interpreter(command), shell=True, cwd=cwd,
-            capture_output=True, text=True, timeout=timeout
+            command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout
         )
         return proc.returncode, proc.stdout + proc.stderr
     except subprocess.TimeoutExpired as exc:
@@ -378,37 +360,53 @@ def _infra_available(repo_root: Path) -> bool:
 # NOT-REPRODUCIBLE/ENVIRONMENT-DEPENDENT directive).
 FailureMode = str  # "" | "collect_zero" | "run_failed" | "skipped"
 
+# Fourth element: interpreter provenance (HAR-005) when the command was
+# bound to sys.executable before running — None for _collect_and_run_
+# playwright, which never involves a Python interpreter, or when no known
+# Python tool was found in the command.
+DispatchResult = tuple[bool, str, FailureMode, "dict[str, str] | None"]
 
-def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
+
+def _collect_and_run_pytest(command: str, cwd: Path) -> DispatchResult:
+    # HAR-005: bind pytest to sys.executable BEFORE collecting or running —
+    # a bare `pytest` (or `python3 -m pytest`) resolves through PATH to
+    # whatever interpreter is first in the CALLING shell, which may not be
+    # the one `pip install -e '.[dev]'` put the dev dependencies into. The
+    # exact reproduction: a test importing mypy at runtime passed under
+    # anaconda's pytest and failed under a framework-build pytest, both
+    # invoked identically via this same recorded command. Only
+    # sys.executable — the interpreter THIS process runs under — is
+    # genuinely bound; see tools/harness/_hermetic_exec.py (shared with
+    # gate.py's dev-loop commands).
+    bound_command, hermetic = bind_to_interpreter(command)
+    interpreter = interpreter_provenance() if hermetic else None
+
     # Insert --collect-only only — NOT another -q. proof.command already
     # carries whatever verbosity flags it wants (typically -q); doubling -q
     # flips pytest into an even-quieter summary format ("path: N") that
     # doesn't match PYTEST_COLLECTED_RE at all, misreporting 0 collected.
-    # NOTE: _run_shell binds this (and every other command it runs) to
-    # sys.executable via bind_interpreter — see HAR-005, above — so both
-    # the collect and run steps below execute hermetically without this
-    # function needing to know that.
-    collect_cmd = re.sub(r"\bpytest\b", "pytest --collect-only", command, count=1)
+    collect_cmd = re.sub(r"\bpytest\b", "pytest --collect-only", bound_command, count=1)
     rc, out = _run_shell(collect_cmd, cwd)
     match = PYTEST_COLLECTED_RE.search(out)
     collected = int(match.group(1)) if match else 0
     if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}", "collect_zero"
-    run_rc, run_out = _run_shell(command, cwd)
+        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}", "collect_zero", interpreter
+    run_rc, run_out = _run_shell(bound_command, cwd)
     if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
+        return False, f"proof.command fails at HEAD\n$ {bound_command}\nexit={run_rc}\n{run_out}", "run_failed", interpreter
     skip_match = SKIPPED_RE.search(run_out)
     if skip_match and int(skip_match.group(1)) > 0:
         return (
             False,
             f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
-            f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
+            f"a pass, it verified nothing\n$ {bound_command}\nexit={run_rc}\n{run_out}",
             "skipped",
+            interpreter,
         )
-    return True, run_out, ""
+    return True, run_out, "", interpreter
 
 
-def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
+def _collect_and_run_playwright(command: str, cwd: Path) -> DispatchResult:
     if "npx playwright test" in command:
         list_cmd = command.replace("npx playwright test", "npx playwright test --list", 1)
     else:
@@ -417,10 +415,10 @@ def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str, Fai
     match = PLAYWRIGHT_TOTAL_RE.search(out)
     collected = int(match.group(1)) if match else 0
     if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}", "collect_zero"
+        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}", "collect_zero", None
     run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed", None
     skip_match = SKIPPED_RE.search(run_out)
     if skip_match and int(skip_match.group(1)) > 0:
         return (
@@ -428,22 +426,24 @@ def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str, Fai
             f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
             f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
             "skipped",
+            None,
         )
-    return True, run_out, ""
+    return True, run_out, "", None
 
 
-def _run_generic(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
+def _run_generic(command: str, cwd: Path) -> DispatchResult:
     """No well-defined "collect" step for this command shape (e.g. an npm/
     vitest invocation) — fall back to running it and requiring a clean
     exit. Collection-count enforcement for these shapes is left to a future
     unit rather than guessed at here. Still binds to sys.executable (HAR-005)
     if the command happens to invoke a known Python tool directly (e.g. a
-    proof.command of bare `mypy src`) — via _run_shell/bind_interpreter,
-    same as every other path here."""
-    rc, out = _run_shell(command, cwd)
+    proof.command of bare `mypy src`)."""
+    bound_command, hermetic = bind_to_interpreter(command)
+    interpreter = interpreter_provenance() if hermetic else None
+    rc, out = _run_shell(bound_command, cwd)
     if rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={rc}\n{out}", "run_failed"
-    return True, out, ""
+        return False, f"proof.command fails at HEAD\n$ {bound_command}\nexit={rc}\n{out}", "run_failed", interpreter
+    return True, out, "", interpreter
 
 
 def _invariant_path(harness_dir: Path, invariant_id: str) -> Path:
@@ -518,11 +518,11 @@ def check_proof_liveness(
         # after this loop, which exists specifically so a future branch
         # that reintroduces a silent skip fails loudly instead of quietly.
         if proof_kind == "browser":
-            ok, detail, failure_mode = _collect_and_run_playwright(command, repo_root)
+            ok, detail, failure_mode, interpreter = _collect_and_run_playwright(command, repo_root)
         elif re.search(r"\bpytest\b", command):
-            ok, detail, failure_mode = _collect_and_run_pytest(command, repo_root)
+            ok, detail, failure_mode, interpreter = _collect_and_run_pytest(command, repo_root)
         else:
-            ok, detail, failure_mode = _run_generic(command, repo_root)
+            ok, detail, failure_mode, interpreter = _run_generic(command, repo_root)
         executed_count += 1
 
         if not ok:
@@ -553,7 +553,12 @@ def check_proof_liveness(
                 # contract keys off proof_status == "broken" — see U4's
                 # note) even though the finding above reports the sharper
                 # NOT-REPRODUCIBLE classification for a human to read.
-                _stamp_invariant(harness_dir, iid, proof_status="broken")
+                # `interpreter`/`python_version` are stamped alongside
+                # proof_status regardless of pass/fail here (HAR-005 item
+                # 2): evidence that a proof failed under a specific
+                # interpreter is as much execution-environment provenance
+                # as evidence that it passed under one.
+                _stamp_invariant(harness_dir, iid, proof_status="broken", **(interpreter or {}))
         elif write:
             # proof_status must not be a one-way latch. The mirror image of
             # "a record cannot falsely claim passing" is "a record cannot
@@ -575,10 +580,18 @@ def check_proof_liveness(
             # pass, as of this commit), but proof_status is left for a
             # human, or a later run once the underlying flakiness is
             # actually fixed, to clear.
+            # `interpreter`/`python_version` (HAR-005 item 2) record what
+            # actually ran this proof, alongside last_verified_sha — the
+            # execution-environment analogue of base_sha/tree_clean. Only
+            # present when the command was actually bound (a Python tool
+            # was found); a playwright-only command has no interpreter to
+            # report and stamps nothing extra.
             if proof_kind in ("browser", "infra"):
-                _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
+                _stamp_invariant(harness_dir, iid, last_verified_sha=current_head, **(interpreter or {}))
             else:
-                _stamp_invariant(harness_dir, iid, proof_status="passing", last_verified_sha=current_head)
+                _stamp_invariant(
+                    harness_dir, iid, proof_status="passing", last_verified_sha=current_head, **(interpreter or {})
+                )
 
     vacuous = _execution_non_vacuous_finding(active_count, executed_count, other_findings_present=bool(findings))
     if vacuous is not None:
