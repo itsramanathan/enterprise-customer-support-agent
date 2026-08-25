@@ -1457,25 +1457,11 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # history of every entry that has lived here is in git log for this file,
 # not re-narrated inline.
 #
-# Reopened post-freeze: HAR-005's own commits (443ea09/5a6cbea/1fb6f9f)
-# don't touch .harness/tasks/TASK-NNNN.yaml, so — same dynamic as the
-# pre-freeze churn — they re-staled all six of TASK-0001/TASK-0002's
-# gates the moment they landed. Same mechanism working correctly, same
-# reason as before, not a HAR-005 regression.
-_POST_HAR005_STALENESS_REASON = (
-    "gate recorded before HAR-005's own commits landed; those commits don't touch "
-    ".harness/tasks/TASK-NNNN.yaml, so the ledger-only-commits freshness exemption "
-    "doesn't cover them — same commit-velocity staleness dynamic as before, not a "
-    "regression. Clears on the next gate re-recording pass."
-)
-SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("gate.unprovenanced_pass", "TASK-0001.developer_loop"): _POST_HAR005_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0001.agentic_loop"): _POST_HAR005_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _POST_HAR005_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.developer_loop"): _POST_HAR005_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.agentic_loop"): _POST_HAR005_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _POST_HAR005_STALENESS_REASON,
-}
+# Empty: the true-up after HAR-005's declared freeze (all units held, no
+# commits, gates re-recorded last as ledger-only commits) — check.py
+# reports 0 blocking findings against a settled, clean tree, confirmed
+# stable across 3 consecutive real-repo runs immediately before this edit.
+SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
 def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
