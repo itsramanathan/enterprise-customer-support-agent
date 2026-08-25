@@ -8,8 +8,8 @@ evals:
   status: passing
 - invariant: INV-QA-0001
   proves: 'Every route rendering persisted data has a Playwright spec under e2e/tests/** that
-    actually navigates to it, not just typecheck/lint/build/unit-test coverage. Structural half
-    only — see INV-QA-0002 for whether the declared spec passes.
+    actually navigates to it, not just typecheck/lint/build/unit-test coverage. Structural
+    half only — see INV-QA-0002 for whether the declared spec passes.
 
     '
   location: tests/invariants/test_page_routes_have_browser_coverage.py

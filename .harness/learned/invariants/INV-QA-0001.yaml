@@ -1,13 +1,13 @@
 id: INV-QA-0001
 statement: 'Any route that renders persisted data must have DECLARED browser-level coverage:
   a Playwright spec under e2e/tests/** that actually navigates to it (a page.goto(...) call
-  whose argument matches the route, not a path string sitting in a comment, a disabled
-  test.skip(...)/test.fixme(...) block, or unrelated text) — never coverage inferred from
-  typecheck/lint/build/unit-test passing alone. This is the STRUCTURAL half of the original
-  claim: it proves a browser-level spec exists and is reachable for every such route. It does
-  NOT execute a browser and is not evidence the declared spec currently passes — that is
-  INV-QA-0002''s statement. Together the two invariants preserve everything the original,
-  undivided statement required; neither is a narrowing of it on its own.
+  whose argument matches the route, not a path string sitting in a comment, a disabled test.skip(...)/test.fixme(...)
+  block, or unrelated text) — never coverage inferred from typecheck/lint/build/unit-test
+  passing alone. This is the STRUCTURAL half of the original claim: it proves a browser-level
+  spec exists and is reachable for every such route. It does NOT execute a browser and is
+  not evidence the declared spec currently passes — that is INV-QA-0002''s statement. Together
+  the two invariants preserve everything the original, undivided statement required; neither
+  is a narrowing of it on its own.
 
   '
 severity: high
@@ -23,5 +23,7 @@ created_at: 2026-08-22
 last_verified: 2026-08-25
 superseded_by: null
 state: ACTIVE
-last_verified_sha: bf402a9f0fcc00969a859c8ed2968303e45f364a
+last_verified_sha: b80a7a7688e8c91e9cfe53aaf302f5e40d80b17b
 stale: false
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

@@ -1,17 +1,17 @@
 id: INV-QA-0002
 statement: 'Every browser-level spec declared under e2e/tests/** actually passes when run
   against a real browser. Declared coverage (INV-QA-0001: a route has a Playwright spec that
-  navigates to it) is not evidence the route works unless the spec providing that coverage is
-  currently green — a route with a spec that has silently started failing is functionally
-  uncovered again, even though INV-QA-0001''s static check still reports it covered. This is
-  the EXECUTION half of the original undivided INV-QA-0001 statement, split out (not narrowed
-  away) because the two claims need different proof mechanisms and different environments: a
-  browser suite that never runs would let this half read as passing with nothing executed,
+  navigates to it) is not evidence the route works unless the spec providing that coverage
+  is currently green — a route with a spec that has silently started failing is functionally
+  uncovered again, even though INV-QA-0001''s static check still reports it covered. This
+  is the EXECUTION half of the original undivided INV-QA-0001 statement, split out (not narrowed
+  away) because the two claims need different proof mechanisms and different environments:
+  a browser suite that never runs would let this half read as passing with nothing executed,
   which is close to the exact defect (249 backend tests, 29 frontend tests, and 7 browser
   tests all green over a UI that lied about a version being live) this whole invariant lineage
   exists to close. Enforcement must cover every spec Playwright discovers under e2e/tests/**
-  (never a hand-picked subset); a run that collects 0 tests, or reports any skipped test, is
-  not a pass.
+  (never a hand-picked subset); a run that collects 0 tests, or reports any skipped test,
+  is not a pass.
 
   '
 severity: high
@@ -27,5 +27,5 @@ created_at: 2026-08-25
 last_verified: 2026-08-25
 superseded_by: null
 state: ACTIVE
-last_verified_sha: 95e3932473644ac5297e7e7621921ab1fb8830b1
+last_verified_sha: b80a7a7688e8c91e9cfe53aaf302f5e40d80b17b
 stale: false
