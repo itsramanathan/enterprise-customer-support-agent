@@ -363,7 +363,15 @@ class AsyncpgWorkspaceAgentRepository:
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             async with connection.transaction():
-                original = await connection.fetchrow("SELECT name FROM agents WHERE workspace_id = $1 AND id = $2", workspace_id, agent_id)
+                # FOR UPDATE (I4, docs/harness-redesign-plan.md AMENDMENT
+                # 1 — same class as "agentic_loop review round 3, FIX A"
+                # elsewhere in this class): reads the source row and then
+                # INSERTs a copy built from it, so an unlocked read lets a
+                # concurrent rename land in between and the duplicate
+                # copies a name nobody ever committed to see duplicated.
+                original = await connection.fetchrow(
+                    "SELECT name FROM agents WHERE workspace_id = $1 AND id = $2 FOR UPDATE", workspace_id, agent_id
+                )
                 new_id = uuid.uuid4()
                 new_name = name or f"{original['name']} (copy)" if original is not None else name or "Untitled (copy)"
                 await connection.execute(
