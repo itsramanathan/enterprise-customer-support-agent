@@ -17,6 +17,7 @@ documented, currently-live exception — see that test's docstring.
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 from pathlib import Path
 
@@ -175,17 +176,137 @@ def test_entailment_flags_stale_head_sha() -> None:
     assert all("stale" in f.message for f in findings)
 
 
-def test_entailment_passes_when_every_required_gate_is_provenance_complete_at_head() -> None:
-    complete_gate = _gate(
-        status="pass", base_sha="a", head_sha="a", tree_clean=True,
+def test_entailment_passes_when_every_required_gate_is_provenance_complete_at_head(
+    tmp_path: Path,
+) -> None:
+    """agentic_loop's rules (reviewer != implementer, a diff_sha256 that
+    actually reproduces `git diff base_sha..head_sha`) come from U2's
+    shared tools/harness/_gate_provenance module (gate_is_valid_pass) —
+    see check_status_gate_entailment's docstring. diff_sha256 is
+    load-bearing (recomputed, not merely stored), so this needs a REAL
+    repo: base_sha == head_sha == the repo's own HEAD produces an empty
+    diff, whose sha256 is a well-known constant."""
+    repo = _init_git_repo(tmp_path)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+    empty_diff_sha256 = hashlib.sha256(b"").hexdigest()
+
+    developer_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
         command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    agentic_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="review.py", evidence="ok", evidence_digest="x", ran_at="t",
+        reviewer="reviewer-agent", implementer="implementer-agent", diff_sha256=empty_diff_sha256,
     )
     task = {
         "id": "TASK-0013",
         "status": "verified",
-        "gates": {g: complete_gate for g in check.REQUIRED_GATES},
+        "gates": {
+            "developer_loop": developer_loop_gate,
+            "agentic_loop": agentic_loop_gate,
+            "browser_qa": developer_loop_gate,
+        },
     }
-    assert check.check_status_gate_entailment([task], current_head="a") == []
+    assert check.check_status_gate_entailment([task], current_head=head, repo_root=repo) == []
+
+
+def test_entailment_flags_agentic_loop_self_review(tmp_path: Path) -> None:
+    """New behavior from adopting U2's shared _gate_provenance module:
+    reviewer == implementer on agentic_loop is now caught here too, not
+    just by gate.py/review.py — one implementation, imported twice."""
+    repo = _init_git_repo(tmp_path)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+    same_agent_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="review.py", evidence="ok", evidence_digest="x", ran_at="t",
+        reviewer="same-agent", implementer="same-agent",
+        diff_sha256=hashlib.sha256(b"").hexdigest(),
+    )
+    developer_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    task = {
+        "id": "TASK-0015",
+        "status": "verified",
+        "gates": {
+            "developer_loop": developer_loop_gate,
+            "agentic_loop": same_agent_gate,
+            "browser_qa": developer_loop_gate,
+        },
+    }
+
+    findings = check.check_status_gate_entailment([task], current_head=head, repo_root=repo)
+
+    assert len(findings) == 1
+    assert "self-review" in findings[0].message
+
+
+def test_entailment_survives_a_ledger_only_commit_after_verification(tmp_path: Path) -> None:
+    """The actual F2 regression U2's module exists to fix: the OLD
+    byte-exact head_sha equality check meant a `verified` promotion
+    self-destructed the moment ANYTHING was committed afterward — even the
+    task-ledger commit that recorded the verification itself, which made
+    `verified` practically unreachable and left every task settling at
+    `gated` (exactly where a forged gate is invisible). A recorded
+    head_sha that predates HEAD only through commits touching
+    `.harness/tasks/TASK-NNNN.yaml` must still read as fresh."""
+    repo = _init_git_repo(tmp_path)
+    recorded_head = _git("rev-parse", "HEAD", cwd=repo)
+    ledger_file = repo / ".harness" / "tasks" / "TASK-0099.yaml"
+    ledger_file.parent.mkdir(parents=True)
+    ledger_file.write_text("id: TASK-0099\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "record TASK-0099 gate results", cwd=repo)
+    current_head = _git("rev-parse", "HEAD", cwd=repo)
+    assert current_head != recorded_head
+
+    complete_gate = _gate(
+        status="pass", base_sha=recorded_head, head_sha=recorded_head, tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    agentic_gate = _gate(
+        status="pass", base_sha=recorded_head, head_sha=recorded_head, tree_clean=True,
+        command="review.py", evidence="ok", evidence_digest="x", ran_at="t",
+        reviewer="reviewer-agent", implementer="implementer-agent",
+        diff_sha256=hashlib.sha256(b"").hexdigest(),
+    )
+    task = {
+        "id": "TASK-0099",
+        "status": "verified",
+        "gates": {"developer_loop": complete_gate, "agentic_loop": agentic_gate, "browser_qa": complete_gate},
+    }
+
+    assert check.check_status_gate_entailment([task], current_head=current_head, repo_root=repo) == []
+
+
+def test_entailment_flags_stale_when_intervening_commit_touches_code(tmp_path: Path) -> None:
+    """The ledger-only exemption is narrow on purpose: a commit that
+    touches anything other than a TASK-NNNN.yaml ledger record (code,
+    SCHEMA.yaml, a *.risk.yaml) must still invalidate the recorded
+    head_sha — the evidence no longer describes what's on disk."""
+    repo = _init_git_repo(tmp_path)
+    recorded_head = _git("rev-parse", "HEAD", cwd=repo)
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "change actual code", cwd=repo)
+    current_head = _git("rev-parse", "HEAD", cwd=repo)
+
+    complete_gate = _gate(
+        status="pass", base_sha=recorded_head, head_sha=recorded_head, tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    task = {
+        "id": "TASK-0098",
+        "status": "verified",
+        "gates": {"developer_loop": complete_gate, "agentic_loop": complete_gate, "browser_qa": complete_gate},
+    }
+
+    findings = check.check_status_gate_entailment([task], current_head=current_head, repo_root=repo)
+
+    assert len(findings) == 3
+    assert all("stale" in f.message for f in findings)
 
 
 def test_entailment_ignores_non_verified_status() -> None:

@@ -63,27 +63,13 @@ from typing import Any
 
 import yaml
 
+from tools.harness._gate_provenance import REQUIRED_GATES, gate_is_valid_pass
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
     load_invariants,
     load_tasks,
     load_yaml,
-)
-
-REQUIRED_GATES = ("developer_loop", "agentic_loop", "browser_qa")
-
-# Shape defined once in SCHEMA.yaml's "Provenance fields" comment block, and
-# identical across all three gates (diff_sha256 is an agentic_loop-only
-# sibling field, checked separately by review.py, not required here).
-GATE_PROVENANCE_FIELDS = (
-    "base_sha",
-    "head_sha",
-    "tree_clean",
-    "command",
-    "evidence",
-    "evidence_digest",
-    "ran_at",
 )
 
 PYTEST_COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected")
@@ -206,27 +192,24 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
 # --- 2. status-gate entailment ----------------------------------------------
 
 
-def _gate_provenance_complete(gate: dict[str, Any], current_head: str | None) -> tuple[bool, str]:
-    if gate.get("status") != "pass":
-        return False, f"status={gate.get('status')!r} (required: pass)"
-    missing = [f for f in GATE_PROVENANCE_FIELDS if gate.get(f) in (None, "")]
-    if missing:
-        return False, f"missing provenance field(s): {missing}"
-    if current_head is None or gate.get("head_sha") != current_head:
-        return False, f"stale: recorded head_sha={gate.get('head_sha')!r}, current HEAD={current_head!r}"
-    if gate.get("tree_clean") is not True:
-        return False, f"tree_clean={gate.get('tree_clean')!r} (required: true)"
-    return True, ""
-
-
 def check_status_gate_entailment(
-    tasks: list[dict[str, Any]], current_head: str | None
+    tasks: list[dict[str, Any]], current_head: str | None, repo_root: Path = REPO_ROOT
 ) -> list[Finding]:
     """Status is derived from gate reality — see SCHEMA.yaml's entailment
     rule. Only `verified` is checked here: `gated` is the honest
     intermediate state SCHEMA.yaml defines for "ran but not all pass", and
     `complete`'s additional reconciliation requirement belongs to M6
-    (retrieve.py --reconcile), not this unit."""
+    (retrieve.py --reconcile), not this unit.
+
+    Delegates the actual pass/freshness judgment to
+    tools/harness/_gate_provenance.gate_is_valid_pass (U2's shared module,
+    also used by gate.py) rather than reimplementing it here. The two
+    tools used to have independent notions of "valid" — gate.py accepted a
+    minimally-forged pass, check.py demanded byte-exact head_sha equality
+    — and that mismatch was itself a real hole: a `verified` promotion
+    could never survive its own commit, so every task settled at `gated`
+    forever, which is exactly the state gate.py's fail-closed check didn't
+    scrutinize as hard. One implementation, imported twice, closes that."""
     findings: list[Finding] = []
     for task in tasks:
         if task.get("status") != "verified":
@@ -234,7 +217,7 @@ def check_status_gate_entailment(
         tid = task.get("id", "?")
         gates = task.get("gates") or {}
         for gate_name in REQUIRED_GATES:
-            ok, reason = _gate_provenance_complete(gates.get(gate_name) or {}, current_head)
+            ok, reason = gate_is_valid_pass(gate_name, gates.get(gate_name) or {}, current_head, repo_root)
             if not ok:
                 findings.append(
                     Finding(
@@ -881,7 +864,7 @@ def run_all(
     findings: list[Finding] = []
     findings += check_discovery_non_vacuous(tasks, invariants, doc_pointers)
     findings += check_schema_conformance(schema, tasks)
-    findings += check_status_gate_entailment(tasks, current_head)
+    findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
 
     if write:
