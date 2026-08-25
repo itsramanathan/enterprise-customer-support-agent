@@ -121,6 +121,25 @@ def write_verdict(
     task = load_yaml(task_path)
 
     implementer = task.get("agent")
+    # `agent` is the task-level single source of truth for who implemented
+    # it (SCHEMA.yaml) — read here rather than accepting an `--implementer`
+    # flag, which would let the reviewer assert whoever they like and
+    # reopens exactly the self-attestation problem review.py exists to
+    # close. The cost is that this path needs a defined behavior when
+    # `agent` is unset (both TASK-0001 and TASK-0002 currently have
+    # `agent: null`): REFUSE. Independence cannot be established against an
+    # implementer this tool doesn't know, and inventing/defaulting one here
+    # would be exactly the backfill the rest of this mechanism refuses to
+    # do elsewhere (SCHEMA.yaml's retro_normalized note, check.py's
+    # entailment rule). An honest, actionable failure — "record `agent` on
+    # the task first" — beats a verdict resting on an unverifiable claim.
+    if not implementer:
+        return ReviewResult(
+            False,
+            f"refuse: {task_id}.agent is not set — cannot establish reviewer independence "
+            "because the task does not record who implemented it",
+        )
+
     # Known-by-design limit, not a bug: this compares `--reviewer` (free
     # text) to the task's recorded `agent` field. It refuses the case where
     # someone passes the SAME id they implemented under; it cannot detect a
@@ -129,7 +148,7 @@ def write_verdict(
     # those requires an identity system this repo doesn't have; documenting
     # the gap here rather than silently accepting the false sense of
     # coverage a comment-free check would imply.
-    if reviewer is not None and implementer is not None and reviewer == implementer:
+    if reviewer == implementer:
         return ReviewResult(
             False,
             f"refuse: reviewer {reviewer!r} is the implementer recorded on {task_id} (self-review)",
