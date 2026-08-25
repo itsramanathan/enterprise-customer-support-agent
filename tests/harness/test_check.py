@@ -1365,7 +1365,7 @@ def test_run_all_is_clean_on_a_fully_consistent_fixture(tmp_path: Path) -> None:
     test_file = tmp_path / "tests" / "test_ok.py"
     test_file.parent.mkdir(parents=True)
     test_file.write_text("def test_ok(): assert True\n", encoding="utf-8")
-    inv = _active_invariant("INV-TEST-0050", "tests/test_ok.py", "pytest -q tests/test_ok.py")
+    inv = _active_invariant("INV-TEST-0050", "tests/test_ok.py", "python3 -m pytest -q tests/test_ok.py")
     _write_yaml(harness_dir / "learned" / "invariants" / "INV-TEST-0050.yaml", inv)
     _write_yaml(
         harness_dir / "learned" / "evals" / "README.yaml",
@@ -1405,7 +1405,7 @@ def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     test_file = tmp_path / "tests" / "test_ok.py"
     test_file.parent.mkdir(parents=True)
     test_file.write_text("def test_ok(): assert True\n", encoding="utf-8")
-    inv = _active_invariant("INV-TEST-0060", "tests/test_ok.py", "pytest -q tests/test_ok.py")
+    inv = _active_invariant("INV-TEST-0060", "tests/test_ok.py", "python3 -m pytest -q tests/test_ok.py")
     _write_yaml(harness_dir / "learned" / "invariants" / "INV-TEST-0060.yaml", inv)
     _write_yaml(
         harness_dir / "learned" / "evals" / "README.yaml",
@@ -1453,14 +1453,29 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # is exactly the accumulating-allowlist failure this mechanism exists to
 # prevent (see test_check_against_real_repo_produces_no_findings_beyond_
 # sanctioned_exceptions for the forward direction and
-# test_sanctioned_exceptions_have_no_dead_entries for the reverse). Empty
-# now: the true-up after a declared freeze (all units held, no commits,
-# one uninterrupted gate-recording pass) — check.py reports 0 blocking
-# findings against a settled, clean tree, confirmed stable across 3
-# consecutive real-repo runs immediately before this edit. Full history of
-# every entry that has lived here is in git log for this file, not
-# re-narrated inline.
-SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {}
+# test_sanctioned_exceptions_have_no_dead_entries for the reverse). Full
+# history of every entry that has lived here is in git log for this file,
+# not re-narrated inline.
+#
+# Reopened post-freeze: HAR-005's own commits (443ea09/5a6cbea/1fb6f9f)
+# don't touch .harness/tasks/TASK-NNNN.yaml, so — same dynamic as the
+# pre-freeze churn — they re-staled all six of TASK-0001/TASK-0002's
+# gates the moment they landed. Same mechanism working correctly, same
+# reason as before, not a HAR-005 regression.
+_POST_HAR005_STALENESS_REASON = (
+    "gate recorded before HAR-005's own commits landed; those commits don't touch "
+    ".harness/tasks/TASK-NNNN.yaml, so the ledger-only-commits freshness exemption "
+    "doesn't cover them — same commit-velocity staleness dynamic as before, not a "
+    "regression. Clears on the next gate re-recording pass."
+)
+SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("gate.unprovenanced_pass", "TASK-0001.developer_loop"): _POST_HAR005_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.agentic_loop"): _POST_HAR005_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _POST_HAR005_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.developer_loop"): _POST_HAR005_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.agentic_loop"): _POST_HAR005_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _POST_HAR005_STALENESS_REASON,
+}
 
 
 def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:

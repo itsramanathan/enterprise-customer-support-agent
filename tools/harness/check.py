@@ -65,11 +65,6 @@ from typing import Any
 import yaml
 
 from tools.harness._gate_provenance import REQUIRED_GATES, gate_is_valid_pass
-from tools.harness._hermetic_exec import (
-    bind_to_interpreter,
-    interpreter_provenance,
-    looks_non_hermetic,
-)
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
@@ -384,52 +379,36 @@ def _infra_available(repo_root: Path) -> bool:
 FailureMode = str  # "" | "collect_zero" | "run_failed" | "skipped"
 
 
-# Fourth element: interpreter provenance (HAR-005) when the command was
-# bound to sys.executable before running — None for dispatchers that never
-# involve a Python interpreter (playwright) or where no known Python tool
-# was found in the command.
-DispatchResult = tuple[bool, str, FailureMode, "dict[str, str] | None"]
-
-
-def _collect_and_run_pytest(command: str, cwd: Path) -> DispatchResult:
-    # HAR-005: bind pytest to sys.executable BEFORE collecting or running —
-    # a bare `pytest` (or `python3 -m pytest`) resolves through PATH to
-    # whatever interpreter is first in the CALLING shell, which may not be
-    # the one `pip install -e '.[dev]'` put the dev dependencies into. The
-    # exact reproduction: a test importing mypy at runtime passed under
-    # anaconda's pytest and failed under a framework-build pytest, both
-    # invoked identically via this same recorded command. Only
-    # sys.executable — the interpreter THIS process runs under — is
-    # genuinely bound; see tools/harness/_hermetic_exec.py.
-    bound_command, hermetic = bind_to_interpreter(command)
-    interpreter = interpreter_provenance() if hermetic else None
-
+def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
     # Insert --collect-only only — NOT another -q. proof.command already
     # carries whatever verbosity flags it wants (typically -q); doubling -q
     # flips pytest into an even-quieter summary format ("path: N") that
     # doesn't match PYTEST_COLLECTED_RE at all, misreporting 0 collected.
-    collect_cmd = re.sub(r"\bpytest\b", "pytest --collect-only", bound_command, count=1)
+    # NOTE: _run_shell binds this (and every other command it runs) to
+    # sys.executable via bind_interpreter — see HAR-005, above — so both
+    # the collect and run steps below execute hermetically without this
+    # function needing to know that.
+    collect_cmd = re.sub(r"\bpytest\b", "pytest --collect-only", command, count=1)
     rc, out = _run_shell(collect_cmd, cwd)
     match = PYTEST_COLLECTED_RE.search(out)
     collected = int(match.group(1)) if match else 0
     if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}", "collect_zero", interpreter
-    run_rc, run_out = _run_shell(bound_command, cwd)
+        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}", "collect_zero"
+    run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {bound_command}\nexit={run_rc}\n{run_out}", "run_failed", interpreter
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
     skip_match = SKIPPED_RE.search(run_out)
     if skip_match and int(skip_match.group(1)) > 0:
         return (
             False,
             f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
-            f"a pass, it verified nothing\n$ {bound_command}\nexit={run_rc}\n{run_out}",
+            f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
             "skipped",
-            interpreter,
         )
-    return True, run_out, "", interpreter
+    return True, run_out, ""
 
 
-def _collect_and_run_playwright(command: str, cwd: Path) -> DispatchResult:
+def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
     if "npx playwright test" in command:
         list_cmd = command.replace("npx playwright test", "npx playwright test --list", 1)
     else:
@@ -438,10 +417,10 @@ def _collect_and_run_playwright(command: str, cwd: Path) -> DispatchResult:
     match = PLAYWRIGHT_TOTAL_RE.search(out)
     collected = int(match.group(1)) if match else 0
     if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}", "collect_zero", None
+        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}", "collect_zero"
     run_rc, run_out = _run_shell(command, cwd)
     if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed", None
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed"
     skip_match = SKIPPED_RE.search(run_out)
     if skip_match and int(skip_match.group(1)) > 0:
         return (
@@ -449,24 +428,22 @@ def _collect_and_run_playwright(command: str, cwd: Path) -> DispatchResult:
             f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
             f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
             "skipped",
-            None,
         )
-    return True, run_out, "", None
+    return True, run_out, ""
 
 
-def _run_generic(command: str, cwd: Path) -> DispatchResult:
+def _run_generic(command: str, cwd: Path) -> tuple[bool, str, FailureMode]:
     """No well-defined "collect" step for this command shape (e.g. an npm/
     vitest invocation) — fall back to running it and requiring a clean
     exit. Collection-count enforcement for these shapes is left to a future
     unit rather than guessed at here. Still binds to sys.executable (HAR-005)
     if the command happens to invoke a known Python tool directly (e.g. a
-    proof.command of bare `mypy src`)."""
-    bound_command, hermetic = bind_to_interpreter(command)
-    interpreter = interpreter_provenance() if hermetic else None
-    rc, out = _run_shell(bound_command, cwd)
+    proof.command of bare `mypy src`) — via _run_shell/bind_interpreter,
+    same as every other path here."""
+    rc, out = _run_shell(command, cwd)
     if rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {bound_command}\nexit={rc}\n{out}", "run_failed", interpreter
-    return True, out, "", interpreter
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={rc}\n{out}", "run_failed"
+    return True, out, ""
 
 
 def _invariant_path(harness_dir: Path, invariant_id: str) -> Path:
@@ -541,11 +518,11 @@ def check_proof_liveness(
         # after this loop, which exists specifically so a future branch
         # that reintroduces a silent skip fails loudly instead of quietly.
         if proof_kind == "browser":
-            ok, detail, failure_mode, interpreter = _collect_and_run_playwright(command, repo_root)
+            ok, detail, failure_mode = _collect_and_run_playwright(command, repo_root)
         elif re.search(r"\bpytest\b", command):
-            ok, detail, failure_mode, interpreter = _collect_and_run_pytest(command, repo_root)
+            ok, detail, failure_mode = _collect_and_run_pytest(command, repo_root)
         else:
-            ok, detail, failure_mode, interpreter = _run_generic(command, repo_root)
+            ok, detail, failure_mode = _run_generic(command, repo_root)
         executed_count += 1
 
         if not ok:
@@ -576,7 +553,7 @@ def check_proof_liveness(
                 # contract keys off proof_status == "broken" — see U4's
                 # note) even though the finding above reports the sharper
                 # NOT-REPRODUCIBLE classification for a human to read.
-                _stamp_invariant(harness_dir, iid, proof_status="broken", **(interpreter or {}))
+                _stamp_invariant(harness_dir, iid, proof_status="broken")
         elif write:
             # proof_status must not be a one-way latch. The mirror image of
             # "a record cannot falsely claim passing" is "a record cannot
