@@ -367,3 +367,65 @@ def test_migration_leaves_status_check_constraints_on_disk(
         "draft" in d and "published" in d and "archived" in d
         for d in by_table.get("agent_config_versions", [])
     )
+
+
+# ---------------------------------------------------------------------------
+# I5: published config versions are immutable, at the database level
+# (migrations/versions/0005_forbid_published_config_mutation.py)
+# ---------------------------------------------------------------------------
+
+
+def test_direct_sql_update_of_a_published_config_version_is_rejected(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    # docs/specs/phase1-contracts.md §4: "Published rows are immutable."
+    # Before migration 0005 this was convention only — every write path in
+    # api/repository.py merely happens to filter `WHERE status = 'draft'`.
+    # This bypasses application code entirely and mutates the row with raw
+    # SQL, so the only thing that can refuse it is the database itself
+    # (AMENDMENT 1's level-1 "impossible by construction" — no fake
+    # repository, no application-layer check, has a trigger to bypass).
+    agent_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            await connection.execute(
+                "INSERT INTO agents (id, workspace_id, name, status) VALUES ($1, $2, $3, 'published')",
+                agent_id,
+                infra_workspace["workspace_id"],
+                "immutability-target",
+            )
+            await connection.execute(
+                """
+                INSERT INTO agent_config_versions
+                    (id, agent_id, workspace_id, version_number, instructions, model_id,
+                     temperature, guardrails, status, created_by, published_at)
+                VALUES ($1, $2, $3, 1, 'be helpful', 'test-model', 0.20, '{}'::jsonb,
+                        'published', $4, now())
+                """,
+                version_id,
+                agent_id,
+                infra_workspace["workspace_id"],
+                infra_workspace["user_id"],
+            )
+
+            with pytest.raises(asyncpg.PostgresError, match="immutable"):
+                await connection.execute(
+                    "UPDATE agent_config_versions SET instructions = 'tampered' WHERE id = $1",
+                    version_id,
+                )
+
+            # The row itself proves the rejection wasn't a no-op UPDATE
+            # (e.g. a WHERE clause matching zero rows) — it still holds
+            # the original instructions.
+            row = await connection.fetchrow(
+                "SELECT instructions FROM agent_config_versions WHERE id = $1", version_id
+            )
+            assert row is not None
+            assert row["instructions"] == "be helpful"
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
