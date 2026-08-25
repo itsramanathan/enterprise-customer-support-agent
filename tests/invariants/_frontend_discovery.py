@@ -54,6 +54,9 @@ _IMPORT_RE = re.compile(r"""from\s+["']([^"']+)["']""")
 _API_CLIENT_CALL_RE = re.compile(r"\bapiClient\.\w+\(")
 _LOCAL_EXTENSIONS = (".tsx", ".ts")
 _GOTO_CALL_RE = re.compile(r"\bpage\.goto\s*\(([^)]*)\)")
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
+_SKIP_BLOCK_START_RE = re.compile(r"\b(?:test|describe|it)\.(?:skip|fixme)\s*\(")
 
 
 @dataclass(frozen=True)
@@ -141,13 +144,47 @@ def read_e2e_sources(e2e_dir: Path) -> str:
     return "\n".join(chunks)
 
 
+def _strip_comments(text: str) -> str:
+    """Removes `/* ... */` and `// ...` comments, so a `page.goto(...)` call
+    only present as commented-out code can't satisfy coverage. Safe as a
+    plain regex here (not comment-aware of string contents) because no e2e
+    spec's string/template literals contain `//` — verified: no
+    `http://`/`https://` literal anywhere in `e2e/tests/**`."""
+    text = _BLOCK_COMMENT_RE.sub("", text)
+    text = _LINE_COMMENT_RE.sub("", text)
+    return text
+
+
+def _strip_skipped_blocks(text: str) -> str:
+    """Removes the full body of every `test.skip(...)`, `test.fixme(...)`,
+    `describe.skip(...)`, or `it.skip(...)`/`it.fixme(...)` call — a
+    `page.goto(...)` reachable only from a disabled test never actually
+    runs, so it isn't coverage. Finds each call's matching closing `)` by
+    counting parens from the opening one; this repo's specs never put an
+    unbalanced paren inside a string/template literal, so counting every
+    `(`/`)` in the body (not just ones outside strings) is safe here."""
+    out = []
+    i = 0
+    for m in _SKIP_BLOCK_START_RE.finditer(text):
+        if m.start() < i:
+            continue  # nested inside a block already excised below
+        out.append(text[i : m.start()])
+        depth = 1
+        j = m.end()  # just past the call's opening "("
+        while j < len(text) and depth > 0:
+            if text[j] == "(":
+                depth += 1
+            elif text[j] == ")":
+                depth -= 1
+            j += 1
+        i = j
+    out.append(text[i:])
+    return "".join(out)
+
+
 def extract_goto_targets(text: str) -> str:
-    # RED stub (INV-QA-0001 coverage tightening): does not strip comments or
-    # test.skip(...)/test.fixme(...) bodies first, so a route path that only
-    # ever appears inside a comment or a disabled test's page.goto(...) call
-    # is wrongly returned as "navigated to" — proving the fixture test below
-    # actually exercises the gap instead of vacuously passing.
-    return "\n".join(_GOTO_CALL_RE.findall(text))
+    cleaned = _strip_skipped_blocks(_strip_comments(text))
+    return "\n".join(_GOTO_CALL_RE.findall(cleaned))
 
 
 def read_navigable_e2e_targets(e2e_dir: Path) -> str:
