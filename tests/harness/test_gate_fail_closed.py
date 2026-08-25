@@ -318,3 +318,64 @@ def test_developer_loop_passes_when_no_skip_and_all_commands_succeed(tmp_path, m
     monkeypatch.setattr(gate, "_run", lambda cmd, cwd: (0, "131 passed"))
     result = gate.run_developer_loop(dry_run=False)
     assert result.status == "pass"
+
+
+def test_gate_records_tree_clean_true_despite_reviews_own_uncommitted_ledger_write(tmp_path, monkeypatch):
+    """The sibling of the head_sha ancestry bug, found by running the whole
+    mechanism end to end: review.py writes agentic_loop directly into the
+    task's ledger file, uncommitted (by design — see review.py). If gate.py
+    then runs, in the SAME session, WITHOUT that write having been
+    committed first, `git status --porcelain` shows the ledger file as
+    modified — and without the ignore_path exemption, gate.py would record
+    `tree_clean: false` on developer_loop/browser_qa for evidence gathered
+    against a tree that was clean of everything except the harness's own
+    bookkeeping. Confirmed live against TASK-0002: both gates recorded
+    tree_clean=false while `git status --porcelain` showed exactly one
+    dirty file, the task's own ledger record.
+
+    From a genuinely clean tree: record a real review verdict (uncommitted)
+    -> run the full gate WITHOUT committing first -> every gate it writes
+    must still record tree_clean: true."""
+    repo, tasks_dir, task_id, head = _setup(tmp_path, monkeypatch)
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{head}..{head}",
+        reviewer="reviewer-agent",
+        evidence="Read the diff; looks correct.",
+        cwd=repo,
+    )
+    assert result.ok, result.message
+
+    # Confirm the premise: the tree is dirty right now, and the ONLY dirt is
+    # the task's own ledger record — review.py's write, not committed.
+    porcelain = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout
+    dirty_files = [line[3:].strip() for line in porcelain.splitlines() if line.strip()]
+    assert dirty_files == [f".harness/tasks/{task_id}.yaml"]
+
+    rc = gate.main([task_id])
+    assert rc == 0, "gate.py must not fail-close on the harness's own uncommitted ledger write"
+
+    written = yaml.safe_load((tasks_dir / f"{task_id}.yaml").read_text(encoding="utf-8"))
+    assert written["gates"]["developer_loop"]["tree_clean"] is True
+    assert written["gates"]["browser_qa"]["tree_clean"] is True
+
+
+def test_gate_still_reports_dirty_when_a_non_ledger_file_is_uncommitted(tmp_path, monkeypatch):
+    """The other half of the property: the ignore_path exemption must be
+    narrow. A real uncommitted change to anything other than this task's
+    own ledger record is genuine dirt and must still make tree_clean False
+    — and, since developer_loop/browser_qa's provenance would then be
+    incomplete, must still fail-close the gate."""
+    repo, tasks_dir, task_id, head = _setup(tmp_path, monkeypatch)
+    (repo / "uncommitted_change.py").write_text("x = 1\n", encoding="utf-8")
+
+    rc = gate.main([task_id])
+    assert rc != 0
+
+    written = yaml.safe_load((tasks_dir / f"{task_id}.yaml").read_text(encoding="utf-8"))
+    assert written["gates"]["developer_loop"]["tree_clean"] is False
+    assert written["gates"]["browser_qa"]["tree_clean"] is False
