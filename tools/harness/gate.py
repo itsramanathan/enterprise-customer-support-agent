@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness import _gate_provenance
+from tools.harness import _hermetic_exec
 from tools.harness._store import load_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -145,16 +146,33 @@ def run_developer_loop(dry_run: bool) -> GateResult:
     evidence_parts: list[str] = []
     all_passed = True
     skipped_blocking = False
+    interpreter_note: dict[str, str] | None = None
     for cmd in commands:
         cwd = frontend_dir if cmd[0] == "npm" else REPO_ROOT
-        returncode, output = _run(cmd, cwd)
+        # HAR-005: a bare `pytest`/`mypy`, or even `python3 -m X`, resolves
+        # through PATH to whatever interpreter the CALLING shell picks
+        # first — not necessarily the one `pip install -e '.[dev]'`
+        # populated. Only sys.executable is genuinely bound. The recorded
+        # BACKEND_DEV_LOOP_COMMANDS constant stays `python3 -m X` (that's
+        # what test_developer_loop_ci_parity.py compares against
+        # python-ci.yml, and what a human reads); the binding happens only
+        # at execution time, here — same split (record the portable form,
+        # bind at run time) check.py already established for proof.command.
+        bound_cmd, hermetic = _hermetic_exec.bind_argv_to_interpreter(cmd)
+        if hermetic and interpreter_note is None:
+            interpreter_note = _hermetic_exec.interpreter_provenance()
+        returncode, output = _run(bound_cmd, cwd)
         passed = returncode == 0
         all_passed = all_passed and passed
         if SKIPPED_BLOCKING_MARKER in output:
             skipped_blocking = True
         evidence_parts.append(
-            f"$ {' '.join(cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
+            f"$ {' '.join(bound_cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
             f"exit={returncode}\n{_truncate(output)}"
+        )
+    if interpreter_note is not None:
+        evidence_parts.append(
+            f"interpreter: {interpreter_note['interpreter']} (python {interpreter_note['python_version']})"
         )
     if skipped_blocking:
         # An untested claim is not a passing gate — the same rule

@@ -70,6 +70,31 @@ def bind_to_interpreter(command: str) -> tuple[str, bool]:
     return command, False
 
 
+def bind_argv_to_interpreter(argv: list[str]) -> tuple[list[str], bool]:
+    """List-form counterpart of `bind_to_interpreter`, for a caller
+    (gate.py's BACKEND_DEV_LOOP_COMMANDS) that builds commands as argv
+    lists for `subprocess.run`, not shell strings. Rewrites a bare
+    `pytest`/`mypy`, or a PATH-resolved `python3 -m <tool>` / `python -m
+    <tool>`, leading invocation to run under `sys.executable`. Returns
+    (possibly-rewritten argv, whether a rewrite happened). Non-Python
+    commands (`npm run ...`, `npx playwright test ...`) are returned
+    unchanged.
+
+    Deliberately NOT a second implementation of the matching rule: this
+    round-trips through `bind_to_interpreter`'s string form (join, bind,
+    split) so the regex logic that decides what counts as a Python-tool
+    invocation lives in exactly one place, not two that can drift the way
+    gate.py and check.py already drifted once over head_sha freshness and
+    once over gate provenance — see tools/harness/_gate_provenance.py's
+    module docstring for that history."""
+    if not argv:
+        return argv, False
+    bound_str, hermetic = bind_to_interpreter(shlex.join(argv))
+    if not hermetic:
+        return argv, False
+    return shlex.split(bound_str), True
+
+
 def interpreter_provenance() -> dict[str, str]:
     """What actually ran the command, for evidence — the execution-
     environment analogue of base_sha/tree_clean: a passing claim is
