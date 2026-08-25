@@ -17,6 +17,9 @@ documented, currently-live exception — see that test's docstring.
 
 from __future__ import annotations
 
+import shlex
+import sys
+
 import hashlib
 import subprocess
 from pathlib import Path
@@ -1500,3 +1503,59 @@ def test_sanctioned_exceptions_have_no_dead_entries() -> None:
         "evidence the underlying issue is still flapping, not fully fixed — say so "
         "rather than deleting the entry to make the test pass."
     )
+
+
+# --- HAR-005: proof execution must be hermetic --------------------------------
+# A bare tool name in proof.command resolves through PATH to whatever
+# interpreter happens to come first in the caller's shell. That made
+# INV-QA-0001's proof pass on one machine (anaconda's pytest, mypy present) and
+# fail on another (framework pytest, no mypy) with no code change — so
+# `proof_status: passing` was a claim about a shell, not about the code.
+# Reported and reproduced as HAR-005.
+
+
+def test_bind_interpreter_rewrites_a_bare_pytest_to_the_running_interpreter() -> None:
+    """The fix: execute through sys.executable, which is genuinely bound.
+    `python3 -m pytest` is NOT sufficient — `python3` also resolves via PATH."""
+    bound = check.bind_interpreter("pytest -q tests/foo.py")
+    assert bound.startswith(f"{shlex.quote(sys.executable)} -m pytest ")
+    assert bound.endswith("-q tests/foo.py")
+
+
+def test_bind_interpreter_rewrites_a_bare_mypy() -> None:
+    bound = check.bind_interpreter("mypy src")
+    assert bound.startswith(f"{shlex.quote(sys.executable)} -m mypy ")
+
+
+def test_bind_interpreter_leaves_a_non_python_command_alone() -> None:
+    """Playwright is a node tool; binding a Python interpreter to it would be
+    wrong. Only Python tools get rebound."""
+    cmd = "cd e2e && npx playwright test"
+    assert check.bind_interpreter(cmd) == cmd
+
+
+def test_non_hermetic_recorded_command_is_flagged() -> None:
+    """The stored record must become portable too, not merely its execution.
+    Deliberately a finding rather than a silent rewrite: silently normalising
+    the stored value would hide exactly the drift this exists to expose."""
+    inv = {
+        "id": "INV-X-0001",
+        "state": "ACTIVE",
+        "statement": "x",
+        "proof": {"path": "tests/foo.py", "command": "pytest -q tests/foo.py"},
+        "proof_status": "passing",
+    }
+    findings = check.check_proof_command_hermetic([inv])
+    assert [f.check_id for f in findings] == ["proof.non_hermetic_command"]
+    assert "INV-X-0001" in findings[0].record
+
+
+def test_hermetic_recorded_command_is_not_flagged() -> None:
+    inv = {
+        "id": "INV-X-0002",
+        "state": "ACTIVE",
+        "statement": "x",
+        "proof": {"path": "tests/foo.py", "command": "python3 -m pytest -q tests/foo.py"},
+        "proof_status": "passing",
+    }
+    assert check.check_proof_command_hermetic([inv]) == []
