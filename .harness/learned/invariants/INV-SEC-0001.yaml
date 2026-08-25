@@ -1,9 +1,7 @@
 id: INV-SEC-0001
-statement: 'The backend session module (src/enterprise_support_agent/api/auth.py) signs and
-  verifies session tokens server-side, rejecting an unsigned or tampered token and accepting
-  only a correctly-signed one. httpOnly is not a substitute for this — it prevents script
-  reads, not fabrication. Scoped to this module (see quantification below), not proven as
-  a system-wide property covering other token-handling paths.
+statement: 'Session tokens must be signed and verified server-side; an unsigned or tampered
+  token must be rejected. httpOnly is not a substitute for this — it prevents script reads,
+  not fabrication.
 
   '
 severity: critical
@@ -19,4 +17,4 @@ created_at: 2026-08-22
 last_verified: 2026-08-22
 superseded_by: null
 state: ACTIVE
-last_verified_sha: ddd0c2d3d3e79d68c6021bf9b15eaed12cc8df4a
+last_verified_sha: f0d023e72edaea1047065e90135122e45808a0cd

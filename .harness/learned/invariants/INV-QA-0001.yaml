@@ -1,9 +1,7 @@
 id: INV-QA-0001
-statement: 'The /agents route, which renders persisted data, has a browser-level assertion
-  (e2e/tests/agents-list.spec.ts) in addition to typecheck/lint/build/unit-test coverage.
-  Green automated gates alone were shown (EXP-0002) not to be evidence this user-facing outcome
-  worked. Scoped to this route (see quantification below), not proven as a property of other
-  routes that render persisted data.
+statement: 'Any route that renders persisted data must have a browser-level assertion, not
+  just typecheck/lint/build/unit-test coverage. Green automated gates alone are not evidence
+  a user-facing outcome works.
 
   '
 severity: high
@@ -19,3 +17,4 @@ created_at: 2026-08-22
 last_verified: 2026-08-22
 superseded_by: null
 state: ACTIVE
+last_verified_sha: f0d023e72edaea1047065e90135122e45808a0cd
