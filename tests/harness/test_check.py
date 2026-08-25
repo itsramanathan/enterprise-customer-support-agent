@@ -1370,30 +1370,20 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # this set at read time (it is expected to shrink as owners land fixes, not
 # to be treated as permanent), not by trusting what a stale comment says.
 #
-# Current sanctioned set, verified against real HEAD output at the time
-# this was last edited — see the GREEN commit message for the verbatim run:
-SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("proof.not_reproducible", "INV-QA-0001"): (
-        "INV-QA-0001's declared proof.command runs the whole e2e suite against the live "
-        "compose stack; it flips pass/fail with no code change because the shared dev "
-        "DB's seeded Demo Agent's status is mutable state other agents' in-flight work "
-        "keeps touching. U8 owns the real repair: the e2e suite must own its fixtures "
-        "instead of depending on shared seed state. Observed flapping pass/fail across "
-        "consecutive runs of this same test while U8's work is still landing."
-    ),
-    ("quantification.mismatch", "INV-QA-0001"): (
-        "statement ('Any route that renders persisted data must have a browser-level "
-        "assertion...') is phrased universally but the proof (proof.path) covers one "
-        "route only — U5 is writing the universal proof (enumerate every route that "
-        "renders persisted data) that clears this legitimately; see docs/harness-fix-plan.md M4."
-    ),
-    ("quantification.mismatch", "INV-SEC-0001"): (
-        "statement ('Session tokens must be signed and verified server-side...') is "
-        "phrased universally but the proof (tests/api/test_auth_session.py) covers one "
-        "code path — U5 is writing the universal proof that clears this legitimately; "
-        "see docs/harness-fix-plan.md M4."
-    ),
-}
+# F4 (team-lead directive): SANCTIONED_EXCEPTIONS was a ONE-WAY ratchet —
+# the test below only ever checked `seen - SANCTIONED == set()`, so an entry
+# could go in and never come back out. All three entries that were here
+# (proof.not_reproducible INV-QA-0001 — U8's fixture-ownership fix landed;
+# quantification.mismatch on INV-QA-0001 and INV-SEC-0001 — U10's universal
+# proof landed) went dead: check.py reports 0 blocking findings, confirmed
+# stable across 6 consecutive real-repo runs before this edit. A dead entry
+# silently PRE-FORGIVES a future recurrence of exactly that finding — the
+# same accumulating-allowlist failure mode this mechanism exists to
+# prevent, just arriving from the other direction. So the set is empty now,
+# and stays empty until a real, currently-firing finding needs one — see
+# test_sanctioned_exceptions_have_no_dead_entries below, which makes the
+# next stale entry fail loudly instead of silently outliving its cause.
+SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
 def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
@@ -1412,4 +1402,27 @@ def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptio
         f"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. "
         "Either this is a real defect (fix it, or route it to whoever owns the "
         "affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS."
+    )
+
+
+def test_sanctioned_exceptions_have_no_dead_entries() -> None:
+    """The other half of the property, added to close F4: a
+    SANCTIONED_EXCEPTIONS entry that does NOT correspond to a currently-
+    raised finding is stale and must FAIL — not warn, not pass silently.
+    A warning here is exactly how the list starts accumulating again: it
+    would let a repaired entry sit forever looking like due diligence
+    while quietly pre-forgiving the next recurrence of that same finding.
+    Together with the test above, SANCTIONED_EXCEPTIONS can only ever
+    describe live, owned, currently-true exceptions — nothing more, and
+    (via this test) nothing stale left behind either."""
+    findings = check.run_all(repo_root=REPO_ROOT, write=False)
+    seen = {(f.check_id, f.record) for f in findings if f.blocking}
+
+    dead = set(SANCTIONED_EXCEPTIONS) - seen
+    assert not dead, (
+        f"SANCTIONED_EXCEPTIONS entries no longer correspond to a live finding: {dead}. "
+        "The condition they described appears repaired — delete these entries. If "
+        "this fails intermittently (present on some runs, absent on others), that is "
+        "evidence the underlying issue is still flapping, not fully fixed — say so "
+        "rather than deleting the entry to make the test pass."
     )
