@@ -10,7 +10,18 @@ updated: "2026-08-25"
 
 git:
   branch: dev
-  last_verified_commit: ddd0c2d
+  # No commit is currently verified (see phases 0/1 notes below): U12 re-ran
+  # developer_loop/browser_qa for real on TASK-0001 and TASK-0002 (2026-08-25)
+  # and retired both tasks' unprovenanced agentic_loop `pass` verdicts to
+  # `pending` rather than backfill provenance nobody produced — see each
+  # task's gates block. developer_loop currently FAILS on both tasks at HEAD
+  # (TASK-0002: real test_risk.py failures from concurrent risk.py work;
+  # TASK-0001: a real, self-caused test_check.py SANCTIONED_EXCEPTIONS
+  # staleness — see .harness/tasks/TASK-0001.yaml's latest gate commit).
+  # ddd0c2d (the prior value here) was never a verified commit either; not
+  # advancing this to a sha that still isn't verified — leaving unset until
+  # a real verified state exists.
+  last_verified_commit: null
 
 # One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
 # is the only phase with a completion record; it lives in the task ledger
@@ -19,17 +30,27 @@ git:
 phases:
   - id: 0
     name: "Product shell and engineering runway"
-    status: complete
+    # NOT complete as of 2026-08-25: TASK-0001's `complete` status was
+    # itself illegal per SCHEMA.yaml (no `reconciliation` block was ever
+    # written, and its agentic_loop `pass` carried no provenance) and has
+    # been normalized to `gated` by U12 — see TASK-0001.yaml's
+    # retro_normalized block. The phase's substance is real and shipped
+    # (this is not a regression to "not started"), but its record was
+    # overstated; `in-progress` is the honest word until agentic_loop gets
+    # a real, provenance-complete reviewer verdict and reconciliation runs.
+    status: in-progress
     completion_record: .harness/tasks/TASK-0001.yaml
   - id: 1
     name: "Workspace, users, agents, and safe configuration"
-    # in-progress, not next: TASK-0002 has a passing developer_loop,
-    # agentic_loop, and browser_qa gate at commit-level, but those verdicts
-    # predate review.py/gate.py's provenance fields (no head_sha/reviewer/
-    # tree_clean recorded) and TASK-0002's status was corrected from the
-    # illegal `done` to `gated`, not `verified` — see
-    # .harness/tasks/TASK-0002.yaml's retro_normalized block (U7,
-    # 2026-08-25). The phase is real work-in-progress, not unstarted.
+    # in-progress, not next: TASK-0002 has a passing browser_qa gate with
+    # real provenance as of 2026-08-25 (U12 re-run), but developer_loop
+    # currently fails for real (test_risk.py, from concurrent risk.py work)
+    # and agentic_loop's old `pass` verdict was retired to `pending` for
+    # lacking provenance — not backfilled, see TASK-0002.yaml's
+    # gates.agentic_loop.evidence. TASK-0002's status remains `gated`, not
+    # `verified` — see .harness/tasks/TASK-0002.yaml's retro_normalized
+    # block (U7, 2026-08-25) and its later gate commits (U12, same day).
+    # The phase is real work-in-progress, not unstarted.
     status: in-progress
   - id: 2
     name: "Knowledge sources and training pipeline"
@@ -105,6 +126,10 @@ open_decisions:
     status: open
 
 active_tasks:
+  # Listed alongside TASK-0002 as of 2026-08-25: TASK-0001 is no longer
+  # `complete` (normalized to `gated` — see its retro_normalized block), so
+  # it is not a closed record either.
+  - .harness/tasks/TASK-0001.yaml
   - .harness/tasks/TASK-0002.yaml
 
 last_checkpoint: .harness/checkpoints.md
