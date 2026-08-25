@@ -45,7 +45,7 @@ retrieval:
   - INV-QA-0001
   skills: []
 worktree: null
-agent: null
+agent: "orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit, slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth body validation)"
 gates:
   developer_loop:
     status: fail
