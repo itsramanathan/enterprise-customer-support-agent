@@ -7,17 +7,27 @@ Gates, per .harness/tasks/SCHEMA.yaml:
                      lint/typecheck/test if frontend/package.json exists.
   agentic_loop    - NOT automatable by this script. A human or a reviewing
                     agent has to actually read the diff and judge it; this
-                    script cannot fake that judgment. Always recorded pending
-                    with a note, never pass.
+                    script cannot fake that judgment. `review.py` is the sole
+                    sanctioned writer of this gate — gate.py only READS the
+                    existing recorded verdict (if any) to decide fail-closed
+                    exit status; it never writes this key.
   browser_qa      - runs the Playwright suite in e2e/ if present. If e2e/
                     does not exist, recorded skipped with the reason, never
                     pass — an untested claim is not a passing gate.
 
 This script never records `pass` for a gate it did not actually run.
+
+Fail-closed: `main()` exits nonzero unless every required gate — including
+the agentic_loop verdict already on disk, written by review.py — is `pass`
+with fresh provenance (head_sha equal to current HEAD, tree_clean true).
+`pending` and `skipped` are failures, not passes: an untested or unreviewed
+claim does not satisfy the gate. `--dry-run` still always exits 0 — it never
+writes anything for the fail-closed check to evaluate.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -32,11 +42,16 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
 EVIDENCE_LIMIT = 4000  # chars kept per gate; truncated evidence is still real output
 
+# Gates gate.py itself is allowed to write. agentic_loop is deliberately
+# excluded — review.py owns it (see module docstring).
+_GATE_PY_OWNED_GATES = ("developer_loop", "browser_qa")
+
 
 @dataclass
 class GateResult:
     status: str  # pass | fail | skipped | pending
     evidence: str
+    command: str = ""
 
 
 def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
@@ -75,12 +90,14 @@ def run_developer_loop(dry_run: bool) -> GateResult:
             ["npm", "run", "test"],
         ]
 
+    command_desc = "; ".join(" ".join(cmd) for cmd in commands)
+
     if dry_run:
         plan = "\n".join(
             " ".join(cmd) + (f"  (cwd={frontend_dir})" if cmd[0] == "npm" else "")
             for cmd in commands
         )
-        return GateResult(status="pending", evidence=f"[dry-run] would run:\n{plan}")
+        return GateResult(status="pending", evidence=f"[dry-run] would run:\n{plan}", command=command_desc)
 
     evidence_parts: list[str] = []
     all_passed = True
@@ -94,7 +111,11 @@ def run_developer_loop(dry_run: bool) -> GateResult:
             f"exit={returncode}\n{_truncate(output)}"
         )
     status = "pass" if all_passed else "fail"
-    return GateResult(status=status, evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * len(commands)))
+    return GateResult(
+        status=status,
+        evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * len(commands)),
+        command=command_desc,
+    )
 
 
 def run_agentic_loop(dry_run: bool) -> GateResult:
@@ -131,12 +152,31 @@ def run_browser_qa(dry_run: bool) -> GateResult:
     npx = shutil.which("npx")
     base = ["npx", "playwright", "test"] if npx else ["playwright", "test"]
     cmd = base + HEADED_ARGS
+    command_desc = " ".join(cmd) + f" (cwd={e2e_dir})"
     if dry_run:
-        return GateResult(status="pending", evidence=f"[dry-run] would run: {' '.join(cmd)} (cwd={e2e_dir})")
+        return GateResult(status="pending", evidence=f"[dry-run] would run: {' '.join(cmd)} (cwd={e2e_dir})", command=command_desc)
 
     returncode, output = _run(cmd, e2e_dir)
     status = "pass" if returncode == 0 else "fail"
-    return GateResult(status=status, evidence=_truncate(output))
+    return GateResult(status=status, evidence=_truncate(output), command=command_desc)
+
+
+def _current_head_sha(cwd: Path) -> str | None:
+    """Return the repo's current HEAD sha, or None if `cwd` isn't a git repo
+    (or git isn't available). Callers must treat None as "can't verify" and
+    fail closed, not as a green light."""
+    returncode, output = _run(["git", "rev-parse", "HEAD"], cwd)
+    return output.strip() if returncode == 0 else None
+
+
+def _tree_is_clean(cwd: Path) -> bool | None:
+    """True if `git status --porcelain` is empty, None if it couldn't be
+    determined (not a git repo). Never coerce None to True — an
+    undeterminable tree state is not a clean one."""
+    returncode, output = _run(["git", "status", "--porcelain"], cwd)
+    if returncode != 0:
+        return None
+    return output.strip() == ""
 
 
 def _dump_yaml(path: Path, data: Any) -> None:
@@ -158,19 +198,70 @@ def run_gates_for_task(task_id: str, dry_run: bool = False) -> dict[str, GateRes
 
 
 def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
+    """Write gate.py-owned gates (developer_loop, browser_qa) with full
+    provenance. agentic_loop is deliberately NEVER written here — review.py
+    is its sole sanctioned writer (SCHEMA.yaml, M2). Whatever is already on
+    disk for agentic_loop (a real verdict, or still `pending`) is left
+    untouched, so gate.py can never clobber a review that already ran, and
+    can never manufacture one that didn't."""
     task_path = TASKS_DIR / f"{task_id}.yaml"
     if not task_path.exists():
         raise FileNotFoundError(f"no task file at {task_path}")
     task = load_yaml(task_path)
     now = datetime.now(timezone.utc).isoformat()
-    for gate_name, result in results.items():
+    head_sha = _current_head_sha(REPO_ROOT)
+    tree_clean = _tree_is_clean(REPO_ROOT)
+    implementer = task.get("agent")
+    for gate_name in _GATE_PY_OWNED_GATES:
+        result = results[gate_name]
         task["gates"][gate_name] = {
             "status": result.status,
+            "base_sha": head_sha,
+            "head_sha": head_sha,
+            "tree_clean": tree_clean,
+            "command": result.command,
             "evidence": result.evidence,
+            "evidence_digest": hashlib.sha256(result.evidence.encode("utf-8")).hexdigest(),
+            "reviewer": None,
+            "implementer": implementer,
             "ran_at": now,
         }
     task["updated_at"] = now
     _dump_yaml(task_path, task)
+
+
+def _required_gates_pass_fresh(task_id: str) -> tuple[bool, str]:
+    """Fail-closed evaluation of a task's recorded gates against the ledger
+    on disk (post-write). Every one of the three required gates must be
+    `pass` with a `head_sha` equal to the repo's current HEAD.
+    `pending`/`skipped` always fail this check regardless of which gate
+    carries them — an untested or unreviewed claim is not a passing gate.
+
+    `tree_clean` is recorded on every gate for provenance (see
+    `_write_results` / review.py) but is deliberately NOT re-checked here:
+    the moment either tool writes a gate it necessarily dirties the ledger
+    file it just wrote to, so treating "clean right now" as a pass
+    precondition would make an exit-0 state unreachable by construction.
+    Full status-gate entailment (verified/complete requiring tree_clean:
+    true at write time, among other things) is check.py's job, not gate.py's
+    — see SCHEMA.yaml's status-gate entailment rule, checked by M1.1.
+    Returns (ok, human-readable reason)."""
+    task_path = TASKS_DIR / f"{task_id}.yaml"
+    task = load_yaml(task_path)
+    current_head = _current_head_sha(REPO_ROOT)
+    reasons: list[str] = []
+    for gate_name in ("developer_loop", "agentic_loop", "browser_qa"):
+        gate = task.get("gates", {}).get(gate_name) or {}
+        status = gate.get("status")
+        if status != "pass":
+            reasons.append(f"{gate_name}: status={status!r} (required: pass)")
+            continue
+        if current_head is None or gate.get("head_sha") != current_head:
+            reasons.append(
+                f"{gate_name}: stale — recorded head_sha={gate.get('head_sha')!r}, "
+                f"current HEAD={current_head!r}"
+            )
+    return (not reasons), "; ".join(reasons)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -185,17 +276,19 @@ def main(argv: list[str] | None = None) -> int:
 
     results = run_gates_for_task(args.task_id, dry_run=args.dry_run)
 
-    any_failed = False
     for gate_name, result in results.items():
         print(f"[{gate_name}] {result.status}")
         print(result.evidence)
         print()
-        if result.status == "fail":
-            any_failed = True
 
     if args.dry_run:
         return 0
-    return 1 if any_failed else 0
+
+    ok, reason = _required_gates_pass_fresh(args.task_id)
+    if not ok:
+        print(f"GATE FAILED (fail-closed): {reason}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

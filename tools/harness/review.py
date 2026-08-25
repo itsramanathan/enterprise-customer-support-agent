@@ -1,0 +1,191 @@
+"""The sole sanctioned writer of a task's `gates.agentic_loop` verdict.
+
+    python3 -m tools.harness.review TASK-0001 \\
+        --verdict pass|fail --range BASE..HEAD --reviewer <id> [--evidence "..."]
+
+gate.py (tools/harness/gate.py) can never write this gate: `run_agentic_loop`
+has no code path that returns `pass` because a script cannot read a diff and
+judge it. That judgment is this tool's entire job. It writes the verdict plus
+a provenance block (SCHEMA.yaml) binding it to a specific commit range, so a
+later commit — or a forged/stale record — is mechanically detectable rather
+than a discipline someone has to remember to check.
+
+Honest limits, stated plainly: this is NOT tamper-proof against anyone with
+write access to the repo. The ledger is YAML living in the same repository it
+certifies; a person or agent with `git`/an editor can still hand-write a
+plausible-looking block, including a `diff_sha256` that happens to be
+internally consistent, if they go to the trouble of actually computing one
+over a real diff. What this tool achieves is narrower and still real: it
+refuses to record a verdict for the *easy*, common-case forgeries (self-review,
+a dirty tree, a range that doesn't end at HEAD, an unresolvable range), it
+raises the cost of a deliberate forgery to "reproduce a real diff's hash", and
+most importantly it makes a verdict's staleness mechanical — head_sha binding
+means the moment a new commit lands, gate.py's fail-closed check (M2) stops
+counting the old verdict, with nobody needing to remember that "no verdict
+carries forward across a code change" is the rule. That used to be enforced by
+a reviewing agent doing it by hand across review rounds; now the ledger can
+express it structurally.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from tools.harness._store import load_yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
+VALID_VERDICTS = ("pass", "fail")
+
+
+@dataclass
+class ReviewResult:
+    ok: bool
+    message: str
+
+
+def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600)
+    except FileNotFoundError as exc:
+        return 127, f"command not found: {exc}"
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def _current_head_sha(cwd: Path) -> str | None:
+    returncode, output = _run(["git", "rev-parse", "HEAD"], cwd)
+    return output.strip() if returncode == 0 else None
+
+
+def _tree_is_clean(cwd: Path) -> bool | None:
+    returncode, output = _run(["git", "status", "--porcelain"], cwd)
+    if returncode != 0:
+        return None
+    return output.strip() == ""
+
+
+def _rev_parse(ref: str, cwd: Path) -> str | None:
+    returncode, output = _run(["git", "rev-parse", ref], cwd)
+    return output.strip() if returncode == 0 else None
+
+
+def _parse_range(range_str: str) -> tuple[str, str]:
+    if ".." not in range_str:
+        raise ValueError(f"range must look like BASE..HEAD, got {range_str!r}")
+    base, _, head = range_str.partition("..")
+    if not base or not head:
+        raise ValueError(f"range must look like BASE..HEAD, got {range_str!r}")
+    return base, head
+
+
+def _dump_yaml(path: Path, data: Any) -> None:
+    import yaml
+
+    with path.open("w", encoding="utf-8") as fh:
+        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+
+
+def write_verdict(
+    task_id: str,
+    verdict: str,
+    range_str: str,
+    reviewer: str,
+    evidence: str | None = None,
+    cwd: Path | None = None,
+) -> ReviewResult:
+    """Validate and, only if every check passes, write `gates.agentic_loop`
+    for `task_id`. Never writes anything on a refusal path."""
+    cwd = cwd or REPO_ROOT
+
+    if verdict not in VALID_VERDICTS:
+        return ReviewResult(False, f"refuse: verdict must be one of {VALID_VERDICTS}, got {verdict!r}")
+
+    task_path = TASKS_DIR / f"{task_id}.yaml"
+    if not task_path.exists():
+        return ReviewResult(False, f"refuse: no task file at {task_path}")
+    task = load_yaml(task_path)
+
+    implementer = task.get("agent")
+    if reviewer is not None and implementer is not None and reviewer == implementer:
+        return ReviewResult(
+            False,
+            f"refuse: reviewer {reviewer!r} is the implementer recorded on {task_id} (self-review)",
+        )
+
+    tree_clean = _tree_is_clean(cwd)
+    if tree_clean is not True:
+        return ReviewResult(False, f"refuse: working tree is not clean (tree_clean={tree_clean!r})")
+
+    try:
+        base_ref, head_ref = _parse_range(range_str)
+    except ValueError as exc:
+        return ReviewResult(False, f"refuse: {exc}")
+
+    base_sha = _rev_parse(base_ref, cwd)
+    head_sha = _rev_parse(head_ref, cwd)
+    if base_sha is None or head_sha is None:
+        return ReviewResult(False, f"refuse: could not resolve range {range_str!r} to real commits")
+
+    current_head = _current_head_sha(cwd)
+    if current_head is None:
+        return ReviewResult(False, "refuse: could not determine current HEAD")
+    if head_sha != current_head:
+        return ReviewResult(
+            False,
+            f"refuse: range {range_str!r} ends at {head_sha}, but current HEAD is {current_head}",
+        )
+
+    diff_code, diff_output = _run(["git", "diff", f"{base_sha}..{head_sha}"], cwd)
+    if diff_code != 0:
+        return ReviewResult(False, f"refuse: could not compute diff for {range_str!r}: {diff_output}")
+    diff_sha256 = hashlib.sha256(diff_output.encode("utf-8")).hexdigest()
+
+    evidence_text = evidence if evidence else f"review.py verdict={verdict} over {base_sha}..{head_sha}"
+    now = datetime.now(timezone.utc).isoformat()
+
+    task.setdefault("gates", {})["agentic_loop"] = {
+        "status": verdict,
+        "base_sha": base_sha,
+        "head_sha": head_sha,
+        "tree_clean": True,
+        "command": f"review.py {task_id} --verdict {verdict} --range {range_str} --reviewer {reviewer}",
+        "evidence": evidence_text,
+        "evidence_digest": hashlib.sha256(evidence_text.encode("utf-8")).hexdigest(),
+        "diff_sha256": diff_sha256,
+        "reviewer": reviewer,
+        "implementer": implementer,
+        "ran_at": now,
+    }
+    task["updated_at"] = now
+    _dump_yaml(task_path, task)
+    return ReviewResult(True, f"recorded agentic_loop={verdict} for {task_id} at head_sha={head_sha}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("task_id", help="e.g. TASK-0001")
+    parser.add_argument("--verdict", required=True, choices=list(VALID_VERDICTS))
+    parser.add_argument("--range", required=True, dest="range_str", help="BASE..HEAD")
+    parser.add_argument("--reviewer", required=True, help="reviewer id; must differ from the task's `agent`")
+    parser.add_argument("--evidence", default=None, help="reviewer's written verdict text")
+    args = parser.parse_args(argv)
+
+    result = write_verdict(
+        task_id=args.task_id,
+        verdict=args.verdict,
+        range_str=args.range_str,
+        reviewer=args.reviewer,
+        evidence=args.evidence,
+    )
+    print(result.message)
+    return 0 if result.ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
