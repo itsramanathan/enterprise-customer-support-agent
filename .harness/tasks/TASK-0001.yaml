@@ -34,16 +34,16 @@ agent: orchestrator (multi-agent Phase 0 build + background security review)
 gates:
   developer_loop:
     status: fail
-    base_sha: c914ebb074754548f39e975d38b401f6ec039bfa
-    head_sha: c914ebb074754548f39e975d38b401f6ec039bfa
-    tree_clean: true
+    base_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
+    head_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
+    tree_clean: false
     command: python3 -m pytest -q; python3 -m mypy src tools/harness tests; npm run lint;
       npm run typecheck; npm run test
     evidence: "$ python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
-      \ [ 21%]\n........................................................................ [\
-      \ 42%]\n.......................................F................................ [ 63%]\n\
-      ........................................................................ [ 84%]\n....................................................\
-      \                     [100%]\n=================================== FAILURES ===================================\n\
+      \ [ 20%]\n........................................................................ [\
+      \ 41%]\n.......................................FF............................... [ 62%]\n\
+      ........................................................................ [ 83%]\n........................................................\
+      \                 [100%]\n=================================== FAILURES ===================================\n\
       _ test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions _\n\
       \n    def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions()\
       \ -> None:\n        \"\"\"Scoped to BLOCKING findings — the ones that actually determine\
@@ -62,31 +62,44 @@ gates:
       \ {('gate.unprovenanced_pass', 'TASK-0002.agentic_loop')}. Either this is a real defect\
       \ (fix it, or route it to whoever owns the affected record), or it needs a named, owned\
       \ entry in SANCTIONED_EXCEPTIONS.\nE       assert not {('gate.unprovenanced_pass', 'TASK-0002.agentic_loop')}\n\
-      \ntests/harness/test_check.py:1507: AssertionError\n===============================\
-      \ warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
-      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
-      \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
-      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
-      \ 11 warnings\ntests/api/test_auth_routes.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
-      \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
-      \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
-      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n===========================\
-      \ short test summary info ============================\nFAILED tests/harness/test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions\n\
-      1 failed, 339 passed, 16 warnings in 37.29s\n\n\n$ python3 -m mypy src tools/harness\
-      \ tests (cwd=.)\nexit=0\ntests/harness/test_gate_fail_closed.py:284: note: By default\
-      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \ntests/harness/test_check.py:1502: AssertionError\n_______________ test_sanctioned_exceptions_have_no_dead_entries\
+      \ ________________\n\n    def test_sanctioned_exceptions_have_no_dead_entries() -> None:\n\
+      \        \"\"\"The other half of the property, added to close F4: a\n        SANCTIONED_EXCEPTIONS\
+      \ entry that does NOT correspond to a currently-\n        raised finding is stale and\
+      \ must FAIL — not warn, not pass silently.\n        A warning here is exactly how the\
+      \ list starts accumulating again: it\n        would let a repaired entry sit forever\
+      \ looking like due diligence\n        while quietly pre-forgiving the next recurrence\
+      \ of that same finding.\n        Together with the test above, SANCTIONED_EXCEPTIONS\
+      \ can only ever\n        describe live, owned, currently-true exceptions — nothing more,\
+      \ and\n        (via this test) nothing stale left behind either.\"\"\"\n        findings\
+      \ = check.run_all(repo_root=REPO_ROOT, write=False)\n        seen = {(f.check_id, f.record)\
+      \ for f in findings if f.blocking}\n    \n        dead = set(SANCTIONED_EXCEPTIONS)\
+      \ - seen\n>       assert not dead, (\n            f\"SANCTIONED_EXCEPTIONS entries no\
+      \ longer correspond to a live finding: {dead}. \"\n            \"The condition they\
+      \ described appears repaired — delete these entries. If \"\n            \"this fails\
+      \ intermittently (present on some runs, absent on others), that is \"\n            \"\
+      evidence the underlying issue is still flapping, not fully fixed — say so \"\n     \
+      \       \"rather than deleting the entry to make the test pass.\"\n        )\nE    \
+      \   AssertionError: SANCTIONED_EXCEPTIONS entries no longer correspond to a live finding:\
+      \ {('gate.unprovenanced_pass', 'TASK-0002.browser_qa')}. The condition they described\
+      \ appears repaired — delete these entries. If this fails intermittently (present on\
+      \ some runs, absent on others), that is evidence the underlying issue is still flapping,\
+      \ not fully fixed — say so rather than deleting the entry to make the test pass.\nE\
+      \       assert not {('gate.un\n... [truncated, 1281 more chars]\n\n$ python3 -m mypy\
+      \ src tools/harness tests (cwd=.)\nexit=0\ntests/harness/test_gate_fail_closed.py:284:\
+      \ note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\nSuccess: no issues found in 135 source files\n\n\n$ npm run\
       \ lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck\
       \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
       \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
       \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  15:02:03\n\
-      \   Duration  119ms (transform 192ms, setup 0ms, import 227ms, tests 36ms, environment\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  15:17:11\n\
+      \   Duration  122ms (transform 197ms, setup 0ms, import 234ms, tests 36ms, environment\
       \ 0ms)\n\n"
-    evidence_digest: 326f2c86b87868bcda3a7f8722d09fbe18a0de2e5cbcce3d4d87deef8aadf7b7
+    evidence_digest: e571410c1f9a0239e054732d52c4c5aba999dc8379ff9c581b928b5261762f5c
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T22:02:22.609150+00:00'
+    ran_at: '2026-08-25T22:17:32.323052+00:00'
   agentic_loop:
     status: pass
     base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
@@ -108,32 +121,32 @@ gates:
     ran_at: '2026-08-25T22:01:37.786053+00:00'
   browser_qa:
     status: pass
-    base_sha: c914ebb074754548f39e975d38b401f6ec039bfa
-    head_sha: c914ebb074754548f39e975d38b401f6ec039bfa
-    tree_clean: true
+    base_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
+    head_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
+    tree_clean: false
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
     evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (2.6s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ the last-saved draft, not the dirty value (2.9s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (3.1s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ the active published version (3.4s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.1s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ and Playground Overview agree nothing is live (3.4s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.3s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
-      \ renders its phase-labelled coming-next card (1.5s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (2.6s)\n\
+      \ (1.5s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ renders its phase-labelled coming-next card (1.7s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (2.9s)\n\
       \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (703ms)\n  ✓   8 [chromium] ›\
+      \ renders the not-found surface, not the agent's data (719ms)\n  ✓   8 [chromium] ›\
       \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
-      \ redirect hop, not a loop (251ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
-      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (726ms)\n\
+      \ redirect hop, not a loop (232ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (1.2s)\n\
       \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
-      \ shows the no-published-configuration empty state (1.6s)\n\n  10 passed (18.6s)\n"
-    evidence_digest: 13f46b00b4e2edbbb185d72f53c442ee7229782eb9cc14834fe358c40c5877f3
+      \ shows the no-published-configuration empty state (1.8s)\n\n  10 passed (20.6s)\n"
+    evidence_digest: 31090be14c1ecf1e0e334b147c15a2b649f35afdbfb5a276b7362cc546975fc4
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T22:02:22.609150+00:00'
+    ran_at: '2026-08-25T22:17:32.323052+00:00'
 commits:
 - 37f2bc6
 - 672f65d
@@ -155,4 +168,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-25T22:02:22.609150+00:00'
+updated_at: '2026-08-25T22:17:32.323052+00:00'
