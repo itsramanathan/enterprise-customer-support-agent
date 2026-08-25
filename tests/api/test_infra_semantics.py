@@ -199,6 +199,75 @@ def test_for_update_blocks_a_concurrent_reader_until_release(
     asyncio.run(_run())
 
 
+def test_duplicate_agent_source_read_is_locked_against_concurrent_holder(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    # I4 (docs/harness-redesign-plan.md AMENDMENT 1): duplicate_agent reads
+    # the source agent's name and then INSERTs a copy built from that read
+    # — a read-then-write on the same table, same shape as the TOCTOU FIX A
+    # closed for publish/set_status/rename. The fix is `FOR UPDATE` on that
+    # SELECT, inside the method's existing transaction() block. A fake
+    # connection has no lock manager, so only real Postgres can show that
+    # duplicate_agent's own read now actually blocks on a concurrent
+    # holder of the same row's lock, rather than reading past it under
+    # MVCC — which is exactly what a plain (unlocked) SELECT would do,
+    # and exactly the gap this test is red against before the fix.
+    agent_id = uuid.uuid4()
+    repository = AsyncpgWorkspaceAgentRepository(settings=infra_settings)
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            await setup.execute(
+                "INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, $3)",
+                agent_id,
+                infra_workspace["workspace_id"],
+                "duplicate-lock-target",
+            )
+        finally:
+            await setup.close()
+
+        holder = await asyncpg.connect(infra_settings.database_url)
+        try:
+            holder_tx = holder.transaction()
+            await holder_tx.start()
+            await holder.fetchrow("SELECT name FROM agents WHERE id = $1 FOR UPDATE", agent_id)
+
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    repository.duplicate_agent(
+                        infra_workspace["workspace_id"],
+                        agent_id,
+                        name=None,
+                        actor_user_id=infra_workspace["user_id"],
+                        reason=None,
+                        request_id="r-duplicate-lock",
+                    ),
+                    timeout=1.0,
+                )
+
+            await holder_tx.commit()
+
+            # Lock released: duplicate_agent now completes promptly and
+            # copies the name as read after the holder's lock was gone.
+            copy = await asyncio.wait_for(
+                repository.duplicate_agent(
+                    infra_workspace["workspace_id"],
+                    agent_id,
+                    name=None,
+                    actor_user_id=infra_workspace["user_id"],
+                    reason=None,
+                    request_id="r-duplicate-unlocked",
+                ),
+                timeout=2.0,
+            )
+            assert copy.name == "duplicate-lock-target (copy)"
+        finally:
+            await holder.close()
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # Concurrent version allocation vs. the partial unique index
 # ---------------------------------------------------------------------------
