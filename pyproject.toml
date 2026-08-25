@@ -33,3 +33,16 @@ where = ["src"]
 python_version = "3.11"
 packages = ["enterprise_support_agent"]
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+# `tools.harness` lives at the repo root, not inside the installed package, so the
+# harness tests import it as a top-level module. Without this, bare `pytest` roots
+# sys.path at `tests/` (prepend import mode, no `tests/__init__.py`) and collection
+# fails with ModuleNotFoundError — while `python3 -m pytest` succeeds, because `-m`
+# puts the cwd on sys.path first.
+#
+# That split is a trap: CI and half the docs say `pytest`, every agent in this repo
+# has been running `python3 -m pytest`, and only one of them works. Pinning the path
+# here makes both invocations behave identically instead of leaving the difference to
+# be rediscovered.
+pythonpath = ["."]
