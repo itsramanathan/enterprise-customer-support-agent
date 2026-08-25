@@ -29,6 +29,19 @@ e2e spec. Two judgment calls this file bakes in, both load-bearing:
    flagging static pages is exactly the false-positive failure mode that
    kills trust in this check.
 
+   Excluding layout ancestors from a PAGE's own check left layouts
+   themselves invisible as a class (raised in review): a page fed persisted
+   data ONLY through its layout — via context/children, no import edge —
+   would never trip a page-scoped check no matter how the layout's own data
+   went stale or wrong. `test_every_data_rendering_layout_at_head_has_a_navigated_subtree`
+   below checks layouts as their own first-class unit instead of folding
+   them back into the page check: `iter_layout_routes` enumerates every
+   `layout.tsx` the same way `iter_page_routes` enumerates pages, and a
+   layout that calls `apiClient` itself must have SOME route in its subtree
+   navigated to by a spec (a layout has no URL of its own to be "covered"
+   at directly — it renders on every request under its directory, so any
+   navigated descendant route exercises it).
+
 2. "Covered" (`_route_is_covered` below) matches by the route's trailing
    static path segments (`route_static_suffix`, e.g. `/build/instructions`
    for `/agents/[agentId]/build/instructions`) appearing inside the argument
@@ -88,11 +101,21 @@ def _route_is_covered(url_path: str, navigable_targets: str) -> bool:
 
 
 def _layout_subtree_is_covered(layout_url_path: str, page_routes: list[PageRoute], navigable_targets: str) -> bool:
-    # RED stub (INV-QA-0001 layout coverage): always reports a layout's
-    # subtree as uncovered, so the fixture test proving discrimination
-    # (a genuinely-navigated subtree must NOT be flagged) fails until this
-    # is implemented for real.
-    return False
+    """A layout has no URL of its own, so "covered" means something
+    different than for a page: since a layout renders on EVERY request to a
+    route nested under its directory (including its own directory's
+    `page.tsx`, if any), a spec navigating to ANY ONE of those routes
+    exercises the layout in a live browser render too — it doesn't matter
+    whether that particular route itself renders persisted data.
+    `layout_url_path == '/'` (the root layout, and any layout directly
+    inside a route GROUP like `(dashboard)`, since a group is elided from
+    the URL) matches every page route — correct, since such a layout really
+    does wrap the entire app."""
+    prefix = layout_url_path.rstrip("/") + "/"
+    return any(
+        (r.url_path == layout_url_path or r.url_path.startswith(prefix)) and _route_is_covered(r.url_path, navigable_targets)
+        for r in page_routes
+    )
 
 
 def uncovered_data_rendering_layouts(
@@ -169,6 +192,39 @@ def test_every_data_rendering_page_at_head_has_a_covering_e2e_spec() -> None:
         "navigates to this route (directly via page.goto, or through a helper that does) and "
         "asserts on what it renders — a typecheck or unit-test pass is not evidence this page "
         "works in a browser."
+    )
+
+
+def test_every_data_rendering_layout_at_head_has_a_navigated_subtree() -> None:
+    """Layout analogue of the page test above (raised in review: a page fed
+    persisted data only through its layout — no import edge — is invisible
+    to the page-only check; excluding layouts from a PAGE's own closure was
+    still the right call, so this checks layouts as their own unit instead).
+    """
+    layouts = iter_layout_routes(_APP_DIR)
+    page_routes = iter_page_routes(_APP_DIR)
+    navigable_targets = read_navigable_e2e_targets(_E2E_DIR)
+
+    # Non-vacuity floor. Verified counts at HEAD: 8 layout.tsx files
+    # discovered, 2 of them data-rendering ((dashboard)/layout.tsx and
+    # agents/[agentId]/layout.tsx).
+    assert len(layouts) >= 2, f"expected at least 2 layout.tsx files, found {len(layouts)}: {[l.url_path for l in layouts]}"
+
+    data_layouts = [l for l in layouts if page_renders_persisted_data(l.layout_file, _SRC_ROOT)]
+    assert len(data_layouts) >= 1, (
+        f"expected at least 1 data-rendering layout (apiClient-calling), found {len(data_layouts)}: "
+        f"{[l.url_path for l in data_layouts]}. If this dropped to 0, the detection is broken, not "
+        "that the dashboard/agent layouts stopped fetching data."
+    )
+
+    violations = uncovered_data_rendering_layouts(layouts, page_routes, _SRC_ROOT, navigable_targets)
+
+    assert not violations, (
+        "Layout(s) that render persisted data (their layout.tsx, or a local component/helper it "
+        "imports, calls apiClient.<method>(...)) with NO route anywhere in their subtree "
+        "navigated to by any e2e spec — so the layout (workspace header, agent sidebar, etc.) has "
+        f"never actually been rendered in a browser: {[l.url_path for l in violations]}. Add a "
+        "Playwright spec that navigates to any route under this layout's directory."
     )
 
 
