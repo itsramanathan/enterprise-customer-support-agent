@@ -1,98 +1,124 @@
 id: TASK-0001
 phase: 0
-title: "Product shell and engineering runway"
-
+title: Product shell and engineering runway
 status: complete
+user_outcome: 'Before this phase there was no product to open. After it, a developer can start
+  one local stack and a user can open a polished dashboard shell, see the complete intended
+  journey (Workspace, Agents, Backstage disabled, Playground, Build, Sources, Channels, Activity,
+  Analytics, Helpdesk, Settings), and tell which areas are available or coming next.
 
-user_outcome: >
-  Before this phase there was no product to open. After it, a developer can
-  start one local stack and a user can open a polished dashboard shell, see
-  the complete intended journey (Workspace, Agents, Backstage disabled,
-  Playground, Build, Sources, Channels, Activity, Analytics, Helpdesk,
-  Settings), and tell which areas are available or coming next.
-
+  '
 contracts_touched:
-  - health/readiness
-  - API error envelope
-  - frontend API client
-  - environment variable contract
-  - migration policy
-
+- health/readiness
+- API error envelope
+- frontend API client
+- environment variable contract
+- migration policy
 predicted_files: []
-# Retroactive task: files were not predicted before coding, they are the
-# actual result of the Phase 0 commit range below. Not filled to avoid
-# fabricating a plan that did not exist.
-
 retrieval:
   experiences: []
   invariants: []
   skills: []
-# Not filled: retrieval as a step did not exist yet when Phase 0 was built.
-
 worktree: null
-agent: "orchestrator (multi-agent Phase 0 build + background security review)"
-
+agent: orchestrator (multi-agent Phase 0 build + background security review)
 gates:
   developer_loop:
     status: pass
-    evidence: |
-      pytest -q -> 24 passed
-      mypy src/enterprise_support_agent -> clean, 74 source files
-      frontend: npm run test -> 11 passed
-      frontend: npm run lint -> clean
-      frontend: npm run typecheck -> clean
-      frontend: npm run build -> succeeds
-      NOTE: these results are reported by the task brief, not reproduced by
-      this ledger-writing step. Marked pass on the basis of the report;
-      treat as reported-not-reproduced until an independent run confirms.
-    ran_at: null
+    base_sha: 319ca25057a97fac542f1a9f0719039d44ac13ba
+    head_sha: 319ca25057a97fac542f1a9f0719039d44ac13ba
+    tree_clean: false
+    command: python3 -m pytest -q; python3 -m mypy src tools/harness tests; npm run lint;
+      npm run typecheck; npm run test
+    evidence: "$ python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................\
+      \ [ 22%]\n........................................................................ [\
+      \ 45%]\n........................................................................ [ 67%]\n\
+      ........................................................................ [ 90%]\n................................\
+      \                                         [100%]\n=============================== warnings\
+      \ summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
+      \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
+      \ 11 warnings\ntests/api/test_auth_routes.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
+      \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
+      \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
+      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n320 passed,\
+      \ 16 warnings in 18.88s\n\n\n$ python3 -m mypy src tools/harness tests (cwd=.)\nexit=0\n\
+      tests/harness/test_gate_fail_closed.py:284: note: By default the bodies of untyped functions\
+      \ are not checked, consider using --check-untyped-defs  [annotation-unchecked]\nSuccess:\
+      \ no issues found in 135 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n\
+      > frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n\
+      > frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\
+      \n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  14:50:29\n\
+      \   Duration  124ms (transform 199ms, setup 0ms, import 242ms, tests 39ms, environment\
+      \ 0ms)\n\n"
+    evidence_digest: a52fdd7ed92997d6310b2cf2686d4827ac6236f12d787b0689af3de471ebc6be
+    reviewer: null
+    implementer: orchestrator (multi-agent Phase 0 build + background security review)
+    ran_at: '2026-08-25T21:50:50.528794+00:00'
   agentic_loop:
     status: pass
-    evidence: |
-      Reviewed by the orchestrator. A background security review found 3
+    evidence: 'Reviewed by the orchestrator. A background security review found 3
+
       findings in the auth path, all fixed in commit 7f2b49b
+
       ("fix(auth): sign session cookies and close the redirect loop").
+
       Reported-not-reproduced by this ledger-writing step: the review
-      transcript itself was not re-read here, only the fix commit's
+
+      transcript itself was not re-read here, only the fix commit''s
+
       existence and message were verified via `git log`.
+
+      '
     ran_at: null
   browser_qa:
     status: pass
-    evidence: |
-      Driven manually in Chrome against the live compose stack: signed in
-      through the real login form; the seeded Demo Agent rendered from
-      Postgres; Playground Overview showed its empty state driven by a real
-      {"config": null} response; Build > Instructions showed a
-      phase-labelled coming-next card.
-      KNOWN LIMITATION: the final CSS fix (commit 70d9acd, "make the agent
-      card fill its grid cell") was verified via a local `next start`, NOT
-      a rebuilt container, because disk space was exhausted at the time.
-      That specific fix has not been confirmed inside the compose stack.
-    ran_at: null
-
+    base_sha: 319ca25057a97fac542f1a9f0719039d44ac13ba
+    head_sha: 319ca25057a97fac542f1a9f0719039d44ac13ba
+    tree_clean: false
+    command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
+    evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
+      \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
+      \ the last-saved draft, not the dirty value (2.9s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
+      \ the active published version (3.2s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ › adversarial: publish surface › archiving a published agent: the agents-list card\
+      \ and Playground Overview agree nothing is live (3.1s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ › a freshly created agent card renders with correct text and non-collapsed layout\
+      \ (1.3s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ renders its phase-labelled coming-next card (1.5s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (2.6s)\n\
+      \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
+      \ renders the not-found surface, not the agent's data (872ms)\n  ✓   8 [chromium] ›\
+      \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
+      \ redirect hop, not a loop (257ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (1.2s)\n\
+      \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
+      \ shows the no-published-configuration empty state (1.7s)\n\n  10 passed (20.0s)\n"
+    evidence_digest: 063528c455635f1bbb7eaedce2b155bf2641a6a3629439a3d81add74bab9f544
+    reviewer: null
+    implementer: orchestrator (multi-agent Phase 0 build + background security review)
+    ran_at: '2026-08-25T21:50:50.528794+00:00'
 commits:
-  - 37f2bc6 # docs: map the 12 components and their 44 connections
-  - 672f65d # docs: add Python architecture blueprint
-  - 86e3462 # docs: add project guidance for Claude Code
-  - be798f2 # feat: add walking skeleton with 20 traced trajectories
-  - 10e2974 # feat(whiteboard): add Clean Architecture blueprint page
-  - 6a22584 # chore(harness): add checkpoint log and product build memory
-  - 987c7b7 # feat(api): add Phase 0 application API
-  - a3459b1 # feat(frontend): add Phase 0 dashboard shell
-  - 1d71ea5 # feat(infra): add compose stack and CI workflows
-  - 562c923 # fix(skeleton): correct two Protocol type errors
-  - 7f2b49b # fix(auth): sign session cookies and close the redirect loop
-  - 70d9acd # fix(frontend): make the agent card fill its grid cell
+- 37f2bc6
+- 672f65d
+- 86e3462
+- be798f2
+- 10e2974
+- 6a22584
+- 987c7b7
+- a3459b1
+- 1d71ea5
+- 562c923
+- 7f2b49b
+- 70d9acd
 pr: null
-# Not verified: no PR URL is recorded anywhere this step could check; marked
-# null rather than guessed.
-
 learned:
-  - EXP-0001
-  - EXP-0002
-  - EXP-0003
-  - EXP-0004
-  - EXP-0005
-
-created_at: "2026-08-22T08:12:07-07:00" # commit date of 37f2bc6, first commit after the TypeScript pivot (ac03019)
-updated_at: "2026-08-22T09:02:51-07:00" # commit date of 70d9acd, last commit in the Phase 0 range
+- EXP-0001
+- EXP-0002
+- EXP-0003
+- EXP-0004
+- EXP-0005
+created_at: '2026-08-22T08:12:07-07:00'
+updated_at: '2026-08-25T21:50:50.528794+00:00'
