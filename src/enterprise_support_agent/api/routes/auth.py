@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, field_validator
 
 from enterprise_support_agent.api import auth
 from enterprise_support_agent.api.config import Settings, get_request_settings
@@ -18,6 +19,33 @@ from enterprise_support_agent.api.tenancy import get_repository_for_tenancy, req
 from enterprise_support_agent.ports.identity_provider import IdentityProvider
 
 router = APIRouter(prefix="/api/v1/auth")
+
+
+def _reject_blank(value: str) -> str:
+    """Mirrors routes/v1.py's `_reject_blank`: a required field must not be
+    whitespace-only (`Field(min_length=1)` alone counts raw characters, so
+    "   " would pass it). Returns the stripped value."""
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("must not be blank")
+    return stripped
+
+
+class LoginBody(BaseModel):
+    """spec §6: a body that is valid JSON but not an object, a missing or
+    non-string `email`, or a blank `email` must 422 (FastAPI's
+    RequestValidationError handler, already installed, produces the
+    `validation_error` envelope) rather than reach
+    `identity_provider.authenticate` — which previously raised
+    AttributeError (non-object body) or silently looked up "" as a
+    credential (missing/blank email). `secret` stays optional and
+    untouched: the seeded dev identity provider ignores it by design, and
+    an unknown-but-well-formed email must still 401, not 422."""
+
+    email: str
+    secret: str | None = None
+
+    _validate_email = field_validator("email")(_reject_blank)
 
 
 def get_identity_provider(request: Request) -> IdentityProvider:
@@ -39,17 +67,13 @@ async def _body_for(*, user_id: uuid.UUID, email: str, repository: WorkspaceAgen
 
 @router.post("/login")
 async def login(
-    request: Request,
+    body: LoginBody,
     response: Response,
     settings: Settings = Depends(get_request_settings),
     identity_provider: IdentityProvider = Depends(get_identity_provider),
     repository: WorkspaceAgentRepository = Depends(get_repository_for_tenancy),
 ) -> dict[str, object]:
-    payload = await request.json()
-    email = payload.get("email", "")
-    secret = payload.get("secret")
-
-    user = identity_provider.authenticate(email=email, secret=secret)
+    user = identity_provider.authenticate(email=body.email, secret=body.secret)
     if user is None:
         raise UnauthenticatedError("Invalid credentials.")
 

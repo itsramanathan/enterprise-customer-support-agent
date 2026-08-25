@@ -111,7 +111,8 @@ def test_logout_clears_the_session() -> None:
 def test_login_with_a_non_object_json_body_is_422_not_500() -> None:
     client = _client()
 
-    for bad_body in ([], "x", 3):
+    bad_bodies: list[object] = [[], "x", 3]
+    for bad_body in bad_bodies:
         response = client.post("/api/v1/auth/login", json=bad_body)
         assert response.status_code == 422, bad_body
         assert response.json()["code"] == "validation_error"
