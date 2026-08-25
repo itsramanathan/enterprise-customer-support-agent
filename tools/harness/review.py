@@ -20,11 +20,20 @@ refuses to record a verdict for the *easy*, common-case forgeries (self-review,
 a dirty tree, a range that doesn't end at HEAD, an unresolvable range), it
 raises the cost of a deliberate forgery to "reproduce a real diff's hash", and
 most importantly it makes a verdict's staleness mechanical — head_sha binding
-means the moment a new commit lands, gate.py's fail-closed check (M2) stops
+means the moment a real code commit lands, gate.py's and check.py's fail-closed
+checks (tools/harness/_gate_provenance, the single shared definition) stop
 counting the old verdict, with nobody needing to remember that "no verdict
 carries forward across a code change" is the rule. That used to be enforced by
 a reviewing agent doing it by hand across review rounds; now the ledger can
 express it structurally.
+
+`diff_sha256` is written here but is NOT self-certifying on its own — a
+value nothing ever re-reads is decoration, not evidence. It is made
+load-bearing by the reader: `_gate_provenance.gate_is_valid_pass`
+recomputes `git diff base_sha..head_sha` at check time and refuses the
+verdict if the hash no longer matches, so a hand-forged block would need a
+`diff_sha256` that is internally consistent with a real diff over the
+stated range, not merely present.
 """
 from __future__ import annotations
 
@@ -112,6 +121,14 @@ def write_verdict(
     task = load_yaml(task_path)
 
     implementer = task.get("agent")
+    # Known-by-design limit, not a bug: this compares `--reviewer` (free
+    # text) to the task's recorded `agent` field. It refuses the case where
+    # someone passes the SAME id they implemented under; it cannot detect a
+    # human or agent implementing as one identity and reviewing under a
+    # second, invented one (`--reviewer bob2` defeats it). Distinguishing
+    # those requires an identity system this repo doesn't have; documenting
+    # the gap here rather than silently accepting the false sense of
+    # coverage a comment-free check would imply.
     if reviewer is not None and implementer is not None and reviewer == implementer:
         return ReviewResult(
             False,

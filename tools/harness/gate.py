@@ -18,11 +18,17 @@ Gates, per .harness/tasks/SCHEMA.yaml:
 This script never records `pass` for a gate it did not actually run.
 
 Fail-closed: `main()` exits nonzero unless every required gate — including
-the agentic_loop verdict already on disk, written by review.py — is `pass`
-with fresh provenance (head_sha equal to current HEAD, tree_clean true).
-`pending` and `skipped` are failures, not passes: an untested or unreviewed
-claim does not satisfy the gate. `--dry-run` still always exits 0 — it never
-writes anything for the fail-closed check to evaluate.
+the agentic_loop verdict already on disk, written by review.py — is a
+GENUINE pass. "Genuine" is defined once, in tools/harness/_gate_provenance
+(shared with check.py so the two tools cannot silently disagree about what
+counts): every SCHEMA.yaml provenance field present, head_sha fresh
+(current HEAD, or reached only through task-ledger-only commits),
+tree_clean recorded true, and — for agentic_loop — a reviewer that differs
+from the implementer, with diff_sha256 recomputed and matched, not merely
+present. A hand-written `{status: pass, head_sha: HEAD}` with nothing else
+is an assertion, not a pass, and is refused. `pending`/`skipped` are always
+failures. `--dry-run` still always exits 0 — it never writes anything for
+the fail-closed check to evaluate.
 """
 from __future__ import annotations
 
@@ -36,6 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.harness import _gate_provenance
 from tools.harness._store import load_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -179,51 +186,6 @@ def _tree_is_clean(cwd: Path) -> bool | None:
     return output.strip() == ""
 
 
-# Paths whose commits don't invalidate a gate's freshness. Deliberately
-# narrow: ONLY the task ledger records themselves. Recording a verdict (or
-# gate.py rerunning) necessarily creates a commit that touches these paths
-# and only these paths, and that commit must not retroactively stale-out the
-# very verdict it just committed — see `_recorded_head_is_fresh`. A change
-# to gate.py/review.py themselves (tools/harness/**) or to a test
-# (tests/**) is NOT exempted: a changed tool or test genuinely invalidates
-# evidence produced by the previous version of it.
-LEDGER_PATH_PREFIX = ".harness/tasks/"
-
-
-def _recorded_head_is_fresh(recorded_head: str | None, current_head: str | None, cwd: Path) -> bool:
-    """A recorded `head_sha` is fresh if it equals current HEAD, OR if it is
-    an ancestor of current HEAD and every commit between them touches only
-    ledger paths (LEDGER_PATH_PREFIX). The second case is what makes an
-    exit-0 state reachable at all: writing a gate's result, or committing
-    that write, is itself a ledger-only commit that must not immediately
-    stale out the verdict it just recorded. The moment any intervening
-    commit touches anything else — real code, tests, tooling — freshness is
-    refused; that is the actual invalidation signal (evidence about code
-    state X does not describe code state X+1)."""
-    if recorded_head is None or current_head is None:
-        return False
-    if recorded_head == current_head:
-        return True
-
-    is_ancestor_rc, _ = _run(["git", "merge-base", "--is-ancestor", recorded_head, current_head], cwd)
-    if is_ancestor_rc != 0:
-        return False  # not an ancestor (or an unresolvable/unrelated sha) -> not fresh
-
-    rev_list_rc, rev_list_out = _run(["git", "rev-list", f"{recorded_head}..{current_head}"], cwd)
-    if rev_list_rc != 0:
-        return False
-    intervening_commits = rev_list_out.split()
-
-    for commit in intervening_commits:
-        diff_rc, diff_out = _run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd)
-        if diff_rc != 0:
-            return False
-        changed_files = [line for line in diff_out.splitlines() if line]
-        if any(not f.startswith(LEDGER_PATH_PREFIX) for f in changed_files):
-            return False  # a non-ledger file changed after the verdict was recorded
-    return True
-
-
 def _dump_yaml(path: Path, data: Any) -> None:
     import yaml
 
@@ -277,38 +239,22 @@ def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
 
 def _required_gates_pass_fresh(task_id: str) -> tuple[bool, str]:
     """Fail-closed evaluation of a task's recorded gates against the ledger
-    on disk (post-write). Every one of the three required gates must be
-    `pass` with a fresh `head_sha` — see `_recorded_head_is_fresh`: equal to
-    current HEAD, or an ancestor of it reached only through commits that
-    touched ledger paths. `pending`/`skipped` always fail this check
-    regardless of which gate carries them — an untested or unreviewed claim
-    is not a passing gate.
-
-    `tree_clean` is recorded on every gate for provenance (see
-    `_write_results` / review.py) but is deliberately NOT re-checked here:
-    the moment either tool writes a gate it necessarily dirties the ledger
-    file it just wrote to, so treating "clean right now" as a pass
-    precondition would make an exit-0 state unreachable by construction.
-    Full status-gate entailment (verified/complete requiring tree_clean:
-    true at write time, among other things) is check.py's job, not gate.py's
-    — see SCHEMA.yaml's status-gate entailment rule, checked by M1.1.
+    on disk (post-write). Every one of the three required gates must be a
+    GENUINE pass per `_gate_provenance.gate_is_valid_pass` — the single
+    definition shared with check.py, so a gate cannot be "pass enough" for
+    one tool and not the other. `pending`/`skipped`, a gate missing any
+    provenance field, a stale head_sha, or (for agentic_loop) a
+    self-reviewed or diff_sha256-mismatched verdict all fail this check.
     Returns (ok, human-readable reason)."""
     task_path = TASKS_DIR / f"{task_id}.yaml"
     task = load_yaml(task_path)
-    current_head = _current_head_sha(REPO_ROOT)
+    current_head = _gate_provenance.current_head_sha(REPO_ROOT)
     reasons: list[str] = []
-    for gate_name in ("developer_loop", "agentic_loop", "browser_qa"):
+    for gate_name in _gate_provenance.REQUIRED_GATES:
         gate = task.get("gates", {}).get(gate_name) or {}
-        status = gate.get("status")
-        if status != "pass":
-            reasons.append(f"{gate_name}: status={status!r} (required: pass)")
-            continue
-        recorded_head = gate.get("head_sha")
-        if not _recorded_head_is_fresh(recorded_head, current_head, REPO_ROOT):
-            reasons.append(
-                f"{gate_name}: stale — recorded head_sha={recorded_head!r}, "
-                f"current HEAD={current_head!r} (not reachable through ledger-only commits)"
-            )
+        ok, reason = _gate_provenance.gate_is_valid_pass(gate_name, gate, current_head, REPO_ROOT)
+        if not ok:
+            reasons.append(f"{gate_name}: {reason}")
     return (not reasons), "; ".join(reasons)
 
 
