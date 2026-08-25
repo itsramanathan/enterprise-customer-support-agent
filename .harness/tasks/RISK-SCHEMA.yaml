@@ -24,8 +24,9 @@
 #            e2e-kind evidence is a lint error (API-level proof required).
 #   verify (gate time)     - every evidence[].proof exists, collects at least
 #            one test/check, and passes AT HEAD; stamps evidence[].verified_sha
-#            on pass. A `blocking` claim (see maturity below) without a
-#            passing proof fails risk.py verify and therefore fails gate.py.
+#            on pass. A `blocking` claim (see disposition semantics below)
+#            without a passing proof fails risk.py verify and therefore
+#            fails gate.py.
 
 task: TASK-0000
 
@@ -122,7 +123,8 @@ surfaces:
       - claim: "plain-language statement of what this proves"
         proof: "test node id or command, e.g. tests/api/test_x.py::test_y"
         kind: "unit | api | interleaving | deploy-check | seed-smoke | e2e | infra"
-        # Machine-readable maturity — see below. Required per claim.
+        # Machine-readable claim disposition — see the semantics block
+        # below. Required per claim.
         disposition: "blocking | accepted-risk | deferred"
         required_by: "prototype | developer-preview | production"
         # Only present (and required) when disposition: accepted-risk — see
@@ -134,7 +136,12 @@ surfaces:
         # Written ONLY by risk.py verify, at gate time. Never hand-set.
         verified_sha: null
 
-# --- Maturity semantics (binding on risk.py and check.py) --------------------
+# --- Claim disposition semantics (binding on risk.py and check.py) ---------
+# NOTE: this section deliberately never uses the word "maturity" — that word
+# is reserved for the unrelated `maturity: draft|trusted|deprecated` field on
+# .harness/learned/ records (see .harness/learned/README.md). The two are
+# not the same concept and must not be unified even though the source plan's
+# prose uses "maturity" loosely for both.
 # `disposition` states what kind of claim this is, not merely a priority:
 #   blocking       - must have a passing `proof` at HEAD for this task's
 #                    gates to pass. risk.py verify exits 1 if unproven.
@@ -149,7 +156,7 @@ surfaces:
 #   deferred       - scoped out of this task's proof set for a stated reason
 #                    (e.g. "covered by TASK-0007"), tracked but not yet owed
 #                    an owner/date the way accepted-risk is.
-# `required_by` states which maturity gate this claim must be proven by:
+# `required_by` states which release gate this claim must be proven by:
 #   prototype           - may ship provably unproven (deferred/accepted-risk)
 #   developer-preview   - the fixed adversarial trio (role-variant journey,
 #                          one transport-failure injection, keyboard-path on

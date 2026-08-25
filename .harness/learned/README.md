@@ -176,18 +176,28 @@ either a passing re-verification (candidate for `trusted`) or a
 today (the corpus is small — see the plan's explicit call not to
 over-engineer retrieval ranking) but check.py's stale-record report lists
 draft records separately so a human can see what hasn't been cross-checked.
-**Naming collision, flagged rather than silently resolved:** `maturity` here
-(learned records: `draft|trusted|deprecated`) is UNRELATED to
+**Naming collision, resolved by keeping the names separate:** `maturity`
+here (learned records: `draft|trusted|deprecated`) is UNRELATED to
 `RISK-SCHEMA.yaml`'s `disposition`/`required_by` pair on risk-claim evidence
 rows, even though the plan document (docs/harness-fix-plan.md, M5) uses the
-word "maturity" for that risk-claim concept too. Two different fields, two
-different documents, same English word in the source plan — do not conflate
-them when implementing risk.py or check.py.
+word "maturity" for that risk-claim concept too. `RISK-SCHEMA.yaml`
+deliberately avoids the word "maturity" anywhere in its own text (see its
+"Claim disposition semantics" block) precisely so the two are never mistaken
+for one field. Two different fields, two different documents, same English
+word in the source plan — the plan's prose is what's loose here; do not
+unify them when implementing risk.py or check.py.
 
-## `kind:` on invariants
+## `proof_kind:` and `quantification:` on invariants
 
-**What:** every `invariants/INV-*.yaml` record gains a `kind` field
-classifying what TYPE of proof backs it:
+The plan's M4/M7 text used a single field name `kind` for two genuinely
+different axes on the same `invariants/INV-*.yaml` records. Rather than pick
+one and leave the other homeless (or merge them into one enum that would
+have to encode a cross product nobody asked for), this pair gives each axis
+its own name. They are orthogonal: an invariant's proof TYPE and its proof
+SCOPE vary independently.
+
+### `proof_kind`
+**What:** classifies what TYPE of proof backs the invariant:
 `unit | api | infra | browser | static`.
 **Who writes it:** whoever authors/promotes the invariant, based on what its
 `proof.command` actually runs (a pytest unit test → `unit`; a Playwright
@@ -195,31 +205,51 @@ spec → `browser`; a test tagged with the `infra` marker against real compose
 Postgres → `infra`; a static/lint-style check with no runtime → `static`;
 an API-level integration test → `api`).
 **When:** authoring/promotion time; backfill required for the three existing
-invariants (INV-SEC-0001: `browser`+`unit` — it has both a unit proof and a
-browser-level forged-cookie spec, so use the STRONGER kind present, `browser`;
+invariants (INV-SEC-0001: `browser` — it has both a unit proof and a
+browser-level forged-cookie spec, so use the STRONGER kind present;
 INV-DB-0001: `static`; INV-QA-0001: `browser`, once its currently-unwritten
 proof lands).
-**What refuses without it:** check.py's M1.2 re-execution step uses `kind`
-to pick the right collection command shape (`pytest --collect-only -q` for
-`unit`/`api`/`infra`, `npx playwright test --list` for `browser`) rather
-than guessing from the proof path's extension; an invariant missing `kind`
-fails check.py validation.
-**Flagged, not resolved — a second, DIFFERENT field also named `kind` exists
-on the same invariant records per a different reading of the plan:**
-`docs/harness-fix-plan.md` §M4 separately says "Invariant YAMLs gain
-`kind: universal | per-instance`" ("a `universal` invariant's proof IS its
-enumerating test"), describing whether the invariant's proof ranges over ALL
-instances of something (e.g. every API route) or just one instance it was
-written against. That is a genuinely different axis from the proof-TYPE
-classification above (`unit|api|infra|browser|static`), and the plan uses
-the same field name `kind` for both. This document follows the schema-field
-list given for this unit's deliverable (`unit|api|infra|browser|static`);
-whoever implements U5 (the invariant suite, M4) and U1 (check.py, M1) needs
-to resolve the collision — either rename one of the two fields (e.g.
-`proof_kind` vs `quantification`) or merge them into a single richer
-enum — before both land on the same YAML files. Do not silently pick one
-side while writing tool code; it changes what check.py and the invariant
-suite each read.
+**What refuses without it:** check.py's M1.2 re-execution step uses
+`proof_kind` to pick the right collection command shape
+(`pytest --collect-only -q` for `unit`/`api`/`infra`,
+`npx playwright test --list` for `browser`) rather than guessing from the
+proof path's extension; an invariant missing `proof_kind` fails check.py
+validation.
+
+### `quantification`
+**What:** classifies the SCOPE of the claim: `universal | per-instance`.
+`universal` means the proof enumerates every instance of something from
+code (every API route, every mutating endpoint) — a new instance added
+later is covered automatically, with no YAML edit anywhere. `per-instance`
+means the proof establishes one case and does not generalize.
+**Who writes it:** whoever authors/promotes the invariant, by reading what
+the proof actually iterates over — not by reading the `statement` prose.
+**When:** authoring/promotion time; backfill required for the three
+existing invariants. INV-DB-0001 is `universal` (it enumerates every
+migration revision on disk, not one named revision — its own text notes the
+defect that appeared when the check silently stopped covering an unpinned
+revision). INV-SEC-0001 and INV-QA-0001 are `per-instance` today.
+**What refuses without it:** nothing enforces this today at the YAML level
+beyond check.py flagging its absence; the invariant suite (U5, M4) reads it
+to decide whether a record's proof qualifies as the level-2-by-construction
+strength the plan foregrounds, or remains level-4 (reviewed) strength.
+**Why this field matters more than it looks — a defect signal, not a
+neutral fact:** `quantification: per-instance` on a record whose
+`statement` is phrased as a system-wide property is not a passive
+description; it is a direct signal that the proof is weaker than the claim.
+INV-SEC-0001 is the worked example: its statement reads as a universal
+property ("session tokens must be signed and verified server-side" — true
+of every token-handling path in the system), but its entire proof was one
+test file's existence. When that file was deleted, the universally-phrased
+property was silently disarmed everywhere, because nothing had ever
+verified the proof actually ranged over "everywhere." Recording
+`quantification: per-instance` next to a universally-phrased `statement`
+makes that gap visible instead of implicit — check.py (or a human reading
+the record) can flag the mismatch and either narrow the statement's wording
+to match what's actually proven, or invest in a `universal` proof to match
+the claim as stated. A `per-instance` proof is not wrong to have; leaving
+its scope unrecorded next to universal-sounding prose is what generated the
+defect.
 
 ## Skills (`skills/*.md`)
 
