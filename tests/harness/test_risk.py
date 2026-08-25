@@ -100,6 +100,25 @@ def test_lint_clean_risk_yaml_has_no_errors():
     assert errors == []
 
 
+def test_lint_empty_actors_matrix_is_an_error():
+    """A surface with actors: {matrix: []} passes the section-presence check
+    (the key exists, isn't None) but declares nothing to verify — that must
+    not read as a clean lint. This is the same failure shape as U5's
+    string-annotation bug: an empty discovery silently producing zero
+    violations looks identical to a genuinely clean surface."""
+    doc = _base_risk()
+    doc["surfaces"][0]["actors"]["matrix"] = []
+    errors = risk.lint_risk(doc)
+    assert any("actors.matrix is empty" in e for e in errors)
+
+
+def test_lint_empty_evidence_list_is_an_error():
+    doc = _base_risk()
+    doc["surfaces"][0]["evidence"] = []
+    errors = risk.lint_risk(doc)
+    assert any("evidence list is empty" in e for e in errors)
+
+
 def test_lint_missing_section_is_an_error():
     doc = _base_risk()
     del doc["surfaces"][0]["atomicity"]
@@ -268,6 +287,27 @@ def _minimal_risk_with_proof(proof: str, disposition: str = "blocking", **claim_
         }
     ]
     return doc
+
+
+def test_verify_zero_surfaces_is_a_hard_error_not_a_vacuous_pass(tmp_path):
+    """`for surface in risk.get("surfaces") or []` over an empty/absent
+    surfaces list would otherwise leave result.ok=True with zero errors —
+    indistinguishable from a genuinely clean verify. Per the "found 0,
+    therefore 0 problems must be a hard error" principle, this must fail."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    doc = _base_risk(surfaces=[])
+    result = risk.verify_risk(doc, repo_root=tmp_path)
+    assert result.ok is False
+    assert any("no surfaces" in e for e in result.errors)
+
+
+def test_verify_surface_with_no_evidence_is_a_hard_error(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    doc = _base_risk()
+    doc["surfaces"][0]["evidence"] = []
+    result = risk.verify_risk(doc, repo_root=tmp_path)
+    assert result.ok is False
+    assert any("no evidence rows" in e for e in result.errors)
 
 
 def test_verify_blocking_claim_with_passing_proof_passes_and_stamps_sha(tmp_path):
