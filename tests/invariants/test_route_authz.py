@@ -30,12 +30,10 @@ _MEMBERSHIP_DEPENDENCY_QUALNAME = require_membership.__qualname__ + ".<locals>.d
 
 
 def _has_membership_dependency(dependant: Dependant) -> bool:
-    # RED stub (docs/harness-fix-plan.md U5): deliberately never flags a
-    # violation, so test_a_scoped_route_missing_the_dependency_is_detected_red
-    # below fails until this is implemented for real — proving the RED
-    # fixture actually exercises the detection logic instead of vacuously
-    # passing.
-    return True
+    return any(
+        d.call is not None and getattr(d.call, "__qualname__", "") == _MEMBERSHIP_DEPENDENCY_QUALNAME
+        for d in iter_dependants(dependant)
+    )
 
 
 def scoped_routes_missing_membership_dependency(routes: list[APIRoute]) -> list[APIRoute]:
