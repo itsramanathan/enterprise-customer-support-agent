@@ -3,8 +3,14 @@
     python3 -m tools.harness.gate TASK-0001 [--dry-run]
 
 Gates, per .harness/tasks/SCHEMA.yaml:
-  developer_loop  - runnable here: pytest + mypy at repo root, plus frontend
+  developer_loop  - runnable here: `python3 -m pytest -q` + `python3 -m mypy
+                     src tools/harness tests` (kept identical to
+                     .github/workflows/python-ci.yml — see
+                     BACKEND_DEV_LOOP_COMMANDS), plus frontend
                      lint/typecheck/test if frontend/package.json exists.
+                     A SKIPPED-BLOCKING infra test (compose Postgres
+                     unreachable) fails this gate even though pytest exits
+                     0 — an untested claim is not a passing gate.
   agentic_loop    - NOT automatable by this script. A human or a reviewing
                     agent has to actually read the diff and judge it; this
                     script cannot fake that judgment. `review.py` is the sole
@@ -53,6 +59,39 @@ EVIDENCE_LIMIT = 4000  # chars kept per gate; truncated evidence is still real o
 # excluded — review.py owns it (see module docstring).
 _GATE_PY_OWNED_GATES = ("developer_loop", "browser_qa")
 
+# The backend half of developer_loop, kept as one named constant instead of
+# inlined so a single test (tests/harness/test_developer_loop_ci_parity.py)
+# can assert it matches what .github/workflows/python-ci.yml actually runs.
+# Two hand-maintained command lists that must agree is exactly how this
+# drifted in the first place (R1): CI moved to `python3 -m pytest -q` +
+# `python3 -m mypy src tools/harness tests` (374a2f5, to cover tools/harness
+# and the tests/-scoped NewType guard) while gate.py stayed on bare
+# `pytest -q` / `mypy src` — a strictly narrower check than CI's, so a
+# developer could see local green on something CI would reject. A fully
+# structural fix (the workflow deriving its command from this file, or vice
+# versa) would mean gate.py either generating YAML or the workflow shelling
+# out through Python for a single command line — more moving parts than the
+# problem warrants for two lines. A test that fails the moment they diverge
+# again is the right amount of structure: it can't silently drift twice.
+#
+# `python3 -m X` rather than bare `X`: tests/ has no tests/__init__.py, so
+# pytest's prepend import mode roots at tests/, not repo root, and a bare
+# `pytest` invocation cannot import `tools.harness` — verified broken on
+# this repo. `-m` puts the cwd on sys.path first, which is what CI relies
+# on and what this must match.
+BACKEND_DEV_LOOP_COMMANDS: list[list[str]] = [
+    ["python3", "-m", "pytest", "-q"],
+    ["python3", "-m", "mypy", "src", "tools/harness", "tests"],
+]
+
+# Substring `tests/api/conftest.py`'s `_skip_blocking` fixture writes into
+# every skip message, and the exact string python-ci.yml's "Assert the infra
+# suite actually ran" step greps `pytest -q`'s captured output for. Matching
+# it here — rather than reimplementing skip detection some other way — is
+# what makes the local gate and CI check the identical signal for "an infra
+# claim went untested", not two independently-written guesses at it.
+SKIPPED_BLOCKING_MARKER = "SKIPPED-BLOCKING"
+
 
 @dataclass
 class GateResult:
@@ -84,10 +123,7 @@ def _truncate(text: str, limit: int = EVIDENCE_LIMIT) -> str:
 
 
 def run_developer_loop(dry_run: bool) -> GateResult:
-    commands: list[list[str]] = [
-        ["pytest", "-q"],
-        ["mypy", "src"],
-    ]
+    commands: list[list[str]] = list(BACKEND_DEV_LOOP_COMMANDS)
     frontend_dir = REPO_ROOT / "frontend"
     has_frontend = (frontend_dir / "package.json").exists()
     if has_frontend:
@@ -108,14 +144,36 @@ def run_developer_loop(dry_run: bool) -> GateResult:
 
     evidence_parts: list[str] = []
     all_passed = True
+    skipped_blocking = False
     for cmd in commands:
         cwd = frontend_dir if cmd[0] == "npm" else REPO_ROOT
         returncode, output = _run(cmd, cwd)
         passed = returncode == 0
         all_passed = all_passed and passed
+        if SKIPPED_BLOCKING_MARKER in output:
+            skipped_blocking = True
         evidence_parts.append(
             f"$ {' '.join(cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
             f"exit={returncode}\n{_truncate(output)}"
+        )
+    if skipped_blocking:
+        # An untested claim is not a passing gate — the same rule
+        # `_gate_provenance` enforces for hand-forged provenance, one door
+        # over. pytest exits 0 on a skipped test, so exit code alone would
+        # read this as a pass; it isn't one. Deliberately `fail`, not a
+        # distinct non-pass status: SCHEMA.yaml's gate_status vocabulary
+        # doesn't have a "ran but something was unproven" state, and
+        # inventing one here would let developer_loop go green by matching
+        # a status check.py/gate.py don't fail-close on. `fail` is also the
+        # actionable framing — the remedy (start the compose Postgres
+        # stack, or export DATABASE_URL for a remapped local port) is a
+        # real fix, not a state to route around.
+        all_passed = False
+        evidence_parts.append(
+            f"{SKIPPED_BLOCKING_MARKER} detected in test output above — infra claims went "
+            "unproven this run (compose Postgres unreachable). Not a pass: start the database "
+            "(`docker compose up -d --build`, or export DATABASE_URL if it's remapped locally) "
+            "and rerun."
         )
     status = "pass" if all_passed else "fail"
     return GateResult(
