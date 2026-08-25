@@ -103,12 +103,24 @@ def find_distinguishable_routes(routes: list[APIRoute], client_factory: ClientFa
         if method in {"POST", "PUT", "PATCH"}:
             kwargs["json"] = {}
 
-        # RED stub (docs/harness-fix-plan.md U5): both requests are issued,
-        # but nothing is compared, so no mismatch can ever be reported.
-        # test_a_route_leaking_membership_existence_is_detected_red below
-        # must fail until this actually compares the two responses.
-        client_factory(ELSEWHERE).request(method, path, **kwargs)
-        client_factory(UNKNOWN).request(method, path, **kwargs)
+        response_elsewhere = client_factory(ELSEWHERE).request(method, path, **kwargs)
+        response_unknown = client_factory(UNKNOWN).request(method, path, **kwargs)
+
+        if response_elsewhere.status_code != response_unknown.status_code:
+            mismatches.append(
+                Mismatch(
+                    route_id(route),
+                    f"status {response_elsewhere.status_code} ({ELSEWHERE}) != "
+                    f"{response_unknown.status_code} ({UNKNOWN})",
+                )
+            )
+        elif response_elsewhere.text != response_unknown.text:
+            mismatches.append(
+                Mismatch(
+                    route_id(route),
+                    f"body differs: {response_elsewhere.text!r} ({ELSEWHERE}) != {response_unknown.text!r} ({UNKNOWN})",
+                )
+            )
 
     return mismatches
 
