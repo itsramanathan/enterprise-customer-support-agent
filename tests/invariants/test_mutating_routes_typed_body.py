@@ -86,14 +86,23 @@ def _reads_body_off_a_raw_request(endpoint: object) -> bool:
 
 def mutating_routes_with_untyped_body(routes: list[APIRoute]) -> list[Violation]:
     """The check itself, factored out so the RED fixture and the real app
-    run identical logic.
-
-    RED stub (docs/harness-fix-plan.md U5): always reports no violations,
-    so test_a_raw_dict_body_is_detected_red and
-    test_a_manually_parsed_request_body_is_detected_red below fail until
-    this is implemented for real.
-    """
-    return []
+    run identical logic."""
+    violations = []
+    for route in routes:
+        if not is_mutating(route):
+            continue
+        if _declares_typed_body(route):
+            continue
+        if route.dependant.body_params:
+            # Body param(s) present but none is a Pydantic model — e.g. a
+            # raw `dict` annotation, which FastAPI happily accepts as a
+            # body param without any field validation.
+            violations.append(Violation(route_id(route), "declares a body parameter that is not a Pydantic model"))
+        elif _reads_body_off_a_raw_request(route.endpoint):
+            violations.append(Violation(route_id(route), "parses the request body manually via a raw Request object"))
+        # else: no body declared and none read manually -> genuinely
+        # bodyless (e.g. POST /logout) -> not a violation.
+    return violations
 
 
 def test_every_mutating_route_has_a_typed_body_at_head() -> None:
