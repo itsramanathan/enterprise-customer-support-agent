@@ -17,4 +17,7 @@ created_at: 2026-08-22
 last_verified: 2026-08-22
 superseded_by: null
 state: ACTIVE
-last_verified_sha: f0d023e72edaea1047065e90135122e45808a0cd
+last_verified_sha: e2fa8cd6c517337f46a50f88660cbfee26bf4d9d
+stale: true
+stale_reason: e2e/tests/agents-list.spec.ts changed since last_verified_sha=f0d023e72edaea1047065e90135122e45808a0cd;
+  stale, withheld from retrieval until re-verified

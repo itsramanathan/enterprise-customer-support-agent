@@ -8,13 +8,13 @@ severity: critical
 derived_from:
 - EXP-0001
 proof:
-  path: tests/api/test_auth_session.py
-  command: pytest -q tests/api/test_auth_session.py
-proof_kind: unit
-quantification: per-instance
+  path: tests/invariants/test_session_token_path.py
+  command: pytest -q tests/invariants/test_session_token_path.py
+proof_kind: static
+quantification: universal
 proof_status: passing
 created_at: 2026-08-22
 last_verified: 2026-08-22
 superseded_by: null
 state: ACTIVE
-last_verified_sha: f0d023e72edaea1047065e90135122e45808a0cd
+last_verified_sha: e2fa8cd6c517337f46a50f88660cbfee26bf4d9d
