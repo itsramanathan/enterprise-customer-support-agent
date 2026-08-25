@@ -1,12 +1,19 @@
-"""HAR-005, gate.py's side: `BACKEND_DEV_LOOP_COMMANDS` records
+"""HAR-005, gate.py's side: `BACKEND_DEV_LOOP_COMMANDS` used to record
 `["python3", "-m", "pytest", "-q"]`. `python3` is PATH-resolved — a policy,
 not an interpreter — the same exposure check.py already had and fixed via
-tools/harness/_hermetic_exec.bind_to_interpreter. This tests the list-aware
-adapter added for gate.py (`bind_argv_to_interpreter`, living in the shared
-module rather than reimplemented here) and, critically, tests it the way
-the bug was actually found: by running a command under a HOSTILE PATH and
-showing the bound form still resolves to the real interpreter while the
-unbound form does not.
+tools/harness/_hermetic_exec.bind_to_interpreter for its (string-form,
+recorded-by-someone-else) `proof.command`. gate.py's commands are lists it
+builds itself, so there was never an interpreter to recover: the fix is to
+name `sys.executable` directly in BACKEND_DEV_LOOP_COMMANDS, no adapter and
+no shared-module rewriting involved (a list-aware variant of
+`bind_to_interpreter` was tried first and rejected — see gate.py's
+BACKEND_DEV_LOOP_COMMANDS comment — because it would have been shared
+machinery for a problem this call site does not have).
+
+This tests it the way the bug was actually found, per the team lead's ask:
+by running a command under a HOSTILE PATH and showing the direct-bound
+form still resolves to the real interpreter while a naive `python3`-named
+form does not.
 """
 from __future__ import annotations
 
@@ -19,32 +26,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from tools.harness import _hermetic_exec, gate
+from tools.harness import gate
 
 
-def test_bind_argv_rewrites_bare_pytest():
-    bound, hermetic = _hermetic_exec.bind_argv_to_interpreter(["pytest", "-q"])
-    assert hermetic is True
-    assert bound == [sys.executable, "-m", "pytest", "-q"]
-
-
-def test_bind_argv_rewrites_python3_dash_m():
-    bound, hermetic = _hermetic_exec.bind_argv_to_interpreter(
-        ["python3", "-m", "mypy", "src", "tools/harness", "tests"]
-    )
-    assert hermetic is True
-    assert bound == [sys.executable, "-m", "mypy", "src", "tools/harness", "tests"]
-
-
-def test_bind_argv_leaves_non_python_commands_unchanged():
-    argv = ["npm", "run", "lint"]
-    bound, hermetic = _hermetic_exec.bind_argv_to_interpreter(argv)
-    assert hermetic is False
-    assert bound == argv
-
-
-def test_bind_argv_empty_list_is_a_noop():
-    assert _hermetic_exec.bind_argv_to_interpreter([]) == ([], False)
+def test_backend_dev_loop_commands_name_sys_executable_directly():
+    """No 'python3', no 'python' — every backend command's interpreter
+    token is the absolute sys.executable path itself."""
+    for cmd in gate.BACKEND_DEV_LOOP_COMMANDS:
+        assert cmd[0] == sys.executable
+        assert os.path.isabs(cmd[0])
+        assert cmd[0] not in ("python3", "python")
 
 
 def test_run_developer_loop_executes_sys_executable_not_the_literal_python3(tmp_path, monkeypatch):
@@ -68,6 +59,16 @@ def test_run_developer_loop_executes_sys_executable_not_the_literal_python3(tmp_
         assert os.path.isabs(cmd[0])
 
 
+def test_run_developer_loop_records_interpreter_provenance(tmp_path, monkeypatch):
+    """A future reader must be able to tell which interpreter produced a
+    passing developer_loop claim — the field that would have let HAR-005
+    be diagnosed in seconds instead of five confused runs."""
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gate, "_run", lambda cmd, cwd: (0, "ok"))
+    result = gate.run_developer_loop(dry_run=False)
+    assert f"interpreter: {sys.executable}" in result.evidence
+
+
 def _make_hostile_python3(bin_dir: Path) -> Path:
     """A fake `python3` on PATH that is obviously NOT a real interpreter —
     it just echoes a distinctive marker and fails, so a test can tell
@@ -81,33 +82,36 @@ def _make_hostile_python3(bin_dir: Path) -> Path:
     return shim
 
 
-def test_bound_command_ignores_a_hostile_path_python3(tmp_path, monkeypatch):
+def test_bound_command_ignores_a_hostile_path_python3(tmp_path):
     """The exact reproduction shape of HAR-005, run for real: put a fake
     `python3` first on PATH that would visibly fail if invoked, then run
-    the BOUND command under that same hostile PATH. It must still succeed
-    and must never trigger the shim — because sys.executable is an
-    absolute path, subprocess.run never consults PATH for it at all.
-    Contrast: running the UNBOUND ['python3', '-m', 'pytest', '--version']
-    under the identical PATH DOES hit the shim, reproducing HAR-005 to make
-    the fix's necessity concrete rather than assumed."""
+    gate.py's ACTUAL BACKEND_DEV_LOOP_COMMANDS entry (sys.executable-named)
+    under that same hostile PATH. It must still succeed and must never
+    trigger the shim — because sys.executable is an absolute path,
+    subprocess.run never consults PATH for it at all. Contrast: running the
+    NAIVE `['python3', '-m', 'pytest', '--version']` under the identical
+    PATH DOES hit the shim, reproducing HAR-005 to make the fix's necessity
+    concrete rather than assumed."""
     bin_dir = tmp_path / "hostile_bin"
     bin_dir.mkdir()
     _make_hostile_python3(bin_dir)
     hostile_path = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
 
-    unbound = ["python3", "-m", "pytest", "--version"]
-    unbound_result = subprocess.run(
-        unbound, env={**os.environ, "PATH": hostile_path}, capture_output=True, text=True
+    naive = ["python3", "-m", "pytest", "--version"]
+    naive_result = subprocess.run(
+        naive, env={**os.environ, "PATH": hostile_path}, capture_output=True, text=True
     )
-    assert "HOSTILE-SHIM-INVOKED" in unbound_result.stderr, (
-        "test setup is broken: the hostile shim was not reached by the unbound command, "
+    assert "HOSTILE-SHIM-INVOKED" in naive_result.stderr, (
+        "test setup is broken: the hostile shim was not reached by the naive command, "
         "so this test cannot demonstrate anything about the fix"
     )
 
-    bound, hermetic = _hermetic_exec.bind_argv_to_interpreter(["python3", "-m", "pytest", "--version"])
-    assert hermetic is True
+    bound_pytest_cmd = next(cmd for cmd in gate.BACKEND_DEV_LOOP_COMMANDS if "pytest" in cmd)
     bound_result = subprocess.run(
-        bound, env={**os.environ, "PATH": hostile_path}, capture_output=True, text=True
+        [*bound_pytest_cmd[:-1], "--version"],  # keep the interpreter+module, swap -q for --version
+        env={**os.environ, "PATH": hostile_path},
+        capture_output=True,
+        text=True,
     )
     assert "HOSTILE-SHIM-INVOKED" not in bound_result.stderr
     assert bound_result.returncode == 0, bound_result.stderr

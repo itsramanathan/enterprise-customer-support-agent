@@ -8,6 +8,14 @@ the workflow file's actual `run:` steps and asserts they match
 gate.BACKEND_DEV_LOOP_COMMANDS, so the two can't silently re-diverge — a
 change to either side without the other fails this test, in CI as well as
 locally.
+
+Comparison is over the TOOL-AND-ARGS portion only (everything after
+element 0), not the full command. The interpreters are expected to
+differ: gate.py binds directly to `sys.executable` (HAR-005 — a workflow
+file cannot reference the interpreter that will actually run it, so CI
+necessarily still names the literal `python3`). That difference is
+correct, not drift; comparing it would make this test fail on the fix it
+exists to protect.
 """
 from __future__ import annotations
 
@@ -43,28 +51,47 @@ def _step_run_commands(step_name: str) -> list[str]:
     raise AssertionError(f"no step named {step_name!r} found in {WORKFLOW_PATH}")
 
 
+def _tool_and_args(cmd: list[str]) -> list[str]:
+    """Drop the leading interpreter token — the part that legitimately
+    differs between CI's literal `python3` and gate.py's `sys.executable`."""
+    return cmd[1:]
+
+
 def test_ci_pytest_command_matches_gate_py():
     ci_command = _step_run_commands("Run tests")
-    assert ["python3", "-m", "pytest", "-q"] in gate.BACKEND_DEV_LOOP_COMMANDS
-    assert ci_command == ["python3", "-m", "pytest", "-q"]
+    assert ci_command[0] in ("python3", "python")
+    assert _tool_and_args(ci_command) == ["-m", "pytest", "-q"]
+
+    matching = [cmd for cmd in gate.BACKEND_DEV_LOOP_COMMANDS if _tool_and_args(cmd) == ["-m", "pytest", "-q"]]
+    assert matching, (
+        f"CI runs 'pytest -q' but no command in gate.BACKEND_DEV_LOOP_COMMANDS matches it "
+        f"(tool-and-args only): {gate.BACKEND_DEV_LOOP_COMMANDS!r}"
+    )
+    assert matching[0][0] == sys.executable, "gate.py's pytest command must bind to sys.executable (HAR-005)"
 
 
 def test_ci_mypy_command_matches_gate_py():
     ci_command = _step_run_commands("Run type check")
-    assert ci_command in gate.BACKEND_DEV_LOOP_COMMANDS, (
-        f"CI runs {ci_command!r} but gate.py's BACKEND_DEV_LOOP_COMMANDS does not contain it — "
-        "the local developer_loop gate no longer type-checks the same scope CI does."
+
+    matching = [
+        cmd for cmd in gate.BACKEND_DEV_LOOP_COMMANDS if _tool_and_args(cmd) == _tool_and_args(ci_command)
+    ]
+    assert matching, (
+        f"CI runs {ci_command!r} but no command in gate.BACKEND_DEV_LOOP_COMMANDS matches its "
+        f"tool-and-args {_tool_and_args(ci_command)!r} — the local developer_loop gate no "
+        "longer type-checks the same scope CI does."
     )
+    assert matching[0][0] == sys.executable, "gate.py's mypy command must bind to sys.executable (HAR-005)"
 
 
 def test_gate_py_does_not_check_a_narrower_scope_than_ci():
     """Belt-and-suspenders on the exact regression: CI's mypy scope must be
     a subset of (here, equal to) what gate.py runs, so a developer can never
     see local green on something CI's wider scope would reject."""
-    ci_mypy = set(_step_run_commands("Run type check"))
+    ci_mypy = set(_tool_and_args(_step_run_commands("Run type check")))
     gate_mypy_commands = [cmd for cmd in gate.BACKEND_DEV_LOOP_COMMANDS if "mypy" in cmd]
     assert gate_mypy_commands, "gate.py's BACKEND_DEV_LOOP_COMMANDS has no mypy invocation at all"
-    gate_mypy = set(gate_mypy_commands[0])
+    gate_mypy = set(_tool_and_args(gate_mypy_commands[0]))
     assert ci_mypy <= gate_mypy, (
         f"CI's mypy command {ci_mypy} checks paths gate.py's {gate_mypy} does not — "
         "gate.py must check at least everything CI checks."
