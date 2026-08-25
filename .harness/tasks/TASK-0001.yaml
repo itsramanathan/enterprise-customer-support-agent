@@ -34,46 +34,37 @@ agent: orchestrator (multi-agent Phase 0 build + background security review)
 gates:
   developer_loop:
     status: fail
-    base_sha: 65554bd3bca3ec5262c5ced8674225f7a67ab59f
-    head_sha: 65554bd3bca3ec5262c5ced8674225f7a67ab59f
+    base_sha: ef27bc745108b38241eae78ccad5c1ff5753e888
+    head_sha: ef27bc745108b38241eae78ccad5c1ff5753e888
     tree_clean: true
     command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy src
       tools/harness tests; npm run lint; npm run typecheck; npm run test
     evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
       \ [ 20%]\n........................................................................ [\
-      \ 40%]\n........................................F............................... [ 61%]\n\
+      \ 40%]\n.......................................F................................ [ 61%]\n\
       ........................................................................ [ 81%]\n..................................................................\
       \       [100%]\n=================================== FAILURES ===================================\n\
-      _______________ test_sanctioned_exceptions_have_no_dead_entries ________________\n\n\
-      \    def test_sanctioned_exceptions_have_no_dead_entries() -> None:\n        \"\"\"\
-      The other half of the property, added to close F4: a\n        SANCTIONED_EXCEPTIONS\
-      \ entry that does NOT correspond to a currently-\n        raised finding is stale and\
-      \ must FAIL — not warn, not pass silently.\n        A warning here is exactly how the\
-      \ list starts accumulating again: it\n        would let a repaired entry sit forever\
-      \ looking like due diligence\n        while quietly pre-forgiving the next recurrence\
-      \ of that same finding.\n        Together with the test above, SANCTIONED_EXCEPTIONS\
-      \ can only ever\n        describe live, owned, currently-true exceptions — nothing more,\
-      \ and\n        (via this test) nothing stale left behind either.\"\"\"\n        findings\
-      \ = check.run_all(repo_root=REPO_ROOT, write=False)\n        seen = {(f.check_id, f.record)\
-      \ for f in findings if f.blocking}\n    \n        dead = set(SANCTIONED_EXCEPTIONS)\
-      \ - seen\n>       assert not dead, (\n            f\"SANCTIONED_EXCEPTIONS entries no\
-      \ longer correspond to a live finding: {dead}. \"\n            \"The condition they\
-      \ described appears repaired — delete these entries. If \"\n            \"this fails\
-      \ intermittently (present on some runs, absent on others), that is \"\n            \"\
-      evidence the underlying issue is still flapping, not fully fixed — say so \"\n     \
-      \       \"rather than deleting the entry to make the test pass.\"\n        )\nE    \
-      \   AssertionError: SANCTIONED_EXCEPTIONS entries no longer correspond to a live finding:\
-      \ {('gate.unprovenanced_pass', 'TASK-0001.browser_qa'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0002.browser_qa'), ('gate.unprovenanced_pass', 'TASK-0001.developer_loop'),\
-      \ ('gate.unprovenanced_pass', 'TASK-0002.developer_loop'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass', 'TASK-0002.agentic_loop')}.\
-      \ The condition they described appears repaired — delete these entries. If this fails\
-      \ intermittently (present on some runs, absent on others), that is evidence the underlying\
-      \ issue is still flapping, not fully fixed — say so rather than deleting the entry to\
-      \ make the test pass.\nE       assert not {('gate.unprovenanced_pass', 'TASK-0001.agentic_loop'),\
-      \ ('gate.unprovenanced_pass', 'TASK-0001.browser_qa'), ('gate.un...c_loop'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0002.browser_qa'), ('gate.unprovenanced_pass', 'TASK-0002.developer_loop')}\n\
-      \ntests/harness/test_check.py:1514: AssertionError\n===============================\
+      _ test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions _\n\
+      \n    def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions()\
+      \ -> None:\n        \"\"\"Scoped to BLOCKING findings — the ones that actually determine\
+      \ exit\n        code. Non-blocking findings (e.g. memory.stale WARNs from\n        check_stale_memory)\
+      \ are informational, consumed by retrieval, and\n        expected to come and go as\
+      \ ordinary drift is flagged — they are not\n        part of the \"check.py refuses X\"\
+      \ property this test asserts, and\n        sanctioning every WARN by name would itself\
+      \ become the kind of\n        accumulating allowlist this test exists to prevent.\"\"\
+      \"\n        findings = check.run_all(repo_root=REPO_ROOT, write=False)\n        seen\
+      \ = {(f.check_id, f.record) for f in findings if f.blocking}\n    \n        unsanctioned\
+      \ = seen - set(SANCTIONED_EXCEPTIONS)\n>       assert not unsanctioned, (\n        \
+      \    f\"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. \"\n  \
+      \          \"Either this is a real defect (fix it, or route it to whoever owns the \"\
+      \n            \"affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS.\"\
+      \n        )\nE       AssertionError: check.py raised finding(s) with no sanctioned owner:\
+      \ {('gate.unprovenanced_pass', 'TASK-0002.agentic_loop'), ('gate.unprovenanced_pass',\
+      \ 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass', 'TASK-0001.browser_qa')}. Either\
+      \ this is a real defect (fix it, or route it to whoever owns the affected record), or\
+      \ it needs a named, owned entry in SANCTIONED_EXCEPTIONS.\nE       assert not {('gate.unprovenanced_pass',\
+      \ 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass', 'TASK-0001.browser_qa'), ('gate.unprovenanced_pass',\
+      \ 'TASK-0002.agentic_loop')}\n\ntests/harness/test_check.py:1479: AssertionError\n===============================\
       \ warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
       \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
@@ -82,8 +73,8 @@ gates:
       \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
       \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
       \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n===========================\
-      \ short test summary info ============================\nFAILED tests/harness/test_check.py::test_sanctioned_exceptions_have_no_dead_entries\n\
-      1 failed, 3\n... [truncated, 33 more chars]\n\n$ /opt/anaconda3/bin/python3 -m mypy\
+      \ short test summary info ============================\nFAILED tests/harness/test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions\n\
+      1 failed, 353 passed, 16 warnings in 39.92s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy\
       \ src tools/harness tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46:\
       \ note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286: note: By default\
@@ -93,13 +84,13 @@ gates:
       \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
       \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
       \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  16:10:52\n\
-      \   Duration  137ms (transform 191ms, setup 0ms, import 234ms, tests 40ms, environment\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  16:16:17\n\
+      \   Duration  120ms (transform 186ms, setup 0ms, import 220ms, tests 37ms, environment\
       \ 0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
-    evidence_digest: c0b4dbbd4cde09eb4fdb5d67db7f4b28527036ba527ff6291cb586dde2e96761
+    evidence_digest: 38944b3041dff78306e9b6a4be03b38eb6febdc25e31f554a9a75bfb79326967
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T23:11:18.947127+00:00'
+    ran_at: '2026-08-25T23:16:44.095766+00:00'
   agentic_loop:
     status: pass
     base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
@@ -116,32 +107,32 @@ gates:
     ran_at: '2026-08-25T23:11:19.251036+00:00'
   browser_qa:
     status: pass
-    base_sha: 65554bd3bca3ec5262c5ced8674225f7a67ab59f
-    head_sha: 65554bd3bca3ec5262c5ced8674225f7a67ab59f
+    base_sha: ef27bc745108b38241eae78ccad5c1ff5753e888
+    head_sha: ef27bc745108b38241eae78ccad5c1ff5753e888
     tree_clean: true
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
     evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (3.4s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ the last-saved draft, not the dirty value (3.5s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (4.1s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ the active published version (4.2s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
       \ and Playground Overview agree nothing is live (4.3s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (2.3s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
-      \ renders its phase-labelled coming-next card (2.4s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.5s)\n\
+      \ (2.5s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ renders its phase-labelled coming-next card (2.6s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (3.7s)\n\
       \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (732ms)\n  ✓   8 [chromium] ›\
+      \ renders the not-found surface, not the agent's data (719ms)\n  ✓   8 [chromium] ›\
       \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
-      \ redirect hop, not a loop (219ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ redirect hop, not a loop (227ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
       \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (1.2s)\n\
       \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
-      \ shows the no-published-configuration empty state (2.4s)\n\n  10 passed (25.6s)\n"
-    evidence_digest: c566d41b45909e9dadfc90abfb1908c4cd3b7e2fb54b7b88d8a5746a0ddffc8c
+      \ shows the no-published-configuration empty state (2.5s)\n\n  10 passed (26.3s)\n"
+    evidence_digest: 6dc3e360694114ec9e2567137225f2cd6729be16fe1cebce6f8e30758e97a04c
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T23:11:18.947127+00:00'
+    ran_at: '2026-08-25T23:16:44.095766+00:00'
 commits:
 - 37f2bc6
 - 672f65d
@@ -163,4 +154,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-25T23:11:19.251036+00:00'
+updated_at: '2026-08-25T23:16:44.095766+00:00'
