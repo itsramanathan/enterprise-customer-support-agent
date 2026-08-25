@@ -45,7 +45,8 @@ retrieval:
   - INV-QA-0001
   skills: []
 worktree: null
-agent: "orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit, slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth body validation)"
+agent: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit, slice2 config
+  versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth body validation)'
 gates:
   developer_loop:
     status: fail
@@ -118,26 +119,27 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 79d5d4b6d55ade58055936d4ccbf61db1688956e
-    head_sha: 7e54c07715f1614607d2b1fec07d1e63ff4c9004
+    head_sha: 3b324a31443be709306d0c6eba3ecdb643dc20d1
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 79d5d4b..7e54c07715f1614607d2b1fec07d1e63ff4c9004
+    command: review.py TASK-0002 --verdict pass --range 79d5d4b..3b324a31443be709306d0c6eba3ecdb643dc20d1
       --reviewer phase1-independent-reviewer (fable)
-    evidence: 'Independent review, distinct from implementer. Verified all three DoD claims
-      by reading code: require_membership has one raise site so non-membership is indistinguishable
-      from non-existence; get_active_config joins on agents.status=''published'' so archived
-      agents serve nothing; publish locks agent then draft in one transaction and migration
-      0005 forbids mutating published rows at the DB level; agent-status-display derives ''Live:
-      vN'' only for status=published. Real defects found, judged non-breaching: verify_session
-      raises ValueError on a signed cookie with malformed user_id (reproduced; reachable only
-      by a SESSION_SECRET holder); staging accepts the seeded IdP (a gap IN frozen contract
-      section 2, which mandates fail-closed only for production, not a breach OF it); 13 connect
-      sites with no pool. Bound to committed product state; carries while ''git log 319ca25..HEAD
+    evidence: 'Independent review, reviewer distinct from implementer. All three DoD claims
+      verified by reading code: single raise site in require_membership makes non-membership
+      indistinguishable from non-existence; get_active_config joins on agents.status=''published''
+      so archived agents serve nothing; publish locks agent then draft in one transaction
+      and migration 0005 forbids mutating published rows at the DB level. Real defects found
+      and judged non-breaching: verify_session raises ValueError on a signed cookie with malformed
+      user_id (reproduced; reachable only by a SESSION_SECRET holder); staging accepts the
+      seeded IdP (a gap IN frozen contract section 2, not a breach OF it); 13 connect sites
+      with no pool. Bound to committed product state; carries while ''git log 319ca25..HEAD
       -- src frontend e2e migrations'' is empty (verified empty at record time).'
-    evidence_digest: 90d258b8d6c2b2dfa751b573a612d6896837ef873a376b06166b3950f1673843
-    diff_sha256: a921ced82573fb39c5b19b439f3b36806d8047b1870510e49f1856c1eb998ebc
+    evidence_digest: 0a09b7b734940387e6ba2cb30d5cc0b5ed24527a79be61a9d759817189cd5199
+    diff_sha256: 725df8a45f4ef3b577143de4fa75fb315c7d639fa8933dcf80a109cee89f2c38
     reviewer: phase1-independent-reviewer (fable)
-    implementer: null
-    ran_at: '2026-08-25T22:01:58.998252+00:00'
+    implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
+      slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
+      body validation)'
+    ran_at: '2026-08-25T22:07:32.500372+00:00'
   browser_qa:
     status: pass
     base_sha: c914ebb074754548f39e975d38b401f6ec039bfa
@@ -170,4 +172,4 @@ commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-25T22:03:30.141001+00:00'
+updated_at: '2026-08-25T22:07:32.500372+00:00'
