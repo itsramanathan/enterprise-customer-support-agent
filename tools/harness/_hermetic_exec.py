@@ -16,12 +16,17 @@ recorded `proof.command`. `python3 -m pytest` is NOT sufficient either —
 `python3` also resolves through PATH. Only `sys.executable`, the
 interpreter THIS process is itself running under, is genuinely bound.
 
-Shared between tools/harness/check.py (proof-liveness) and
-tools/harness/gate.py (BACKEND_DEV_LOOP_COMMANDS), which has the same
-exposure (`["python3", "-m", "pytest", "-q"]`) — so the two don't grow
-independent, driftable reimplementations of the same rule. That is the
-same reason tools/harness/_gate_provenance.py exists: we have already been
-bitten once by check.py and gate.py disagreeing about a shared rule.
+`bind_to_interpreter` is for tools/harness/check.py specifically: check.py
+has to recover an interpreter from a `proof.command` STRING someone else
+recorded, which is a parsing problem — hence the regex rewriter.
+tools/harness/gate.py's BACKEND_DEV_LOOP_COMMANDS had the same exposure
+(`["python3", "-m", "pytest", "-q"]`) but a different shape of problem: it
+is a list gate.py builds itself, so there was never an interpreter to
+recover — gate.py binds directly to `sys.executable` at the constant's
+definition, no rewriter involved (see that file's comment). What IS shared
+between the two is `interpreter_provenance()` below: the evidence format
+both sides stamp onto a passing claim, so a reader can tell which
+interpreter actually ran it regardless of which tool wrote the record.
 """
 
 from __future__ import annotations
@@ -68,31 +73,6 @@ def bind_to_interpreter(command: str) -> tuple[str, bool]:
             rest = stripped[m.end() - len(tool):]
             return f"{prefix}{shlex.quote(sys.executable)} -m {rest}", True
     return command, False
-
-
-def bind_argv_to_interpreter(argv: list[str]) -> tuple[list[str], bool]:
-    """List-form counterpart of `bind_to_interpreter`, for a caller
-    (gate.py's BACKEND_DEV_LOOP_COMMANDS) that builds commands as argv
-    lists for `subprocess.run`, not shell strings. Rewrites a bare
-    `pytest`/`mypy`, or a PATH-resolved `python3 -m <tool>` / `python -m
-    <tool>`, leading invocation to run under `sys.executable`. Returns
-    (possibly-rewritten argv, whether a rewrite happened). Non-Python
-    commands (`npm run ...`, `npx playwright test ...`) are returned
-    unchanged.
-
-    Deliberately NOT a second implementation of the matching rule: this
-    round-trips through `bind_to_interpreter`'s string form (join, bind,
-    split) so the regex logic that decides what counts as a Python-tool
-    invocation lives in exactly one place, not two that can drift the way
-    gate.py and check.py already drifted once over head_sha freshness and
-    once over gate provenance — see tools/harness/_gate_provenance.py's
-    module docstring for that history."""
-    if not argv:
-        return argv, False
-    bound_str, hermetic = bind_to_interpreter(shlex.join(argv))
-    if not hermetic:
-        return argv, False
-    return shlex.split(bound_str), True
 
 
 def interpreter_provenance() -> dict[str, str]:

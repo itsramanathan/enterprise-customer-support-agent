@@ -3,14 +3,18 @@
     python3 -m tools.harness.gate TASK-0001 [--dry-run]
 
 Gates, per .harness/tasks/SCHEMA.yaml:
-  developer_loop  - runnable here: `python3 -m pytest -q` + `python3 -m mypy
-                     src tools/harness tests` (kept identical to
+  developer_loop  - runnable here: `sys.executable -m pytest -q` +
+                     `sys.executable -m mypy src tools/harness tests`
+                     (tool-and-args kept identical to
                      .github/workflows/python-ci.yml — see
-                     BACKEND_DEV_LOOP_COMMANDS), plus frontend
-                     lint/typecheck/test if frontend/package.json exists.
-                     A SKIPPED-BLOCKING infra test (compose Postgres
-                     unreachable) fails this gate even though pytest exits
-                     0 — an untested claim is not a passing gate.
+                     BACKEND_DEV_LOOP_COMMANDS; the interpreter itself is
+                     bound directly to sys.executable, not the literal
+                     `python3` CI names, per HAR-005 — see that constant's
+                     comment), plus frontend lint/typecheck/test if
+                     frontend/package.json exists. A SKIPPED-BLOCKING infra
+                     test (compose Postgres unreachable) fails this gate
+                     even though pytest exits 0 — an untested claim is not
+                     a passing gate.
   agentic_loop    - NOT automatable by this script. A human or a reviewing
                     agent has to actually read the diff and judge it; this
                     script cannot fake that judgment. `review.py` is the sole
@@ -49,7 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness import _gate_provenance
-from tools.harness import _hermetic_exec
+from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._store import load_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -75,14 +79,36 @@ _GATE_PY_OWNED_GATES = ("developer_loop", "browser_qa")
 # problem warrants for two lines. A test that fails the moment they diverge
 # again is the right amount of structure: it can't silently drift twice.
 #
-# `python3 -m X` rather than bare `X`: tests/ has no tests/__init__.py, so
-# pytest's prepend import mode roots at tests/, not repo root, and a bare
-# `pytest` invocation cannot import `tools.harness` — verified broken on
-# this repo. `-m` puts the cwd on sys.path first, which is what CI relies
-# on and what this must match.
+# `-m X` rather than bare `X`: tests/ has no tests/__init__.py, so pytest's
+# prepend import mode roots at tests/, not repo root, and a bare `pytest`
+# invocation cannot import `tools.harness` — verified broken on this repo.
+# `-m` puts the cwd on sys.path first, which is what CI relies on and what
+# the tool-and-args portion here must match.
+#
+# The interpreter is `sys.executable`, not the string "python3" — HAR-005.
+# `python3` is PATH-resolved: it names a policy ("whichever interpreter the
+# calling shell picks first"), not an interpreter, and the exact
+# reproduction was a test importing mypy at runtime, passing under
+# anaconda's `pytest` (mypy installed there) and failing under a
+# framework-build `pytest` (mypy absent), both invoked identically. Only
+# sys.executable — the interpreter THIS process is itself running under, the
+# one `pip install -e '.[dev]'` populated — is genuinely bound. This is a
+# constant a caller BUILDS, not a string someone recorded and this tool has
+# to parse back apart to recover an interpreter from (that parsing problem
+# is what tools/harness/_hermetic_exec.bind_to_interpreter solves for
+# check.py's proof.command); there is no interpreter to lose here, so
+# naming it directly is the whole fix — no adapter, no indirection through
+# a shared rewriter for a problem this call site doesn't have.
+#
+# python-ci.yml necessarily still names the interpreter as the literal
+# `python3` — a workflow file cannot reference sys.executable, since that
+# path is only known once a Python process is already running. So the two
+# lists are expected to differ in element 0 and agree on everything after
+# it; test_developer_loop_ci_parity.py compares the tool-and-args portion,
+# not the full list, for exactly this reason.
 BACKEND_DEV_LOOP_COMMANDS: list[list[str]] = [
-    ["python3", "-m", "pytest", "-q"],
-    ["python3", "-m", "mypy", "src", "tools/harness", "tests"],
+    [sys.executable, "-m", "pytest", "-q"],
+    [sys.executable, "-m", "mypy", "src", "tools/harness", "tests"],
 ]
 
 # Substring `tests/api/conftest.py`'s `_skip_blocking` fixture writes into
@@ -146,34 +172,27 @@ def run_developer_loop(dry_run: bool) -> GateResult:
     evidence_parts: list[str] = []
     all_passed = True
     skipped_blocking = False
-    interpreter_note: dict[str, str] | None = None
     for cmd in commands:
         cwd = frontend_dir if cmd[0] == "npm" else REPO_ROOT
-        # HAR-005: a bare `pytest`/`mypy`, or even `python3 -m X`, resolves
-        # through PATH to whatever interpreter the CALLING shell picks
-        # first — not necessarily the one `pip install -e '.[dev]'`
-        # populated. Only sys.executable is genuinely bound. The recorded
-        # BACKEND_DEV_LOOP_COMMANDS constant stays `python3 -m X` (that's
-        # what test_developer_loop_ci_parity.py compares against
-        # python-ci.yml, and what a human reads); the binding happens only
-        # at execution time, here — same split (record the portable form,
-        # bind at run time) check.py already established for proof.command.
-        bound_cmd, hermetic = _hermetic_exec.bind_argv_to_interpreter(cmd)
-        if hermetic and interpreter_note is None:
-            interpreter_note = _hermetic_exec.interpreter_provenance()
-        returncode, output = _run(bound_cmd, cwd)
+        returncode, output = _run(cmd, cwd)
         passed = returncode == 0
         all_passed = all_passed and passed
         if SKIPPED_BLOCKING_MARKER in output:
             skipped_blocking = True
         evidence_parts.append(
-            f"$ {' '.join(bound_cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
+            f"$ {' '.join(cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
             f"exit={returncode}\n{_truncate(output)}"
         )
-    if interpreter_note is not None:
-        evidence_parts.append(
-            f"interpreter: {interpreter_note['interpreter']} (python {interpreter_note['python_version']})"
-        )
+    # HAR-005 provenance: BACKEND_DEV_LOOP_COMMANDS is already bound to
+    # sys.executable at the source (no separate binding step needed — see
+    # that constant's comment), so this is unconditional, not "if a
+    # rewrite happened" the way check.py's proof.command binding is. A
+    # future reader must be able to tell whether a passing claim was made
+    # under a different interpreter than theirs — the field that would
+    # have let HAR-005 be diagnosed in seconds instead of five confused runs.
+    evidence_parts.append(
+        "interpreter: {interpreter} (python {python_version})".format(**interpreter_provenance())
+    )
     if skipped_blocking:
         # An untested claim is not a passing gate — the same rule
         # `_gate_provenance` enforces for hand-forged provenance, one door
