@@ -179,6 +179,51 @@ def _tree_is_clean(cwd: Path) -> bool | None:
     return output.strip() == ""
 
 
+# Paths whose commits don't invalidate a gate's freshness. Deliberately
+# narrow: ONLY the task ledger records themselves. Recording a verdict (or
+# gate.py rerunning) necessarily creates a commit that touches these paths
+# and only these paths, and that commit must not retroactively stale-out the
+# very verdict it just committed — see `_recorded_head_is_fresh`. A change
+# to gate.py/review.py themselves (tools/harness/**) or to a test
+# (tests/**) is NOT exempted: a changed tool or test genuinely invalidates
+# evidence produced by the previous version of it.
+LEDGER_PATH_PREFIX = ".harness/tasks/"
+
+
+def _recorded_head_is_fresh(recorded_head: str | None, current_head: str | None, cwd: Path) -> bool:
+    """A recorded `head_sha` is fresh if it equals current HEAD, OR if it is
+    an ancestor of current HEAD and every commit between them touches only
+    ledger paths (LEDGER_PATH_PREFIX). The second case is what makes an
+    exit-0 state reachable at all: writing a gate's result, or committing
+    that write, is itself a ledger-only commit that must not immediately
+    stale out the verdict it just recorded. The moment any intervening
+    commit touches anything else — real code, tests, tooling — freshness is
+    refused; that is the actual invalidation signal (evidence about code
+    state X does not describe code state X+1)."""
+    if recorded_head is None or current_head is None:
+        return False
+    if recorded_head == current_head:
+        return True
+
+    is_ancestor_rc, _ = _run(["git", "merge-base", "--is-ancestor", recorded_head, current_head], cwd)
+    if is_ancestor_rc != 0:
+        return False  # not an ancestor (or an unresolvable/unrelated sha) -> not fresh
+
+    rev_list_rc, rev_list_out = _run(["git", "rev-list", f"{recorded_head}..{current_head}"], cwd)
+    if rev_list_rc != 0:
+        return False
+    intervening_commits = rev_list_out.split()
+
+    for commit in intervening_commits:
+        diff_rc, diff_out = _run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd)
+        if diff_rc != 0:
+            return False
+        changed_files = [line for line in diff_out.splitlines() if line]
+        if any(not f.startswith(LEDGER_PATH_PREFIX) for f in changed_files):
+            return False  # a non-ledger file changed after the verdict was recorded
+    return True
+
+
 def _dump_yaml(path: Path, data: Any) -> None:
     import yaml
 
@@ -233,9 +278,11 @@ def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
 def _required_gates_pass_fresh(task_id: str) -> tuple[bool, str]:
     """Fail-closed evaluation of a task's recorded gates against the ledger
     on disk (post-write). Every one of the three required gates must be
-    `pass` with a `head_sha` equal to the repo's current HEAD.
-    `pending`/`skipped` always fail this check regardless of which gate
-    carries them — an untested or unreviewed claim is not a passing gate.
+    `pass` with a fresh `head_sha` — see `_recorded_head_is_fresh`: equal to
+    current HEAD, or an ancestor of it reached only through commits that
+    touched ledger paths. `pending`/`skipped` always fail this check
+    regardless of which gate carries them — an untested or unreviewed claim
+    is not a passing gate.
 
     `tree_clean` is recorded on every gate for provenance (see
     `_write_results` / review.py) but is deliberately NOT re-checked here:
@@ -256,10 +303,11 @@ def _required_gates_pass_fresh(task_id: str) -> tuple[bool, str]:
         if status != "pass":
             reasons.append(f"{gate_name}: status={status!r} (required: pass)")
             continue
-        if current_head is None or gate.get("head_sha") != current_head:
+        recorded_head = gate.get("head_sha")
+        if not _recorded_head_is_fresh(recorded_head, current_head, REPO_ROOT):
             reasons.append(
-                f"{gate_name}: stale — recorded head_sha={gate.get('head_sha')!r}, "
-                f"current HEAD={current_head!r}"
+                f"{gate_name}: stale — recorded head_sha={recorded_head!r}, "
+                f"current HEAD={current_head!r} (not reachable through ledger-only commits)"
             )
     return (not reasons), "; ".join(reasons)
 
