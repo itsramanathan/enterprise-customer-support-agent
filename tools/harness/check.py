@@ -230,6 +230,51 @@ def check_status_gate_entailment(
     return findings
 
 
+def check_gate_unprovenanced_pass(
+    tasks: list[dict[str, Any]], current_head: str | None, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """The complementary half of entailment, and where the real hole was:
+    check_status_gate_entailment above only validates gate provenance for
+    tasks at `verified` — deliberately, since that's what SCHEMA.yaml's
+    entailment rule is actually about. But a gate claiming `status: pass`
+    is the SAME CLAIM regardless of what the task's overall status is, and
+    nothing was checking it for `gated` tasks at all. That is not a
+    hypothetical: TASK-0001 and TASK-0002 both carry six such gates in the
+    live ledger right now — every gate on both tasks claims `status: pass`
+    with zero of base_sha/head_sha/tree_clean/command/evidence_digest/
+    reviewer/implementer set — and check.py reported 0 findings for them,
+    because both tasks are `gated`, not `verified`. These are the
+    historical records the whole rebuild exists to make trustworthy, not
+    a constructed adversarial case.
+
+    Runs over EVERY task regardless of status and flags any gate whose
+    `status` is `pass` but which gate_is_valid_pass rejects. Distinct
+    finding id from entailment.verified on purpose: this isn't "this
+    task's declared status overclaims what its gates support" (that's
+    entailment's job, and still fires separately for a `verified` task
+    with a bad gate) — it's "this individual gate record asserts a pass
+    that nothing backs," true independent of whatever status word sits
+    next to it."""
+    findings: list[Finding] = []
+    for task in tasks:
+        tid = task.get("id", "?")
+        gates = task.get("gates") or {}
+        for gate_name, gate in gates.items():
+            if (gate or {}).get("status") != "pass":
+                continue
+            ok, reason = gate_is_valid_pass(gate_name, gate or {}, current_head, repo_root)
+            if not ok:
+                findings.append(
+                    Finding(
+                        True,
+                        "gate.unprovenanced_pass",
+                        f"{tid}.{gate_name}",
+                        f"gate claims status: pass but is not a genuine pass: {reason}",
+                    )
+                )
+    return findings
+
+
 # --- 3. proof liveness -------------------------------------------------------
 
 
@@ -865,6 +910,7 @@ def run_all(
     findings += check_discovery_non_vacuous(tasks, invariants, doc_pointers)
     findings += check_schema_conformance(schema, tasks)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
+    findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
 
     if write:

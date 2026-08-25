@@ -315,6 +315,81 @@ def test_entailment_ignores_non_verified_status() -> None:
     assert check.check_status_gate_entailment([task], current_head="a") == []
 
 
+# --- gate.unprovenanced_pass: the complementary check, any status --------------
+
+
+def test_gate_unprovenanced_pass_flags_a_bare_pass_on_a_gated_task() -> None:
+    """CRITICAL regression test, encoding the real incident directly: a
+    `gated` task (NOT verified — check_status_gate_entailment above
+    deliberately doesn't look at it) with a gate that's just
+    `{status: pass}` and nothing else must produce a finding. Before this
+    check existed, it produced none — TASK-0001 and TASK-0002 each carry
+    six such gates in the live ledger right now, and check.py reported 0
+    findings for all of them."""
+    task = {
+        "id": "TASK-0020",
+        "status": "gated",
+        "gates": {"developer_loop": {"status": "pass"}},
+    }
+
+    findings = check.check_gate_unprovenanced_pass([task], current_head="a")
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "gate.unprovenanced_pass"
+    assert findings[0].record == "TASK-0020.developer_loop"
+    assert "missing provenance field" in findings[0].message
+
+
+def test_gate_unprovenanced_pass_checks_every_task_status_not_just_gated() -> None:
+    """Deliberately status-agnostic — a bare pass is the same lie whether
+    the task is proposed, in-progress, gated, or complete."""
+    task = {
+        "id": "TASK-0021",
+        "status": "in-progress",
+        "gates": {"browser_qa": {"status": "pass"}},
+    }
+    findings = check.check_gate_unprovenanced_pass([task], current_head="a")
+    assert len(findings) == 1
+
+
+def test_gate_unprovenanced_pass_silent_on_a_provenance_complete_pass(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+    complete_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    task = {"id": "TASK-0022", "status": "gated", "gates": {"developer_loop": complete_gate}}
+
+    assert check.check_gate_unprovenanced_pass([task], current_head=head, repo_root=repo) == []
+
+
+def test_gate_unprovenanced_pass_silent_on_a_non_pass_gate() -> None:
+    """A pending/fail/skipped gate isn't claiming anything false — only a
+    declared `pass` is a claim this check verifies."""
+    task = {"id": "TASK-0023", "status": "gated", "gates": {"developer_loop": {"status": "pending"}}}
+    assert check.check_gate_unprovenanced_pass([task], current_head="a") == []
+
+
+def test_gate_unprovenanced_pass_is_distinct_from_entailment_verified() -> None:
+    """A `verified` task with a bad gate raises BOTH findings — they're
+    different claims (the task's declared status overclaims vs. this
+    specific gate record asserts a pass nothing backs) that both happen to
+    be true here, not duplicates of each other."""
+    task = {"id": "TASK-0024", "status": "verified", "gates": {"developer_loop": {"status": "pass"}}}
+
+    entailment_findings = check.check_status_gate_entailment([task], current_head="a")
+    unprovenanced_findings = check.check_gate_unprovenanced_pass([task], current_head="a")
+
+    assert any(
+        f.check_id == "entailment.verified" and f.record == "TASK-0024.developer_loop"
+        for f in entailment_findings
+    )
+    assert len(unprovenanced_findings) == 1
+    assert unprovenanced_findings[0].check_id == "gate.unprovenanced_pass"
+    assert unprovenanced_findings[0].record == "TASK-0024.developer_loop"
+
+
 # --- 3. proof liveness --------------------------------------------------------
 
 
@@ -1383,7 +1458,32 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # and stays empty until a real, currently-firing finding needs one — see
 # test_sanctioned_exceptions_have_no_dead_entries below, which makes the
 # next stale entry fail loudly instead of silently outliving its cause.
-SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {}
+#
+# Reopened for check_gate_unprovenanced_pass (team-lead directive): six
+# real, currently-firing findings, one per gate on TASK-0001/TASK-0002 —
+# every gate on both tasks claims `status: pass` with none of
+# base_sha/head_sha/tree_clean/command/evidence_digest/reviewer/
+# implementer set. These are historical records from before those schema
+# fields existed, not forgeries, and I do NOT own .harness/ data (U12 is
+# concurrently re-running these gates for real — see kickoff message).
+# EXPECTED to go red per the team-lead directive that added this check;
+# each entry names U12 as owner and is deleted the moment U12's re-run
+# lands real provenance, per the same F4 bidirectional discipline as the
+# rest of this dict (test_sanctioned_exceptions_have_no_dead_entries below
+# will fail loudly if any of these outlives U12's fix).
+_UNPROVENANCED_GATE_REASON = (
+    "historical gate record predating base_sha/head_sha/tree_clean/command/"
+    "evidence_digest/reviewer/implementer — U12 is re-running this gate for real; "
+    "delete this entry the moment that lands"
+)
+SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("gate.unprovenanced_pass", "TASK-0001.developer_loop"): _UNPROVENANCED_GATE_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.agentic_loop"): _UNPROVENANCED_GATE_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _UNPROVENANCED_GATE_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.developer_loop"): _UNPROVENANCED_GATE_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.agentic_loop"): _UNPROVENANCED_GATE_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _UNPROVENANCED_GATE_REASON,
+}
 
 
 def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
