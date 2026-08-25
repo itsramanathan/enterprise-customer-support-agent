@@ -674,6 +674,138 @@ def test_stale_memory_write_mode_persists_stale_flag_for_retrieve_py(tmp_path: P
     assert "proof.py" in on_disk["stale_reason"]
 
 
+def test_stale_memory_clears_stale_flag_once_the_record_is_current_again(tmp_path: Path) -> None:
+    """One-way latch fix (U7's finding, repointing INV-SEC-0001): a record
+    hand-cleared by a human because the mechanism never wrote `stale:
+    false` back is the tell that the mechanism is incomplete. Once
+    last_verified_sha is advanced past the proof file's last change,
+    `stale`/`stale_reason` must self-clear under --write."""
+    repo = _init_git_repo(tmp_path)
+    proof_file = repo / "proof.py"
+    proof_file.write_text("v1\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "add proof", cwd=repo)
+    old_sha = _git("rev-parse", "HEAD", cwd=repo)
+    proof_file.write_text("v2\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "change proof", cwd=repo)
+    new_sha = _git("rev-parse", "HEAD", cwd=repo)
+
+    harness_dir = tmp_path / ".harness"
+    inv_id = "INV-TEST-0044"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        {
+            "id": inv_id,
+            "last_verified_sha": old_sha,
+            "proof": {"path": "proof.py"},
+            "stale": True,
+            "stale_reason": "some earlier drift",
+        },
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+    check.check_stale_memory(invariants, repo_root=repo, harness_dir=harness_dir, write=True)
+    assert check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")["stale"] is True
+
+    # Re-verified: last_verified_sha now postdates the file's last change.
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    on_disk["last_verified_sha"] = new_sha
+    _write_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml", on_disk)
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    findings = check.check_stale_memory(invariants, repo_root=repo, harness_dir=harness_dir, write=True)
+
+    assert findings == []
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["stale"] is False
+    assert on_disk["stale_reason"] is None
+
+
+def test_stale_memory_does_not_auto_clear_a_flapping_browser_proof(tmp_path: Path) -> None:
+    """The browser/infra caution mirrored from proof_status: the proof
+    file being unchanged is not evidence a browser/infra proof is
+    trustworthy (it can flap with no code change — see INV-QA-0001).
+    `stale` only auto-clears for these kinds when proof_status also
+    currently reads `passing`."""
+    repo = _init_git_repo(tmp_path)
+    proof_file = repo / "spec.ts"
+    proof_file.write_text("v1\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "add spec", cwd=repo)
+    current_sha = _git("rev-parse", "HEAD", cwd=repo)
+
+    harness_dir = tmp_path / ".harness"
+    inv_id = "INV-TEST-0045"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        {
+            "id": inv_id,
+            "last_verified_sha": current_sha,
+            "proof": {"path": "spec.ts"},
+            "proof_kind": "browser",
+            "proof_status": "broken",  # still flapping, not currently passing
+            "stale": True,
+            "stale_reason": "some earlier drift",
+        },
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    findings = check.check_stale_memory(invariants, repo_root=repo, harness_dir=harness_dir, write=True)
+
+    assert findings == []  # file itself hasn't changed, so no new stale finding
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["stale"] is True  # NOT auto-cleared — proof_status isn't "passing"
+
+
+def test_run_all_reloads_invariants_between_proof_liveness_and_later_checks(tmp_path: Path) -> None:
+    """Ordering artifact (team-lead finding): within a single --write
+    pass, check_stale_memory used to run against the PRE-restamp
+    last_verified_sha loaded before check_proof_liveness wrote its update,
+    so a record fixed earlier in the same pass could be misreported stale
+    by a later step in that same pass. This is the end-to-end proof that
+    run_all() reloads between them."""
+    repo = _init_git_repo(tmp_path)
+    test_file = repo / "test_ok.py"
+    test_file.write_text("def test_ok(): assert True\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "add test", cwd=repo)
+    initial_sha = _git("rev-parse", "HEAD", cwd=repo)
+    test_file.write_text("def test_ok(): assert True  # touched\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "touch test", cwd=repo)
+    current_head = _git("rev-parse", "HEAD", cwd=repo)
+
+    harness_dir = repo / ".harness"
+    _write_yaml(harness_dir / "tasks" / "SCHEMA.yaml", SCHEMA_FIXTURE)
+    _write_yaml(harness_dir / "kickoff.yaml", {"project": "fixture", "phases": []})
+    inv_id = "INV-TEST-0046"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        {
+            "id": inv_id,
+            "statement": "A scoped statement.",
+            "severity": "high",
+            "state": "ACTIVE",
+            "proof_status": "broken",
+            "last_verified_sha": initial_sha,  # predates the touch commit -> stale
+            "proof": {"path": "test_ok.py", "command": "pytest -q test_ok.py"},
+        },
+    )
+    _write_yaml(harness_dir / "learned" / "evals" / "README.yaml", {"evals": []})
+
+    findings = check.run_all(harness_dir, write=True, repo_root=repo)
+
+    # check_proof_liveness passes and restamps last_verified_sha to
+    # current_head in this same pass; check_stale_memory (run after the
+    # reload) must see that fresh sha, not the pre-restamp one, and so
+    # must find nothing stale.
+    stale_findings = [f for f in findings if f.check_id == "memory.stale"]
+    assert stale_findings == []
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["last_verified_sha"] == current_head
+    assert on_disk["proof_status"] == "passing"
+
+
 # --- non-vacuity of discovery (team-lead directive, post-U1-review) -----------
 
 

@@ -595,20 +595,44 @@ def check_stale_memory(
     deleted or rewritten here (other than the `stale`/`stale_reason` flag
     itself under --write). retrieve.py (U4) withholds a record on ANY of
     `stale: true`, `proof_status: broken`, or `state: STALE` — this check
-    writes the first."""
+    writes the first.
+
+    `stale` must not be a one-way latch, the same class of bug as
+    `proof_status` getting stuck on `broken` (see check_proof_liveness):
+    U7 hit it concretely repointing INV-SEC-0001's proof — a genuinely
+    current record stayed `stale: true` until it was hand-cleared, because
+    nothing ever wrote `stale: false` back. So under --write, a record
+    found NOT stale here has its `stale`/`stale_reason` cleared if they
+    were previously set.
+
+    Caution mirrored from proof_status: for proof_kind browser/infra,
+    "the proof file hasn't changed" is not by itself evidence the proof is
+    trustworthy — these kinds can flap pass/fail with no code change (see
+    INV-QA-0001). Only auto-clear `stale` for these kinds when the
+    invariant's OWN proof_status also currently reads `passing` (i.e. this
+    same run — or the ordering fix in run_all() that reloads invariants
+    after check_proof_liveness's restamp — has already established the
+    proof is not just unchanged but actually verified)."""
     findings: list[Finding] = []
     for inv in invariants:
         sha = inv.get("last_verified_sha")
         path = (inv.get("proof") or {}).get("path")
         if not sha or not path:
             continue
+        iid = inv.get("id", "?")
         rc, out = _run_shell(f"git diff --name-only {sha} HEAD -- {path}", repo_root)
         if rc == 0 and out.strip():
-            iid = inv.get("id", "?")
             reason = f"{path} changed since last_verified_sha={sha}; stale, withheld from retrieval until re-verified"
             findings.append(Finding(False, "memory.stale", iid, reason))
             if write and harness_dir is not None:
                 _stamp_invariant(harness_dir, iid, stale=True, stale_reason=reason)
+        elif write and harness_dir is not None and inv.get("stale") is True:
+            proof_kind = inv.get("proof_kind") or _infer_proof_kind(
+                (inv.get("proof") or {}).get("command") or ""
+            )
+            if proof_kind in ("browser", "infra") and inv.get("proof_status") != "passing":
+                continue
+            _stamp_invariant(harness_dir, iid, stale=False, stale_reason=None)
     return findings
 
 
@@ -750,6 +774,20 @@ def run_all(
     findings += check_schema_conformance(schema, tasks)
     findings += check_status_gate_entailment(tasks, current_head)
     findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
+
+    if write:
+        # Ordering artifact (team-lead finding): check_proof_liveness may
+        # have just restamped proof_status/last_verified_sha on disk.
+        # Every check below reads invariant fields proof_liveness can
+        # mutate — evaluating them against the PRE-write snapshot loaded
+        # above would judge a record against values already superseded in
+        # this same pass (e.g. stale-memory computing staleness from a
+        # last_verified_sha that was stale when read but has since been
+        # advanced, or evals-drift comparing against a pre-restamp
+        # proof_status). Reload so every remaining check sees what's
+        # actually on disk right now.
+        invariants = load_invariants(harness_dir)
+
     findings += check_quantification_mismatch(invariants)
     findings += check_evals_drift(harness_dir, invariants)
     findings += check_stale_memory(invariants, repo_root=repo_root, harness_dir=harness_dir, write=write)
@@ -757,8 +795,13 @@ def run_all(
     findings += check_kickoff_consistency(kickoff, tasks)
 
     if write:
-        # Re-read: proof liveness may have just stamped proof_status/
-        # last_verified_sha above, and the emitted file must reflect that.
+        # Re-read once more: check_stale_memory may have just cleared or
+        # set stale/stale_reason above (on top of proof_liveness's earlier
+        # restamp), and the emitted evals file should reflect the latest
+        # on-disk state even though stale/stale_reason aren't fields it
+        # emits — this stays cheap and keeps "reload before the next
+        # consumer" a consistent rule rather than an exception for the
+        # last step.
         invariants = load_invariants(harness_dir)
         emit_evals_readme(harness_dir, invariants)
 
