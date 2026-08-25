@@ -80,5 +80,9 @@ jobs:
             exit 1
           fi
 
+      # Includes tests/: a type-level guard (NavigableTargets NewType) in
+      # tests/invariants/test_page_routes_have_browser_coverage.py only
+      # bites when mypy is pointed at tests/ — narrower scope would let the
+      # guard exist without CI ever checking it.
       - name: Run type check
-        run: mypy src tools/harness
+        run: python3 -m mypy src tools/harness tests
