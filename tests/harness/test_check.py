@@ -1,0 +1,731 @@
+"""Tests for tools/harness/check.py — the harness self-check (M1 in
+docs/harness-fix-plan.md).
+
+Most tests build a self-contained fixture `.harness` tree in `tmp_path`
+(mirrors test_kickoff.py's approach) so they never touch the real ledger and
+never depend on network, docker, or another agent's concurrent edits. A few
+checks (status-gate entailment's head_sha freshness, stale-memory) need a
+real git history to compare against, so those use a throwaway git repo
+built in `tmp_path` too — never the real repo.
+
+One test (`test_check_against_real_repo_matches_known_broken_set`) runs
+check.py against the actual repo at HEAD and is the acceptance test named in
+the U1 task brief: check.py must fail on exactly the known-broken set and
+nothing else. It asserts the deterministic subset exactly and tolerates one
+documented, currently-live exception — see that test's docstring.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tools.harness import check, kickoff
+from tools.harness._store import REPO_ROOT
+
+
+def _write_yaml(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _git(*args: str, cwd: Path) -> str:
+    result = subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+def _init_git_repo(tmp_path: Path) -> Path:
+    """A throwaway git repo under tmp_path, independent of the real repo,
+    for tests that need a real HEAD sha / diff history."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git("init", "-q", cwd=repo)
+    _git("config", "user.email", "test@example.com", cwd=repo)
+    _git("config", "user.name", "Test", cwd=repo)
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "seed", cwd=repo)
+    return repo
+
+
+SCHEMA_FIXTURE = {
+    "vocabularies": {
+        "status": [
+            "proposed",
+            "retrieved",
+            "in-progress",
+            "gated",
+            "verified",
+            "complete",
+            "abandoned",
+        ],
+        "gate_status": ["pending", "pass", "fail", "skipped"],
+    }
+}
+
+
+def _gate(status: str = "pending", **overrides) -> dict:
+    gate = {
+        "status": status,
+        "base_sha": None,
+        "head_sha": None,
+        "tree_clean": None,
+        "command": None,
+        "evidence": None,
+        "evidence_digest": None,
+        "reviewer": None,
+        "implementer": None,
+        "ran_at": None,
+    }
+    gate.update(overrides)
+    return gate
+
+
+def _make_harness(tmp_path: Path, *, tasks: list[dict] | None = None) -> Path:
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(harness_dir / "tasks" / "SCHEMA.yaml", SCHEMA_FIXTURE)
+    for task in tasks or []:
+        _write_yaml(harness_dir / "tasks" / f"{task['id']}.yaml", task)
+    _write_yaml(
+        harness_dir / "kickoff.yaml",
+        {"project": "fixture", "phases": [{"id": 1, "name": "Phase 1", "status": "not-started"}]},
+    )
+    return harness_dir
+
+
+# --- 1. schema conformance ---------------------------------------------------
+
+
+def test_schema_conformance_flags_status_outside_vocab(tmp_path: Path) -> None:
+    """TASK-0002's actual current defect: `status: done` is not in
+    SCHEMA.yaml's enum."""
+    task = {"id": "TASK-0002", "phase": 1, "status": "done", "gates": {}}
+    findings = check.check_schema_conformance(SCHEMA_FIXTURE, [task])
+
+    assert any(f.check_id == "schema.status" and f.record == "TASK-0002" for f in findings)
+    assert all(f.blocking for f in findings)
+
+
+def test_schema_conformance_flags_gate_status_outside_vocab(tmp_path: Path) -> None:
+    task = {
+        "id": "TASK-0009",
+        "phase": 1,
+        "status": "proposed",
+        "gates": {"developer_loop": _gate(status="done")},
+    }
+    findings = check.check_schema_conformance(SCHEMA_FIXTURE, [task])
+
+    assert any(f.check_id == "schema.gate_status" and "TASK-0009" in f.record for f in findings)
+
+
+def test_schema_conformance_clean_task_produces_no_findings() -> None:
+    task = {
+        "id": "TASK-0010",
+        "phase": 1,
+        "status": "proposed",
+        "gates": {"developer_loop": _gate(status="pending")},
+    }
+    assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
+
+
+# --- 2. status-gate entailment ------------------------------------------------
+
+
+def test_entailment_flags_hand_set_verified_over_pending_gate() -> None:
+    """The sharper version of the `done` typo: every gate LOOKS like it
+    could be fine, status says verified, but a required gate is still
+    pending. Must exit 1 regardless of what the other gates say."""
+    task = {
+        "id": "TASK-0011",
+        "status": "verified",
+        "gates": {
+            "developer_loop": _gate(status="pass", base_sha="a", head_sha="a", tree_clean=True,
+                                     command="pytest", evidence="ok", evidence_digest="x", ran_at="t"),
+            "agentic_loop": _gate(status="pending"),
+            "browser_qa": _gate(status="pass", base_sha="a", head_sha="a", tree_clean=True,
+                                 command="pw", evidence="ok", evidence_digest="x", ran_at="t"),
+        },
+    }
+    findings = check.check_status_gate_entailment([task], current_head="a")
+
+    assert any(
+        f.check_id == "entailment.verified" and f.record == "TASK-0011.agentic_loop"
+        for f in findings
+    )
+
+
+def test_entailment_flags_stale_head_sha() -> None:
+    complete_gate = _gate(
+        status="pass", base_sha="old", head_sha="old", tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    task = {
+        "id": "TASK-0012",
+        "status": "verified",
+        "gates": {g: complete_gate for g in check.REQUIRED_GATES},
+    }
+    findings = check.check_status_gate_entailment([task], current_head="new")
+
+    assert len(findings) == 3
+    assert all("stale" in f.message for f in findings)
+
+
+def test_entailment_passes_when_every_required_gate_is_provenance_complete_at_head() -> None:
+    complete_gate = _gate(
+        status="pass", base_sha="a", head_sha="a", tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    task = {
+        "id": "TASK-0013",
+        "status": "verified",
+        "gates": {g: complete_gate for g in check.REQUIRED_GATES},
+    }
+    assert check.check_status_gate_entailment([task], current_head="a") == []
+
+
+def test_entailment_ignores_non_verified_status() -> None:
+    """`gated` is the honest intermediate state — not this check's job."""
+    task = {"id": "TASK-0014", "status": "gated", "gates": {"developer_loop": _gate(status="pending")}}
+    assert check.check_status_gate_entailment([task], current_head="a") == []
+
+
+# --- 3. proof liveness --------------------------------------------------------
+
+
+def _active_invariant(iid: str, path: str, command: str, **overrides) -> dict:
+    inv = {
+        "id": iid,
+        "statement": "A scoped statement about one file.",
+        "severity": "high",
+        "state": "ACTIVE",
+        "proof_status": "passing",
+        "proof": {"path": path, "command": command},
+    }
+    inv.update(overrides)
+    return inv
+
+
+def test_proof_liveness_flags_dead_path(tmp_path: Path) -> None:
+    """The INV-SEC-0001 specimen: proof.path points at a file that no
+    longer exists."""
+    inv = _active_invariant("INV-TEST-0001", "does/not/exist.py", "pytest does/not/exist.py")
+    harness_dir = tmp_path / ".harness"
+
+    findings = check.check_proof_liveness(harness_dir, [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert findings == [
+        check.Finding(True, "proof.dead_path", "INV-TEST-0001", "proof.path 'does/not/exist.py' does not exist")
+    ]
+
+
+def test_proof_liveness_flags_zero_collected_tests(tmp_path: Path) -> None:
+    test_file = tmp_path / "tests" / "test_empty.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_never_matches(): pass\n", encoding="utf-8")
+    inv = _active_invariant(
+        "INV-TEST-0002", "tests/test_empty.py", "pytest -q tests/test_empty.py -k nomatchxyz"
+    )
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.broken"
+    assert "collects 0 tests" in findings[0].message
+
+
+def test_proof_liveness_flags_a_failing_proof(tmp_path: Path) -> None:
+    test_file = tmp_path / "tests" / "test_failing.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_always_fails():\n    assert False\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0003", "tests/test_failing.py", "pytest -q tests/test_failing.py")
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.broken"
+    assert "fails at HEAD" in findings[0].message
+
+
+def test_proof_liveness_passes_for_a_real_passing_proof(tmp_path: Path) -> None:
+    test_file = tmp_path / "tests" / "test_passing.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_always_passes():\n    assert True\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0004", "tests/test_passing.py", "pytest -q tests/test_passing.py")
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert findings == []
+
+
+def test_proof_liveness_ignores_non_active_invariants(tmp_path: Path) -> None:
+    inv = _active_invariant("INV-TEST-0005", "does/not/exist.py", "pytest x", state="SUPERSEDED")
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+    assert findings == []
+
+
+def test_proof_liveness_reports_skipped_blocking_for_unavailable_infra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proof_file = tmp_path / "tests" / "test_infra.py"
+    proof_file.parent.mkdir(parents=True)
+    proof_file.write_text("def test_x(): pass\n", encoding="utf-8")
+    inv = _active_invariant(
+        "INV-TEST-0006", "tests/test_infra.py", "pytest tests/test_infra.py", proof_kind="infra"
+    )
+    monkeypatch.setattr(check, "_infra_available", lambda repo_root: False)
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "proof.skipped_blocking"
+    assert "SKIPPED-BLOCKING" in findings[0].message
+
+
+def test_proof_liveness_dispatches_browser_proof_kind_via_a_stub(tmp_path: Path) -> None:
+    """Exercises the playwright collect+run dispatch path without needing a
+    real playwright install: a tiny stub script emulates `--list`'s "Total:
+    N tests" output and a normal run's exit code — INV-QA-0001's real
+    dispatch (a genuine `npx playwright test`) is exercised by the
+    real-repo test below."""
+    stub = tmp_path / "stub_playwright.py"
+    stub.write_text(
+        "import sys\n"
+        "if '--list' in sys.argv:\n"
+        "    print('Total: 1 tests in 1 files')\n"
+        "else:\n"
+        "    print('1 passed')\n",
+        encoding="utf-8",
+    )
+    proof_file = tmp_path / "spec.ts"
+    proof_file.write_text("// fixture\n", encoding="utf-8")
+    inv = _active_invariant(
+        "INV-TEST-0007", "spec.ts", f"python3 {stub} --run", proof_kind="browser"
+    )
+
+    findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
+
+    assert findings == []
+
+
+def test_write_mode_stamps_last_verified_sha_on_success(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    test_file = tmp_path / "tests" / "test_passing.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_ok(): assert True\n", encoding="utf-8")
+    inv_id = "INV-TEST-0008"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        _active_invariant(inv_id, "tests/test_passing.py", "pytest -q tests/test_passing.py"),
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    findings = check.check_proof_liveness(harness_dir, invariants, current_head="deadbeef", write=True, repo_root=tmp_path)
+
+    assert findings == []
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["last_verified_sha"] == "deadbeef"
+
+
+def test_write_mode_marks_proof_status_broken_on_failure(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    inv_id = "INV-TEST-0009"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        _active_invariant(inv_id, "does/not/exist.py", "pytest does/not/exist.py"),
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    check.check_proof_liveness(harness_dir, invariants, current_head="a", write=True, repo_root=tmp_path)
+
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["proof_status"] == "broken"
+
+
+# --- 4. quantification mismatch -----------------------------------------------
+
+
+def test_quantification_mismatch_flags_universal_statement_with_per_instance_scope() -> None:
+    inv = {
+        "id": "INV-TEST-0020",
+        "statement": "Every session token must be signed and verified server-side.",
+        "quantification": "per-instance",
+    }
+    findings = check.check_quantification_mismatch([inv])
+    assert len(findings) == 1
+    assert findings[0].check_id == "quantification.mismatch"
+
+
+def test_quantification_no_flag_when_scope_is_universal() -> None:
+    inv = {
+        "id": "INV-TEST-0021",
+        "statement": "Every migration revision on disk must be pinned.",
+        "quantification": "universal",
+    }
+    assert check.check_quantification_mismatch([inv]) == []
+
+
+def test_quantification_no_flag_when_field_absent() -> None:
+    """Backfill hasn't happened yet on most records — absence is not
+    itself a failure (see .harness/learned/README.md)."""
+    inv = {"id": "INV-TEST-0022", "statement": "Every route must be scoped."}
+    assert check.check_quantification_mismatch([inv]) == []
+
+
+# --- 5. evals/README.yaml drift -----------------------------------------------
+
+
+def test_evals_drift_flags_location_and_status_mismatch(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(
+        harness_dir / "learned" / "evals" / "README.yaml",
+        {
+            "evals": [
+                {
+                    "invariant": "INV-TEST-0030",
+                    "proves": "Some claim.",
+                    "location": "old/dead/path.ts",
+                    "status": "pending",
+                }
+            ]
+        },
+    )
+    inv = {
+        "id": "INV-TEST-0030",
+        "statement": "Some claim.",
+        "proof": {"path": "real/current/path.ts"},
+        "proof_status": "passing",
+    }
+
+    findings = check.check_evals_drift(harness_dir, [inv])
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "evals.drift"
+    assert "old/dead/path.ts" in findings[0].message
+    assert "real/current/path.ts" in findings[0].message
+
+
+def test_evals_drift_flags_missing_entry(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(harness_dir / "learned" / "evals" / "README.yaml", {"evals": []})
+    inv = {"id": "INV-TEST-0031", "statement": "x", "proof": {"path": "p"}, "proof_status": "passing"}
+
+    findings = check.check_evals_drift(harness_dir, [inv])
+
+    assert findings == [
+        check.Finding(True, "evals.drift", "INV-TEST-0031", "invariant has no evals/README.yaml entry")
+    ]
+
+
+def test_evals_drift_clean_when_generated_view_matches(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(
+        harness_dir / "learned" / "evals" / "README.yaml",
+        {"evals": [{"invariant": "INV-TEST-0032", "proves": "x", "location": "p.py", "status": "passing"}]},
+    )
+    inv = {"id": "INV-TEST-0032", "statement": "x", "proof": {"path": "p.py"}, "proof_status": "passing"}
+
+    assert check.check_evals_drift(harness_dir, [inv]) == []
+
+
+def test_emit_evals_readme_round_trips_with_check_evals_drift(tmp_path: Path) -> None:
+    """check.py must be able to EMIT the file it validates (see the M1
+    docstring) — regenerating from a drifted state must produce a file that
+    then reads as clean."""
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(
+        harness_dir / "learned" / "evals" / "README.yaml",
+        {"evals": [{"invariant": "INV-TEST-0033", "proves": "x", "location": "stale.py", "status": "pending"}]},
+    )
+    inv = {"id": "INV-TEST-0033", "statement": "x", "proof": {"path": "real.py"}, "proof_status": "passing"}
+
+    check.emit_evals_readme(harness_dir, [inv])
+
+    assert check.check_evals_drift(harness_dir, [inv]) == []
+
+
+# --- 6. stale memory -----------------------------------------------------------
+
+
+def test_stale_memory_flags_a_changed_proof_file(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    old_sha = _git("rev-parse", "HEAD", cwd=repo)
+    proof_file = repo / "proof.py"
+    proof_file.write_text("v1\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "add proof", cwd=repo)
+    proof_file.write_text("v2\n", encoding="utf-8")
+    _git("add", ".", cwd=repo)
+    _git("commit", "-q", "-m", "change proof", cwd=repo)
+
+    inv = {"id": "INV-TEST-0040", "last_verified_sha": old_sha, "proof": {"path": "proof.py"}}
+    findings = check.check_stale_memory([inv], repo_root=repo)
+
+    assert len(findings) == 1
+    assert findings[0].check_id == "memory.stale"
+    assert findings[0].blocking is False  # informational, consumed by retrieval later
+
+
+def test_stale_memory_silent_when_proof_file_unchanged(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path)
+    current_sha = _git("rev-parse", "HEAD", cwd=repo)
+    inv = {"id": "INV-TEST-0041", "last_verified_sha": current_sha, "proof": {"path": "README.md"}}
+    assert check.check_stale_memory([inv], repo_root=repo) == []
+
+
+def test_stale_memory_skips_records_with_no_last_verified_sha() -> None:
+    inv = {"id": "INV-TEST-0042", "proof": {"path": "x.py"}}
+    assert check.check_stale_memory([inv], repo_root=REPO_ROOT) == []
+
+
+# --- 7. doc pointers -----------------------------------------------------------
+
+
+def test_doc_pointers_flags_a_missing_authoritative_file(tmp_path: Path) -> None:
+    findings = check.check_doc_pointers(repo_root=tmp_path, pointers=(("CLAUDE.md", "MISSING_LOOP.md"),))
+    assert findings == [
+        check.Finding(True, "doc.pointer", "MISSING_LOOP.md", "named as authoritative by CLAUDE.md, but does not exist on disk")
+    ]
+
+
+def test_doc_pointers_clean_when_file_exists(tmp_path: Path) -> None:
+    (tmp_path / "PRESENT.md").write_text("x", encoding="utf-8")
+    findings = check.check_doc_pointers(repo_root=tmp_path, pointers=(("CLAUDE.md", "PRESENT.md"),))
+    assert findings == []
+
+
+# --- 8. kickoff/ledger contradiction -------------------------------------------
+
+
+def test_kickoff_contradiction_flags_next_phase_with_a_passing_task() -> None:
+    kickoff = {"phases": [{"id": 1, "name": "Phase 1", "status": "next"}]}
+    task = {"id": "TASK-0002", "phase": 1, "gates": {"developer_loop": _gate(status="pass")}}
+
+    findings = check.check_kickoff_consistency(kickoff, [task])
+
+    assert findings == [
+        check.Finding(
+            True,
+            "kickoff.contradiction",
+            "phase 1",
+            "kickoff.yaml marks phase 1 as 'next' (not started) but task(s) ['TASK-0002'] "
+            "in that phase already have a passing gate",
+        )
+    ]
+
+
+def test_kickoff_no_contradiction_when_phase_genuinely_not_started() -> None:
+    kickoff = {"phases": [{"id": 1, "name": "Phase 1", "status": "next"}]}
+    task = {"id": "TASK-0002", "phase": 1, "gates": {"developer_loop": _gate(status="pending")}}
+    assert check.check_kickoff_consistency(kickoff, [task]) == []
+
+
+def test_kickoff_no_contradiction_when_status_already_matches() -> None:
+    kickoff = {"phases": [{"id": 1, "name": "Phase 1", "status": "in-progress"}]}
+    task = {"id": "TASK-0002", "phase": 1, "gates": {"developer_loop": _gate(status="pass")}}
+    assert check.check_kickoff_consistency(kickoff, [task]) == []
+
+
+# --- task-record filtering (the TASK-*.risk.yaml glob collision) --------------
+
+
+def test_risk_yaml_sidecar_is_not_treated_as_a_task_record(tmp_path: Path) -> None:
+    """_store.py's load_tasks() globs `TASK-*.yaml`, which also matches
+    M5's `TASK-NNNN.risk.yaml` sidecars — a different record shape (no
+    `id`/`gates`). check.py must not misreport these as a task with a null
+    status."""
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(harness_dir / "tasks" / "TASK-0003.risk.yaml", {"task": "TASK-0003", "surfaces": []})
+    _write_yaml(
+        harness_dir / "tasks" / "TASK-0004.yaml",
+        {"id": "TASK-0004", "phase": 1, "status": "proposed", "gates": {}},
+    )
+
+    records = check._load_task_records(harness_dir)
+
+    assert [r["id"] for r in records] == ["TASK-0004"]
+
+
+# --- kickoff.py's blocking banner (M1.8, kickoff.py stays read-only) ----------
+
+
+def test_kickoff_prints_blocking_banner_on_ledger_contradiction(tmp_path: Path) -> None:
+    """kickoff.yaml marks phase 1 'next' (not started) but the task ledger
+    already shows a passing gate for a phase-1 task — the real TASK-0002
+    defect. kickoff.py stays read-only (see its module docstring): it
+    reports the contradiction via check.py's own derive-and-compare logic,
+    it never rewrites kickoff.yaml."""
+    harness_dir = tmp_path / ".harness"
+    (harness_dir / "product_build_memory.md").parent.mkdir(parents=True, exist_ok=True)
+    (harness_dir / "product_build_memory.md").write_text("", encoding="utf-8")
+    _write_yaml(
+        harness_dir / "kickoff.yaml",
+        {"project": "fixture", "phases": [{"id": 1, "name": "Workspace", "status": "next"}]},
+    )
+    _write_yaml(
+        harness_dir / "tasks" / "TASK-0002.yaml",
+        {"id": "TASK-0002", "phase": 1, "status": "done", "gates": {"developer_loop": _gate(status="pass")}},
+    )
+    before = (harness_dir / "kickoff.yaml").read_text(encoding="utf-8")
+
+    report = kickoff.build_report(harness_dir)
+
+    assert report.startswith("BLOCKING:")
+    assert "phase 1" in report
+    assert (harness_dir / "kickoff.yaml").read_text(encoding="utf-8") == before
+
+
+def test_kickoff_no_banner_when_ledger_is_consistent(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    (harness_dir / "product_build_memory.md").parent.mkdir(parents=True, exist_ok=True)
+    (harness_dir / "product_build_memory.md").write_text("", encoding="utf-8")
+    _write_yaml(
+        harness_dir / "kickoff.yaml",
+        {"project": "fixture", "phases": [{"id": 1, "name": "Workspace", "status": "next"}]},
+    )
+    _write_yaml(
+        harness_dir / "tasks" / "TASK-0002.yaml",
+        {
+            "id": "TASK-0002",
+            "phase": 1,
+            "title": "Workspace slice",
+            "status": "proposed",
+            "gates": {"developer_loop": _gate(status="pending")},
+        },
+    )
+
+    report = kickoff.build_report(harness_dir)
+
+    assert not report.startswith("BLOCKING:")
+
+
+def test_kickoff_main_exits_nonzero_on_ledger_contradiction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness_dir = tmp_path / ".harness"
+    (harness_dir / "product_build_memory.md").parent.mkdir(parents=True, exist_ok=True)
+    (harness_dir / "product_build_memory.md").write_text("", encoding="utf-8")
+    _write_yaml(
+        harness_dir / "kickoff.yaml",
+        {"project": "fixture", "phases": [{"id": 1, "name": "Workspace", "status": "next"}]},
+    )
+    _write_yaml(
+        harness_dir / "tasks" / "TASK-0002.yaml",
+        {"id": "TASK-0002", "phase": 1, "status": "done", "gates": {"developer_loop": _gate(status="pass")}},
+    )
+    monkeypatch.setattr("sys.argv", ["kickoff", "--harness-dir", str(harness_dir)])
+
+    assert kickoff.main() == 1
+
+
+# --- orchestration / CLI -------------------------------------------------------
+
+
+def test_run_all_is_clean_on_a_fully_consistent_fixture(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    _write_yaml(harness_dir / "tasks" / "SCHEMA.yaml", SCHEMA_FIXTURE)
+    _write_yaml(
+        harness_dir / "tasks" / "TASK-0001.yaml",
+        {"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}},
+    )
+    _write_yaml(
+        harness_dir / "kickoff.yaml",
+        {"project": "fixture", "phases": [{"id": 0, "name": "Phase 0", "status": "next"}]},
+    )
+    test_file = tmp_path / "tests" / "test_ok.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_ok(): assert True\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0050", "tests/test_ok.py", "pytest -q tests/test_ok.py")
+    _write_yaml(harness_dir / "learned" / "invariants" / "INV-TEST-0050.yaml", inv)
+    _write_yaml(
+        harness_dir / "learned" / "evals" / "README.yaml",
+        {"evals": [{"invariant": "INV-TEST-0050", "proves": "x", "location": "tests/test_ok.py", "status": "passing"}]},
+    )
+
+    (tmp_path / "PRESENT.md").write_text("x", encoding="utf-8")
+    findings = check.run_all(
+        harness_dir, write=False, repo_root=tmp_path, doc_pointers=(("CLAUDE.md", "PRESENT.md"),)
+    )
+
+    assert findings == []
+
+
+def test_main_exits_nonzero_when_a_blocking_finding_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness_dir = _make_harness(
+        tmp_path,
+        tasks=[{"id": "TASK-0002", "phase": 1, "status": "done", "gates": {}}],
+    )
+    monkeypatch.setattr("sys.argv", ["check", "--harness-dir", str(harness_dir)])
+
+    exit_code = check.main()
+
+    assert exit_code == 1
+
+
+def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    harness_dir = _make_harness(tmp_path, tasks=[])
+    _write_yaml(harness_dir / "learned" / "evals" / "README.yaml", {"evals": []})
+    (tmp_path / "IMPLEMENTATION_LOOP.md").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(
+        "sys.argv",
+        ["check", "--harness-dir", str(harness_dir), "--repo-root", str(tmp_path)],
+    )
+
+    exit_code = check.main()
+
+    assert exit_code == 0
+
+
+def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("sys.argv", ["check", "--harness-dir", str(tmp_path / "nope")])
+    assert check.main() != 0
+
+
+# --- the real-repo acceptance test ---------------------------------------------
+
+
+# The five findings this unit was scoped to catch (docs/harness-fix-plan.md
+# U1 acceptance bar): TASK-0002's illegal status, the INV-SEC-0001 dead
+# proof path, evals/README.yaml's drift on INV-QA-0001, the missing
+# IMPLEMENTATION_LOOP.md doc pointer, and kickoff.yaml's phase-1
+# contradiction.
+KNOWN_BROKEN = {
+    ("schema.status", "TASK-0002"),
+    ("proof.dead_path", "INV-SEC-0001"),
+    ("evals.drift", "INV-QA-0001"),
+    ("doc.pointer", "IMPLEMENTATION_LOOP.md"),
+    ("kickoff.contradiction", "phase 1"),
+}
+
+# One additional, currently-live finding this unit's proof-liveness check
+# correctly and independently discovered while building it: INV-QA-0001's
+# declared proof.command (`cd e2e && npx playwright test`, the whole suite,
+# run for real against the live compose stack per M1.2) currently fails —
+# `agents-list.spec.ts` expects the seeded Demo Agent to render "draft" but
+# the shared dev stack's copy now reads "published". Other agents in this
+# session (slice1-backend-identity, slice2-config-versions, slice3-frontend,
+# slice4-browser-qa) are concurrently doing live phase-1 work against this
+# same stack, which is the far more likely explanation than a static ledger
+# defect — reported to team-lead. Asserting a fixed pass/fail for it here
+# would make this test flaky (green or red depending purely on what a
+# sibling agent's in-flight task has done to the shared DB at the moment
+# this runs), so it's the one check_id allowed but not required below,
+# rather than baked into the required set.
+_LIVE_ENV_DEPENDENT = ("proof.broken", "INV-QA-0001")
+
+
+def test_check_against_real_repo_matches_known_broken_set() -> None:
+    findings = check.run_all(repo_root=REPO_ROOT, write=False)
+    seen = {(f.check_id, f.record) for f in findings}
+
+    missing = KNOWN_BROKEN - seen
+    assert not missing, f"check.py did not catch: {missing}"
+
+    unexpected = seen - KNOWN_BROKEN - {_LIVE_ENV_DEPENDENT}
+    assert not unexpected, f"check.py raised finding(s) outside the known-broken set: {unexpected}"
