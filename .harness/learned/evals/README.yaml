@@ -1,25 +1,23 @@
-# Manifest of evals that prove each invariant. Not tests themselves —
-# a pointer from invariant -> eval location -> status.
-
 evals:
-  - invariant: INV-SEC-0001
-    proves: >
-      Session tokens are signed and verified; unsigned/tampered tokens
-      are rejected.
-    location: frontend/src/lib/auth/session.test.ts
-    status: passing
-  - invariant: INV-DB-0001
-    proves: >
-      An applied Alembic revision's file has not been edited since it
-      was recorded as applied.
-    location: tests/harness/test_migration_immutability.py
-    status: passing
-  - invariant: INV-QA-0001
-    proves: >
-      /agents renders the seeded agent inside its card at the DOM
-      level, not just via a passing unit test.
-    location: not yet written — another agent owns this (Playwright test on /agents)
-    status: pending
+- invariant: INV-DB-0001
+  proves: 'An applied Alembic revision''s file has not been edited since it was recorded as
+    applied.
 
+    '
+  location: tests/harness/test_migration_immutability.py
+  status: passing
+- invariant: INV-QA-0001
+  proves: '/agents renders the seeded agent inside its card at the DOM level, not just via
+    a passing unit test.
+
+    '
+  location: e2e/tests/agents-list.spec.ts
+  status: broken
+- invariant: INV-SEC-0001
+  proves: 'Session tokens are signed and verified; unsigned/tampered tokens are rejected.
+
+    '
+  location: tests/api/test_auth_session.py
+  status: passing
 created_at: 2026-08-22
-last_verified: 2026-08-22
+last_verified: '2026-08-25'
