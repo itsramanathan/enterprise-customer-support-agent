@@ -109,6 +109,17 @@ def lint_risk(risk: dict[str, Any]) -> list[str]:
 
         evidence_texts = _evidence_texts(surface)
         evidence_rows = surface.get("evidence") or []
+        if not evidence_rows:
+            # `evidence: []` satisfies "section present, not None" but
+            # declares zero claims — every coverage check below would then
+            # iterate zero times and report zero gaps, which is
+            # indistinguishable from a genuinely fully-covered surface.
+            # Empty discovery must fail loudly, not pass silently.
+            errors.append(f"surface '{sid}': evidence list is empty — a surface must declare at least one proof claim")
+
+        actors_matrix = (surface.get("actors") or {}).get("matrix") or []
+        if not actors_matrix:
+            errors.append(f"surface '{sid}': actors.matrix is empty — a surface must declare who can and cannot reach it")
 
         # --- every evidence row has a valid, accountable disposition -----
         for row in evidence_rows:
@@ -314,9 +325,28 @@ def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] |
     head_sha = _current_head_sha(repo_root)
     task_commits: list[str] = (task or {}).get("commits") or []
 
-    for surface in risk.get("surfaces") or []:
+    surfaces = risk.get("surfaces") or []
+    if not surfaces:
+        # `for surface in risk.get("surfaces") or []` over an empty list
+        # would otherwise iterate zero times and leave ok=True with no
+        # errors — indistinguishable from a genuinely fully-verified risk
+        # yaml. Zero surfaces discovered must fail loudly, not pass
+        # vacuously (the same failure shape as U5's string-annotation bug:
+        # a check that silently finds nothing looks identical to a clean
+        # pass).
+        result.errors.append("risk yaml declares no surfaces — nothing to verify")
+        result.ok = False
+        result.updated_risk = risk
+        return result
+
+    for surface in surfaces:
         sid = surface.get("id", "<unnamed surface>")
-        for row in surface.get("evidence") or []:
+        evidence_rows = surface.get("evidence") or []
+        if not evidence_rows:
+            result.errors.append(f"surface '{sid}': has no evidence rows — nothing to verify")
+            result.ok = False
+            continue
+        for row in evidence_rows:
             claim = row.get("claim", "<unnamed claim>")
             disposition = row.get("disposition")
             proof = row.get("proof")
