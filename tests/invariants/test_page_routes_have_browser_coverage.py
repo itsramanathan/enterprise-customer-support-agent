@@ -214,3 +214,46 @@ def test_a_route_mentioned_only_in_a_comment_or_skipped_test_is_not_covered_red(
         "a real page.goto(`${href}/build/instructions`) call — the exact pattern this "
         "repo's specs use for dynamic routes — must still be recognised as coverage"
     )
+
+
+def test_a_fully_dynamic_route_is_not_auto_covered_by_an_unrelated_goto_red(tmp_path: Path) -> None:
+    """RED case (raised in review): `route_static_suffix` degenerates to
+    `'/'` for a route whose LAST segment is dynamic (e.g. `/agents/[agentId]`,
+    or `/[a]/[b]`) — there is no trailing static segment to match against.
+    `'/'` is a substring of nearly any `page.goto(...)` argument, so such a
+    route was UNCONDITIONALLY reported covered no matter what any spec
+    actually navigated to. Doesn't bite today (none of the 4 current
+    data-rendering pages ends in a dynamic segment), which is exactly why it
+    matters: the next one that does would be silently exempt from a check
+    that reports itself universal.
+
+    Fixture: a data-rendering page at a fully-dynamic route, with an e2e
+    corpus containing only an UNRELATED page.goto(...) call. A real fix must
+    still flag this route — matching on a lone `/` is not evidence anything
+    navigated here.
+    """
+    app_dir = tmp_path / "app"
+    src_root = tmp_path / "src"
+    e2e_dir = tmp_path / "e2e"
+
+    (app_dir / "workspaces" / "[wsId]").mkdir(parents=True)
+    (app_dir / "workspaces" / "[wsId]" / "page.tsx").write_text(
+        'import { apiClient } from "@/lib/api-client";\n'
+        "export default async function Page() { const x = await apiClient.getMe(); return null; }\n"
+    )
+
+    (src_root / "lib").mkdir(parents=True)
+    (src_root / "lib" / "api-client.ts").write_text("export const apiClient = {};\n")
+
+    e2e_dir.mkdir(parents=True)
+    (e2e_dir / "unrelated.spec.ts").write_text(
+        'test("x", async ({ page }) => { await page.goto("/completely/unrelated/route"); });\n'
+    )
+
+    routes = iter_page_routes(app_dir)
+    assert len(routes) == 1 and routes[0].url_path == "/workspaces/[wsId]"  # fixture sanity
+
+    navigable_targets = read_navigable_e2e_targets(e2e_dir)
+    violations = uncovered_data_rendering_routes(routes, src_root, navigable_targets)
+
+    assert [r.url_path for r in violations] == ["/workspaces/[wsId]"]
