@@ -49,41 +49,66 @@ agent: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit, 
   versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth body validation)'
 gates:
   developer_loop:
-    status: pass
-    base_sha: 6ccde8e39b3f8f49686c1bacb24a0fda38a4f656
-    head_sha: 6ccde8e39b3f8f49686c1bacb24a0fda38a4f656
+    status: fail
+    base_sha: ac3f7eccf63b2d4cc95a6f8a9a5c9765055c885f
+    head_sha: ac3f7eccf63b2d4cc95a6f8a9a5c9765055c885f
     tree_clean: true
-    command: python3 -m pytest -q; python3 -m mypy src tools/harness tests; npm run lint;
-      npm run typecheck; npm run test
-    evidence: "$ python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................\
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy src
+      tools/harness tests; npm run lint; npm run typecheck; npm run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
       \ [ 20%]\n........................................................................ [\
-      \ 41%]\n........................................................................ [ 62%]\n\
-      ........................................................................ [ 83%]\n........................................................\
-      \                 [100%]\n=============================== warnings summary ===============================\n\
-      ../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \ 40%]\n.......................................F................................ [ 61%]\n\
+      ........................................................................ [ 81%]\n..................................................................\
+      \       [100%]\n=================================== FAILURES ===================================\n\
+      _ test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions _\n\
+      \n    def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions()\
+      \ -> None:\n        \"\"\"Scoped to BLOCKING findings — the ones that actually determine\
+      \ exit\n        code. Non-blocking findings (e.g. memory.stale WARNs from\n        check_stale_memory)\
+      \ are informational, consumed by retrieval, and\n        expected to come and go as\
+      \ ordinary drift is flagged — they are not\n        part of the \"check.py refuses X\"\
+      \ property this test asserts, and\n        sanctioning every WARN by name would itself\
+      \ become the kind of\n        accumulating allowlist this test exists to prevent.\"\"\
+      \"\n        findings = check.run_all(repo_root=REPO_ROOT, write=False)\n        seen\
+      \ = {(f.check_id, f.record) for f in findings if f.blocking}\n    \n        unsanctioned\
+      \ = seen - set(SANCTIONED_EXCEPTIONS)\n>       assert not unsanctioned, (\n        \
+      \    f\"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. \"\n  \
+      \          \"Either this is a real defect (fix it, or route it to whoever owns the \"\
+      \n            \"affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS.\"\
+      \n        )\nE       AssertionError: check.py raised finding(s) with no sanctioned owner:\
+      \ {('proof.not_reproducible', 'INV-QA-0002')}. Either this is a real defect (fix it,\
+      \ or route it to whoever owns the affected record), or it needs a named, owned entry\
+      \ in SANCTIONED_EXCEPTIONS.\nE       assert not {('proof.not_reproducible', 'INV-QA-0002')}\n\
+      \ntests/harness/test_check.py:1493: AssertionError\n===============================\
+      \ warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
       \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
       \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
       \ 11 warnings\ntests/api/test_auth_routes.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
       \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
       \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
-      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n344 passed,\
-      \ 16 warnings in 38.44s\n\n\n$ python3 -m mypy src tools/harness tests (cwd=.)\nexit=0\n\
-      tests/harness/test_gate_fail_closed.py:284: note: By default the bodies of untyped functions\
-      \ are not checked, consider using --check-untyped-defs  [annotation-unchecked]\nSuccess:\
-      \ no issues found in 135 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n\
-      > frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n\
-      > frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\
-      \n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  15:28:27\n\
-      \   Duration  116ms (transform 179ms, setup 0ms, import 212ms, tests 35ms, environment\
-      \ 0ms)\n\n"
-    evidence_digest: ee1c51760fd394ab43722ce02a0660478236ff946aee37869130b197b940e045
+      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n===========================\
+      \ short test summary info ============================\nFAILED tests/harness/test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions\n\
+      1 failed, 353 passed, 16 warnings in 61.52s (0:01:01)\n\n\n$ /opt/anaconda3/bin/python3\
+      \ -m mypy src tools/harness tests (cwd=.)\nexit=1\ntests/harness/test_gate_hermetic_binding.py:46:\
+      \ note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286: note: By default\
+      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/invariants/_footgun_probe_generated.py:6: error: Argument\
+      \ 1 to \"_wants_navigable_targets\" has incompatible type \"str\"; expected \"NavigableTargets\"\
+      \  [arg-type]\nFound 1 error in 1 file (checked 138 source files)\n\n\n$ npm run lint\
+      \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck\
+      \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
+      \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
+      \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  16:06:42\n\
+      \   Duration  121ms (transform 196ms, setup 0ms, import 228ms, tests 37ms, environment\
+      \ 0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: af0afe065db6ec66a067bd898a9f511f482e522f65d187891b5f9cc2993279b5
     reviewer: null
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-25T22:28:49.378514+00:00'
+    ran_at: '2026-08-25T23:07:16.311815+00:00'
   agentic_loop:
     status: pass
     base_sha: 79d5d4b6d55ade58055936d4ccbf61db1688956e
@@ -102,36 +127,36 @@ gates:
     ran_at: '2026-08-25T22:30:05.967424+00:00'
   browser_qa:
     status: pass
-    base_sha: 6ccde8e39b3f8f49686c1bacb24a0fda38a4f656
-    head_sha: 6ccde8e39b3f8f49686c1bacb24a0fda38a4f656
+    base_sha: ac3f7eccf63b2d4cc95a6f8a9a5c9765055c885f
+    head_sha: ac3f7eccf63b2d4cc95a6f8a9a5c9765055c885f
     tree_clean: true
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
     evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (2.7s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ the last-saved draft, not the dirty value (3.0s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (3.5s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ the active published version (3.9s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.5s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ and Playground Overview agree nothing is live (6.8s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.7s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
-      \ renders its phase-labelled coming-next card (1.9s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.0s)\n\
+      \ (3.2s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ renders its phase-labelled coming-next card (3.3s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (5.0s)\n\
       \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (733ms)\n  ✓   8 [chromium] ›\
+      \ renders the not-found surface, not the agent's data (978ms)\n  ✓   8 [chromium] ›\
       \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
-      \ redirect hop, not a loop (216ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
-      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (739ms)\n\
+      \ redirect hop, not a loop (632ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (1.7s)\n\
       \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
-      \ shows the no-published-configuration empty state (1.9s)\n\n  10 passed (20.9s)\n"
-    evidence_digest: dcd88531e235b947f3ea4e2589cf221e3dc686cadbdd42ea730d3f8f83951db2
+      \ shows the no-published-configuration empty state (3.7s)\n\n  10 passed (33.3s)\n"
+    evidence_digest: b9f408011ea5092f1050d1bfbc196635f535bd75a97123ca5aa2f57bc00d7305
     reviewer: null
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-25T22:28:49.378514+00:00'
+    ran_at: '2026-08-25T23:07:16.311815+00:00'
 commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-25T22:30:05.967424+00:00'
+updated_at: '2026-08-25T23:07:16.311815+00:00'
