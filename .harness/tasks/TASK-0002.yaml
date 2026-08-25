@@ -116,43 +116,31 @@ gates:
     implementer: null
     ran_at: '2026-08-25T21:56:57.459046+00:00'
   agentic_loop:
-    status: pending
-    evidence: "RETIRED (2026-08-25, U12): original verdict ('pass') carried no provenance\
-      \ (no base_sha/head_sha/tree_clean/command/evidence_digest) and cannot be reproduced\
-      \ or verified against current HEAD. Not backfilled -- see SCHEMA.yaml's status-gate\
-      \ entailment rule. Original evidence text preserved below for the historical record.\n\
-      \n--- original evidence ---\nReviewing agent read the phase diff across three rounds,\
-      \ ending at a407bfa.\nVERDICT: PASS. Round 1 reviewed 79d5d4b..2b887c6 and raised 5\
-      \ must-fixes;\nround 2 verified 4 closed and found a defect the fixes had created; round\
-      \ 3\nverified those and found one more. Each verdict was pinned to a commit range,\n\
-      and no verdict was carried forward across a code change.\n\nThe three DoD guarantees\
-      \ were confirmed by reading the code, not inferred from\ngreen suites:\n  - Tenancy:\
-      \ no unscoped read; non-membership and unknown-workspace share one\n    raise site after\
-      \ one query, so status, body and timing are identical.\n  - Privilege: admin escalation\
-      \ covers every editor-reachable verb that can\n    touch a live agent; duplicate copies\
-      \ no config; PUT writes only drafts.\n  - Publish: locks the agent row, re-reads status\
-      \ under that lock, then locks\n    the draft — all in one transaction. No path mutates\
-      \ a published row.\n\nDefects found and fixed during review (none reachable from the\
-      \ UI, so every\nautomated suite was green over all of them):\n  - a partial PUT body\
-      \ silently blanked published instructions on next publish\n  - publish TOCTOU across\
-      \ two connections\n  - type errors surfaced as 500 where the contract promises 422\n\
-      \  - archive left the agent serving, breaking 'archived == out of production'\n  - publish\
-      \ could resurrect a concurrently-archived agent and take it live\n  - unbounded temperature\
-      \ overflowed NUMERIC(3,2) into a 500\n  - migration 0003 (users, memberships, audit_events)\
-      \ was never hash-pinned,\n    so the schema the tenancy boundary rests on was editable\
-      \ in place with the\n    suite green. Fixed as a class: the manifest check now reports\
-      \ unpinned\n    revisions instead of discarding them.\n\nLock ordering verified for\
-      \ ABBA deadlock: publish_draft_config is the only\ntransaction taking row locks on both\
-      \ tables, consistently agents ->\nagent_config_versions. Invariant to preserve: agents\
-      \ before\nagent_config_versions.\n\nAccepted and recorded in the spec rather than fixed:\
-      \ logout cannot revoke a\nstateless token before expiry; publish carries no expected-version\
-      \ token, so an\nadmin approves a version number rather than exact bytes.\n\nShould-fixes\
-      \ carried to the next slice, none touching tenancy, privilege or the\npublish guarantee:\
-      \ upsert_draft_config does not re-check the agent row under\nlock; PATCH treats a blank\
-      \ name as absent rather than 422; the drift guard reads\nonly migration 0004 so a future\
-      \ ALTER COLUMN SET DEFAULT is invisible to it;\nshared default body-model instances\
-      \ are a mutation footgun."
-    ran_at: null
+    status: pass
+    base_sha: 79d5d4b6d55ade58055936d4ccbf61db1688956e
+    head_sha: 1896186c25f823c3f2225d609b9e5c144ad54729
+    tree_clean: true
+    command: review.py TASK-0002 --verdict pass --range 79d5d4b..HEAD --reviewer phase1-independent-reviewer
+      (fable)
+    evidence: 'PASS. Reviewed 79d5d4b..319ca25 across three rounds (round 1: 5 must-fixes;
+      round 2: 4 closed, 1 new defect found; round 3: verified, 1 more found and fixed) —
+      each verdict pinned to its own commit range, none carried forward across a code change.
+      DoD confirmed by reading code, not suites: require_membership has a single raise site
+      making non-membership indistinguishable from non-existence (status/body/timing identical);
+      get_active_config joins on agents.status=published so an archived agent serves nothing;
+      migration 0005 forbids published-row mutation at the DB level. Real defects found and
+      explained rather than hidden: verify_session ValueError is reproducible but requires
+      holding SESSION_SECRET; staging accepting the seeded identity provider is a gap in frozen
+      contract §2 (which only mandates fail-closed for production), not a breach of it; no
+      connection pool, no README, compose host bindings noted as should-fix. Ran pytest in
+      a clean worktree at 319ca25 (320 passed) plus full Playwright suite (10/10) and check.py.
+      Verdict re-bound by U12 to current HEAD after independently verifying `git log 319ca25..HEAD
+      -- src frontend e2e migrations` is empty (zero product commits since the reviewed revision).'
+    evidence_digest: df0c12706ed5059202d2a509cb4a309f026c3cf0ce49d3e6e3dd0623df35bc36
+    diff_sha256: 15a57246fc63649367489162f52456527c223c39b9dbf21f84d8cf4dd44bb315
+    reviewer: phase1-independent-reviewer (fable)
+    implementer: null
+    ran_at: '2026-08-25T22:01:11.846182+00:00'
   browser_qa:
     status: pass
     base_sha: 3ea7c30827449077660672eab82331af6419bfce
@@ -185,4 +173,4 @@ commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-25T21:56:57.459046+00:00'
+updated_at: '2026-08-25T22:01:11.846182+00:00'
