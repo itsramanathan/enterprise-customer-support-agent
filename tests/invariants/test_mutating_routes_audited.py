@@ -87,13 +87,26 @@ def mutating_scoped_routes_without_audit_action(
     routes: list[APIRoute], repository_cls: type = AsyncpgWorkspaceAgentRepository
 ) -> list[Violation]:
     """The check itself, factored out so the RED fixture and the real app
-    run identical logic.
+    run identical logic."""
+    violations = []
+    for route in routes:
+        if not (is_mutating(route) and is_workspace_scoped(route)):
+            continue
 
-    RED stub (docs/harness-fix-plan.md U5): always reports no violations,
-    so test_a_route_with_no_audit_write_is_detected_red below fails until
-    this is implemented for real.
-    """
-    return []
+        repo_param = _repository_param_name(route.endpoint)
+        if repo_param is None:
+            violations.append(Violation(route_id(route), "takes no WorkspaceAgentRepository dependency to audit through"))
+            continue
+
+        called_methods = _called_repository_methods(route.endpoint, repo_param)
+        if not any(_method_writes_audit_event(repository_cls, m) for m in called_methods):
+            violations.append(
+                Violation(
+                    route_id(route),
+                    f"none of its repository calls ({sorted(called_methods) or 'none'}) write an audit event",
+                )
+            )
+    return violations
 
 
 def test_every_mutating_scoped_route_writes_an_audit_event_at_head() -> None:
