@@ -1,0 +1,229 @@
+# TASK-0003.risk.yaml — worked example for the next phase (Memory & State,
+# per ROADMAP.md EPIC 2 / ADR 0006-0009), written against RISK-SCHEMA.yaml.
+#
+# Phase 2 (Memory & State) has not started: src/modules/ does not exist yet.
+# Every evidence row below is honestly `proof: null` — there is nothing to
+# point at. `disposition: blocking` on each is deliberate: risk.py verify
+# MUST refuse this file (see tests/harness/test_risk.py's
+# test_task_0003_risk_yaml_verify_fails_on_unproven_blocking_claim), and that
+# refusal is the point — it demonstrates the tool declining to launder a
+# not-yet-implemented phase into a passing gate. No proof is fabricated.
+#
+# No .harness/tasks/TASK-0003.yaml task-ledger file exists yet either (out of
+# scope for this unit) — risk.py's `task:` lookup degrades gracefully to
+# `task=None` when the ledger entry doesn't exist yet, which is the state
+# this file is written in.
+#
+# Two surfaces chosen because they are where ADR 0007 (TTL-bound working
+# memory) and ADR 0009 (idempotent durable checkpoints) leave concurrency and
+# trust gaps unresolved in prose — exactly the shape this artifact exists to
+# force into the open before code lands, per CLAUDE.md's documented gap: "ADR
+# 0008 and 0009 mandate behavior with no corresponding method on
+# IMemoryStateStore."
+
+task: TASK-0003
+
+surfaces:
+  - id: working-memory-set
+    route: "MEMORY setWorkingMemory(sessionId, key, value, ttlSeconds?)"
+
+    actors:
+      matrix:
+        - role: owner
+          allowed: true
+          expect: 200
+        - role: non-member
+          allowed: false
+          expect: 404   # deliberately indistinguishable from "key does not
+                        # exist" — a session-scoped 403 would leak that the
+                        # key exists in a session the caller cannot read.
+      equivalent_verbs: []
+
+    state:
+      persists:
+        - "working_memory.value"
+        - "working_memory.expires_at"
+      before: "key absent, or present but past its expires_at"
+      after: "key present with a fresh TTL-bound expiry"
+      illegal_transitions:
+        - "expired key -> read as its stored value (ADR 0007: expired values
+           MUST return null, never stale data — a read-through cache that
+           forgets to check expires_at before returning is the failure mode
+           this line exists to reject)"
+
+    atomicity:
+      # ADR 0007's decision rules specify the TTL and null-on-expiry
+      # behavior but say nothing about what happens when two writes to the
+      # same (session_id, key) race — that gap is exactly what a proposal-
+      # time risk YAML exists to force a decision on before code lands.
+      # Proposed mechanism, to be implemented by this task:
+      mechanism: "compare-and-set WHERE"
+      midway_failure: "a write that crashes after the row lock but before
+        commit rolls back cleanly — no partial value with a mismatched
+        expires_at is ever observable to a subsequent read."
+
+    concurrency:
+      contended:
+        - "working_memory.(session_id, key)"
+      interleavings:
+        - "setWorkingMemory || setWorkingMemory (same session_id, key — e.g.
+           a retried tool call racing the original)"
+      accepted_race: null
+
+    trust:
+      inputs:
+        - field: session_id
+          required: true
+          supplied_by: "UI"
+          on_missing: "401 — no anonymous working memory"
+        - field: ttl_seconds
+          required: false
+          supplied_by: "UI"
+          on_missing: "defaults to 1800s per ADR 0007"
+      # A raw tool/API caller can pass a ttl_seconds value the UI never
+      # exposes a control for — including one above Governance's hard
+      # maximum. The UI cannot exercise this shape, so an e2e-only proof
+      # cannot cover it.
+      below_ui_reachable: true
+
+    evidence:
+      - claim: "session owner can set and read own working memory; a
+          non-member session id gets the identical 404 a missing key would
+          return (role matrix, tenancy-leak-safe denial)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a key read after its expires_at returns null, never the
+          stored value (illegal transition: expired -> read-as-live)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "setWorkingMemory with no session_id fails closed with 401"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a raw API caller cannot set ttl_seconds above Governance's
+          hard maximum even though the UI never exposes this field
+          (below_ui_reachable trust gap)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "two concurrent setWorkingMemory calls on the same
+          (session_id, key) leave one coherent value with a matching
+          expires_at, never an interleaved partial write"
+        proof: null
+        kind: interleaving
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+
+  - id: checkpoint-write
+    route: "MEMORY writeCheckpoint(planId, stepId, status, inputHash, resultRef, idempotencyKey)"
+
+    actors:
+      matrix:
+        - role: owner
+          allowed: true
+          expect: 200
+        - role: non-member
+          allowed: false
+          expect: 404   # same tenancy-leak-safe denial shape as above
+      equivalent_verbs: []
+
+    state:
+      persists:
+        - "runtime_checkpoints.step_status"
+        - "runtime_checkpoints.result_ref"
+      before: "no committed boundary exists for this (plan_id, step_id)"
+      after: "step recorded committed, keyed by idempotency_key"
+      illegal_transitions:
+        - "resume -> step whose checkpoint write is not committed (ADR 0009:
+           resume only from a committed boundary — resuming from an
+           in-flight or absent checkpoint risks a duplicate side effect)"
+
+    atomicity:
+      mechanism: "idempotency key"
+      midway_failure: "a crash after the tool's side effect but before the
+        checkpoint commits must not double-apply the side effect on retry —
+        the idempotency key is checked BEFORE the tool call re-runs, not
+        only before the checkpoint write itself."
+
+    concurrency:
+      contended:
+        - "runtime_checkpoints.(plan_id, step_id)"
+      interleavings:
+        - "writeCheckpoint || writeCheckpoint (same plan_id, step_id — a
+           retried step racing a slow original that has not yet committed)"
+      accepted_race: null
+
+    trust:
+      inputs:
+        - field: idempotency_key
+          required: true
+          supplied_by: "agent runtime"
+          on_missing: "checkpoint write rejected — a step cannot be marked
+            resumable without one"
+        - field: input_hash
+          required: true
+          supplied_by: "agent runtime"
+          on_missing: "checkpoint write rejected — resume cannot verify the
+            replayed input matches what was checkpointed"
+      # A raw tool-execution path (bypassing the normal plan-step runner)
+      # could supply a crafted idempotency_key that collides across two
+      # different plan_ids, forcing a false-positive dedup that skips a step
+      # in an unrelated plan. The UI has no direct path to this call at all,
+      # so only an API/unit-level proof can cover it.
+      below_ui_reachable: true
+
+    evidence:
+      - claim: "plan owner can write a checkpoint for their own plan; a
+          non-member plan id gets the identical 404 a missing plan would
+          return"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "resume never starts from a step whose checkpoint write is
+          not committed (illegal transition: resume -> uncommitted step)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a checkpoint write with no idempotency_key or no input_hash
+          is rejected, not silently accepted without dedup/replay-integrity
+          protection"
+        proof: null
+        kind: unit
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "an idempotency_key cannot be reused across two different
+          plan_ids to force a false-positive dedup in an unrelated plan
+          (below_ui_reachable trust gap)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "two concurrent writeCheckpoint calls for the same (plan_id,
+          step_id) produce exactly one committed boundary, never two"
+        proof: null
+        kind: interleaving
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+
+production_impacting: true
+
+created_at: "2026-08-25T00:00:00Z"
+updated_at: "2026-08-25T00:00:00Z"

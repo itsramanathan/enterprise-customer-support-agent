@@ -1,0 +1,484 @@
+"""Risk-YAML lint and verify, per `.harness/tasks/RISK-SCHEMA.yaml` (M5).
+
+    python3 -m tools.harness.risk lint TASK-0003
+    python3 -m tools.harness.risk verify TASK-0003
+
+The risk YAML is NOT the primary coverage mechanism (that's
+`tests/invariants/`, universally quantified over code). It is the record of
+what is SPECIFIC to one change: this state machine, these actors, this
+contended pair. `lint` runs at proposal time, before implementation, and
+checks the artifact is internally consistent — every claim the surface
+implies has a matching evidence row. `verify` runs at gate time and checks
+those evidence rows are actually true right now: the proof exists, collects
+a real test, and passes at HEAD.
+
+Both subcommands accept either a TASK-NNNN id (resolved via
+`.harness/tasks/TASK-NNNN.yaml`'s `risk:` field) or a direct path to a
+`*.risk.yaml` file.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from tools.harness._store import load_yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
+
+REQUIRED_SURFACE_SECTIONS = ("actors", "state", "atomicity", "concurrency", "trust", "evidence")
+VALID_DISPOSITIONS = ("blocking", "accepted-risk", "deferred")
+
+# Coarse privilege ordering used only for the equivalent_verbs tier check.
+# Unrecognized role names are simply excluded from tier computation rather
+# than guessed at — silently misranking an unknown role would be worse than
+# not checking it.
+_PRIVILEGE_ORDER = ["non-member", "guest", "viewer", "member", "editor", "admin", "owner"]
+_PRIVILEGE_RANK = {name: i for i, name in enumerate(_PRIVILEGE_ORDER)}
+
+_STOPWORDS = {
+    "a", "an", "and", "the", "to", "of", "is", "in", "on", "or", "be", "at",
+    "for", "with", "as", "it", "its", "not", "this", "that", "must", "than",
+    "does", "when", "then", "into", "over", "under", "same", "own",
+}
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _tokens(text: str) -> set[str]:
+    return {w for w in _WORD_RE.findall(text.lower()) if w not in _STOPWORDS and len(w) > 2}
+
+
+def _evidence_texts(surface: dict[str, Any]) -> list[str]:
+    return [str(row.get("claim", "")) for row in surface.get("evidence") or []]
+
+
+def _covered_by_tokens(needle: str, haystacks: list[str]) -> bool:
+    """True if every significant word in `needle` appears in some single
+    evidence claim (subset match, not fuzzy overlap). A plain word-overlap
+    threshold produces false positives here: short generic words shared by
+    every row of a matrix ("agent", "published", ...) satisfy a 2-word
+    overlap against an unrelated claim. Requiring the full token set to be a
+    subset of one claim avoids that while still tolerating paraphrase order
+    and extra words in the claim."""
+    needle_tokens = _tokens(needle)
+    if not needle_tokens:
+        return False
+    return any(needle_tokens <= _tokens(text) for text in haystacks)
+
+
+def _transition_head(transition: str) -> str:
+    """Strip a trailing "(explanation ...)" so matching focuses on the
+    before -> after states, not prose that need not be echoed verbatim."""
+    return transition.split(" (", 1)[0]
+
+
+def _covered_by_substring(needle: str, haystacks: list[str]) -> bool:
+    needle_l = needle.lower()
+    return any(needle_l in text.lower() for text in haystacks)
+
+
+# --------------------------------------------------------------------------
+# lint
+# --------------------------------------------------------------------------
+
+
+def lint_risk(risk: dict[str, Any]) -> list[str]:
+    """Return a list of lint error strings. Empty list = clean."""
+    errors: list[str] = []
+    surfaces = risk.get("surfaces") or []
+    if not surfaces:
+        errors.append("risk yaml declares no surfaces")
+        return errors
+
+    surface_by_id: dict[str, Any] = {s["id"]: s for s in surfaces if isinstance(s, dict) and s.get("id")}
+
+    for surface in surfaces:
+        sid = surface.get("id", "<unnamed surface>")
+
+        for section in REQUIRED_SURFACE_SECTIONS:
+            if section not in surface or surface.get(section) is None:
+                errors.append(f"surface '{sid}': missing required section '{section}'")
+        if any(section not in surface for section in REQUIRED_SURFACE_SECTIONS):
+            continue  # can't check deeper without the sections
+
+        evidence_texts = _evidence_texts(surface)
+        evidence_rows = surface.get("evidence") or []
+
+        # --- every evidence row has a valid, accountable disposition -----
+        for row in evidence_rows:
+            disposition = row.get("disposition")
+            claim = row.get("claim", "<unnamed claim>")
+            if disposition not in VALID_DISPOSITIONS:
+                errors.append(
+                    f"surface '{sid}' claim '{claim}': disposition '{disposition}' "
+                    f"not one of {VALID_DISPOSITIONS}"
+                )
+            if disposition == "accepted-risk":
+                block = row.get("accepted_risk") or {}
+                missing = [k for k in ("owner", "date", "reason") if not block.get(k)]
+                if missing:
+                    errors.append(
+                        f"surface '{sid}' claim '{claim}': accepted-risk missing "
+                        f"{missing} — an accepted-risk claim with no owner/date/reason "
+                        f"is unaccountable, not accepted"
+                    )
+
+        # --- actors.matrix rows each need matching evidence ---------------
+        actors = surface.get("actors") or {}
+        for row in actors.get("matrix") or []:
+            role = str(row.get("role", ""))
+            if role and not _covered_by_tokens(role, evidence_texts):
+                errors.append(f"surface '{sid}': actors row for role '{role}' has no matching evidence claim")
+
+        # --- illegal_transitions each need matching evidence ---------------
+        state = surface.get("state") or {}
+        for transition in state.get("illegal_transitions") or []:
+            if not _covered_by_tokens(_transition_head(str(transition)), evidence_texts):
+                errors.append(
+                    f"surface '{sid}': illegal_transition '{transition}' has no matching evidence claim"
+                )
+
+        # --- required trust.inputs each need matching evidence -------------
+        trust = surface.get("trust") or {}
+        for inp in trust.get("inputs") or []:
+            if not inp.get("required"):
+                continue
+            name = inp.get("field") or inp.get("env") or inp.get("seed") or inp.get("cookie")
+            if name and not _covered_by_substring(str(name), evidence_texts):
+                errors.append(f"surface '{sid}': required trust input '{name}' has no matching evidence claim")
+
+        # --- contended pairs (interleavings) need matching evidence --------
+        concurrency = surface.get("concurrency") or {}
+        for pair in concurrency.get("interleavings") or []:
+            if not _covered_by_tokens(_transition_head(str(pair)), evidence_texts):
+                errors.append(f"surface '{sid}': contended pair '{pair}' has no matching evidence claim")
+
+        # --- hard error: atomicity.mechanism: none + contended resources ---
+        atomicity = surface.get("atomicity") or {}
+        contended = concurrency.get("contended") or []
+        if atomicity.get("mechanism") == "none" and contended:
+            errors.append(
+                f"surface '{sid}': atomicity.mechanism is 'none' but concurrency.contended "
+                f"is non-empty ({contended}) — a contended resource with no atomicity "
+                f"mechanism is exactly the gap this field exists to force into the open"
+            )
+
+        # --- hard error: below_ui_reachable requires an api-kind proof -----
+        if trust.get("below_ui_reachable") is True:
+            kinds = {row.get("kind") for row in evidence_rows}
+            if "api" not in kinds:
+                errors.append(
+                    f"surface '{sid}': trust.below_ui_reachable is true but no evidence row "
+                    f"has kind: api — an API-reachable shape must have an API-level proof, "
+                    f"not only browser-kind proofs"
+                )
+
+        # --- hard error: equivalent_verbs must not be reachable at a lower tier
+        surface_tier = _surface_tier(surface)
+        for ev in actors.get("equivalent_verbs") or []:
+            verb = str(ev.get("verb", ""))
+            other = _resolve_verb_surface(verb, surface_by_id)
+            if other is None or surface_tier is None:
+                continue  # can't verify without a matching surface in this file
+            other_tier = _surface_tier(other)
+            if other_tier is None:
+                continue
+            if other_tier < surface_tier:
+                errors.append(
+                    f"surface '{sid}': equivalent_verbs entry '{verb}' (surface "
+                    f"'{other.get('id')}', tier '{_PRIVILEGE_ORDER[other_tier]}') is reachable "
+                    f"at a lower tier than '{sid}' (tier '{_PRIVILEGE_ORDER[surface_tier]}') — "
+                    f"verbs with overlapping effect must not be reachable at a lower tier"
+                )
+
+    return errors
+
+
+def _surface_tier(surface: dict[str, Any]) -> int | None:
+    """The least-privileged role allowed through this surface — the actual
+    gate floor. None if no recognized role is allowed."""
+    matrix = (surface.get("actors") or {}).get("matrix") or []
+    ranks = [
+        _PRIVILEGE_RANK[row["role"]]
+        for row in matrix
+        if row.get("allowed") and row.get("role") in _PRIVILEGE_RANK
+    ]
+    return min(ranks) if ranks else None
+
+
+def _resolve_verb_surface(verb: str, surface_by_id: dict[str, Any]) -> dict[str, Any] | None:
+    """Resolve an equivalent_verbs `verb` string to another surface in the
+    same file. Matches by surface id, or by the verb's trailing dotted
+    segment appearing in a surface id or route (e.g. "agent.archive" matches
+    a surface whose route mentions "archive")."""
+    if verb in surface_by_id:
+        return surface_by_id[verb]
+    tail = verb.rsplit(".", 1)[-1].lower()
+    if not tail:
+        return None
+    for sid, surface in surface_by_id.items():
+        haystack = f"{sid} {surface.get('route', '')}".lower()
+        if tail in haystack:
+            return surface
+    return None
+
+
+# --------------------------------------------------------------------------
+# verify
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class ClaimResult:
+    surface_id: str
+    claim: str
+    disposition: str
+    proof: str | None
+    passed: bool
+    detail: str
+
+
+@dataclass
+class VerifyResult:
+    ok: bool
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    accepted_risk_register: list[dict[str, Any]] = field(default_factory=list)
+    claims: list[ClaimResult] = field(default_factory=list)
+    updated_risk: dict[str, Any] | None = None
+
+
+def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600)
+    except FileNotFoundError as exc:
+        return 127, f"command not found: {exc}"
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def _proof_file(proof: str) -> str:
+    """A proof is `path::nodeid` or a bare path; return just the path part."""
+    return proof.split("::", 1)[0]
+
+
+def _collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
+    rc, out = _run([sys.executable, "-m", "pytest", "--collect-only", "-q", proof], repo_root)
+    if rc != 0 or "no tests ran" in out.lower() or "0 collected" in out.lower():
+        return False, f"collection failed:\n{out}"
+    rc, out = _run([sys.executable, "-m", "pytest", "-q", proof], repo_root)
+    if rc != 0:
+        return False, f"proof did not pass at HEAD:\n{out}"
+    return True, out
+
+
+def _current_head_sha(repo_root: Path) -> str | None:
+    rc, out = _run(["git", "rev-parse", "HEAD"], repo_root)
+    return out.strip() if rc == 0 else None
+
+
+def _first_appearance_sha(path: str, repo_root: Path) -> str | None:
+    """Sha of the commit that first added `path`, or None if it has no
+    history in this repo (e.g. still untracked)."""
+    rc, out = _run(["git", "log", "--diff-filter=A", "--format=%H", "--reverse", "--", path], repo_root)
+    if rc != 0:
+        return None
+    lines = [line for line in out.strip().splitlines() if line]
+    return lines[0] if lines else None
+
+
+def _is_ancestor(ancestor: str, descendant: str, repo_root: Path) -> bool:
+    rc, _ = _run(["git", "merge-base", "--is-ancestor", ancestor, descendant], repo_root)
+    return rc == 0
+
+
+def _commits_touching(path: str, commits: list[str], repo_root: Path) -> list[str]:
+    touching = []
+    for sha in commits:
+        # --root: an initial commit (no parent) shows no diff from
+        # diff-tree without it, which would silently miss a proof file
+        # introduced in a task's first commit.
+        rc, out = _run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha], repo_root)
+        if rc == 0 and path in out.splitlines():
+            touching.append(sha)
+    return touching
+
+
+def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] | None = None) -> VerifyResult:
+    result = VerifyResult(ok=True)
+    head_sha = _current_head_sha(repo_root)
+    task_commits: list[str] = (task or {}).get("commits") or []
+
+    for surface in risk.get("surfaces") or []:
+        sid = surface.get("id", "<unnamed surface>")
+        for row in surface.get("evidence") or []:
+            claim = row.get("claim", "<unnamed claim>")
+            disposition = row.get("disposition")
+            proof = row.get("proof")
+
+            if disposition in ("accepted-risk", "deferred"):
+                result.accepted_risk_register.append(
+                    {"surface": sid, "claim": claim, "disposition": disposition, "accepted_risk": row.get("accepted_risk")}
+                )
+                result.claims.append(ClaimResult(sid, claim, disposition, proof, passed=False, detail="not counted as proof (by design)"))
+                continue
+
+            if not proof:
+                msg = f"surface '{sid}' claim '{claim}': disposition '{disposition}' has no proof"
+                if disposition == "blocking":
+                    result.errors.append(msg)
+                    result.ok = False
+                result.claims.append(ClaimResult(sid, claim, disposition, proof, passed=False, detail=msg))
+                continue
+
+            proof_path = _proof_file(proof)
+            if not (repo_root / proof_path).exists():
+                msg = f"surface '{sid}' claim '{claim}': proof file '{proof_path}' does not exist"
+                result.errors.append(msg)
+                result.ok = False
+                result.claims.append(ClaimResult(sid, claim, disposition, proof, passed=False, detail=msg))
+                continue
+
+            passed, detail = _collects_and_passes(proof, repo_root)
+            if not passed and disposition == "blocking":
+                result.errors.append(f"surface '{sid}' claim '{claim}': {detail}")
+                result.ok = False
+            result.claims.append(ClaimResult(sid, claim, disposition, proof, passed=passed, detail=detail))
+            if passed and head_sha:
+                row["verified_sha"] = head_sha
+
+            # --- ancestry: proof introduced after implementation began -----
+            # (flag only, per plan: a legitimately TDD'd fix has the test
+            # landing first, so a violation is worth a human look, not an
+            # automatic reject.)
+            if task_commits:
+                first_sha = _first_appearance_sha(proof_path, repo_root)
+                first_commit = task_commits[0]
+                if first_sha and first_sha != first_commit and not _is_ancestor(first_sha, first_commit, repo_root):
+                    result.warnings.append(
+                        f"surface '{sid}' claim '{claim}': proof '{proof_path}' was first "
+                        f"committed at {first_sha[:12]}, which is not an ancestor of this "
+                        f"task's first commit {first_commit[:12]} — the proof may have been "
+                        f"written after the implementation it proves"
+                    )
+
+                # --- hard error: proof modified within the same task -------
+                touching = _commits_touching(proof_path, task_commits, repo_root)
+                if len(touching) > 1:
+                    result.errors.append(
+                        f"surface '{sid}' claim '{claim}': proof '{proof_path}' was modified "
+                        f"in {len(touching)} commits within this task ({[s[:12] for s in touching]}) "
+                        f"— the proof is itself a mutation surface"
+                    )
+                    result.ok = False
+
+    result.updated_risk = risk
+    return result
+
+
+# --------------------------------------------------------------------------
+# file resolution + CLI
+# --------------------------------------------------------------------------
+
+_TASK_ID_RE = re.compile(r"^TASK-\d{4}$")
+
+
+def _resolve_risk_path(arg: str) -> Path:
+    if _TASK_ID_RE.match(arg):
+        task_path = TASKS_DIR / f"{arg}.yaml"
+        if not task_path.exists():
+            raise FileNotFoundError(f"no task file at {task_path}")
+        task = load_yaml(task_path)
+        risk_field = task.get("risk")
+        if not risk_field or risk_field == "retro":
+            raise ValueError(f"{arg} has no risk yaml (risk: {risk_field!r})")
+        return TASKS_DIR / risk_field
+    return Path(arg)
+
+
+def _resolve_task(risk: dict[str, Any]) -> dict[str, Any] | None:
+    task_id = risk.get("task")
+    if not task_id:
+        return None
+    task_path = TASKS_DIR / f"{task_id}.yaml"
+    if not task_path.exists():
+        return None
+    return load_yaml(task_path)
+
+
+def _dump_yaml(path: Path, data: Any) -> None:
+    import yaml
+
+    with path.open("w", encoding="utf-8") as fh:
+        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+
+
+def _cmd_lint(args: argparse.Namespace) -> int:
+    path = _resolve_risk_path(args.target)
+    risk = load_yaml(path)
+    errors = lint_risk(risk)
+    if not errors:
+        print(f"[lint] {path}: clean")
+        return 0
+    print(f"[lint] {path}: {len(errors)} error(s)")
+    for err in errors:
+        print(f"  - {err}")
+    return 1
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    path = _resolve_risk_path(args.target)
+    risk = load_yaml(path)
+    task = _resolve_task(risk)
+    result = verify_risk(risk, repo_root=REPO_ROOT, task=task)
+
+    for claim in result.claims:
+        mark = "PASS" if claim.passed else ("SKIP" if claim.disposition != "blocking" else "FAIL")
+        print(f"[{mark}] {claim.surface_id} :: {claim.claim} ({claim.disposition})")
+
+    if result.accepted_risk_register:
+        print("\n--- accepted-risk / deferred register (never counted as proof) ---")
+        for row in result.accepted_risk_register:
+            print(f"  - {row['surface']} :: {row['claim']} ({row['disposition']}) {row.get('accepted_risk')}")
+
+    if result.warnings:
+        print("\n--- warnings (flagged, not fatal) ---")
+        for w in result.warnings:
+            print(f"  - {w}")
+
+    if result.errors:
+        print("\n--- hard errors ---")
+        for e in result.errors:
+            print(f"  - {e}")
+
+    if not args.dry_run and result.updated_risk is not None:
+        result.updated_risk["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _dump_yaml(path, result.updated_risk)
+
+    return 0 if result.ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    lint_p = sub.add_parser("lint", help="check a risk yaml is internally consistent")
+    lint_p.add_argument("target", help="TASK-NNNN or a path to a *.risk.yaml file")
+    lint_p.set_defaults(func=_cmd_lint)
+
+    verify_p = sub.add_parser("verify", help="check every evidence row's proof actually passes at HEAD")
+    verify_p.add_argument("target", help="TASK-NNNN or a path to a *.risk.yaml file")
+    verify_p.add_argument("--dry-run", action="store_true", help="don't write verified_sha back to the file")
+    verify_p.set_defaults(func=_cmd_verify)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
