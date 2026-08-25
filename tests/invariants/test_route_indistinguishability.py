@@ -31,7 +31,7 @@ from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.main import create_app
 from enterprise_support_agent.api.tenancy import get_repository_for_tenancy
 
-from ._discovery import is_workspace_scoped, iter_api_routes, route_id
+from ._discovery import is_workspace_scoped, iter_api_routes, route_id, route_methods
 
 _APP_SETTINGS = Settings(session_secret="x" * 40)
 _REQUESTING_USER = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
@@ -96,15 +96,14 @@ def find_distinguishable_routes(routes: list[APIRoute], client_factory: ClientFa
         if not is_workspace_scoped(route):
             continue
 
-        method = next(iter(route.methods - {"HEAD", "OPTIONS"}))
+        method = next(iter(route_methods(route) - {"HEAD", "OPTIONS"}))
         path = _fill_path_params(route.path)
         request_id = f"invariant-i2-{route.path}-{method}"
-        kwargs: dict[str, object] = {"headers": {"X-Request-ID": request_id}}
-        if method in {"POST", "PUT", "PATCH"}:
-            kwargs["json"] = {}
+        headers = {"X-Request-ID": request_id}
+        json_body: dict[str, object] | None = {} if method in {"POST", "PUT", "PATCH"} else None
 
-        response_elsewhere = client_factory(ELSEWHERE).request(method, path, **kwargs)
-        response_unknown = client_factory(UNKNOWN).request(method, path, **kwargs)
+        response_elsewhere = client_factory(ELSEWHERE).request(method, path, headers=headers, json=json_body)
+        response_unknown = client_factory(UNKNOWN).request(method, path, headers=headers, json=json_body)
 
         if response_elsewhere.status_code != response_unknown.status_code:
             mismatches.append(

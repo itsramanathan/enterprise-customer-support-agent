@@ -40,8 +40,16 @@ def is_workspace_scoped(route: APIRoute) -> bool:
     return "{workspace_id}" in route.path
 
 
+def route_methods(route: APIRoute) -> set[str]:
+    """`APIRoute.methods` is typed `set[str] | None` (only None before a
+    route is fully constructed by FastAPI); every route this suite
+    enumerates has already been through `include_router`, so it's always
+    populated in practice — this just gives mypy that fact."""
+    return route.methods or set()
+
+
 def is_mutating(route: APIRoute) -> bool:
-    return bool(route.methods & MUTATING_METHODS)
+    return bool(route_methods(route) & MUTATING_METHODS)
 
 
 def iter_dependants(dependant: Dependant) -> Iterator[Dependant]:
@@ -55,5 +63,5 @@ def iter_dependants(dependant: Dependant) -> Iterator[Dependant]:
 
 
 def route_id(route: APIRoute) -> str:
-    methods = ",".join(sorted(route.methods - {"HEAD", "OPTIONS"}))
+    methods = ",".join(sorted(route_methods(route) - {"HEAD", "OPTIONS"}))
     return f"{methods} {route.path}"

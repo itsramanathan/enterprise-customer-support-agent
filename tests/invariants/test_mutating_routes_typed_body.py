@@ -39,12 +39,12 @@ class Violation:
     reason: str
 
 
+def _is_pydantic_model(annotation: object) -> bool:
+    return isinstance(annotation, type) and issubclass(annotation, BaseModel)
+
+
 def _declares_typed_body(route: APIRoute) -> bool:
-    return any(
-        isinstance(getattr(p.field_info, "annotation", None), type)
-        and issubclass(p.field_info.annotation, BaseModel)
-        for p in route.dependant.body_params
-    )
+    return any(_is_pydantic_model(getattr(p.field_info, "annotation", None)) for p in route.dependant.body_params)
 
 
 def _request_param_names(endpoint: object) -> set[str]:
