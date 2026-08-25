@@ -3,6 +3,7 @@ import { apiClient } from "@/lib/api-client";
 import { getCurrentWorkspace } from "@/lib/workspace";
 import { EmptyState } from "@/components/states/EmptyState";
 import { ErrorState } from "@/components/states/ErrorState";
+import { describeAgentLiveStatus } from "@/lib/agent-status-display";
 import { AgentRowActions } from "./AgentRowActions";
 import { CreateAgentForm } from "./CreateAgentForm";
 
@@ -44,11 +45,7 @@ export default async function AgentsPage() {
               <Link href={`/agents/${agent.id}`} className="agent-card">
                 <p className="agent-card__name">{agent.name}</p>
                 <p className="agent-card__status">{agent.status}</p>
-                <p className="agent-card__version">
-                  {agent.active_version_number != null
-                    ? `Live: v${agent.active_version_number}`
-                    : "Not published"}
-                </p>
+                <p className="agent-card__version">{describeAgentLiveStatus(agent)}</p>
               </Link>
               <AgentRowActions agentId={agent.id} agentName={agent.name} status={agent.status} />
             </li>
