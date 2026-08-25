@@ -1,0 +1,645 @@
+"""Ledger self-check: validate the harness's own records against reality.
+
+    python3 -m tools.harness.check [--harness-dir PATH] [--write]
+
+This is M1 from docs/harness-fix-plan.md — the mechanism that closes RC1,
+"the ledger believes what it is told." Every check below re-derives a fact
+from something check.py can independently observe (git, the filesystem, a
+real test run) and refuses when a hand-written record disagrees with it.
+
+Read-only by DEFAULT: it reports every finding and exits nonzero if any
+finding is `blocking`, but never mutates a `.harness/` record. Pass --write
+to also persist the mechanical outcomes this mechanism owns: a
+`last_verified_sha` stamp on an invariant that re-verified clean, and
+`proof_status: broken` on one whose proof no longer holds. Default is
+read-only on purpose — a plain verification run (CI, or one agent
+double-checking another's ledger) must never collide with a concurrent
+agent that owns and is actively editing the same `.harness/` record.
+
+What this refuses (see docs/harness-fix-plan.md M1 for the defect each
+check closes):
+  1. schema conformance     - `status` / `gates.*.status` outside
+                               SCHEMA.yaml's `vocabularies` (TASK-0002's
+                               `done` is the worked counter-example).
+  2. status-gate entailment - `verified` hand-set over a gate that is not
+                               a provenance-complete `pass` at current HEAD.
+  3. proof liveness         - an ACTIVE invariant whose proof.path is gone,
+                               whose proof.command collects zero tests, or
+                               whose proof.command fails when actually run
+                               at HEAD. `proof_kind: infra` additionally
+                               requires the compose Postgres service; if
+                               it's unreachable this reports
+                               SKIPPED-BLOCKING rather than silently
+                               passing.
+  4. quantification mismatch - `quantification: per-instance` recorded next
+                               to a universally-phrased `statement` — the
+                               proof is weaker than the claim, and that gap
+                               is exactly how INV-SEC-0001 went silently
+                               disarmed.
+  5. evals/README.yaml drift - the generated view of invariant -> proof
+                               location/status disagrees with the
+                               hand-maintained file.
+  6. stale memory            - an invariant's `last_verified_sha` predates
+                               a later change to its own proof file. Not
+                               deleted, only flagged `stale` for retrieval
+                               to withhold later.
+  7. doc pointers            - a file a harness record or CLAUDE.md names
+                               as currently authoritative does not exist.
+  8. kickoff/ledger contradiction - kickoff.yaml marks a phase `next` (not
+                               started) while a task in that phase already
+                               has a passing gate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from tools.harness._store import (
+    DEFAULT_HARNESS_DIR,
+    REPO_ROOT,
+    load_invariants,
+    load_tasks,
+    load_yaml,
+)
+
+def _load_task_records(harness_dir: Path) -> list[dict[str, Any]]:
+    """load_tasks() globs `TASK-*.yaml`, which also matches M5's new
+    `TASK-NNNN.risk.yaml` sidecar files (a different record shape entirely
+    — no `id`/`gates`, see RISK-SCHEMA.yaml) now that they've started
+    landing alongside real task ledger files. That glob lives in
+    tools/harness/_store.py, shared with kickoff.py/retrieve.py and not
+    owned by this unit, so it isn't tightened here — filter defensively
+    instead: a real task ledger record always carries both `id` and
+    `gates`; a risk sidecar carries neither."""
+    return [t for t in load_tasks(harness_dir) if t.get("id") and "gates" in t]
+
+
+REQUIRED_GATES = ("developer_loop", "agentic_loop", "browser_qa")
+
+# Shape defined once in SCHEMA.yaml's "Provenance fields" comment block, and
+# identical across all three gates (diff_sha256 is an agentic_loop-only
+# sibling field, checked separately by review.py, not required here).
+GATE_PROVENANCE_FIELDS = (
+    "base_sha",
+    "head_sha",
+    "tree_clean",
+    "command",
+    "evidence",
+    "evidence_digest",
+    "ran_at",
+)
+
+PYTEST_COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected")
+PLAYWRIGHT_TOTAL_RE = re.compile(r"Total:\s*(\d+)\s+tests?")
+
+# A statement using one of these words reads as a system-wide property, not
+# a scoped one — see docs check_quantification_mismatch's docstring.
+UNIVERSAL_MARKERS = re.compile(r"\b(must|always|every|any|all)\b", re.IGNORECASE)
+
+# Explicit, small registry rather than a full CLAUDE.md prose scan: this
+# repo's CLAUDE.md predates the Phase 2 pivot (FastAPI + Next.js) and still
+# names roughly a dozen other paths from the earlier TypeScript
+# architecture-blueprint era (src/contracts/*.ts, src/types/domain.ts,
+# LeftOver.md, NEXT_SESSION_HANDOFF.md, ...) that CLAUDE.md's own "Known
+# documentation drift" section already documents as stale — scanning every
+# backtick-quoted path there would flood this check with already-
+# acknowledged drift that isn't this unit's job to repair (see
+# tmp/typescript-era/ for where those went). This registry holds only
+# pointers a harness record or CLAUDE.md names as CURRENTLY operative.
+# Add an entry here at the point a new authoritative pointer is authored.
+AUTHORITATIVE_DOC_POINTERS: tuple[tuple[str, str], ...] = (
+    ("CLAUDE.md", "IMPLEMENTATION_LOOP.md"),
+)
+
+
+@dataclass
+class Finding:
+    blocking: bool  # True -> counts toward exit 1. False -> printed, informational only.
+    check_id: str
+    record: str
+    message: str
+
+    def __str__(self) -> str:
+        tag = "FAIL" if self.blocking else "WARN"
+        return f"[{tag}] {self.check_id} {self.record}: {self.message}"
+
+
+# --- shell / git helpers ----------------------------------------------------
+
+
+def _run_shell(command: str, cwd: Path, timeout: int = 600) -> tuple[int, str]:
+    """Run a proof.command exactly as declared (it may contain `&&`/`cd`,
+    which requires a real shell, not list-form subprocess)."""
+    try:
+        proc = subprocess.run(
+            command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as exc:
+        return 124, f"timed out after {timeout}s running: {command}\n{exc}"
+
+
+def _current_head_sha(cwd: Path) -> str | None:
+    rc, out = _run_shell("git rev-parse HEAD", cwd)
+    return out.strip() if rc == 0 else None
+
+
+def _dump_yaml(path: Path, data: Any) -> None:
+    with path.open("w", encoding="utf-8") as fh:
+        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+
+
+# --- 1. schema conformance ---------------------------------------------------
+
+
+def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]) -> list[Finding]:
+    findings: list[Finding] = []
+    vocab = schema.get("vocabularies") or {}
+    status_vocab = set(vocab.get("status") or [])
+    gate_status_vocab = set(vocab.get("gate_status") or [])
+    for task in tasks:
+        tid = task.get("id", "?")
+        status = task.get("status")
+        if status_vocab and status not in status_vocab:
+            findings.append(
+                Finding(
+                    True,
+                    "schema.status",
+                    tid,
+                    f"status={status!r} is not in SCHEMA.yaml vocabularies.status {sorted(status_vocab)}",
+                )
+            )
+        for gate_name, gate in (task.get("gates") or {}).items():
+            gstatus = (gate or {}).get("status")
+            if gate_status_vocab and gstatus not in gate_status_vocab:
+                findings.append(
+                    Finding(
+                        True,
+                        "schema.gate_status",
+                        f"{tid}.{gate_name}",
+                        f"status={gstatus!r} is not in SCHEMA.yaml vocabularies.gate_status "
+                        f"{sorted(gate_status_vocab)}",
+                    )
+                )
+    return findings
+
+
+# --- 2. status-gate entailment ----------------------------------------------
+
+
+def _gate_provenance_complete(gate: dict[str, Any], current_head: str | None) -> tuple[bool, str]:
+    if gate.get("status") != "pass":
+        return False, f"status={gate.get('status')!r} (required: pass)"
+    missing = [f for f in GATE_PROVENANCE_FIELDS if gate.get(f) in (None, "")]
+    if missing:
+        return False, f"missing provenance field(s): {missing}"
+    if current_head is None or gate.get("head_sha") != current_head:
+        return False, f"stale: recorded head_sha={gate.get('head_sha')!r}, current HEAD={current_head!r}"
+    if gate.get("tree_clean") is not True:
+        return False, f"tree_clean={gate.get('tree_clean')!r} (required: true)"
+    return True, ""
+
+
+def check_status_gate_entailment(
+    tasks: list[dict[str, Any]], current_head: str | None
+) -> list[Finding]:
+    """Status is derived from gate reality — see SCHEMA.yaml's entailment
+    rule. Only `verified` is checked here: `gated` is the honest
+    intermediate state SCHEMA.yaml defines for "ran but not all pass", and
+    `complete`'s additional reconciliation requirement belongs to M6
+    (retrieve.py --reconcile), not this unit."""
+    findings: list[Finding] = []
+    for task in tasks:
+        if task.get("status") != "verified":
+            continue
+        tid = task.get("id", "?")
+        gates = task.get("gates") or {}
+        for gate_name in REQUIRED_GATES:
+            ok, reason = _gate_provenance_complete(gates.get(gate_name) or {}, current_head)
+            if not ok:
+                findings.append(
+                    Finding(
+                        True,
+                        "entailment.verified",
+                        f"{tid}.{gate_name}",
+                        f"status=verified requires a provenance-complete pass, but: {reason}",
+                    )
+                )
+    return findings
+
+
+# --- 3. proof liveness -------------------------------------------------------
+
+
+def _infer_proof_kind(command: str) -> str:
+    """Best-effort fallback when `proof_kind` isn't recorded on the
+    invariant yet (the field is new — see .harness/learned/README.md,
+    backfill is U7's job). An explicit `proof_kind` always wins."""
+    if "playwright" in command:
+        return "browser"
+    return "unit"
+
+
+def _infra_available(repo_root: Path) -> bool:
+    """True if the compose Postgres service looks reachable. Best-effort: a
+    missing docker binary or a stack that isn't up both count as
+    unavailable, never as a silent pass."""
+    rc, out = _run_shell("docker compose ps --status running postgres", repo_root)
+    return rc == 0 and "postgres" in out
+
+
+def _collect_and_run_pytest(command: str, cwd: Path) -> tuple[bool, str]:
+    # Insert --collect-only only — NOT another -q. proof.command already
+    # carries whatever verbosity flags it wants (typically -q); doubling -q
+    # flips pytest into an even-quieter summary format ("path: N") that
+    # doesn't match PYTEST_COLLECTED_RE at all, misreporting 0 collected.
+    collect_cmd = re.sub(r"\bpytest\b", "pytest --collect-only", command, count=1)
+    rc, out = _run_shell(collect_cmd, cwd)
+    match = PYTEST_COLLECTED_RE.search(out)
+    collected = int(match.group(1)) if match else 0
+    if collected < 1:
+        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}"
+    run_rc, run_out = _run_shell(command, cwd)
+    if run_rc != 0:
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}"
+    return True, run_out
+
+
+def _collect_and_run_playwright(command: str, cwd: Path) -> tuple[bool, str]:
+    if "npx playwright test" in command:
+        list_cmd = command.replace("npx playwright test", "npx playwright test --list", 1)
+    else:
+        list_cmd = command + " --list"
+    rc, out = _run_shell(list_cmd, cwd)
+    match = PLAYWRIGHT_TOTAL_RE.search(out)
+    collected = int(match.group(1)) if match else 0
+    if collected < 1:
+        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}"
+    run_rc, run_out = _run_shell(command, cwd)
+    if run_rc != 0:
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}"
+    return True, run_out
+
+
+def _run_generic(command: str, cwd: Path) -> tuple[bool, str]:
+    """No well-defined "collect" step for this command shape (e.g. an npm/
+    vitest invocation) — fall back to running it and requiring a clean
+    exit. Collection-count enforcement for these shapes is left to a future
+    unit rather than guessed at here."""
+    rc, out = _run_shell(command, cwd)
+    if rc != 0:
+        return False, f"proof.command fails at HEAD\n$ {command}\nexit={rc}\n{out}"
+    return True, out
+
+
+def _invariant_path(harness_dir: Path, invariant_id: str) -> Path:
+    return harness_dir / "learned" / "invariants" / f"{invariant_id}.yaml"
+
+
+def _stamp_invariant(harness_dir: Path, invariant_id: str, **fields: Any) -> None:
+    path = _invariant_path(harness_dir, invariant_id)
+    if not path.exists():
+        return
+    record = load_yaml(path)
+    record.update(fields)
+    _dump_yaml(path, record)
+
+
+def check_proof_liveness(
+    harness_dir: Path,
+    invariants: list[dict[str, Any]],
+    current_head: str | None,
+    *,
+    write: bool,
+    repo_root: Path = REPO_ROOT,
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for inv in invariants:
+        if inv.get("state") != "ACTIVE":
+            continue
+        iid = inv.get("id", "?")
+        proof = inv.get("proof") or {}
+        path = proof.get("path")
+        command = proof.get("command") or ""
+
+        if not path or not (repo_root / path).exists():
+            findings.append(Finding(True, "proof.dead_path", iid, f"proof.path {path!r} does not exist"))
+            if write:
+                _stamp_invariant(harness_dir, iid, proof_status="broken")
+            continue
+
+        proof_kind = inv.get("proof_kind") or _infer_proof_kind(command)
+
+        if proof_kind == "infra" and not _infra_available(repo_root):
+            findings.append(
+                Finding(
+                    True,
+                    "proof.skipped_blocking",
+                    iid,
+                    "proof_kind=infra requires the compose Postgres service, which is "
+                    "unavailable — SKIPPED-BLOCKING, not a silent pass",
+                )
+            )
+            continue
+
+        if proof_kind == "static":
+            # No runtime to collect/run — the path-exists check above is the
+            # whole proof for a static/lint-style invariant.
+            if write:
+                _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
+            continue
+
+        if proof_kind == "browser":
+            ok, detail = _collect_and_run_playwright(command, repo_root)
+        elif re.search(r"\bpytest\b", command):
+            ok, detail = _collect_and_run_pytest(command, repo_root)
+        else:
+            ok, detail = _run_generic(command, repo_root)
+
+        if not ok:
+            findings.append(Finding(True, "proof.broken", iid, detail))
+            if write:
+                _stamp_invariant(harness_dir, iid, proof_status="broken")
+        elif write:
+            _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
+    return findings
+
+
+# --- 4. quantification mismatch ---------------------------------------------
+
+
+def check_quantification_mismatch(invariants: list[dict[str, Any]]) -> list[Finding]:
+    """`quantification: per-instance` next to a universally-phrased
+    `statement` is a direct signal the proof is weaker than the claim — see
+    .harness/learned/README.md's `quantification` section. Heuristic: a
+    statement using must/always/every/any/all reads as a system-wide
+    property regardless of how narrow the actual proof is."""
+    findings: list[Finding] = []
+    for inv in invariants:
+        if inv.get("quantification") != "per-instance":
+            continue
+        statement = (inv.get("statement") or "").strip()
+        if UNIVERSAL_MARKERS.search(statement):
+            findings.append(
+                Finding(
+                    True,
+                    "quantification.mismatch",
+                    inv.get("id", "?"),
+                    "quantification: per-instance but statement reads as a universal "
+                    "property — narrow the statement's wording to match what's proven, "
+                    "or invest in a universal proof to match the claim as stated",
+                )
+            )
+    return findings
+
+
+# --- 5. evals/README.yaml drift ----------------------------------------------
+
+
+def compute_expected_evals(
+    invariants: list[dict[str, Any]], existing_by_id: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The generated view: `location`/`status` always come from the
+    invariant record (that's the load-bearing part this check enforces);
+    `proves` is free-form authored prose, carried over unchanged from
+    whatever's already on disk (or the statement itself, for a brand-new
+    invariant with no existing entry)."""
+    expected = []
+    for inv in sorted(invariants, key=lambda i: i.get("id", "")):
+        iid = inv.get("id", "")
+        existing = existing_by_id.get(iid, {})
+        expected.append(
+            {
+                "invariant": iid,
+                "proves": existing.get("proves") or (inv.get("statement") or "").strip(),
+                "location": (inv.get("proof") or {}).get("path"),
+                "status": inv.get("proof_status"),
+            }
+        )
+    return expected
+
+
+def check_evals_drift(harness_dir: Path, invariants: list[dict[str, Any]]) -> list[Finding]:
+    findings: list[Finding] = []
+    evals_path = harness_dir / "learned" / "evals" / "README.yaml"
+    if not evals_path.exists():
+        return [Finding(True, "evals.missing", "evals/README.yaml", "does not exist")]
+
+    disk = load_yaml(evals_path)
+    disk_evals = disk.get("evals") or []
+    existing_by_id = {e.get("invariant"): e for e in disk_evals}
+    expected_by_id = {
+        e["invariant"]: e for e in compute_expected_evals(invariants, existing_by_id)
+    }
+
+    disk_ids = set(existing_by_id)
+    expected_ids = set(expected_by_id)
+
+    for missing in sorted(expected_ids - disk_ids):
+        findings.append(
+            Finding(True, "evals.drift", missing, "invariant has no evals/README.yaml entry")
+        )
+    for extra in sorted(disk_ids - expected_ids):
+        findings.append(
+            Finding(True, "evals.drift", extra, "evals/README.yaml entry has no matching invariant record")
+        )
+    for iid in sorted(disk_ids & expected_ids):
+        disk_entry, exp_entry = existing_by_id[iid], expected_by_id[iid]
+        diffs = []
+        if disk_entry.get("location") != exp_entry["location"]:
+            diffs.append(
+                f"location: README.yaml={disk_entry.get('location')!r} vs "
+                f"invariant.proof.path={exp_entry['location']!r}"
+            )
+        if disk_entry.get("status") != exp_entry["status"]:
+            diffs.append(
+                f"status: README.yaml={disk_entry.get('status')!r} vs "
+                f"invariant.proof_status={exp_entry['status']!r}"
+            )
+        if diffs:
+            findings.append(Finding(True, "evals.drift", iid, "; ".join(diffs)))
+    return findings
+
+
+def emit_evals_readme(harness_dir: Path, invariants: list[dict[str, Any]]) -> None:
+    """Regenerate evals/README.yaml from the invariant records. Only called
+    under --write."""
+    evals_path = harness_dir / "learned" / "evals" / "README.yaml"
+    existing = load_yaml(evals_path) if evals_path.exists() else {}
+    existing_by_id = {e.get("invariant"): e for e in (existing.get("evals") or [])}
+    today = datetime.now(timezone.utc).date().isoformat()
+    data = {
+        "evals": compute_expected_evals(invariants, existing_by_id),
+        "created_at": existing.get("created_at", today),
+        "last_verified": today,
+    }
+    evals_path.parent.mkdir(parents=True, exist_ok=True)
+    _dump_yaml(evals_path, data)
+
+
+# --- 6. stale memory ----------------------------------------------------------
+
+
+def check_stale_memory(
+    invariants: list[dict[str, Any]], repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Informational, not blocking: `last_verified_sha` on an invariant
+    whose proof file has changed since that sha is flagged `stale` so
+    retrieval (a later unit) can withhold it — the record itself is never
+    deleted or rewritten here."""
+    findings: list[Finding] = []
+    for inv in invariants:
+        sha = inv.get("last_verified_sha")
+        path = (inv.get("proof") or {}).get("path")
+        if not sha or not path:
+            continue
+        rc, out = _run_shell(f"git diff --name-only {sha} HEAD -- {path}", repo_root)
+        if rc == 0 and out.strip():
+            findings.append(
+                Finding(
+                    False,
+                    "memory.stale",
+                    inv.get("id", "?"),
+                    f"{path} changed since last_verified_sha={sha}; stale, withheld from "
+                    "retrieval until re-verified",
+                )
+            )
+    return findings
+
+
+# --- 7. doc pointers -----------------------------------------------------------
+
+
+def check_doc_pointers(
+    repo_root: Path = REPO_ROOT,
+    pointers: tuple[tuple[str, str], ...] = AUTHORITATIVE_DOC_POINTERS,
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for source, rel_path in pointers:
+        if not (repo_root / rel_path).exists():
+            findings.append(
+                Finding(True, "doc.pointer", rel_path, f"named as authoritative by {source}, but does not exist on disk")
+            )
+    return findings
+
+
+# --- 8. kickoff/ledger contradiction -------------------------------------------
+
+
+def check_kickoff_consistency(
+    kickoff: dict[str, Any], tasks: list[dict[str, Any]]
+) -> list[Finding]:
+    """Derive each phase's activity from the task ledger's gate results
+    (not from `status`, which may itself be schema-invalid — see
+    check_schema_conformance) and compare against kickoff.yaml's
+    hand-written phase status. kickoff.py surfaces this as a blocking
+    banner; it stays read-only (see tools/harness/kickoff.py) — the fix is
+    derive-and-compare, not making it a writer."""
+    findings: list[Finding] = []
+    for phase in kickoff.get("phases") or []:
+        phase_id = phase.get("id")
+        phase_status = phase.get("status")
+        phase_tasks = [t for t in tasks if t.get("phase") == phase_id]
+        passing_task_ids = [
+            t.get("id")
+            for t in phase_tasks
+            if any((t.get("gates") or {}).get(g, {}).get("status") == "pass" for g in REQUIRED_GATES)
+        ]
+        if phase_status == "next" and passing_task_ids:
+            findings.append(
+                Finding(
+                    True,
+                    "kickoff.contradiction",
+                    f"phase {phase_id}",
+                    f"kickoff.yaml marks phase {phase_id} as 'next' (not started) but "
+                    f"task(s) {passing_task_ids} in that phase already have a passing gate",
+                )
+            )
+    return findings
+
+
+# --- orchestration -------------------------------------------------------------
+
+
+def run_all(
+    harness_dir: Path = DEFAULT_HARNESS_DIR,
+    *,
+    write: bool = False,
+    repo_root: Path = REPO_ROOT,
+    doc_pointers: tuple[tuple[str, str], ...] = AUTHORITATIVE_DOC_POINTERS,
+) -> list[Finding]:
+    schema = load_yaml(harness_dir / "tasks" / "SCHEMA.yaml")
+    tasks = _load_task_records(harness_dir)
+    invariants = load_invariants(harness_dir)
+    kickoff_path = harness_dir / "kickoff.yaml"
+    kickoff = load_yaml(kickoff_path) if kickoff_path.exists() else {}
+    current_head = _current_head_sha(repo_root)
+
+    findings: list[Finding] = []
+    findings += check_schema_conformance(schema, tasks)
+    findings += check_status_gate_entailment(tasks, current_head)
+    findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
+    findings += check_quantification_mismatch(invariants)
+    findings += check_evals_drift(harness_dir, invariants)
+    findings += check_stale_memory(invariants, repo_root=repo_root)
+    findings += check_doc_pointers(repo_root=repo_root, pointers=doc_pointers)
+    findings += check_kickoff_consistency(kickoff, tasks)
+
+    if write:
+        # Re-read: proof liveness may have just stamped proof_status/
+        # last_verified_sha above, and the emitted file must reflect that.
+        invariants = load_invariants(harness_dir)
+        emit_evals_readme(harness_dir, invariants)
+
+    return findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR, help="Path to the .harness directory."
+    )
+    parser.add_argument(
+        "--write",
+        action="store_true",
+        help="Persist last_verified_sha / proof_status: broken stamps and regenerate "
+        "evals/README.yaml. Off by default so a plain run never collides with a "
+        "concurrent agent editing the same .harness/ records.",
+    )
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=REPO_ROOT,
+        help="Repo root proof.command/doc pointers resolve against (default: this repo). "
+        "Exists mainly so tests can point check.py at a fixture tree.",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        findings = run_all(args.harness_dir, write=args.write, repo_root=args.repo_root)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"check.py: could not load the ledger: {exc}", file=sys.stderr)
+        return 1
+
+    blocking = [f for f in findings if f.blocking]
+    warnings = [f for f in findings if not f.blocking]
+
+    for finding in findings:
+        print(finding)
+    print()
+    print(f"{len(blocking)} blocking finding(s), {len(warnings)} warning(s)")
+
+    return 1 if blocking else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

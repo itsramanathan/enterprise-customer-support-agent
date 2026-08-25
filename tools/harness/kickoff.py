@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tools.harness import check
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     load_invariants,
@@ -74,6 +75,23 @@ def _git_summary() -> str:
     return f"branch={branch}, tree={clean}{ahead_note}"
 
 
+def _blocking_banner(harness_dir: Path, kickoff: dict[str, Any]) -> list[str]:
+    """Derive-and-compare (M1.4/M1.8): kickoff.yaml is hand-written and this
+    function never writes it — see the module docstring. It reuses
+    check.py's kickoff/ledger contradiction check (the same logic check.py
+    itself runs) so a phase kickoff.yaml calls 'next' while the task ledger
+    already shows a passing gate for that phase surfaces here as a blocking
+    banner instead of silently reading as "not started"."""
+    tasks = check._load_task_records(harness_dir)
+    contradictions = check.check_kickoff_consistency(kickoff, tasks)
+    if not contradictions:
+        return []
+    lines = ["BLOCKING: kickoff.yaml/task ledger contradiction — run python3 -m tools.harness.check for detail:"]
+    lines += [f"  - {f.message}" for f in contradictions]
+    lines.append("")
+    return lines
+
+
 def build_report(harness_dir: Path) -> str:
     kickoff_path = harness_dir / "kickoff.yaml"
     kickoff = load_yaml(kickoff_path)  # raises if missing/unparseable
@@ -82,7 +100,7 @@ def build_report(harness_dir: Path) -> str:
     current = next((p for p in phases if p.get("status") == "complete"), None)
     next_phase = next((p for p in phases if p.get("status") == "next"), None)
 
-    lines: list[str] = []
+    lines: list[str] = _blocking_banner(harness_dir, kickoff)
     lines.append(f"project: {kickoff.get('project', '?')}")
     lines.append(f"git: {_git_summary()}")
     lines.append("")
@@ -162,11 +180,12 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        print(build_report(args.harness_dir))
+        report = build_report(args.harness_dir)
     except (FileNotFoundError, ValueError) as exc:
         print(f"kickoff.yaml missing or unparseable: {exc}", file=sys.stderr)
         return 1
-    return 0
+    print(report)
+    return 1 if report.startswith("BLOCKING:") else 0
 
 
 if __name__ == "__main__":
