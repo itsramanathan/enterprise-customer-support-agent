@@ -1445,46 +1445,19 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # this set at read time (it is expected to shrink as owners land fixes, not
 # to be treated as permanent), not by trusting what a stale comment says.
 #
-# F4 (team-lead directive): SANCTIONED_EXCEPTIONS was a ONE-WAY ratchet —
-# the test below only ever checked `seen - SANCTIONED == set()`, so an entry
-# could go in and never come back out. All three entries that were here
-# (proof.not_reproducible INV-QA-0001 — U8's fixture-ownership fix landed;
-# quantification.mismatch on INV-QA-0001 and INV-SEC-0001 — U10's universal
-# proof landed) went dead: check.py reports 0 blocking findings, confirmed
-# stable across 6 consecutive real-repo runs before this edit. A dead entry
-# silently PRE-FORGIVES a future recurrence of exactly that finding — the
-# same accumulating-allowlist failure mode this mechanism exists to
-# prevent, just arriving from the other direction. So the set is empty now,
-# and stays empty until a real, currently-firing finding needs one — see
-# test_sanctioned_exceptions_have_no_dead_entries below, which makes the
-# next stale entry fail loudly instead of silently outliving its cause.
-#
-# Reopened repeatedly for check_gate_unprovenanced_pass (team-lead
-# directive) as gates on TASK-0001/TASK-0002 get repaired and re-stale in
-# quick succession — this session is landing commits from several
-# concurrent agents, and the ledger-only-commits freshness exemption only
-# tolerates a recorded head_sha being followed by commits that touch
-# .harness/tasks/TASK-NNNN.yaml alone; any other agent's unrelated commit
-# in between re-stales it. That's the mechanism working correctly, not a
-# flaw — "recorded, then something else changed" is supposed to be
-# refused — but at this session's commit velocity it means TASK-0001 and
-# TASK-0002's gates churn between clean and stale faster than any one
-# re-recording can outrun. Full history of what's been fixed/reopened is
-# in git log for this file; this comment only tracks the CURRENT set's
-# reasoning, not a changelog of every prior state.
-_CONCURRENT_COMMIT_STALENESS_REASON = (
-    "gate recorded at a real commit, staled again by an unrelated agent's commit "
-    "landing afterward before the ledger-only-commits freshness exemption could "
-    "apply — this session's current commit velocity across many concurrent units "
-    "means TASK-0001/TASK-0002's gates churn between clean and stale faster than "
-    "any one re-recording can outrun. Expected to settle once commit traffic in "
-    "this repo slows near the end of the effort; not a sign of a deeper problem."
-)
-SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("gate.unprovenanced_pass", "TASK-0001.agentic_loop"): _CONCURRENT_COMMIT_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _CONCURRENT_COMMIT_STALENESS_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _CONCURRENT_COMMIT_STALENESS_REASON,
-}
+# F4 (team-lead directive): SANCTIONED_EXCEPTIONS is a bidirectional
+# allowlist — an entry with no owner, or one that has outlived its cause,
+# is exactly the accumulating-allowlist failure this mechanism exists to
+# prevent (see test_check_against_real_repo_produces_no_findings_beyond_
+# sanctioned_exceptions for the forward direction and
+# test_sanctioned_exceptions_have_no_dead_entries for the reverse). Empty
+# now: the true-up after a declared freeze (all units held, no commits,
+# one uninterrupted gate-recording pass) — check.py reports 0 blocking
+# findings against a settled, clean tree, confirmed stable across 3
+# consecutive real-repo runs immediately before this edit. Full history of
+# every entry that has lived here is in git log for this file, not
+# re-narrated inline.
+SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
 def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
