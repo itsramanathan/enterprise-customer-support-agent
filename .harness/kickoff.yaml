@@ -6,11 +6,11 @@
 # on it — it never writes it.
 
 project: enterprise-customer-support-agent
-updated: "2026-08-22"
+updated: "2026-08-25"
 
 git:
   branch: dev
-  last_verified_commit: e7b1ae2
+  last_verified_commit: ddd0c2d
 
 # One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
 # is the only phase with a completion record; it lives in the task ledger
@@ -23,7 +23,14 @@ phases:
     completion_record: .harness/tasks/TASK-0001.yaml
   - id: 1
     name: "Workspace, users, agents, and safe configuration"
-    status: next
+    # in-progress, not next: TASK-0002 has a passing developer_loop,
+    # agentic_loop, and browser_qa gate at commit-level, but those verdicts
+    # predate review.py/gate.py's provenance fields (no head_sha/reviewer/
+    # tree_clean recorded) and TASK-0002's status was corrected from the
+    # illegal `done` to `gated`, not `verified` — see
+    # .harness/tasks/TASK-0002.yaml's retro_normalized block (U7,
+    # 2026-08-25). The phase is real work-in-progress, not unstarted.
+    status: in-progress
   - id: 2
     name: "Knowledge sources and training pipeline"
     status: not-started
