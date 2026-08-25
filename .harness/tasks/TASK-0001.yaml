@@ -34,9 +34,9 @@ agent: orchestrator (multi-agent Phase 0 build + background security review)
 gates:
   developer_loop:
     status: fail
-    base_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
-    head_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
-    tree_clean: false
+    base_sha: b96104c9fbfc54ee16cd8ebf3fb0ac16277bf13f
+    head_sha: b96104c9fbfc54ee16cd8ebf3fb0ac16277bf13f
+    tree_clean: true
     command: python3 -m pytest -q; python3 -m mypy src tools/harness tests; npm run lint;
       npm run typecheck; npm run test
     evidence: "$ python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
@@ -93,13 +93,13 @@ gates:
       \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
       \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
       \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  15:17:11\n\
-      \   Duration  122ms (transform 197ms, setup 0ms, import 234ms, tests 36ms, environment\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  15:19:51\n\
+      \   Duration  119ms (transform 190ms, setup 0ms, import 226ms, tests 35ms, environment\
       \ 0ms)\n\n"
-    evidence_digest: e571410c1f9a0239e054732d52c4c5aba999dc8379ff9c581b928b5261762f5c
+    evidence_digest: ade6be1e62323cb56778e8cd862bc2999b632ecbfe6f04c4277b50e1b95bf15b
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T22:17:32.323052+00:00'
+    ran_at: '2026-08-25T22:20:12.976311+00:00'
   agentic_loop:
     status: pass
     base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
@@ -121,32 +121,32 @@ gates:
     ran_at: '2026-08-25T22:01:37.786053+00:00'
   browser_qa:
     status: pass
-    base_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
-    head_sha: ba18ed7e515fda104ee27b5b5792e64fb1661728
-    tree_clean: false
+    base_sha: b96104c9fbfc54ee16cd8ebf3fb0ac16277bf13f
+    head_sha: b96104c9fbfc54ee16cd8ebf3fb0ac16277bf13f
+    tree_clean: true
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
     evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (2.9s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ the last-saved draft, not the dirty value (2.7s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
       \ the active published version (3.4s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.4s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ and Playground Overview agree nothing is live (3.3s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
       \ (1.5s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
       \ renders its phase-labelled coming-next card (1.7s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
       \ › saving a draft never moves the active published version; publishing does (2.9s)\n\
       \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (719ms)\n  ✓   8 [chromium] ›\
+      \ renders the not-found surface, not the agent's data (689ms)\n  ✓   8 [chromium] ›\
       \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
-      \ redirect hop, not a loop (232ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ redirect hop, not a loop (208ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
       \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (1.2s)\n\
       \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
-      \ shows the no-published-configuration empty state (1.8s)\n\n  10 passed (20.6s)\n"
-    evidence_digest: 31090be14c1ecf1e0e334b147c15a2b649f35afdbfb5a276b7362cc546975fc4
+      \ shows the no-published-configuration empty state (1.8s)\n\n  10 passed (20.7s)\n"
+    evidence_digest: 48f20b383c0ddf3ce09b0edf79895a1991f55866e5e405aebe75fda5683bbd9a
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T22:17:32.323052+00:00'
+    ran_at: '2026-08-25T22:20:12.976311+00:00'
 commits:
 - 37f2bc6
 - 672f65d
@@ -168,4 +168,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-25T22:17:32.323052+00:00'
+updated_at: '2026-08-25T22:20:12.976311+00:00'
