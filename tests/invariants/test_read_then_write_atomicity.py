@@ -27,12 +27,78 @@ that would fail loudly if that discovery ever silently found nothing (see
 harness tooling four times in this repo already).
 
 Also asserts the second half of the same review finding: `publish_draft_config`
-is the only method today taking `FOR UPDATE` locks on two tables, and it
-does so `agents` -> `agent_config_versions`. A future method locking both
-in the reverse order would deadlock (ABBA) against a concurrent publish.
+is the only method today taking row locks on two tables, and it does so
+`agents` -> `agent_config_versions`. A future method locking both in the
+reverse order would deadlock (ABBA) against a concurrent publish.
 `find_lock_ordering_violations` asserts one consistent global ordering
 across every method discovered, so a reversed pair anywhere fails instead
-of waiting to be found by a hang in production.
+of waiting to be found by a hang in production. The lock-ordering graph
+tracks both `FOR UPDATE` reads AND `UPDATE`/`DELETE` writes (both acquire
+a row lock on execution) — an ordering conflict between two methods that
+never happen to use `FOR UPDATE` at all would otherwise be invisible.
+
+--- Adversarial review findings (Fable review, this repo) and how each was
+closed ---
+
+E2 (the one that falsified the property): the original implementation
+checked "does this METHOD contain a `transaction()` block ANYWHERE, and
+does it contain a `FOR UPDATE` read ANYWHERE" — not whether the read and
+the write share the SAME transaction span. A method that takes its
+`FOR UPDATE` lock outside any transaction (autocommit: acquired and
+released instantly) and then writes inside a separate `transaction()`
+block satisfied that check while providing zero protection. Fixed by
+tracking, per SQL call, the identity of its innermost enclosing
+`async with X.transaction():` AST node (`SqlOp.tx_id`); a write is
+"locked" only by a preceding same-table `FOR UPDATE` read whose `tx_id`
+is not None AND equals the write's own `tx_id` — literally the same
+transaction context object, not "a transaction exists somewhere in this
+method." `test_read_locked_outside_the_writes_transaction_is_still_a_violation_red`
+proves the evasion is now caught.
+
+E4 (silent skip on unresolvable SQL): SQL built via `.format()` (or any
+other shape `_resolve_sql_expr` doesn't handle) made the resolver return
+`None`, and the original code did `if sql is None: continue` — silently
+dropping the call from analysis with no finding at all. Inability to
+resolve a call's SQL text is not evidence the call is fine; it means the
+checker cannot certify that method. Fixed by making every DB-method call
+site whose SQL is unresolvable a LOUD `UnresolvedCall` finding via
+`find_unresolved_sql_calls`, checked at HEAD (currently empty — every
+real call site in this codebase resolves) and proven to fire on a
+synthetic `.format()`-built query in
+`test_unresolvable_sql_call_is_reported_loudly_red`.
+
+E1 and E3 — acknowledged, NOT fixed, and deliberately not silently
+accepted either:
+
+  E1 (call-graph hop): analysis is confined to DB calls made directly in
+  the AST of the method being checked. A read performed through a helper
+  (e.g. `self._load(...)` doing the actual `SELECT`) is invisible to this
+  checker — there is no call-graph resolution here, unlike
+  `test_mutating_routes_audited.py`'s one-hop route -> repository-method
+  walk. Every method in `repository.py` today makes its DB calls directly
+  (no such helper exists), so this is a real, currently-unexercised gap.
+
+  E3 (cross-table hazard): only a SELECT and a subsequent write against
+  the SAME table are compared. A read of table A informing a write to
+  table B is invisible, even though the ORIGINAL defect this invariant
+  exists to prevent — `publish_draft_config`'s pre-FIX-A shape, an
+  editor's PUT racing an admin's publish — was exactly this: a route read
+  a draft (`agent_config_versions`) on one connection and the eventual
+  write touched `agents.active_version_id` on another. FIX A closed that
+  specific case by moving the read inside the same transaction and
+  re-deriving the write from a lock, not by anything this checker
+  enforces; a *different* future method with the same cross-table shape
+  would not be caught here.
+
+Both gaps are scope limits, not bugs: the checker's claim is "every
+same-table, single-method read-then-write is locked across a shared
+transaction span," not "every TOCTOU in this codebase is caught." Widen
+E3 to cross-table tracking is straightforward future work (compare EVERY
+preceding read's table against EVERY later write's `tx_id`-sharing
+requirement, independent of table identity, once there's a second
+cross-table method to calibrate against); E1 needs real call-graph
+resolution, which `test_mutating_routes_audited.py` already does one hop
+deep for a *different* purpose and could be adapted from.
 """
 from __future__ import annotations
 
@@ -62,7 +128,8 @@ class SqlOp:
     kind: str  # "read" | "write"
     table: str | None
     for_update: bool
-    statement: str  # "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "UNKNOWN"
+    statement: str  # "SELECT" | "INSERT" | "UPDATE" | "DELETE"
+    tx_id: int | None  # identity of the innermost enclosing `transaction()` AsyncWith node, or None
 
 
 @dataclass(frozen=True)
@@ -84,11 +151,22 @@ class LockOrderViolation:
     reason: str
 
 
+@dataclass(frozen=True)
+class UnresolvedCall:
+    module: str
+    cls: str
+    method: str
+    lineno: int
+    reason: str
+
+
 # ---------------------------------------------------------------------------
 # SQL string resolution — module-level constants (`_AGENT_SELECT_SQL`,
 # `_CONFIG_VERSION_COLUMNS`) are concatenated into f-strings / `+` at call
 # sites, so a call site's SQL text has to be resolved through them or the
 # table name and `FOR UPDATE` are both invisible to a naive per-node check.
+# A call site this can't resolve (e.g. `.format()`-built SQL) is NOT
+# silently skipped — see `_collect_method_calls` / E4 above.
 # ---------------------------------------------------------------------------
 
 
@@ -197,47 +275,70 @@ def iter_repository_classes(root: Path) -> list[tuple[str, ast.ClassDef, dict[st
     return found
 
 
-def _in_order(node: ast.AST):
-    """Depth-first, source-order traversal (`ast.walk` is BFS and does not
-    preserve statement order, which read-then-write detection depends on)."""
-    yield node
-    for child in ast.iter_child_nodes(node):
-        yield from _in_order(child)
+def _is_transaction_context(expr: ast.expr) -> bool:
+    return isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "transaction"
 
 
-def _sql_ops_in_order(method: ast.AsyncFunctionDef | ast.FunctionDef, constants: dict[str, str]) -> list[SqlOp]:
+def _collect_method_calls(
+    method: ast.AsyncFunctionDef | ast.FunctionDef, constants: dict[str, str]
+) -> tuple[list[SqlOp], list[tuple[int, str]]]:
+    """Walks `method`'s body in source order (pre-order DFS — `ast.walk`
+    is BFS and does not preserve statement sequence, which read-then-write
+    detection depends on), tracking the identity of the innermost enclosing
+    `async with X.transaction():` node as `tx_id` (E2: this is what lets
+    the caller check "same transaction SPAN," not "a transaction exists
+    somewhere in this method").
+
+    Every `connection.fetch/fetchrow/fetchval/execute/executemany(...)`
+    call site is either resolved into a `SqlOp`, or — if its SQL text
+    can't be statically resolved (E4) — reported as a bare
+    `(lineno, reason)` unresolved finding instead of silently dropped.
+    Callers get both lists back; a method with unresolved calls is never
+    treated as "clean" by omission."""
     ops: list[SqlOp] = []
-    for order, node in enumerate(_in_order(method)):
-        if not (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in _ALL_DB_METHODS
-        ):
-            continue
-        sql = _sql_text_for_call(node, constants)
-        if sql is None:
-            continue
-        statement, table = _classify(sql)
-        if statement == "SELECT":
-            kind = "read"
-        elif statement in ("INSERT", "UPDATE", "DELETE"):
-            kind = "write"
-        else:
-            continue
-        if table is None:
-            continue
-        ops.append(SqlOp(order=order, kind=kind, table=table, for_update=bool(_FOR_UPDATE_RE.search(sql)), statement=statement))
-    return ops
+    unresolved: list[tuple[int, str]] = []
 
-
-def _has_transaction_block(method: ast.AsyncFunctionDef | ast.FunctionDef) -> bool:
-    for node in ast.walk(method):
+    def walk(node: ast.AST, tx_id: int | None) -> None:
         if isinstance(node, ast.AsyncWith):
             for item in node.items:
-                expr = item.context_expr
-                if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "transaction":
-                    return True
-    return False
+                if _is_transaction_context(item.context_expr):
+                    tx_id = id(node)
+                    break
+
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ALL_DB_METHODS:
+            sql = _sql_text_for_call(node, constants)
+            if sql is None:
+                unresolved.append(
+                    (
+                        getattr(node, "lineno", -1),
+                        f".{node.func.attr}(...) call's SQL argument is not statically resolvable "
+                        "(not a literal, module constant, `+` concatenation, or f-string of those)",
+                    )
+                )
+            else:
+                statement, table = _classify(sql)
+                if statement in ("SELECT", "INSERT", "UPDATE", "DELETE") and table is not None:
+                    ops.append(
+                        SqlOp(
+                            order=len(ops),
+                            kind="read" if statement == "SELECT" else "write",
+                            table=table,
+                            for_update=bool(_FOR_UPDATE_RE.search(sql)),
+                            statement=statement,
+                            tx_id=tx_id,
+                        )
+                    )
+                # else: resolved fine as text, but isn't a
+                # SELECT/INSERT/UPDATE/DELETE against an identifiable
+                # table (e.g. no FROM/INTO clause matched) — this checker
+                # has nothing to say about it, which is different from
+                # E4's "couldn't even read the SQL text" case above.
+
+        for child in ast.iter_child_nodes(node):
+            walk(child, tx_id)
+
+    walk(method, None)
+    return ops, unresolved
 
 
 # ---------------------------------------------------------------------------
@@ -251,17 +352,24 @@ def find_read_then_write_violations(root: Path) -> list[Violation]:
         for method in cls.body:
             if not isinstance(method, (ast.AsyncFunctionDef, ast.FunctionDef)):
                 continue
-            ops = _sql_ops_in_order(method, constants)
+            ops, _unresolved = _collect_method_calls(method, constants)
             if not ops:
                 continue
-            has_tx = _has_transaction_block(method)
             for i, op in enumerate(ops):
                 if op.kind != "write":
                     continue
                 preceding_reads = [o for o in ops[:i] if o.kind == "read" and o.table == op.table]
                 if not preceding_reads:
                     continue  # write-only, or the read came after the write (e.g. a return-value re-fetch) — not the hazard
-                locked = has_tx and any(o.for_update for o in preceding_reads)
+                # E2: locked only if a preceding same-table FOR UPDATE read
+                # shares this write's EXACT transaction span — not merely
+                # "a transaction and a FOR UPDATE both appear somewhere in
+                # this method." A lock taken outside any transaction, or
+                # inside a different (e.g. already-committed) one, has
+                # already been released by the time the write runs.
+                locked = any(
+                    o.for_update and o.tx_id is not None and o.tx_id == op.tx_id for o in preceding_reads
+                )
                 if not locked:
                     assert op.table is not None  # SqlOp.table is None only skipped before appending to ops
                     violations.append(
@@ -272,7 +380,9 @@ def find_read_then_write_violations(root: Path) -> list[Violation]:
                             table=op.table,
                             reason=(
                                 f"reads `{op.table}` and then {op.statement}s it without a "
-                                "`FOR UPDATE` read inside a `transaction()` block spanning both"
+                                "`FOR UPDATE` read sharing the write's own `transaction()` span "
+                                "(a lock taken outside that span, or in a different one, does not "
+                                "protect this write)"
                             ),
                         )
                     )
@@ -280,22 +390,29 @@ def find_read_then_write_violations(root: Path) -> list[Violation]:
 
 
 def find_lock_ordering_violations(root: Path) -> list[LockOrderViolation]:
-    """Collects, per method, the sequence of DISTINCT tables locked via
-    `FOR UPDATE`, in the order they're locked; turns consecutive pairs into
-    directed edges; and asserts the edge set (across every method
-    discovered) is acyclic — a cycle is an ABBA deadlock waiting to happen
-    between two methods (or two lock sites in one method) that disagree on
-    which table to lock first."""
+    """Collects, per method, the sequence of DISTINCT tables that acquire a
+    row lock — a `FOR UPDATE` read OR an `UPDATE`/`DELETE` write, both take
+    a row lock on execution — in the order they're locked; turns
+    consecutive pairs into directed edges; and asserts the edge set
+    (across every method discovered) is acyclic — a cycle is an ABBA
+    deadlock waiting to happen between two methods (or two lock sites in
+    one method) that disagree on which table to lock first. Tracking
+    UPDATE/DELETE too (not just explicit `FOR UPDATE` reads) means a
+    method that locks two tables purely via successive UPDATEs, with no
+    `FOR UPDATE` read at all, still participates in the ordering check."""
     edges: dict[tuple[str, str], str] = {}  # (a, b) -> "module::cls.method" that created it
     violations: list[LockOrderViolation] = []
     for module_path, cls, constants in iter_repository_classes(root):
         for method in cls.body:
             if not isinstance(method, (ast.AsyncFunctionDef, ast.FunctionDef)):
                 continue
-            ops = _sql_ops_in_order(method, constants)
+            ops, _unresolved = _collect_method_calls(method, constants)
             locked_tables: list[str] = []
             for op in ops:
-                if op.kind == "read" and op.for_update and op.table is not None and op.table not in locked_tables:
+                takes_row_lock = (op.kind == "read" and op.for_update) or (
+                    op.kind == "write" and op.statement in ("UPDATE", "DELETE")
+                )
+                if takes_row_lock and op.table is not None and op.table not in locked_tables:
                     locked_tables.append(op.table)
             site = f"{module_path}::{cls.name}.{method.name}"
             for a, b in zip(locked_tables, locked_tables[1:]):
@@ -316,6 +433,27 @@ def find_lock_ordering_violations(root: Path) -> list[LockOrderViolation]:
                     )
                 edges.setdefault((a, b), site)
     return violations
+
+
+def find_unresolved_sql_calls(root: Path) -> list[UnresolvedCall]:
+    """E4: every DB-method call site whose SQL text couldn't be statically
+    resolved, across every discovered repository method — a LOUD finding,
+    never a silent skip. A method containing one of these cannot be
+    certified clean by `find_read_then_write_violations` or
+    `find_lock_ordering_violations`; it was simply invisible to both,
+    which is exactly the "inability to verify treated as evidence of
+    correctness" shape this function exists to rule out."""
+    findings: list[UnresolvedCall] = []
+    for module_path, cls, constants in iter_repository_classes(root):
+        for method in cls.body:
+            if not isinstance(method, (ast.AsyncFunctionDef, ast.FunctionDef)):
+                continue
+            _ops, unresolved = _collect_method_calls(method, constants)
+            for lineno, reason in unresolved:
+                findings.append(
+                    UnresolvedCall(module=module_path, cls=cls.name, method=method.name, lineno=lineno, reason=reason)
+                )
+    return findings
 
 
 # ---------------------------------------------------------------------------
@@ -351,15 +489,24 @@ def test_every_repository_read_then_write_is_locked_in_one_transaction_at_head()
     violations = find_read_then_write_violations(SRC_ROOT)
     assert not violations, (
         "repository method(s) read a row and then write based on that read without holding "
-        f"a `FOR UPDATE` lock across a `transaction()` spanning both — the exact TOCTOU class "
-        f"'agentic_loop review round 3, FIX A' closed for publish/set_status/rename: {violations}"
+        f"a `FOR UPDATE` lock sharing the write's own `transaction()` span — the exact TOCTOU class "
+        f"'agentic_loop review round 3, FIX A' closed for publish/set_status/rename/duplicate_agent: {violations}"
     )
 
 
 def test_for_update_lock_ordering_is_globally_consistent_at_head() -> None:
     violations = find_lock_ordering_violations(SRC_ROOT)
     assert not violations, (
-        f"inconsistent FOR UPDATE lock ordering across repository methods — ABBA deadlock risk: {violations}"
+        f"inconsistent row-lock ordering across repository methods — ABBA deadlock risk: {violations}"
+    )
+
+
+def test_no_unresolvable_sql_calls_at_head() -> None:
+    findings = find_unresolved_sql_calls(SRC_ROOT)
+    assert not findings, (
+        "repository DB-method call site(s) whose SQL text this checker could not statically "
+        f"resolve — meaning the checks above have NOT certified them clean, they simply never "
+        f"saw them: {findings}"
     )
 
 
@@ -425,6 +572,23 @@ class FixtureRepository:
                 return await connection.fetchrow("SELECT name FROM widgets WHERE id = $1", widget_id)
         finally:
             await connection.close()
+
+    async def evades_via_out_of_span_lock(self, widget_id, name):
+        connection = await asyncpg.connect("postgresql://x")
+        try:
+            # E2 evasion: FOR UPDATE taken and released under autocommit
+            # BEFORE the write's own transaction even begins. A naive
+            # "does this method contain a transaction() AND a FOR UPDATE
+            # read, anywhere" check is satisfied; the write is unprotected.
+            await connection.fetchrow(
+                "SELECT name FROM widgets WHERE id = $1 FOR UPDATE", widget_id
+            )
+            async with connection.transaction():
+                await connection.execute(
+                    "UPDATE widgets SET name = $1 WHERE id = $2", name, widget_id
+                )
+        finally:
+            await connection.close()
 '''
 
 _ABBA_LOCK_ORDER = '''
@@ -460,6 +624,62 @@ class FixtureRepositoryB:
             await connection.close()
 '''
 
+# ABBA via UPDATE-only lock acquisition — no `FOR UPDATE` read at all, so
+# this is invisible to a checker that only tracks explicit FOR UPDATE reads.
+_ABBA_LOCK_ORDER_VIA_UPDATE_ONLY = '''
+from __future__ import annotations
+import asyncpg
+
+
+class FixtureRepositoryC:
+    async def updates_a_then_b(self, x):
+        connection = await asyncpg.connect("postgresql://x")
+        try:
+            async with connection.transaction():
+                await connection.execute("UPDATE agents SET status = $1 WHERE id = $2", "x", x)
+                await connection.execute(
+                    "UPDATE agent_config_versions SET status = $1 WHERE id = $2", "x", x
+                )
+        finally:
+            await connection.close()
+
+
+class FixtureRepositoryD:
+    async def updates_b_then_a(self, x):
+        connection = await asyncpg.connect("postgresql://x")
+        try:
+            async with connection.transaction():
+                await connection.execute(
+                    "UPDATE agent_config_versions SET status = $1 WHERE id = $2", "x", x
+                )
+                await connection.execute("UPDATE agents SET status = $1 WHERE id = $2", "x", x)
+        finally:
+            await connection.close()
+'''
+
+_UNRESOLVABLE_SQL_CALL = '''
+from __future__ import annotations
+import asyncpg
+
+
+class FixtureRepository:
+    async def dynamic_table_name(self, table_name, widget_id):
+        connection = await asyncpg.connect("postgresql://x")
+        try:
+            return await connection.fetchrow(
+                "SELECT name FROM {} WHERE id = $1".format(table_name), widget_id
+            )
+        finally:
+            await connection.close()
+
+    async def resolvable_control(self, widget_id):
+        connection = await asyncpg.connect("postgresql://x")
+        try:
+            return await connection.fetchrow("SELECT name FROM widgets WHERE id = $1", widget_id)
+        finally:
+            await connection.close()
+'''
+
 
 def test_unguarded_read_then_write_is_detected_red(tmp_path) -> None:
     module_dir = tmp_path / "fixture_pkg"
@@ -471,10 +691,35 @@ def test_unguarded_read_then_write_is_detected_red(tmp_path) -> None:
 
     violations = find_read_then_write_violations(module_dir)
 
-    assert [(v.cls, v.method) for v in violations] == [("FixtureRepository", "duplicate_widget")], (
-        "expected exactly the unguarded read-then-write to be flagged, and read_only/write_only/"
-        f"locked_correctly/read_after_write_is_fine to be clean; got {violations}"
+    assert sorted((v.cls, v.method) for v in violations) == sorted(
+        [
+            ("FixtureRepository", "duplicate_widget"),
+            ("FixtureRepository", "evades_via_out_of_span_lock"),
+        ]
+    ), (
+        "expected exactly the unguarded read-then-write AND the out-of-span-lock evasion to be "
+        "flagged, and read_only/write_only/locked_correctly/read_after_write_is_fine to be clean; "
+        f"got {violations}"
     )
+
+
+def test_read_locked_outside_the_writes_transaction_is_still_a_violation_red() -> None:
+    """E2, isolated: the FOR UPDATE read exists, the transaction() exists,
+    and the old (span-blind) check called that "locked". The read and the
+    write don't share a transaction span, so it isn't."""
+    tree = ast.parse(_UNGUARDED_READ_THEN_WRITE)
+    constants = _module_string_constants(tree)
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FixtureRepository")
+    method = next(m for m in cls.body if isinstance(m, ast.AsyncFunctionDef) and m.name == "evades_via_out_of_span_lock")
+
+    ops, unresolved = _collect_method_calls(method, constants)
+
+    assert not unresolved
+    read_op = next(o for o in ops if o.kind == "read")
+    write_op = next(o for o in ops if o.kind == "write")
+    assert read_op.for_update is True
+    assert write_op.tx_id is not None  # it IS inside a transaction() block
+    assert read_op.tx_id != write_op.tx_id  # ...just not the SAME one as the read
 
 
 def test_abba_lock_ordering_is_detected_red(tmp_path) -> None:
@@ -490,3 +735,36 @@ def test_abba_lock_ordering_is_detected_red(tmp_path) -> None:
     assert len(violations) == 1
     assert violations[0].cls == "FixtureRepositoryB"
     assert violations[0].edge == ("agent_config_versions", "agents")
+
+
+def test_abba_lock_ordering_via_update_only_is_detected_red(tmp_path) -> None:
+    """Two methods that lock two tables purely by UPDATEing them, with no
+    FOR UPDATE read at all — invisible to a checker that only tracks
+    explicit FOR UPDATE locks."""
+    module_dir = tmp_path / "fixture_pkg3"
+    module_dir.mkdir()
+    (module_dir / "repo.py").write_text(_ABBA_LOCK_ORDER_VIA_UPDATE_ONLY, encoding="utf-8")
+
+    discovered = iter_repository_classes(module_dir)
+    assert len(discovered) == 2, "both synthetic classes must be discoverable, or this RED case proves nothing"
+
+    violations = find_lock_ordering_violations(module_dir)
+
+    assert len(violations) == 1
+    assert violations[0].cls == "FixtureRepositoryD"
+    assert violations[0].edge == ("agent_config_versions", "agents")
+
+
+def test_unresolvable_sql_call_is_reported_loudly_red(tmp_path) -> None:
+    module_dir = tmp_path / "fixture_pkg4"
+    module_dir.mkdir()
+    (module_dir / "repo.py").write_text(_UNRESOLVABLE_SQL_CALL, encoding="utf-8")
+
+    discovered = iter_repository_classes(module_dir)
+    assert discovered, "the synthetic fixture module itself must be discoverable, or this RED case proves nothing"
+
+    findings = find_unresolved_sql_calls(module_dir)
+
+    assert len(findings) == 1, f"expected exactly the .format()-built call to be flagged, and resolvable_control left alone; got {findings}"
+    assert findings[0].cls == "FixtureRepository"
+    assert findings[0].method == "dynamic_table_name"
