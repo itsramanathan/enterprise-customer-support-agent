@@ -49,19 +49,37 @@ agent: null
 gates:
   developer_loop:
     status: fail
-    base_sha: 3ea7c30827449077660672eab82331af6419bfce
-    head_sha: 3ea7c30827449077660672eab82331af6419bfce
+    base_sha: c914ebb074754548f39e975d38b401f6ec039bfa
+    head_sha: c914ebb074754548f39e975d38b401f6ec039bfa
     tree_clean: false
     command: python3 -m pytest -q; python3 -m mypy src tools/harness tests; npm run lint;
       npm run typecheck; npm run test
     evidence: "$ python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
       \ [ 21%]\n........................................................................ [\
-      \ 42%]\n........................................F............................... [ 63%]\n\
-      ........................................................................ [ 84%]\n.....F..............................................\
+      \ 42%]\n.......................................FF............................... [ 63%]\n\
+      ........................................................................ [ 84%]\n....................................................\
       \                     [100%]\n=================================== FAILURES ===================================\n\
-      _______________ test_sanctioned_exceptions_have_no_dead_entries ________________\n\n\
-      \    def test_sanctioned_exceptions_have_no_dead_entries() -> None:\n        \"\"\"\
-      The other half of the property, added to close F4: a\n        SANCTIONED_EXCEPTIONS\
+      _ test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions _\n\
+      \n    def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions()\
+      \ -> None:\n        \"\"\"Scoped to BLOCKING findings — the ones that actually determine\
+      \ exit\n        code. Non-blocking findings (e.g. memory.stale WARNs from\n        check_stale_memory)\
+      \ are informational, consumed by retrieval, and\n        expected to come and go as\
+      \ ordinary drift is flagged — they are not\n        part of the \"check.py refuses X\"\
+      \ property this test asserts, and\n        sanctioning every WARN by name would itself\
+      \ become the kind of\n        accumulating allowlist this test exists to prevent.\"\"\
+      \"\n        findings = check.run_all(repo_root=REPO_ROOT, write=False)\n        seen\
+      \ = {(f.check_id, f.record) for f in findings if f.blocking}\n    \n        unsanctioned\
+      \ = seen - set(SANCTIONED_EXCEPTIONS)\n>       assert not unsanctioned, (\n        \
+      \    f\"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. \"\n  \
+      \          \"Either this is a real defect (fix it, or route it to whoever owns the \"\
+      \n            \"affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS.\"\
+      \n        )\nE       AssertionError: check.py raised finding(s) with no sanctioned owner:\
+      \ {('gate.unprovenanced_pass', 'TASK-0002.agentic_loop')}. Either this is a real defect\
+      \ (fix it, or route it to whoever owns the affected record), or it needs a named, owned\
+      \ entry in SANCTIONED_EXCEPTIONS.\nE       assert not {('gate.unprovenanced_pass', 'TASK-0002.agentic_loop')}\n\
+      \ntests/harness/test_check.py:1507: AssertionError\n_______________ test_sanctioned_exceptions_have_no_dead_entries\
+      \ ________________\n\n    def test_sanctioned_exceptions_have_no_dead_entries() -> None:\n\
+      \        \"\"\"The other half of the property, added to close F4: a\n        SANCTIONED_EXCEPTIONS\
       \ entry that does NOT correspond to a currently-\n        raised finding is stale and\
       \ must FAIL — not warn, not pass silently.\n        A warning here is exactly how the\
       \ list starts accumulating again: it\n        would let a repaired entry sit forever\
@@ -78,43 +96,25 @@ gates:
       evidence the underlying issue is still flapping, not fully fixed — say so \"\n     \
       \       \"rather than deleting the entry to make the test pass.\"\n        )\nE    \
       \   AssertionError: SANCTIONED_EXCEPTIONS entries no longer correspond to a live finding:\
-      \ {('gate.unprovenanced_pass', 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0002.developer_loop'), ('gate.unprovenanced_pass', 'TASK-0002.agentic_loop'),\
-      \ ('gate.unprovenanced_pass', 'TASK-0001.developer_loop')}. The condition they described\
+      \ {('gate.unprovenanced_pass', 'TASK-0001.browser_qa')}. The condition they described\
       \ appears repaired — delete these entries. If this fails intermittently (present on\
       \ some runs, absent on others), that is evidence the underlying issue is still flapping,\
       \ not fully fixed — say so rather than deleting the entry to make the test pass.\nE\
-      \       assert not {('gate.unprovenanced_pass', 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0001.developer_loop'), ('gate.unprovenanced_pass', 'TASK-0002.agentic_loop'),\
-      \ ('gate.unprovenanced_pass', 'TASK-0002.developer_loop')}\n\ntests/harness/test_check.py:1522:\
-      \ AssertionError\n_____________________ test_task_0003_risk_yaml_lints_clean _____________________\n\
-      \n    def test_task_0003_risk_yaml_lints_clean():\n        path = REPO_ROOT / \".harness\"\
-      \ / \"tasks\" / \"TASK-0003.risk.yaml\"\n        with path.open(\"r\", encoding=\"utf-8\"\
-      ) as fh:\n            doc = yaml.safe_load(fh)\n        errors = risk.lint_risk(doc)\n\
-      >       assert errors == [], errors\nE       AssertionError: [\"surface 'working-memory-set':\
-      \ high-risk (declares a denial, illegal transition, contended resource, or required/belo...-UI\
-      \ trust input) but has no property_framing — record who framed this property and when,\
-      \ before implementation starts\"]\nE       assert [\"surface 'wo...ation starts\"] ==\
-      \ []\nE         \nE         Left contains 2 more items, first extra item: \"surface\
-      \ 'working-memory-set': high-risk (declares a denial, illegal transition, contended\
-      \ resource, or required/below-UI trust input) but has no property_framing — record who\
-      \ framed this property and when, before implementation starts\"\nE         Use -v to\
-      \ get more diff\n\ntests/harness/test_risk.py:693: AssertionError\n===============================\
-      \ warnings summary ===============================\n../../../../\n... [truncated, 1060\
-      \ more chars]\n\n$ python3 -m mypy src tools/harness tests (cwd=.)\nexit=0\ntests/harness/test_gate_fail_closed.py:284:\
+      \       assert not {('gate.un\n... [truncated, 1281 more chars]\n\n$ python3 -m mypy\
+      \ src tools/harness tests (cwd=.)\nexit=0\ntests/harness/test_gate_fail_closed.py:284:\
       \ note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\nSuccess: no issues found in 135 source files\n\n\n$ npm run\
       \ lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck\
       \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
       \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
       \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  14:56:39\n\
-      \   Duration  118ms (transform 190ms, setup 0ms, import 225ms, tests 35ms, environment\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  15:03:09\n\
+      \   Duration  123ms (transform 199ms, setup 0ms, import 229ms, tests 41ms, environment\
       \ 0ms)\n\n"
-    evidence_digest: 24c9be0595098707e10377e75265ecf12cf799eeb44dd2fe5db448d4090035ef
+    evidence_digest: c943e412c1a8e42950a2b61b3d4cb82fb1f5a27bc7857ccabd4956139d7b2d19
     reviewer: null
     implementer: null
-    ran_at: '2026-08-25T21:56:57.459046+00:00'
+    ran_at: '2026-08-25T22:03:30.141001+00:00'
   agentic_loop:
     status: pass
     base_sha: 79d5d4b6d55ade58055936d4ccbf61db1688956e
@@ -140,34 +140,34 @@ gates:
     ran_at: '2026-08-25T22:01:58.998252+00:00'
   browser_qa:
     status: pass
-    base_sha: 3ea7c30827449077660672eab82331af6419bfce
-    head_sha: 3ea7c30827449077660672eab82331af6419bfce
+    base_sha: c914ebb074754548f39e975d38b401f6ec039bfa
+    head_sha: c914ebb074754548f39e975d38b401f6ec039bfa
     tree_clean: false
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
     evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (2.2s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ the last-saved draft, not the dirty value (2.4s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (3.1s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ the active published version (3.3s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.0s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ and Playground Overview agree nothing is live (3.9s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.4s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
-      \ renders its phase-labelled coming-next card (1.5s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (2.6s)\n\
+      \ (1.5s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ renders its phase-labelled coming-next card (1.6s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (2.7s)\n\
       \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
       \ renders the not-found surface, not the agent's data (718ms)\n  ✓   8 [chromium] ›\
       \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
-      \ redirect hop, not a loop (240ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
-      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (698ms)\n\
+      \ redirect hop, not a loop (234ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (717ms)\n\
       \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
-      \ shows the no-published-configuration empty state (1.5s)\n\n  10 passed (17.6s)\n"
-    evidence_digest: e209e23d7923e29142f366e4e837f9cb2c5f2ee701ba7cb58769188ef96fc632
+      \ shows the no-published-configuration empty state (1.6s)\n\n  10 passed (19.5s)\n"
+    evidence_digest: e721e4e06036d859d95770a4ad76d9d05d38a2cb7b80d7acc561c3d7efe8123f
     reviewer: null
     implementer: null
-    ran_at: '2026-08-25T21:56:57.459046+00:00'
+    ran_at: '2026-08-25T22:03:30.141001+00:00'
 commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-25T22:01:58.998252+00:00'
+updated_at: '2026-08-25T22:03:30.141001+00:00'
