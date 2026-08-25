@@ -28,7 +28,7 @@ def _make_experience(
     state: str,
     stale: bool = False,
 ) -> None:
-    data = {
+    data: dict[str, object] = {
         "id": exp_id,
         "scope": {"repo": "test", "area": "test-area", "files": files},
         "trigger": {"when": when},

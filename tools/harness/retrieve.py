@@ -3,6 +3,8 @@ pasting into the agent's prompt before it starts work.
 
     python3 -m tools.harness.retrieve TASK-0002
     python3 -m tools.harness.retrieve --files docker-compose.yml
+    python3 -m tools.harness.retrieve TASK-0002 --diff BASE..HEAD
+    python3 -m tools.harness.retrieve reconcile TASK-0002 --range BASE..HEAD
 
 Deliberately simple matching — no embeddings, no vector store, the corpus is
 a handful of YAML files:
@@ -13,20 +15,41 @@ a handful of YAML files:
     experience's trigger.when;
   * every ACTIVE invariant derived from a matched experience comes along.
 
-Only ACTIVE records are ever returned. Output is ranked, capped at 15, and
-each hit says why it surfaced.
+On top of that similarity-based matching, two things do NOT depend on a
+match at all:
+
+  * every ACTIVE `severity: critical` invariant prints unconditionally, in
+    its own section — D7's fix. Retrieval provisions context; it is not
+    where critical invariants are enforced (that's tests/invariants/, M4).
+    A critical rule must not vanish just because the new task doesn't
+    resemble the incident that produced it.
+  * a record flagged stale (by check.py, or by `proof_status: broken`) is
+    withheld from normal results rather than silently dropped, and named in
+    its own "stale memory withheld" section — the original defect (a dead
+    invariant going unnoticed) must not be reproduced by retrieval quietly
+    doing the same thing in a new form.
+
+Only ACTIVE records are ever returned as similarity hits or as unconditional
+criticals. Non-ACTIVE, non-stale states (e.g. SUPERSEDED — it has a
+successor, that's not the defect class this exists for) stay silently
+excluded, as before. Hits are ranked, capped at 15; criticals and withheld
+items are not capped.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from tools.harness._store import DEFAULT_HARNESS_DIR, load_experiences, load_invariants, load_tasks
+import yaml
+
+from tools.harness._store import DEFAULT_HARNESS_DIR, REPO_ROOT, load_experiences, load_invariants, load_tasks
 
 MAX_HITS = 15
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -34,6 +57,14 @@ _STOPWORDS = {
     "a", "an", "and", "the", "to", "of", "is", "in", "on", "or", "be", "at",
     "for", "with", "as", "it", "its", "not", "this", "that", "must", "than",
 }
+
+# Relative-import specifiers only (first-degree, no package/bare-specifier
+# resolution) — `from '...'`, `import '...'`, `require('...')`, and Python's
+# `from .x import y` / `import .x`.
+_TS_IMPORT_RE = re.compile(r"""(?:from|import|require\()\s*['"](\.[^'"]+)['"]""")
+_PY_IMPORT_RE = re.compile(r"""^\s*from\s+(\.[\w.]*)\s+import\b""", re.MULTILINE)
+
+_SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".py")
 
 
 def _tokenize(text: str) -> set[str]:
@@ -48,6 +79,23 @@ def _path_parts_match(a: str, b: str) -> bool:
     return len(shorter) > 0 and longer[: len(shorter)] == shorter
 
 
+def _is_stale(record: dict[str, Any]) -> tuple[bool, str | None]:
+    """Read check.py's staleness signals defensively — check.py may not have
+    landed yet (it's a concurrent unit), so absence of every signal means
+    "nothing flagged", not an error. Three signals are read, all optional:
+    an explicit `stale: true` field, `proof_status: broken`, and
+    `state: STALE` (distinct from the ordinary ACTIVE/SUPERSEDED lifecycle
+    states already handled by the caller)."""
+    if record.get("stale"):
+        reason = record.get("stale_reason") or "flagged stale"
+        return True, reason
+    if record.get("proof_status") == "broken":
+        return True, "proof_status: broken"
+    if record.get("state") == "STALE":
+        return True, "state: STALE"
+    return False, None
+
+
 @dataclass
 class Hit:
     kind: str  # "experience" | "invariant"
@@ -57,12 +105,28 @@ class Hit:
     record: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class Withheld:
+    kind: str  # "experience" | "invariant"
+    id: str
+    reason: str
+
+
+@dataclass
+class RetrievalResult:
+    hits: list[Hit] = field(default_factory=list)
+    critical: list[Hit] = field(default_factory=list)
+    withheld: list[Withheld] = field(default_factory=list)
+
+
 def _match_experiences(
     experiences: list[dict[str, Any]], predicted_files: list[str], keywords: set[str]
-) -> list[Hit]:
+) -> tuple[list[Hit], list[Withheld]]:
     hits: list[Hit] = []
+    withheld: list[Withheld] = []
     for exp in experiences:
-        if exp.get("state") != "ACTIVE":
+        state = exp.get("state")
+        if state != "ACTIVE" and state != "STALE":
             continue
         reasons: list[str] = []
         score = 0
@@ -81,74 +145,345 @@ def _match_experiences(
             reasons.append(f"keyword overlap: '{tok}' in trigger.when and task title/contracts_touched")
             score += 1
 
-        if reasons:
-            hits.append(Hit(kind="experience", id=exp["id"], score=score, reasons=reasons, record=exp))
-    return hits
+        if not reasons:
+            continue
+
+        stale, stale_reason = _is_stale(exp)
+        if stale:
+            withheld.append(Withheld(kind="experience", id=exp["id"], reason=stale_reason or "stale"))
+            continue
+
+        hits.append(Hit(kind="experience", id=exp["id"], score=score, reasons=reasons, record=exp))
+    return hits, withheld
 
 
-def _match_invariants(invariants: list[dict[str, Any]], matched_experience_ids: dict[str, int]) -> list[Hit]:
+def _match_invariants(
+    invariants: list[dict[str, Any]], matched_experience_ids: dict[str, int]
+) -> tuple[list[Hit], list[Withheld]]:
     hits: list[Hit] = []
+    withheld: list[Withheld] = []
     for inv in invariants:
-        if inv.get("state") != "ACTIVE":
+        state = inv.get("state")
+        if state != "ACTIVE" and state != "STALE":
             continue
         derived_from = inv.get("derived_from", [])
         matched = [exp_id for exp_id in derived_from if exp_id in matched_experience_ids]
         if not matched:
             continue
+
+        stale, stale_reason = _is_stale(inv)
+        if stale:
+            withheld.append(Withheld(kind="invariant", id=inv["id"], reason=stale_reason or "stale"))
+            continue
+
         score = max(matched_experience_ids[exp_id] for exp_id in matched)
         reasons = [f"derived_from matched experience {exp_id}" for exp_id in matched]
         hits.append(Hit(kind="invariant", id=inv["id"], score=score, reasons=reasons, record=inv))
-    return hits
+    return hits, withheld
+
+
+def _unconditional_critical(invariants: list[dict[str, Any]]) -> tuple[list[Hit], list[Withheld]]:
+    """Every ACTIVE `severity: critical` invariant, regardless of whether it
+    matched anything above — D7's fix. A stale-flagged critical invariant is
+    withheld, not printed (retrieval refuses to serve stale records at all,
+    even critical ones)."""
+    critical: list[Hit] = []
+    withheld: list[Withheld] = []
+    for inv in invariants:
+        if inv.get("severity") != "critical":
+            continue
+        state = inv.get("state")
+        if state != "ACTIVE" and state != "STALE":
+            continue
+
+        stale, stale_reason = _is_stale(inv)
+        if stale:
+            withheld.append(Withheld(kind="invariant", id=inv["id"], reason=stale_reason or "stale"))
+            continue
+        if state != "ACTIVE":
+            continue
+
+        critical.append(
+            Hit(
+                kind="invariant",
+                id=inv["id"],
+                score=0,
+                reasons=["severity: critical — prints unconditionally"],
+                record=inv,
+            )
+        )
+    return critical, withheld
 
 
 def retrieve(
     harness_dir: Path, predicted_files: list[str], title: str, contracts_touched: list[str]
-) -> list[Hit]:
+) -> RetrievalResult:
     experiences = load_experiences(harness_dir)
     invariants = load_invariants(harness_dir)
 
     keywords = _tokenize(title) | _tokenize(" ".join(contracts_touched))
 
-    exp_hits = _match_experiences(experiences, predicted_files, keywords)
+    exp_hits, exp_withheld = _match_experiences(experiences, predicted_files, keywords)
     exp_scores = {h.id: h.score for h in exp_hits}
-    inv_hits = _match_invariants(invariants, exp_scores)
+    inv_hits, inv_withheld = _match_invariants(invariants, exp_scores)
+    critical, crit_withheld = _unconditional_critical(invariants)
 
     all_hits = exp_hits + inv_hits
     all_hits.sort(key=lambda h: (-h.score, h.id))
-    return all_hits[:MAX_HITS]
+
+    withheld = exp_withheld + inv_withheld + crit_withheld
+    # de-dupe (an invariant can be withheld both via match and via the
+    # unconditional-critical pass)
+    seen: set[tuple[str, str]] = set()
+    deduped_withheld: list[Withheld] = []
+    for w in withheld:
+        key = (w.kind, w.id)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped_withheld.append(w)
+    deduped_withheld.sort(key=lambda w: w.id)
+
+    critical.sort(key=lambda h: h.id)
+
+    return RetrievalResult(hits=all_hits[:MAX_HITS], critical=critical, withheld=deduped_withheld)
 
 
-def format_report(header: str, hits: list[Hit]) -> str:
+# --------------------------------------------------------------------------
+# --diff mode: retrieve against actually-changed files, not just predicted
+# ones — D8. First-degree imports only (direct importers/importees of a
+# changed file); no transitive closure walker.
+# --------------------------------------------------------------------------
+
+
+def _git(repo_root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo_root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
+
+
+def _changed_files(repo_root: Path, base: str, head: str) -> list[str]:
+    out = _git(repo_root, "diff", "--name-only", f"{base}..{head}")
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _repo_files(repo_root: Path) -> list[str]:
+    out = _git(repo_root, "ls-files")
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _extract_relative_imports(text: str) -> list[str]:
+    specifiers = [m.group(1) for m in _TS_IMPORT_RE.finditer(text)]
+    specifiers += [m.group(1) for m in _PY_IMPORT_RE.finditer(text)]
+    return specifiers
+
+
+def _resolve_specifier(importing_file: str, specifier: str, known_files: set[str]) -> str | None:
+    """Resolve a relative import specifier against the importing file's
+    directory to one of `known_files`. Tries the specifier as-is, then with
+    each source suffix appended, then (NodeNext ESM) a `.js`-suffixed
+    specifier resolved against the on-disk `.ts` source."""
+    base_dir = Path(importing_file).parent
+    candidate = (base_dir / specifier).as_posix()
+    candidate = str(Path(candidate))  # normalize ./ and ../
+
+    tries = [candidate]
+    for suffix in _SOURCE_SUFFIXES:
+        tries.append(candidate + suffix)
+        tries.append(f"{candidate}/index{suffix}")
+    if candidate.endswith(".js"):
+        stem = candidate[: -len(".js")]
+        for suffix in (".ts", ".tsx"):
+            tries.append(stem + suffix)
+
+    for t in tries:
+        normalized = t.replace("\\", "/")
+        if normalized in known_files:
+            return normalized
+    return None
+
+
+def _first_degree_related(repo_root: Path, changed_files: list[str]) -> dict[str, str]:
+    """Returns {file_path: reason} for every direct importer or importee of
+    a changed file, excluding the changed files themselves."""
+    all_files = _repo_files(repo_root)
+    known = set(all_files)
+    changed_set = set(changed_files)
+    related: dict[str, str] = {}
+
+    # importees: files a changed file directly imports
+    for cf in changed_files:
+        full = repo_root / cf
+        if not full.is_file():
+            continue
+        try:
+            text = full.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for specifier in _extract_relative_imports(text):
+            resolved = _resolve_specifier(cf, specifier, known)
+            if resolved and resolved not in changed_set:
+                related.setdefault(resolved, f"imported by changed file '{cf}'")
+
+    # importers: files that directly import a changed file
+    for other in all_files:
+        if other in changed_set:
+            continue
+        full = repo_root / other
+        if not full.is_file() or full.suffix not in _SOURCE_SUFFIXES:
+            continue
+        try:
+            text = full.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for specifier in _extract_relative_imports(text):
+            resolved = _resolve_specifier(other, specifier, known)
+            if resolved in changed_set:
+                related.setdefault(other, f"imports changed file '{resolved}'")
+
+    return related
+
+
+def retrieve_diff(
+    harness_dir: Path,
+    repo_root: Path,
+    base: str,
+    head: str,
+    predicted_files: list[str],
+    title: str,
+    contracts_touched: list[str],
+) -> RetrievalResult:
+    changed = _changed_files(repo_root, base, head)
+    related = _first_degree_related(repo_root, changed)
+
+    surface = list(dict.fromkeys(predicted_files + changed + list(related.keys())))
+    result = retrieve(harness_dir, surface, title, contracts_touched)
+
+    # Annotate hits that matched only via an actually-changed (not predicted)
+    # file, so the report can call out an unpredicted surface.
+    unpredicted = (set(changed) | set(related.keys())) - set(predicted_files)
+    if unpredicted:
+        for h in result.hits:
+            for path in unpredicted:
+                if any(path in r for r in h.reasons):
+                    continue
+                scope_files = h.record.get("scope", {}).get("files", []) if h.kind == "experience" else []
+                if any(_path_parts_match(path, sf) for sf in scope_files):
+                    h.reasons.append(f"diff match (not predicted): '{path}'")
+    return result
+
+
+# --------------------------------------------------------------------------
+# reconcile: compare predicted_files against actually-changed files at
+# completion — D9.
+# --------------------------------------------------------------------------
+
+
+def _contract_stems(files: list[str]) -> list[str]:
+    return sorted({Path(f).stem for f in files if "src/contracts/" in f.replace("\\", "/")})
+
+
+def reconcile(harness_dir: Path, repo_root: Path, task_id: str, range_spec: str) -> dict[str, Any]:
+    task_path = harness_dir / "tasks" / f"{task_id}.yaml"
+    with task_path.open("r", encoding="utf-8") as f:
+        task = yaml.safe_load(f) or {}
+
+    predicted_files = list(task.get("predicted_files", []) or [])
+    predicted_contracts = list(task.get("contracts_touched", []) or [])
+
+    base, _, head = range_spec.partition("..")
+    actual_files = _changed_files(repo_root, base, head)
+    unpredicted = sorted(set(actual_files) - set(predicted_files))
+    actual_contracts = _contract_stems(actual_files)
+    unpredicted_contracts = sorted(set(actual_contracts) - set(predicted_contracts))
+
+    block = {
+        "predicted_files": predicted_files,
+        "actual_files": actual_files,
+        "unpredicted": unpredicted,
+        "predicted_contracts": predicted_contracts,
+        "actual_contracts": actual_contracts,
+        "unpredicted_contracts": unpredicted_contracts,
+        "ran_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    task["reconciliation"] = block
+    with task_path.open("w", encoding="utf-8") as f:
+        yaml.safe_dump(task, f, sort_keys=False)
+
+    return block
+
+
+def format_report(header: str, result: RetrievalResult) -> str:
     lines = [header, ""]
-    if not hits:
-        lines.append("No experiences or invariants matched. Nothing to retrieve.")
-        return "\n".join(lines)
 
-    for hit in hits:
-        rec = hit.record
-        if hit.kind == "experience":
-            lines.append(f"### EXP {hit.id} [{rec.get('scope', {}).get('area', '?')}] — score {hit.score}")
-            for reason in hit.reasons:
-                lines.append(f"  matched on: {reason}")
-            lines.append(f"  rule: {rec.get('correct_rule', '').strip()}")
-            lines.append(f"  required_check: {rec.get('required_check', '').strip()}")
-        else:
-            lines.append(f"### INV {hit.id} [{rec.get('severity', '?')}] — score {hit.score}")
-            for reason in hit.reasons:
-                lines.append(f"  matched on: {reason}")
-            lines.append(f"  statement: {rec.get('statement', '').strip()}")
-            proof_status = rec.get("proof_status", "?")
-            lines.append(f"  proof_status: {proof_status}")
+    if result.critical:
+        lines.append("### CRITICAL invariants (always print, regardless of match)")
+        for hit in result.critical:
+            rec = hit.record
+            lines.append(f"  INV {hit.id} [{rec.get('severity', '?')}] proof_status: {rec.get('proof_status', '?')}")
+            lines.append(f"    statement: {rec.get('statement', '').strip()}")
         lines.append("")
+
+    if not result.hits:
+        lines.append("No experiences or invariants matched.")
+        if not result.critical:
+            lines.append("Nothing to retrieve.")
+    else:
+        for hit in result.hits:
+            rec = hit.record
+            if hit.kind == "experience":
+                lines.append(f"### EXP {hit.id} [{rec.get('scope', {}).get('area', '?')}] — score {hit.score}")
+                for reason in hit.reasons:
+                    lines.append(f"  matched on: {reason}")
+                lines.append(f"  rule: {rec.get('correct_rule', '').strip()}")
+                lines.append(f"  required_check: {rec.get('required_check', '').strip()}")
+            else:
+                lines.append(f"### INV {hit.id} [{rec.get('severity', '?')}] — score {hit.score}")
+                for reason in hit.reasons:
+                    lines.append(f"  matched on: {reason}")
+                lines.append(f"  statement: {rec.get('statement', '').strip()}")
+                proof_status = rec.get("proof_status", "?")
+                lines.append(f"  proof_status: {proof_status}")
+            lines.append("")
+
+    if result.withheld:
+        lines.append("### stale memory withheld:")
+        for w in result.withheld:
+            lines.append(f"  {w.kind} {w.id}: {w.reason}")
+        lines.append("")
+
     return "\n".join(lines)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest="command")
+
+    reconcile_parser = subparsers.add_parser("reconcile", help="reconcile predicted_files against actual changes")
+    reconcile_parser.add_argument("task_id")
+    reconcile_parser.add_argument("--range", required=True, help="BASE..HEAD")
+    reconcile_parser.add_argument("--repo", type=Path, default=REPO_ROOT)
+    reconcile_parser.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR)
+
     parser.add_argument("task_id", nargs="?", help="Task id, e.g. TASK-0002")
     parser.add_argument("--files", nargs="+", default=None, help="Explicit file paths instead of a task id")
+    parser.add_argument("--diff", metavar="BASE..HEAD", default=None, help="retrieve against actual git diff")
+    parser.add_argument("--repo", type=Path, default=REPO_ROOT)
     parser.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR)
     args = parser.parse_args()
+
+    if getattr(args, "command", None) == "reconcile":
+        task_id = args.task_id if args.task_id.startswith("TASK-") else f"TASK-{args.task_id}"
+        block = reconcile(args.harness_dir, args.repo, task_id, args.range)
+        print(f"## Reconciliation for {task_id}")
+        print(f"  unpredicted files: {block['unpredicted'] or 'none'}")
+        print(f"  unpredicted contracts: {block['unpredicted_contracts'] or 'none'}")
+        return 0
 
     if not args.task_id and not args.files:
         parser.error("provide a task id or --files")
@@ -170,8 +505,15 @@ def main() -> int:
         contracts_touched = []
         header = f"## Retrieved memory for files: {', '.join(predicted_files)}"
 
-    hits = retrieve(args.harness_dir, predicted_files, title, contracts_touched)
-    print(format_report(header, hits))
+    if args.diff:
+        base, _, head = args.diff.partition("..")
+        result = retrieve_diff(
+            args.harness_dir, args.repo, base, head, predicted_files, title, contracts_touched
+        )
+    else:
+        result = retrieve(args.harness_dir, predicted_files, title, contracts_touched)
+
+    print(format_report(header, result))
     return 0
 
 
