@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.harness import _gate_provenance
 from tools.harness._store import load_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -70,13 +71,6 @@ def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
 def _current_head_sha(cwd: Path) -> str | None:
     returncode, output = _run(["git", "rev-parse", "HEAD"], cwd)
     return output.strip() if returncode == 0 else None
-
-
-def _tree_is_clean(cwd: Path) -> bool | None:
-    returncode, output = _run(["git", "status", "--porcelain"], cwd)
-    if returncode != 0:
-        return None
-    return output.strip() == ""
 
 
 def _rev_parse(ref: str, cwd: Path) -> str | None:
@@ -154,7 +148,14 @@ def write_verdict(
             f"refuse: reviewer {reviewer!r} is the implementer recorded on {task_id} (self-review)",
         )
 
-    tree_clean = _tree_is_clean(cwd)
+    # ignore_path: this task's OWN ledger record may already carry an
+    # uncommitted edit from gate.py (developer_loop/browser_qa, written
+    # earlier in the same session, before review.py runs to add
+    # agentic_loop) — that must not read as a dirty tree and block the
+    # review. Any other uncommitted change still does. Sibling fix to the
+    # tree_clean bug found in gate.py — see _gate_provenance.tree_is_clean.
+    ledger_relpath = str(task_path.relative_to(cwd))
+    tree_clean = _gate_provenance.tree_is_clean(cwd, ignore_path=ledger_relpath)
     if tree_clean is not True:
         return ReviewResult(False, f"refuse: working tree is not clean (tree_clean={tree_clean!r})")
 

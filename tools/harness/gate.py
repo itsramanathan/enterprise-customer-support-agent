@@ -234,16 +234,6 @@ def _current_head_sha(cwd: Path) -> str | None:
     return output.strip() if returncode == 0 else None
 
 
-def _tree_is_clean(cwd: Path) -> bool | None:
-    """True if `git status --porcelain` is empty, None if it couldn't be
-    determined (not a git repo). Never coerce None to True — an
-    undeterminable tree state is not a clean one."""
-    returncode, output = _run(["git", "status", "--porcelain"], cwd)
-    if returncode != 0:
-        return None
-    return output.strip() == ""
-
-
 def _dump_yaml(path: Path, data: Any) -> None:
     import yaml
 
@@ -275,7 +265,14 @@ def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
     task = load_yaml(task_path)
     now = datetime.now(timezone.utc).isoformat()
     head_sha = _current_head_sha(REPO_ROOT)
-    tree_clean = _tree_is_clean(REPO_ROOT)
+    # ignore_path: this task's OWN ledger record may already carry an
+    # uncommitted edit from review.py (agentic_loop, written earlier in the
+    # same session) — that must not read as dirty. Any other uncommitted
+    # change, including a tracked file a test command actually modified,
+    # still does. See _gate_provenance.tree_is_clean's docstring — this is
+    # the fix for the tree_clean sibling of the head_sha ancestry bug.
+    ledger_relpath = str((TASKS_DIR / f"{task_id}.yaml").relative_to(REPO_ROOT))
+    tree_clean = _gate_provenance.tree_is_clean(REPO_ROOT, ignore_path=ledger_relpath)
     implementer = task.get("agent")
     for gate_name in _GATE_PY_OWNED_GATES:
         result = results[gate_name]

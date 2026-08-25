@@ -78,6 +78,45 @@ def current_head_sha(cwd: Path) -> str | None:
     return out.strip() if rc == 0 else None
 
 
+def tree_is_clean(cwd: Path, *, ignore_path: str | None = None) -> bool | None:
+    """True if `git status --porcelain` is empty, or — when `ignore_path` is
+    given — empty except for exactly that one path. None if it couldn't be
+    determined (not a git repo). Never coerce None to True — an
+    undeterminable tree state is not a clean one.
+
+    `ignore_path` exists for one reason, the sibling of the head_sha
+    ancestry fix: a task's own ledger record (`.harness/tasks/TASK-NNNN.yaml`)
+    is written by BOTH review.py and gate.py, at different moments in the
+    same evidence-gathering session, and neither commits its own write.
+    Whichever tool runs second sees the OTHER tool's uncommitted edit to
+    that one file and, without this exemption, reads the tree as dirty
+    because of the harness's own bookkeeping — not because of anything a
+    reviewer or a test run actually changed. Confirmed live: TASK-0002's
+    developer_loop and browser_qa both recorded `tree_clean: false` while
+    `git status --porcelain` showed exactly one dirty file, that task's own
+    ledger record. Pass ONLY the specific task's own record path here —
+    never a directory prefix — so a change to any OTHER file (including
+    another task's ledger record, or a tracked file a test run genuinely
+    modified) still counts as real dirt and still fails this check."""
+    rc, out = _run(["git", "status", "--porcelain"], cwd)
+    if rc != 0:
+        return None
+    lines = [line for line in out.splitlines() if line.strip()]
+    if not lines:
+        return True
+    if ignore_path is None:
+        return False
+    for line in lines:
+        # Porcelain short format: "XY PATH" or, for a rename/copy,
+        # "XY ORIG -> PATH" — the path that matters is the one after "-> ".
+        path = line[3:].strip()
+        if " -> " in path:
+            path = path.split(" -> ", 1)[1]
+        if path != ignore_path:
+            return False
+    return True
+
+
 def recorded_head_is_fresh(recorded_head: str | None, current_head: str | None, cwd: Path) -> bool:
     """A recorded `head_sha` is fresh if it equals current HEAD, or is an
     ancestor of it reached only through commits matching
