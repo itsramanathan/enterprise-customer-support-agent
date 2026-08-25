@@ -7,11 +7,19 @@ evals:
   location: tests/harness/test_migration_immutability.py
   status: passing
 - invariant: INV-QA-0001
-  proves: '/agents renders the seeded agent inside its card at the DOM level, not just via
-    a passing unit test.
+  proves: 'Every route rendering persisted data has a Playwright spec under e2e/tests/** that
+    actually navigates to it, not just typecheck/lint/build/unit-test coverage. Structural half
+    only — see INV-QA-0002 for whether the declared spec passes.
 
     '
   location: tests/invariants/test_page_routes_have_browser_coverage.py
+  status: passing
+- invariant: INV-QA-0002
+  proves: 'Every e2e/tests/** spec actually passes when run against a real browser. Execution
+    half of the original INV-QA-0001 claim.
+
+    '
+  location: e2e/playwright.config.ts
   status: passing
 - invariant: INV-SEC-0001
   proves: 'Session tokens are signed and verified; unsigned/tampered tokens are rejected.

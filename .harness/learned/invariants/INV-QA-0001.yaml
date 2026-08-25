@@ -1,7 +1,13 @@
 id: INV-QA-0001
-statement: 'Any route that renders persisted data must have a browser-level assertion, not
-  just typecheck/lint/build/unit-test coverage. Green automated gates alone are not evidence
-  a user-facing outcome works.
+statement: 'Any route that renders persisted data must have DECLARED browser-level coverage:
+  a Playwright spec under e2e/tests/** that actually navigates to it (a page.goto(...) call
+  whose argument matches the route, not a path string sitting in a comment, a disabled
+  test.skip(...)/test.fixme(...) block, or unrelated text) — never coverage inferred from
+  typecheck/lint/build/unit-test passing alone. This is the STRUCTURAL half of the original
+  claim: it proves a browser-level spec exists and is reachable for every such route. It does
+  NOT execute a browser and is not evidence the declared spec currently passes — that is
+  INV-QA-0002''s statement. Together the two invariants preserve everything the original,
+  undivided statement required; neither is a narrowing of it on its own.
 
   '
 severity: high
