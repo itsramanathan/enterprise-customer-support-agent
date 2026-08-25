@@ -272,3 +272,49 @@ def test_dry_run_always_exits_0_regardless_of_gate_state(tmp_path, monkeypatch):
     repo, tasks_dir, task_id, head = _setup(tmp_path, monkeypatch)
     rc = gate.main([task_id, "--dry-run"])
     assert rc == 0
+
+
+def test_developer_loop_backend_commands_match_ci(tmp_path, monkeypatch):
+    """R1: gate.py must run the same backend commands CI does, not a
+    narrower `pytest -q` / `mypy src`. See BACKEND_DEV_LOOP_COMMANDS and
+    test_developer_loop_ci_parity.py for the drift check against the
+    workflow file itself; this asserts run_developer_loop actually issues
+    those commands."""
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    seen: list[list[str]] = []
+
+    def _record(cmd: list[str], cwd: Path) -> tuple[int, str]:
+        seen.append(cmd)
+        return 0, "ok"
+
+    monkeypatch.setattr(gate, "_run", _record)
+    gate.run_developer_loop(dry_run=False)
+
+    assert ["python3", "-m", "pytest", "-q"] in seen
+    assert ["python3", "-m", "mypy", "src", "tools/harness", "tests"] in seen
+
+
+def test_developer_loop_fails_on_skipped_blocking_even_with_exit_code_zero(tmp_path, monkeypatch):
+    """R1: pytest exits 0 when a test SKIPs, even a SKIPPED-BLOCKING one —
+    exit code alone would read this as a pass. It must not be one: an
+    untested infra claim is exactly the same defect shape as an unreviewed
+    agentic_loop verdict, one door over."""
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+
+    def _stub(cmd: list[str], cwd: Path) -> tuple[int, str]:
+        if "pytest" in cmd:
+            return 0, "10 infra test(s) skipped\nSKIPPED-BLOCKING: compose Postgres unavailable\n"
+        return 0, "ok"
+
+    monkeypatch.setattr(gate, "_run", _stub)
+    result = gate.run_developer_loop(dry_run=False)
+
+    assert result.status == "fail"
+    assert "SKIPPED-BLOCKING" in result.evidence
+
+
+def test_developer_loop_passes_when_no_skip_and_all_commands_succeed(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(gate, "_run", lambda cmd, cwd: (0, "131 passed"))
+    result = gate.run_developer_loop(dry_run=False)
+    assert result.status == "pass"
