@@ -11,7 +11,7 @@ derived_from:
 - EXP-0005
 proof:
   path: tests/harness/test_migration_immutability.py
-  command: pytest -q tests/harness/test_migration_immutability.py
+  command: python3 -m pytest -q tests/harness/test_migration_immutability.py
 proof_kind: static
 quantification: universal
 proof_status: passing

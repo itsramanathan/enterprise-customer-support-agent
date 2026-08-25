@@ -15,7 +15,7 @@ derived_from:
 - EXP-0002
 proof:
   path: tests/invariants/test_page_routes_have_browser_coverage.py
-  command: pytest -q tests/invariants/test_page_routes_have_browser_coverage.py
+  command: python3 -m pytest -q tests/invariants/test_page_routes_have_browser_coverage.py
 proof_kind: static
 quantification: universal
 proof_status: passing

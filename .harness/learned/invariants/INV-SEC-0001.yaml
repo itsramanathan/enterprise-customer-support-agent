@@ -9,7 +9,7 @@ derived_from:
 - EXP-0001
 proof:
   path: tests/invariants/test_session_token_path.py
-  command: pytest -q tests/invariants/test_session_token_path.py
+  command: python3 -m pytest -q tests/invariants/test_session_token_path.py
 proof_kind: static
 quantification: universal
 proof_status: passing
