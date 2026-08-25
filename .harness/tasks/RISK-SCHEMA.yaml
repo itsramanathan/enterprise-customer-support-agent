@@ -136,6 +136,74 @@ surfaces:
         # Written ONLY by risk.py verify, at gate time. Never hand-set.
         verified_sha: null
 
+    # --- property_framing: HAR-004 — pre-implementation, attributable
+    # authorship of this surface's declared shape (its actors/state/
+    # atomicity/concurrency/trust). Required ONLY when risk.py's
+    # `_is_high_risk_surface` fires — i.e. this surface (or the task as a
+    # whole, via `production_impacting: true` below) declares a denied
+    # actors row, a non-empty illegal_transitions, a non-empty
+    # concurrency.contended, trust.below_ui_reachable: true, or a required
+    # trust input. That is dimension-generic, derived from shape already
+    # declared above, not from this surface's name or route — so proportional:
+    # a trivial read-only surface with none of that shape carries no
+    # property_framing at all, same as the six-section requirement above
+    # only biting on surfaces that declare that shape.
+    #
+    # THE DEFECT THIS CLOSES: without it, an implementer can write the code
+    # first, then write the property (actors/state/atomicity/concurrency/
+    # trust) and its proof to match — the record is indistinguishable from
+    # one where the property was framed independently, before the code
+    # existed. Implementation and "verification" then share the same blind
+    # spots. This is adjacent to but NOT the same as evidence[].verified_sha's
+    # proof-ancestry check above: that flags a PROOF FILE committed after
+    # implementation (flag only, not fatal — a legitimately TDD'd fix has the
+    # test land first). This is about the PROPERTY — the claim itself, and
+    # who authored it — and a property can be perfectly proof-ancestral while
+    # still being a defective oracle if it was framed only after the author
+    # saw the code.
+    #
+    # HONEST LIMIT (state plainly, do not imply more): `property_author` and
+    # `independent_approver.name` are free text, exactly like `review.py`'s
+    # `--reviewer`. Nothing here cryptographically proves an identity. What
+    # this buys is that the claim becomes explicit, attributable, and
+    # checkable for internal timeline consistency — a timeline violation is
+    # mechanical (risk.py verify refuses it), not a matter of someone's
+    # memory of who wrote what first.
+    property_framing:
+      # Free-text identity of whoever wrote this surface's actors/state/
+      # atomicity/concurrency/trust declarations. Written at proposal time,
+      # by the proposer. Required (non-empty) on a high-risk surface —
+      # lint hard error if missing.
+      property_author: null
+      # ISO-8601. When property_author wrote the declarations above.
+      # Written at proposal time. Required and must parse — lint hard
+      # error if missing or unparseable.
+      authored_at: null
+      # Present only when property_author is not independent of whoever
+      # will implement this surface, or as additional pre-implementation
+      # sign-off. Nested (not flattened into authored_at) so a later
+      # approval's timestamp can NEVER collapse into — or be relabeled
+      # as — the original authoring time; the two are different evidence
+      # and must stay distinguishable. If present, `name` must differ from
+      # `property_author` and `approved_at` must be present and not precede
+      # `authored_at` — lint hard errors otherwise.
+      independent_approver:
+        name: null
+        approved_at: null
+      # ISO-8601. Written once code for this surface begins — null until
+      # then (legitimately absent at proposal/lint time, before any code
+      # exists). Required by risk.py verify (gate time, when code must
+      # already exist) — verify hard error if missing on a high-risk
+      # surface. verify's ordering check: this surface passes ONLY if
+      # authored_at <= implementation_started_at, OR
+      # independent_approver.approved_at <= implementation_started_at — i.e.
+      # either the original author or an independent approver established
+      # the property before code existed. A property/approval recorded only
+      # AFTER implementation_started_at never satisfies this, however
+      # ancestral its eventual proof file is — that is the exact defect this
+      # field exists to close.
+      implementation_started_at: null
+
 # --- Claim disposition semantics (binding on risk.py and check.py) ---------
 # NOTE: this section deliberately never uses the word "maturity" — that word
 # is reserved for the unrelated `maturity: draft|trusted|deprecated` field on

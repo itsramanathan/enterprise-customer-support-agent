@@ -83,6 +83,57 @@ def _covered_by_substring(needle: str, haystacks: list[str]) -> bool:
     return any(needle_l in text.lower() for text in haystacks)
 
 
+def _parse_iso(value: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp, or None if absent/unparseable. A
+    missing or malformed timestamp is never coerced to "now" or otherwise
+    guessed at — callers must treat None as "can't verify" and fail closed.
+    Naive timestamps (no offset) are assumed UTC so ordering comparisons
+    between two parsed timestamps never raise on a naive/aware mismatch."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _is_high_risk_surface(surface: dict[str, Any], production_impacting: bool) -> bool:
+    """HAR-004: whether a surface requires pre-implementation property
+    framing (see `property_framing` in RISK-SCHEMA.yaml), derived from
+    shape already declared elsewhere on the surface — never from a
+    filename, task label, or hardcoded verb list, so a future surface that
+    happens to share the same risk dimensions is covered without anyone
+    having predicted it by name. Any ONE signal is enough:
+      - a denied row in actors.matrix       (tenant isolation / authn)
+      - a non-empty illegal_transitions     (destructive op / production-
+                                              impacting state machine)
+      - a non-empty concurrency.contended   (concurrency)
+      - trust.below_ui_reachable: true, or
+        a required trust input              (authentication / publication)
+      - the task itself flagged production_impacting: true
+    """
+    if production_impacting:
+        return True
+    actors = surface.get("actors") or {}
+    if any(row.get("allowed") is False for row in actors.get("matrix") or []):
+        return True
+    state = surface.get("state") or {}
+    if state.get("illegal_transitions"):
+        return True
+    concurrency = surface.get("concurrency") or {}
+    if concurrency.get("contended"):
+        return True
+    trust = surface.get("trust") or {}
+    if trust.get("below_ui_reachable") is True:
+        return True
+    if any(inp.get("required") for inp in trust.get("inputs") or []):
+        return True
+    return False
+
+
 # --------------------------------------------------------------------------
 # lint
 # --------------------------------------------------------------------------
@@ -97,6 +148,7 @@ def lint_risk(risk: dict[str, Any]) -> list[str]:
         return errors
 
     surface_by_id: dict[str, Any] = {s["id"]: s for s in surfaces if isinstance(s, dict) and s.get("id")}
+    production_impacting = bool(risk.get("production_impacting"))
 
     for surface in surfaces:
         sid = surface.get("id", "<unnamed surface>")
@@ -207,6 +259,54 @@ def lint_risk(risk: dict[str, Any]) -> list[str]:
                     f"at a lower tier than '{sid}' (tier '{_PRIVILEGE_ORDER[surface_tier]}') — "
                     f"verbs with overlapping effect must not be reachable at a lower tier"
                 )
+
+        # --- HAR-004: high-risk surfaces need attributable, pre-implementation
+        # property framing. Only surfaces flagged high-risk by _is_high_risk_surface
+        # need this — a trivial read-only surface with no denial, no illegal
+        # transition, no contention, and no required trust input carries none of
+        # this ceremony, matching the same proportionality as the six-section
+        # requirement (which also only bites on surfaces that declare that shape).
+        if _is_high_risk_surface(surface, production_impacting):
+            framing = surface.get("property_framing")
+            if not framing:
+                errors.append(
+                    f"surface '{sid}': high-risk (declares a denial, illegal transition, "
+                    f"contended resource, or required/below-UI trust input) but has no "
+                    f"property_framing — record who framed this property and when, "
+                    f"before implementation starts"
+                )
+            else:
+                author = framing.get("property_author")
+                authored_at = _parse_iso(framing.get("authored_at"))
+                if not author:
+                    errors.append(f"surface '{sid}': property_framing.property_author is required on a high-risk surface")
+                if not authored_at:
+                    errors.append(
+                        f"surface '{sid}': property_framing.authored_at is missing or not a "
+                        f"valid ISO-8601 timestamp"
+                    )
+                approver = framing.get("independent_approver") or {}
+                if approver:
+                    approver_name = approver.get("name")
+                    approved_at = _parse_iso(approver.get("approved_at"))
+                    if not approver_name or not approved_at:
+                        errors.append(
+                            f"surface '{sid}': independent_approver is present but missing "
+                            f"name/approved_at — an approver with no identity or timestamp is "
+                            f"unaccountable, not independent"
+                        )
+                    elif author and approver_name == author:
+                        errors.append(
+                            f"surface '{sid}': independent_approver '{approver_name}' is the "
+                            f"same identity as property_author — an approver must be distinct "
+                            f"from the author"
+                        )
+                    elif authored_at and approved_at and approved_at < authored_at:
+                        errors.append(
+                            f"surface '{sid}': independent_approver.approved_at is before "
+                            f"property_framing.authored_at — approval cannot precede the "
+                            f"property it approves"
+                        )
 
     return errors
 
@@ -339,8 +439,45 @@ def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] |
         result.updated_risk = risk
         return result
 
+    production_impacting = bool(risk.get("production_impacting"))
+
     for surface in surfaces:
         sid = surface.get("id", "<unnamed surface>")
+
+        # --- HAR-004: high-risk property framing must predate implementation.
+        # By verify (gate) time the implementation exists, so unlike lint
+        # (proposal time, when implementation_started_at is legitimately
+        # still null) its absence here is itself a hard error. A late
+        # independent_approver.approved_at does NOT satisfy the ordering
+        # check — a post-implementation approval is real evidence but is
+        # never relabeled as pre-implementation framing (kept in its own
+        # field, never collapsed into authored_at).
+        if _is_high_risk_surface(surface, production_impacting):
+            framing = surface.get("property_framing") or {}
+            impl_started = _parse_iso(framing.get("implementation_started_at"))
+            if not impl_started:
+                result.errors.append(
+                    f"surface '{sid}': high-risk surface has no "
+                    f"property_framing.implementation_started_at — required by gate time"
+                )
+                result.ok = False
+            else:
+                authored_at = _parse_iso(framing.get("authored_at"))
+                approver = framing.get("independent_approver") or {}
+                approved_at = _parse_iso(approver.get("approved_at"))
+                author_ok = authored_at is not None and authored_at <= impl_started
+                approver_ok = approved_at is not None and approved_at <= impl_started
+                if not author_ok and not approver_ok:
+                    result.errors.append(
+                        f"surface '{sid}': property_framing was not established before "
+                        f"implementation started (authored_at={framing.get('authored_at')!r}, "
+                        f"independent_approver.approved_at={approver.get('approved_at')!r}, "
+                        f"implementation_started_at={framing.get('implementation_started_at')!r}) "
+                        f"— a property framed only after implementation began is a defective "
+                        f"oracle: implementation and verification share the same assumptions"
+                    )
+                    result.ok = False
+
         evidence_rows = surface.get("evidence") or []
         if not evidence_rows:
             result.errors.append(f"surface '{sid}': has no evidence rows — nothing to verify")
