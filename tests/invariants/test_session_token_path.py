@@ -198,7 +198,7 @@ def modules_with_unissued_set_cookie(paths: list[Path]) -> list[Violation]:
             value_arg = node.args[1] if len(node.args) > 1 else next(
                 (kw.value for kw in node.keywords if kw.arg == "value"), None
             )
-            ok = (
+            ok = value_arg is not None and (
                 (isinstance(value_arg, ast.Name) and value_arg.id in issue_session_result_vars)
                 or _call_ends_with(value_arg, "issue_session")
             )
@@ -214,13 +214,12 @@ def modules_with_unissued_set_cookie(paths: list[Path]) -> list[Violation]:
 
 def session_token_bypass_violations(paths: list[Path]) -> list[Violation]:
     """The check itself, factored out so the RED fixture and the real
-    tree run identical logic.
-
-    RED stub (docs/harness-fix-plan.md U5): always reports no violations,
-    so test_a_hand_decoded_cookie_is_detected_red below fails until this
-    is implemented for real.
-    """
-    return []
+    tree run identical logic."""
+    return (
+        modules_importing_raw_crypto(paths)
+        + modules_with_unrouted_cookie_reads(paths)
+        + modules_with_unissued_set_cookie(paths)
+    )
 
 
 def test_no_module_bypasses_the_session_helpers_at_head() -> None:
