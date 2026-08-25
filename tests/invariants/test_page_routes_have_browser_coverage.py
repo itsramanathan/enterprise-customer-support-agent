@@ -48,6 +48,16 @@ e2e spec. Two judgment calls this file bakes in, both load-bearing:
    `_frontend_discovery.py`'s module docstring for the residual gap that
    leaves (an unreachable helper's `page.goto` would still count) and why it
    isn't solved here.
+
+   A route whose LAST segment is dynamic (e.g. `/agents/[agentId]` itself,
+   as opposed to `/agents/[agentId]/build/instructions`) has no static tail
+   at all — `route_static_suffix` returns `None` for it, and
+   `_route_is_covered` fails closed (`False`) rather than matching against
+   an empty/`'/'` tail, which a real bug (caught in review) showed matches
+   almost any `page.goto(...)` argument by accident. No current
+   data-rendering page ends in a dynamic segment, so this doesn't change
+   HEAD's result — it exists so the next one that does can't be silently
+   exempted from an invariant that claims to be universal.
 """
 from __future__ import annotations
 
@@ -64,7 +74,15 @@ from ._frontend_discovery import (
 
 
 def _route_is_covered(url_path: str, navigable_targets: str) -> bool:
-    return route_static_suffix(url_path) in navigable_targets
+    # A route whose last segment is dynamic has no static tail to match
+    # against (route_static_suffix returns None) — there is nothing this
+    # substring-based mechanism can safely check, so it fails closed rather
+    # than silently passing. See route_static_suffix's docstring and
+    # test_a_fully_dynamic_route_is_not_auto_covered_by_an_unrelated_goto_red.
+    suffix = route_static_suffix(url_path)
+    if suffix is None:
+        return False
+    return suffix in navigable_targets
 
 
 def uncovered_data_rendering_routes(
@@ -116,9 +134,11 @@ def test_every_data_rendering_page_at_head_has_a_covering_e2e_spec() -> None:
 
     assert not violations, (
         "Route(s) that render persisted data (their page.tsx, or a local component/helper it "
-        "imports, calls apiClient.<method>(...)) with no covering e2e spec — no file under "
-        "e2e/tests/** contains their static path suffix "
-        f"({[route_static_suffix(r.url_path) for r in violations]}): "
+        "imports, calls apiClient.<method>(...)) with no covering e2e spec — either no file "
+        "under e2e/tests/** contains their static path suffix in a page.goto(...) call, or the "
+        "route has NO static suffix at all (its last segment is dynamic, e.g. /agents/[agentId]) "
+        "and so cannot be verified by this mechanism until a spec explicitly navigates there. "
+        f"Suffixes: {[route_static_suffix(r.url_path) for r in violations]}; routes: "
         f"{[r.url_path for r in violations]}. Add a Playwright spec under e2e/tests/ that "
         "navigates to this route (directly via page.goto, or through a helper that does) and "
         "asserts on what it renders — a typecheck or unit-test pass is not evidence this page "

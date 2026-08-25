@@ -80,15 +80,26 @@ def iter_page_routes(app_dir: Path) -> list[PageRoute]:
     return routes
 
 
-def route_static_suffix(url_path: str) -> str:
+def route_static_suffix(url_path: str) -> str | None:
     """The trailing run of literal (non `[param]`) segments, as a `/`-joined
-    path fragment. For an all-static route this is the whole path."""
+    path fragment. For an all-static route this is the whole path.
+
+    Returns `None` when the route's LAST segment is dynamic (e.g.
+    `/agents/[agentId]`, or `/[a]/[b]`) — there is no static tail at all in
+    that case, and treating the resulting empty tail as the path `'/'` was a
+    real bug (found in review): `'/'` is a substring of nearly every
+    `page.goto(...)` argument, so such a route was unconditionally reported
+    covered regardless of what any spec actually navigated to. `None` forces
+    callers to fail closed instead — see `_route_is_covered` in
+    `test_page_routes_have_browser_coverage.py`."""
     segments = [s for s in url_path.split("/") if s]
     tail: list[str] = []
     for segment in reversed(segments):
         if segment.startswith("[") and segment.endswith("]"):
             break
         tail.insert(0, segment)
+    if not tail:
+        return None
     return "/" + "/".join(tail)
 
 
