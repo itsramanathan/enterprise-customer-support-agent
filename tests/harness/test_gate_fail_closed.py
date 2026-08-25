@@ -279,7 +279,9 @@ def test_developer_loop_backend_commands_match_ci(tmp_path, monkeypatch):
     narrower `pytest -q` / `mypy src`. See BACKEND_DEV_LOOP_COMMANDS and
     test_developer_loop_ci_parity.py for the drift check against the
     workflow file itself; this asserts run_developer_loop actually issues
-    those commands."""
+    those commands — bound to sys.executable (HAR-005, see
+    test_gate_hermetic_binding.py), not the literal `python3` the constant
+    is written with."""
     monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
     seen: list[list[str]] = []
 
@@ -290,8 +292,8 @@ def test_developer_loop_backend_commands_match_ci(tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "_run", _record)
     gate.run_developer_loop(dry_run=False)
 
-    assert ["python3", "-m", "pytest", "-q"] in seen
-    assert ["python3", "-m", "mypy", "src", "tools/harness", "tests"] in seen
+    assert [sys.executable, "-m", "pytest", "-q"] in seen
+    assert [sys.executable, "-m", "mypy", "src", "tools/harness", "tests"] in seen
 
 
 def test_developer_loop_fails_on_skipped_blocking_even_with_exit_code_zero(tmp_path, monkeypatch):
