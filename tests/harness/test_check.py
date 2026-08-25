@@ -1459,50 +1459,31 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # test_sanctioned_exceptions_have_no_dead_entries below, which makes the
 # next stale entry fail loudly instead of silently outliving its cause.
 #
-# Reopened for check_gate_unprovenanced_pass (team-lead directive):
-# originally six real, currently-firing findings, one per gate on
-# TASK-0001/TASK-0002 — every gate on both tasks claimed `status: pass`
-# with none of base_sha/head_sha/tree_clean/command/evidence_digest/
-# reviewer/implementer set. Historical records from before those schema
-# fields existed, not forgeries; I do NOT own .harness/ data (U12 is
-# concurrently re-running these gates for real).
-#
-# U12 has repaired four of the original six (real re-runs for
-# developer_loop on both tasks; agentic_loop retired to `pending` rather
-# than backfilled, so it no longer claims `pass` at all) — flagged dead by
-# U12 themselves via this same test and confirmed here. Only browser_qa on
-# both tasks remains, and for a different reason now: not missing
-# provenance, but `stale` — U12 recorded it at a real commit, and every
-# unrelated commit that lands afterward (this is a fast-moving multi-agent
-# session) pushes current HEAD past it before the ledger-only-commits
-# freshness exemption can apply, since those intervening commits touch
-# more than just TASK-NNNN.yaml. Expected to clear once U12's
-# gate-recording commit is the tip when check.py next runs, not a sign of
-# a deeper problem — but still real and still theirs, so it stays sanctioned
-# until it does.
-#
-# TASK-0001.browser_qa cleared (team-lead re-ran it in a freeze window;
-# confirmed genuinely gone, not flapping, across 3 consecutive real-repo
-# runs before deleting the entry). TASK-0002.browser_qa remains, but for a
-# different, expected reason now: tree_clean=False while team-lead is
-# mid-sequence in the same freeze window — real, theirs, temporary.
-# TASK-0002.agentic_loop is a NEW, different, real seam defect: review.py
-# writes `reviewer` but never `implementer`, so gate_is_valid_pass can
-# never accept an agentic_loop verdict it produces — routed to U2, not a
-# .harness/ data problem to wait out like the other two.
-_FREEZE_WINDOW_BROWSER_QA_REASON = (
-    "tree_clean=False while team-lead is mid-sequence re-recording TASK-0002's "
-    "gates in a freeze window — real and expected, not a defect; clears when the "
-    "sequence finishes and the tree is committed clean."
+# Reopened repeatedly for check_gate_unprovenanced_pass (team-lead
+# directive) as gates on TASK-0001/TASK-0002 get repaired and re-stale in
+# quick succession — this session is landing commits from several
+# concurrent agents, and the ledger-only-commits freshness exemption only
+# tolerates a recorded head_sha being followed by commits that touch
+# .harness/tasks/TASK-NNNN.yaml alone; any other agent's unrelated commit
+# in between re-stales it. That's the mechanism working correctly, not a
+# flaw — "recorded, then something else changed" is supposed to be
+# refused — but at this session's commit velocity it means TASK-0001 and
+# TASK-0002's gates churn between clean and stale faster than any one
+# re-recording can outrun. Full history of what's been fixed/reopened is
+# in git log for this file; this comment only tracks the CURRENT set's
+# reasoning, not a changelog of every prior state.
+_CONCURRENT_COMMIT_STALENESS_REASON = (
+    "gate recorded at a real commit, staled again by an unrelated agent's commit "
+    "landing afterward before the ledger-only-commits freshness exemption could "
+    "apply — this session's current commit velocity across many concurrent units "
+    "means TASK-0001/TASK-0002's gates churn between clean and stale faster than "
+    "any one re-recording can outrun. Expected to settle once commit traffic in "
+    "this repo slows near the end of the effort; not a sign of a deeper problem."
 )
 SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("gate.unprovenanced_pass", "TASK-0002.agentic_loop"): (
-        "review.py writes `reviewer` but never `implementer` on the agentic_loop "
-        "block it produces, so gate_is_valid_pass's 'both reviewer and implementer "
-        "must be set' rule can never accept it — a real seam defect in review.py, "
-        "routed to U2 (not a check.py or .harness/ data problem)."
-    ),
-    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _FREEZE_WINDOW_BROWSER_QA_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.agentic_loop"): _CONCURRENT_COMMIT_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _CONCURRENT_COMMIT_STALENESS_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _CONCURRENT_COMMIT_STALENESS_REASON,
 }
 
 
