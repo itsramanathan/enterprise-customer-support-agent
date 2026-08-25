@@ -92,18 +92,17 @@ gates:
   agentic_loop:
     status: pass
     base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
-    head_sha: 79649b8e1501583f78b3052c837b90467499374d
+    head_sha: b725cea66de33624c52aea3ebef40de3d2e8b9ca
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range ac03019..79649b8e1501583f78b3052c837b90467499374d
+    command: review.py TASK-0001 --verdict pass --range ac03019..b725cea66de33624c52aea3ebef40de3d2e8b9ca
       --reviewer phase1-independent-reviewer (fable)
-    evidence: Independent review, reviewer distinct from implementer. Re-recorded at current
-      HEAD in a freeze window; verdict unchanged and still bound to committed product state
-      (git log 319ca25..HEAD -- src frontend e2e migrations is empty).
-    evidence_digest: a3f946662dad959f9421ba81d9492b1d9d3ba66ac0adf8362d8b7f9a6f56f919
-    diff_sha256: 1e68992303f12e9bc9383a560a1c7d9779315dabfc04293abc10a70f5b621f3f
+    evidence: Independent review, reviewer distinct from implementer; verdict bound to committed
+      product state, unchanged.
+    evidence_digest: 35c0bd1c16eef599238c055e58fe5579ce48821a5b789d3006a547e75c3a1256
+    diff_sha256: 38ab0fd013aa9237a1d8e8ab81a5ebf34196d5d00dd618e60c086e9ab98b488f
     reviewer: phase1-independent-reviewer (fable)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-25T22:20:13.241268+00:00'
+    ran_at: '2026-08-25T22:25:53.464361+00:00'
   browser_qa:
     status: pass
     base_sha: 13b8b631aec72fdaae0de60898b5a9e44526bc75
@@ -153,4 +152,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-25T22:25:53.137987+00:00'
+updated_at: '2026-08-25T22:25:53.464361+00:00'
