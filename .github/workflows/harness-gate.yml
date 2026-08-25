@@ -8,6 +8,14 @@ name: harness-gate
 on:
   pull_request:
     branches: [main, dev]
+  # Every commit in this project has gone directly to dev/main, never
+  # through a PR — so without this trigger the browser gate has never
+  # actually executed for any of this work (docs/harness-fix-plan.md M3,
+  # D20). Added last, in its own commit, after harness-check.yml's
+  # sanctioned-exceptions property test (the enforcing check — see that
+  # file's header) was confirmed green at HEAD.
+  push:
+    branches: [main, dev]
 
 jobs:
   # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
