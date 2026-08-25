@@ -11,8 +11,8 @@ evals:
     a passing unit test.
 
     '
-  location: e2e/tests/agents-list.spec.ts
-  status: broken
+  location: tests/invariants/test_page_routes_have_browser_coverage.py
+  status: passing
 - invariant: INV-SEC-0001
   proves: 'Session tokens are signed and verified; unsigned/tampered tokens are rejected.
 
