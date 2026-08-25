@@ -48,26 +48,62 @@ worktree: null
 agent: null
 gates:
   developer_loop:
-    status: pass
-    evidence: "$ pytest -q (cwd=.)\nexit=0\n........................................................................\
-      \ [ 54%]\n...........................................................              [100%]\n\
+    status: fail
+    base_sha: cba8686a6b235d7c832a6b29ccaabe218805c316
+    head_sha: cba8686a6b235d7c832a6b29ccaabe218805c316
+    tree_clean: false
+    command: python3 -m pytest -q; python3 -m mypy src tools/harness tests; npm run lint;
+      npm run typecheck; npm run test
+    evidence: "$ python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
+      \ [ 22%]\n........................................................................ [\
+      \ 44%]\n........................................................................ [ 66%]\n\
+      ..................................F...........................F......... [ 88%]\n.....................................\
+      \                                    [100%]\n=================================== FAILURES\
+      \ ===================================\n___________________ test_lint_clean_risk_yaml_has_no_errors\
+      \ ____________________\n\n    def test_lint_clean_risk_yaml_has_no_errors():\n     \
+      \   errors = risk.lint_risk(_base_risk())\n>       assert errors == []\nE       assert\
+      \ [\"surface 'pu...ation starts\"] == []\nE         \nE         Left contains one more\
+      \ item: \"surface 'publish-agent': high-risk (declares a denial, illegal transition,\
+      \ contended resource, or required/below-UI trust input) but has no property_framing\
+      \ — record who framed this property and when, before implementation starts\"\nE    \
+      \     Use -v to get more diff\n\ntests/harness/test_risk.py:100: AssertionError\n_____________________\
+      \ test_task_0003_risk_yaml_lints_clean _____________________\n\n    def test_task_0003_risk_yaml_lints_clean():\n\
+      \        path = REPO_ROOT / \".harness\" / \"tasks\" / \"TASK-0003.risk.yaml\"\n   \
+      \     with path.open(\"r\", encoding=\"utf-8\") as fh:\n            doc = yaml.safe_load(fh)\n\
+      \        errors = risk.lint_risk(doc)\n>       assert errors == [], errors\nE      \
+      \ AssertionError: [\"surface 'working-memory-set': high-risk (declares a denial, illegal\
+      \ transition, contended resource, or required/belo...-UI trust input) but has no property_framing\
+      \ — record who framed this property and when, before implementation starts\"]\nE   \
+      \    assert [\"surface 'wo...ation starts\"] == []\nE         \nE         Left contains\
+      \ 2 more items, first extra item: \"surface 'working-memory-set': high-risk (declares\
+      \ a denial, illegal transition, contended resource, or required/below-UI trust input)\
+      \ but has no property_framing — record who framed this property and when, before implementation\
+      \ starts\"\nE         Use -v to get more diff\n\ntests/harness/test_risk.py:499: AssertionError\n\
       =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
       \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
       \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
-      \ 11 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
+      \ 11 warnings\ntests/api/test_auth_routes.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
       \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
       \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
-      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n131 passed,\
-      \ 12 warnings in 1.23s\n\n\n$ mypy src (cwd=.)\nexit=0\nSuccess: no issues found in\
-      \ 81 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n\
-      > eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n\
-      > tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n\
-      > vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  6 passed (6)\n      Tests  24 passed (24)\n   Start at  11:00:40\n\
-      \   Duration  125ms (transform 177ms, setup 0ms, import 206ms, tests 36ms, environment\
+      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n===========================\
+      \ short test summary info ============================\nFAILED tests/harness/test_risk.py::test_lint_clean_risk_yaml_has_no_errors\
+      \ - ...\nFAILED tests/harness/test_risk.py::test_task_0003_risk_yaml_lints_clean - Ass...\n\
+      2 failed, 323 passed, 16 warnings in 19.02s\n\n\n$ python3 -m mypy src tools/harness\
+      \ tests (cwd=.)\nexit=0\ntests/harness/test_gate_fail_closed.py:284: note: By default\
+      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 135 source files\n\n\n$ npm run\
+      \ lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck\
+      \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
+      \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
+      \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  14:53:41\n\
+      \   Duration  159ms (transform 164ms, setup 0ms, import 237ms, tests 40ms, environment\
       \ 0ms)\n\n"
-    ran_at: '2026-08-22T18:00:50.452530+00:00'
+    evidence_digest: 1f03bca02385940b4b2038374c1bc499bc5e7de5c6c9964d0e7798a9c3cb4772
+    reviewer: null
+    implementer: null
+    ran_at: '2026-08-25T21:54:01.104833+00:00'
   agentic_loop:
     status: pass
     evidence: "Reviewing agent read the phase diff across three rounds, ending at a407bfa.\n\
@@ -103,21 +139,34 @@ gates:
     ran_at: '2026-08-22T17:58:00+00:00'
   browser_qa:
     status: pass
-    evidence: "\nRunning 7 tests using 1 worker\n\n  ✓  1 [chromium] › tests/agents-list.spec.ts:7:5\
-      \ › seeded agent card renders with correct text and non-collapsed layout (1.3s)\n  ✓\
-      \  2 [chromium] › tests/build-coming-next.spec.ts:6:5 › Build > Suggestions renders\
-      \ its phase-labelled coming-next card (902ms)\n  ✓  3 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.0s)\n\
-      \  ✓  4 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (784ms)\n  ✓  5 [chromium] › tests/forged-cookie.spec.ts:14:5\
-      \ › a forged session cookie is rejected in a single redirect hop, not a loop (309ms)\n\
-      \  ✓  6 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
-      \ to /login, and signing in reaches /agents (732ms)\n  ✓  7 [chromium] › tests/playground-empty-state.spec.ts:7:5\
-      \ › Playground Overview shows the no-published-configuration empty state (793ms)\n\n\
-      \  7 passed (8.8s)\n"
-    ran_at: '2026-08-22T18:00:50.452530+00:00'
+    base_sha: cba8686a6b235d7c832a6b29ccaabe218805c316
+    head_sha: cba8686a6b235d7c832a6b29ccaabe218805c316
+    tree_clean: false
+    command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
+    evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
+      \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
+      \ the last-saved draft, not the dirty value (2.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
+      \ the active published version (3.2s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ › adversarial: publish surface › archiving a published agent: the agents-list card\
+      \ and Playground Overview agree nothing is live (3.0s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ › a freshly created agent card renders with correct text and non-collapsed layout\
+      \ (1.2s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ renders its phase-labelled coming-next card (1.4s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (2.6s)\n\
+      \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
+      \ renders the not-found surface, not the agent's data (713ms)\n  ✓   8 [chromium] ›\
+      \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
+      \ redirect hop, not a loop (215ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (707ms)\n\
+      \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
+      \ shows the no-published-configuration empty state (1.4s)\n\n  10 passed (18.5s)\n"
+    evidence_digest: fd099364ad8dd95502c57c10033c25bd11b90ebd45b76ddeb60db29bbfa1691e
+    reviewer: null
+    implementer: null
+    ran_at: '2026-08-25T21:54:01.104833+00:00'
 commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-25T00:00:00+00:00'
+updated_at: '2026-08-25T21:54:01.104833+00:00'
