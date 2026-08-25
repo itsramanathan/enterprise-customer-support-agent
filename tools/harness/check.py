@@ -382,9 +382,11 @@ def check_proof_liveness(
 
         if proof_kind == "static":
             # No runtime to collect/run — the path-exists check above is the
-            # whole proof for a static/lint-style invariant.
+            # whole proof for a static/lint-style invariant. Restamp
+            # passing here too: proof_status must not be a one-way latch
+            # (see the elif write branch below for the full rationale).
             if write:
-                _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
+                _stamp_invariant(harness_dir, iid, proof_status="passing", last_verified_sha=current_head)
             continue
 
         if proof_kind == "browser":
@@ -421,7 +423,30 @@ def check_proof_liveness(
                 # NOT-REPRODUCIBLE classification for a human to read.
                 _stamp_invariant(harness_dir, iid, proof_status="broken")
         elif write:
-            _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
+            # proof_status must not be a one-way latch. The mirror image of
+            # "a record cannot falsely claim passing" is "a record cannot
+            # truthfully return to passing" — both are the ledger
+            # diverging from reality, and a permanently-stuck `broken`
+            # trains people to ignore the field, the same way an
+            # always-red gate gets deleted. So a proof that exists,
+            # collects, selects >=1 test, and passes at HEAD is restamped
+            # passing here.
+            #
+            # EXCEPTION: proof_kind browser/infra is not auto-cleared on a
+            # single green run. INV-QA-0001 passed on one run and failed on
+            # the next with no code change — that is exactly the
+            # shared-state flakiness U8 is fixing, and a lucky green is not
+            # evidence of reproducibility. Restamping to passing for these
+            # kinds requires the proof to be reproducible in the first
+            # place (U8's fixture-ownership fix), not a single successful
+            # run here — so last_verified_sha still advances (this run did
+            # pass, as of this commit), but proof_status is left for a
+            # human, or a later run once the underlying flakiness is
+            # actually fixed, to clear.
+            if proof_kind in ("browser", "infra"):
+                _stamp_invariant(harness_dir, iid, last_verified_sha=current_head)
+            else:
+                _stamp_invariant(harness_dir, iid, proof_status="passing", last_verified_sha=current_head)
     return findings
 
 
@@ -433,23 +458,52 @@ def check_quantification_mismatch(invariants: list[dict[str, Any]]) -> list[Find
     `statement` is a direct signal the proof is weaker than the claim — see
     .harness/learned/README.md's `quantification` section. Heuristic: a
     statement using must/always/every/any/all reads as a system-wide
-    property regardless of how narrow the actual proof is."""
+    property regardless of how narrow the actual proof is.
+
+    Remediation wording matters, not just detection: the first version of
+    this message listed narrowing the statement before strengthening the
+    proof, and U7 took that first-listed advice literally — narrowing
+    INV-SEC-0001 from "session tokens MUST be signed and verified
+    server-side" into a description of what one module happens to do,
+    explicitly noting it was "not proven as a system-wide property." That
+    is the third time in this project a piece of tooling or memory
+    generated the exact defect it existed to prevent (after
+    add-api-route.md's per-call-connection rule producing the publish
+    read/write-on-different-connections bug). Guidance is not neutral —
+    the remedy it lists first is the remedy people take. So: strengthening
+    the proof is always listed first and by itself for `severity: critical`
+    invariants (narrowing a critical security/safety requirement to match
+    current evidence is never offered as an option), and strengthening is
+    still listed first for everything else, with narrowing framed as
+    conditional on a genuine overclaim, not a routine alternative."""
     findings: list[Finding] = []
     for inv in invariants:
         if inv.get("quantification") != "per-instance":
             continue
         statement = (inv.get("statement") or "").strip()
-        if UNIVERSAL_MARKERS.search(statement):
-            findings.append(
-                Finding(
-                    True,
-                    "quantification.mismatch",
-                    inv.get("id", "?"),
-                    "quantification: per-instance but statement reads as a universal "
-                    "property — narrow the statement's wording to match what's proven, "
-                    "or invest in a universal proof to match the claim as stated",
-                )
+        if not UNIVERSAL_MARKERS.search(statement):
+            continue
+        iid = inv.get("id", "?")
+        if inv.get("severity") == "critical":
+            remedy = (
+                "write a universal proof that ranges over every instance. Do NOT narrow "
+                "the statement: this is a critical requirement, and lowering the claim to "
+                "fit the evidence removes the requirement from the ledger."
             )
+        else:
+            remedy = (
+                "strengthen the proof to a universal check first. Only if the statement "
+                "genuinely overclaims what the invariant was ever meant to require, correct "
+                "the wording instead — and say so explicitly in the commit that does it."
+            )
+        findings.append(
+            Finding(
+                True,
+                "quantification.mismatch",
+                iid,
+                f"quantification: per-instance but statement reads as a universal property — {remedy}",
+            )
+        )
     return findings
 
 

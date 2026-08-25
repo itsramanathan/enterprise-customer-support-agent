@@ -403,6 +403,70 @@ def test_write_mode_marks_proof_status_broken_on_failure(tmp_path: Path) -> None
     assert on_disk["proof_status"] == "broken"
 
 
+def test_write_mode_restamps_passing_once_a_broken_unit_proof_is_fixed(tmp_path: Path) -> None:
+    """proof_status must not be a one-way latch (U7's finding): a proof
+    that was `broken` and is now fixed must self-clear back to `passing`
+    under --write, not stay stuck until a human hand-edits the record."""
+    harness_dir = tmp_path / ".harness"
+    test_file = tmp_path / "tests" / "test_fixable.py"
+    test_file.parent.mkdir(parents=True)
+    test_file.write_text("def test_fails(): assert False\n", encoding="utf-8")
+    inv_id = "INV-TEST-0010"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        _active_invariant(inv_id, "tests/test_fixable.py", "pytest -q tests/test_fixable.py", proof_status="broken"),
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+    check.check_proof_liveness(harness_dir, invariants, current_head="a", write=True, repo_root=tmp_path)
+    assert check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")["proof_status"] == "broken"
+
+    # The proof gets fixed — no code changes here, just the underlying test.
+    test_file.write_text("def test_fails(): assert True\n", encoding="utf-8")
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+    findings = check.check_proof_liveness(harness_dir, invariants, current_head="b", write=True, repo_root=tmp_path)
+
+    assert findings == []
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["proof_status"] == "passing"
+    assert on_disk["last_verified_sha"] == "b"
+
+
+def test_write_mode_does_not_auto_clear_a_browser_proof_on_a_single_green_run(tmp_path: Path) -> None:
+    """Team-lead's caution: a browser/infra proof depends on external
+    mutable state (INV-QA-0001 passed on one run and failed on the next
+    with no code change). A single successful run must not restamp
+    `passing` for these kinds — only last_verified_sha advances; clearing
+    proof_status is left to a human or to the underlying flakiness
+    actually getting fixed (U8)."""
+    harness_dir = tmp_path / ".harness"
+    stub = tmp_path / "stub_playwright.py"
+    stub.write_text(
+        "import sys\n"
+        "if '--list' in sys.argv:\n"
+        "    print('Total: 1 tests in 1 files')\n"
+        "else:\n"
+        "    print('1 passed')\n",
+        encoding="utf-8",
+    )
+    proof_file = tmp_path / "spec.ts"
+    proof_file.write_text("// fixture\n", encoding="utf-8")
+    inv_id = "INV-TEST-0011"
+    _write_yaml(
+        harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
+        _active_invariant(
+            inv_id, "spec.ts", f"python3 {stub} --run", proof_kind="browser", proof_status="broken"
+        ),
+    )
+    invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    findings = check.check_proof_liveness(harness_dir, invariants, current_head="c", write=True, repo_root=tmp_path)
+
+    assert findings == []
+    on_disk = check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")
+    assert on_disk["proof_status"] == "broken"  # NOT auto-cleared
+    assert on_disk["last_verified_sha"] == "c"  # this run's success still recorded
+
+
 # --- 4. quantification mismatch -----------------------------------------------
 
 
@@ -431,6 +495,47 @@ def test_quantification_no_flag_when_field_absent() -> None:
     itself a failure (see .harness/learned/README.md)."""
     inv = {"id": "INV-TEST-0022", "statement": "Every route must be scoped."}
     assert check.check_quantification_mismatch([inv]) == []
+
+
+def test_quantification_mismatch_never_offers_narrowing_for_a_critical_invariant() -> None:
+    """The incident this test encodes: U7 read the old message (which
+    listed narrowing before strengthening) and narrowed INV-SEC-0001's
+    critical statement into a description of what one module does,
+    explicitly noting it was "not proven as a system-wide property." A
+    tool's own remediation text is not neutral — the remedy listed first
+    is the remedy people take. For severity: critical, narrowing must not
+    be on the menu at all."""
+    inv = {
+        "id": "INV-SEC-0001",
+        "statement": "Session tokens must be signed and verified server-side.",
+        "quantification": "per-instance",
+        "severity": "critical",
+    }
+    findings = check.check_quantification_mismatch([inv])
+
+    assert len(findings) == 1
+    message = findings[0].message
+    assert "Do NOT narrow" in message
+    assert "universal proof" in message
+    assert "narrow the statement's wording" not in message  # the old, dangerous phrasing
+
+
+def test_quantification_mismatch_lists_strengthening_first_for_non_critical() -> None:
+    inv = {
+        "id": "INV-TEST-0023",
+        "statement": "Every route must be scoped.",
+        "quantification": "per-instance",
+        "severity": "high",
+    }
+    findings = check.check_quantification_mismatch([inv])
+
+    message = findings[0].message
+    strengthen_pos = message.find("strengthen")
+    narrow_pos = message.find("narrow")
+    assert strengthen_pos != -1
+    assert narrow_pos == -1 or strengthen_pos < narrow_pos
+    assert "genuinely overclaims" in message
+    assert "say so explicitly in the commit" in message
 
 
 # --- 5. evals/README.yaml drift -----------------------------------------------
@@ -887,8 +992,15 @@ SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
 
 
 def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
+    """Scoped to BLOCKING findings — the ones that actually determine exit
+    code. Non-blocking findings (e.g. memory.stale WARNs from
+    check_stale_memory) are informational, consumed by retrieval, and
+    expected to come and go as ordinary drift is flagged — they are not
+    part of the "check.py refuses X" property this test asserts, and
+    sanctioning every WARN by name would itself become the kind of
+    accumulating allowlist this test exists to prevent."""
     findings = check.run_all(repo_root=REPO_ROOT, write=False)
-    seen = {(f.check_id, f.record) for f in findings}
+    seen = {(f.check_id, f.record) for f in findings if f.blocking}
 
     unsanctioned = seen - set(SANCTIONED_EXCEPTIONS)
     assert not unsanctioned, (
