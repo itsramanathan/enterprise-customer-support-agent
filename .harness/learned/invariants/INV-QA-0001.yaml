@@ -1,21 +1,20 @@
 id: INV-QA-0001
-statement: >
-  Any route that renders persisted data must have a browser-level
-  assertion, not just typecheck/lint/build/unit-test coverage. Green
-  automated gates alone are not evidence a user-facing outcome works.
+statement: 'The /agents route, which renders persisted data, has a browser-level assertion
+  (e2e/tests/agents-list.spec.ts) in addition to typecheck/lint/build/unit-test coverage.
+  Green automated gates alone were shown (EXP-0002) not to be evidence this user-facing outcome
+  worked. Scoped to this route (see quantification below), not proven as a property of other
+  routes that render persisted data.
+
+  '
 severity: high
 derived_from:
-  - EXP-0002
+- EXP-0002
 proof:
   path: e2e/tests/agents-list.spec.ts
   command: cd e2e && npx playwright test
-  # Asserts the card's bounding-box geometry, not just that the text is present.
-  # During EXP-0002 the agent name was in the DOM while the card was a ~40px
-  # sliver, so a presence assertion would have passed. Proven to fail on a
-  # reintroduced collapse: "Expected: > 150, Received: 42".
-  # Note the status renders as "Draft" only via CSS text-transform; the DOM text
-  # is "draft". Asserting the styled string would test the stylesheet, not the data.
-proof_status: passing
+proof_kind: browser
+quantification: per-instance
+proof_status: broken
 created_at: 2026-08-22
 last_verified: 2026-08-22
 superseded_by: null

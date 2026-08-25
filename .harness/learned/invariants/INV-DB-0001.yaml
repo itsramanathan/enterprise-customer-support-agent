@@ -1,34 +1,22 @@
 id: INV-DB-0001
-statement: >
-  An Alembic revision that has already been applied is immutable. Schema
-  changes on top of an applied revision require a NEW revision file; the
-  applied revision's file must never be edited in place. Enforcement must
-  COVER every revision on disk: a revision absent from the hash manifest is
-  not protected, so the check must fail on an unpinned revision rather than
-  silently passing over it.
+statement: 'An Alembic revision that has already been applied is immutable. Schema changes
+  on top of an applied revision require a NEW revision file; the applied revision''s file
+  must never be edited in place. Enforcement must COVER every revision on disk: a revision
+  absent from the hash manifest is not protected, so the check must fail on an unpinned revision
+  rather than silently passing over it.
+
+  '
 severity: critical
 derived_from:
-  - EXP-0005
+- EXP-0005
 proof:
   path: tests/harness/test_migration_immutability.py
   command: pytest -q tests/harness/test_migration_immutability.py
-  # Revisions live in migrations/versions/ (this repo does not use the default
-  # alembic/versions/ layout). Four exist today: 0001_enable_pgvector,
-  # 0002_workspaces_and_agents, 0003_identity_tenancy_audit and
-  # 0004_agent_config_versions. The check records a content hash per revision
-  # and fails when a hash changes — which is how EXP-0005 slipped through.
-  #
-  # It now ALSO fails when a revision on disk is missing from the manifest.
-  # That gap was real, not theoretical: 0003 — users, workspace_memberships
-  # and audit_events, the schema the whole tenancy boundary reads — went
-  # unpinned through four parallel slices and three review rounds while 0001,
-  # 0002 and 0004 were pinned. check_revisions returned (mutated, new) and the
-  # test destructured it as `mutated, _new`, discarding the half that reports
-  # unpinned revisions, so the invariant read as enforced while the most
-  # security-critical revision in the repo was editable in place with the
-  # suite green. A hash pin only protects what the pin set covers.
+proof_kind: static
+quantification: universal
 proof_status: passing
 created_at: 2026-08-22
-last_verified: 2026-08-22  # coverage clause added after the 0003 gap, TASK-0002
+last_verified: 2026-08-22
 superseded_by: null
 state: ACTIVE
+last_verified_sha: ddd0c2d3d3e79d68c6021bf9b15eaed12cc8df4a
