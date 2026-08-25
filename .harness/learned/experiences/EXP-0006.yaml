@@ -4,12 +4,18 @@ scope:
   area: guards-that-discard-their-own-signal
   files:
     - tests/harness/test_migration_immutability.py
+    - tools/harness/check.py
+    - tools/harness/risk.py
+    - tests/invariants/test_mutating_routes_audited.py
 trigger:
   when:
     - a guard or check computes more than one result and the caller destructures only some of them
     - a check is driven by a manifest, allowlist or registry that is maintained by hand
     - an invariant is described as enforced and the enforcing test is passing
     - adding a file of a kind that an existing check tracks by name or hash
+    - a coverage loop iterates over a list or set that could legitimately be empty
+    - a vocabulary, matrix, or evidence list is read with `x.get(...) or []` and never checked for non-emptiness
+    - code introspects a function's type annotations at runtime under `from __future__ import annotations`
 mistake: >
   `check_revisions` returns (mutated, new) — revisions whose hash changed,
   and revisions absent from the manifest. The enforcing test destructured it
@@ -18,7 +24,19 @@ mistake: >
   boundary reads) was never added to the manifest, so it was unprotected by
   INV-DB-0001 and could be edited in place with the whole suite green. It
   survived four parallel slices and three review rounds, and was found by a
-  person reading the manifest by eye.
+  person reading the manifest by eye. The same shape recurred three more
+  times in one session (2026-08-25), inside the very tools built to catch
+  it: `check_schema_conformance`'s `if status_vocab and status not in
+  status_vocab` guard silently no-oped the instant SCHEMA.yaml's vocabulary
+  went empty/missing; `risk.py`'s lint/verify treated `actors.matrix: []`
+  and `evidence: []` as a satisfied "section present" check, so every
+  per-item coverage loop iterated zero times and reported zero gaps,
+  indistinguishable from full coverage; and a session-token-path
+  introspection check compared `param.annotation is WorkspaceAgentRepository`
+  under `from __future__ import annotations` (PEP 563), which turns runtime
+  annotations into strings — the `is` comparison against the class object
+  can never match, so the check silently found zero violations against code
+  that had them.
 related:
   - EXP-0005  # same file, different defect: that one is about editing an applied
               # revision; this one is about the guard failing to cover a revision
@@ -31,7 +49,15 @@ root_cause: >
   named for an invariant produces the confidence of enforcement without the
   enforcement, so nobody goes looking. Hand-maintained manifests decay by
   default because adding the artifact and registering it are two steps and
-  only the first is forced by the work.
+  only the first is forced by the work. The 2026-08-25 recurrences show this
+  is not a one-off oversight but a shape that keeps regenerating itself
+  wherever a coverage-computing guard exists: three of the four instances
+  were inside tools *specifically built* to catch this exact class of bug
+  (check.py, risk.py, and an invariant test asserting audit completeness) —
+  the people most alert to the failure still shipped it three times in one
+  session, which is the argument for treating this as a mechanical review
+  gate rather than something a careful author avoids by remembering the
+  rule.
 correct_rule: >
   A guard must fail on the absence of coverage, not only on a detected
   violation. When a check returns a "not covered" signal, assert on it in the
@@ -39,20 +65,67 @@ correct_rule: >
   variable. Where a check is driven by a hand-maintained manifest, add a test
   that every artifact of that kind on disk appears in the manifest, so
   forgetting to register one fails loudly instead of silently opting out.
+  Any loop over a discovered set (routes, vocab entries, matrix rows,
+  evidence items) must assert the set is non-empty BEFORE trusting a zero-
+  violation result from iterating it — `x.get(k) or []` composed with "for
+  item in that list: check item" is the same defect shape as the tuple-
+  discard, just spelled with a comprehension instead of an unpacking.
+  Because this shape has now recurred inside the tools written to prevent
+  it, treat "does this guard ever early-return/no-op on empty input" as a
+  standing review-checklist item on every new check, not just a lesson to
+  recall.
 required_check: >
   `pytest -q tests/harness/test_migration_immutability.py` — includes
   `test_every_revision_on_disk_is_pinned_in_the_manifest`, which fails when a
-  file in migrations/versions/ is absent from MANIFEST. More generally: grep
-  the repo for tuple-returning guards destructured with a leading underscore
-  (`_new`, `_unchecked`, `_skipped`) and confirm each discarded element is
-  genuinely not a finding.
+  file in migrations/versions/ is absent from MANIFEST. `check_schema_conformance`
+  (tools/harness/check.py) now hard-fails via `discovery.vacuous` when
+  `vocabularies.status`/`gate_status` is empty or missing, instead of
+  silently no-oping. `risk.py`'s `lint_risk`/`verify_risk` now hard-fail on
+  an empty `actors.matrix` or `evidence` list instead of treating "section
+  present" as "section covered". More generally: (a) grep the repo for
+  tuple-returning guards destructured with a leading underscore (`_new`,
+  `_unchecked`, `_skipped`) and confirm each discarded element is genuinely
+  not a finding; (b) grep for `.get(...) or []` feeding a `for` loop whose
+  body only appends findings, and confirm there is a non-emptiness assertion
+  before the loop, not just after it; (c) grep for `inspect.signature(`
+  anywhere in a module using `from __future__ import annotations` and
+  confirm it passes `eval_str=True` — otherwise every `param.annotation is
+  SomeClass` comparison silently compares a string to a class and never
+  matches (see `tests/invariants/test_mutating_routes_audited.py`'s
+  `_repository_param_name`, which documents this explicitly).
 example_fix: >
   Commit 422bfaa adds the coverage test (RED, failing on 0003's absence);
   a407bfa pins 0003's sha256. The class fix is the test, not the pin — the
   missing pin was the symptom, the unreported `new` list was the defect.
+  2026-08-25 recurrences: ddd0c2d fixes check.py's status_vocab vacuous-pass
+  (adds `check_discovery_non_vacuous`); 38a29f4 fixes risk.py's
+  actors.matrix/evidence vacuous-pass (`lint_risk`/`verify_risk` now
+  hard-error on empty); `tests/invariants/test_mutating_routes_audited.py`
+  uses `inspect.signature(endpoint, eval_str=True)` with an explicit comment
+  naming the PEP 563 trap it avoids.
 confidence: high
-times_prevented: 0
+times_prevented: 2
+# Honest accounting, not inflated: 2 counts the units that SHIPPED this
+# exact defect shape in a real commit and needed a distinct later commit to
+# close it, where the fix was made *before* any other unit's work came to
+# depend on the broken output — risk.py (02837a6/f3c3459 shipped the
+# vacuous-pass gap; 38a29f4 closed it) and check.py (bd5188a shipped
+# `if status_vocab and ...`; ddd0c2d closed it, caught by team-lead review
+# before check.py was relied on downstream). NOT counted: the
+# WorkspaceAgentRepository/eval_str instance in
+# tests/invariants/test_mutating_routes_audited.py — git history shows
+# `eval_str=True` present already at that file's first commit (d0715c0),
+# with no distinct broken-then-fixed commit pair to verify independently,
+# so it cannot be credited as a confirmed prevention from this record.
+# The original migration-manifest instance is the origin incident this
+# record was written from, not a prevention of it. The honest reading:
+# this record has existed since 2026-08-22 and the same defect shape still
+# recurred three more times on 2026-08-25 before being caught — "broadcast"
+# is not the same as "prevented," which is the reasoning `correct_rule`
+# above now states explicitly (treat it as a mechanical review-checklist
+# item, not a recalled lesson).
 created_at: 2026-08-22
-last_verified: 2026-08-22
+last_verified: 2026-08-25
+last_verified_sha: d95377d1f5fb93d84758a6615f1d61ef5999edf1
 superseded_by: null
 state: ACTIVE
