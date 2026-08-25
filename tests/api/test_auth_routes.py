@@ -108,6 +108,42 @@ def test_logout_clears_the_session() -> None:
     assert me_response.status_code == 401
 
 
+def test_login_with_a_non_object_json_body_is_422_not_500() -> None:
+    client = _client()
+
+    for bad_body in ([], "x", 3):
+        response = client.post("/api/v1/auth/login", json=bad_body)
+        assert response.status_code == 422, bad_body
+        assert response.json()["code"] == "validation_error"
+
+
+def test_login_with_missing_email_is_422() -> None:
+    client = _client()
+
+    response = client.post("/api/v1/auth/login", json={})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_login_with_whitespace_only_email_is_422() -> None:
+    client = _client()
+
+    response = client.post("/api/v1/auth/login", json={"email": "   "})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+def test_login_with_non_string_email_is_422() -> None:
+    client = _client()
+
+    response = client.post("/api/v1/auth/login", json={"email": 123})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
 def test_list_workspaces_returns_only_the_callers_memberships() -> None:
     client = _client()
     client.post("/api/v1/auth/login", json={"email": "demo@acme.com"})
