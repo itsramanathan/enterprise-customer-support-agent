@@ -1459,30 +1459,36 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # test_sanctioned_exceptions_have_no_dead_entries below, which makes the
 # next stale entry fail loudly instead of silently outliving its cause.
 #
-# Reopened for check_gate_unprovenanced_pass (team-lead directive): six
-# real, currently-firing findings, one per gate on TASK-0001/TASK-0002 —
-# every gate on both tasks claims `status: pass` with none of
-# base_sha/head_sha/tree_clean/command/evidence_digest/reviewer/
-# implementer set. These are historical records from before those schema
-# fields existed, not forgeries, and I do NOT own .harness/ data (U12 is
-# concurrently re-running these gates for real — see kickoff message).
-# EXPECTED to go red per the team-lead directive that added this check;
-# each entry names U12 as owner and is deleted the moment U12's re-run
-# lands real provenance, per the same F4 bidirectional discipline as the
-# rest of this dict (test_sanctioned_exceptions_have_no_dead_entries below
-# will fail loudly if any of these outlives U12's fix).
-_UNPROVENANCED_GATE_REASON = (
-    "historical gate record predating base_sha/head_sha/tree_clean/command/"
-    "evidence_digest/reviewer/implementer — U12 is re-running this gate for real; "
-    "delete this entry the moment that lands"
+# Reopened for check_gate_unprovenanced_pass (team-lead directive):
+# originally six real, currently-firing findings, one per gate on
+# TASK-0001/TASK-0002 — every gate on both tasks claimed `status: pass`
+# with none of base_sha/head_sha/tree_clean/command/evidence_digest/
+# reviewer/implementer set. Historical records from before those schema
+# fields existed, not forgeries; I do NOT own .harness/ data (U12 is
+# concurrently re-running these gates for real).
+#
+# U12 has repaired four of the original six (real re-runs for
+# developer_loop on both tasks; agentic_loop retired to `pending` rather
+# than backfilled, so it no longer claims `pass` at all) — flagged dead by
+# U12 themselves via this same test and confirmed here. Only browser_qa on
+# both tasks remains, and for a different reason now: not missing
+# provenance, but `stale` — U12 recorded it at a real commit, and every
+# unrelated commit that lands afterward (this is a fast-moving multi-agent
+# session) pushes current HEAD past it before the ledger-only-commits
+# freshness exemption can apply, since those intervening commits touch
+# more than just TASK-NNNN.yaml. Expected to clear once U12's
+# gate-recording commit is the tip when check.py next runs, not a sign of
+# a deeper problem — but still real and still theirs, so it stays sanctioned
+# until it does.
+_STALE_BROWSER_QA_REASON = (
+    "browser_qa recorded at a real commit but stale against current HEAD — not "
+    "reachable through task-ledger-only commits, since other agents' unrelated "
+    "commits keep landing in between. U12 owns re-recording it fresh; expected to "
+    "clear once their gate-recording commit is the tip at check time."
 )
 SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("gate.unprovenanced_pass", "TASK-0001.developer_loop"): _UNPROVENANCED_GATE_REASON,
-    ("gate.unprovenanced_pass", "TASK-0001.agentic_loop"): _UNPROVENANCED_GATE_REASON,
-    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _UNPROVENANCED_GATE_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.developer_loop"): _UNPROVENANCED_GATE_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.agentic_loop"): _UNPROVENANCED_GATE_REASON,
-    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _UNPROVENANCED_GATE_REASON,
+    ("gate.unprovenanced_pass", "TASK-0001.browser_qa"): _STALE_BROWSER_QA_REASON,
+    ("gate.unprovenanced_pass", "TASK-0002.browser_qa"): _STALE_BROWSER_QA_REASON,
 }
 
 
