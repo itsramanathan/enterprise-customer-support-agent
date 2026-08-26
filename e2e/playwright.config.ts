@@ -1,3 +1,13 @@
+import { config as loadEnv } from "dotenv";
+
+// The repo-root .env is what docker-compose.yml interpolates ${POSTGRES_PORT:-5432} from when
+// it publishes Postgres, so it is the single place that records which host port this machine's
+// stack actually listens on. Loading it here means one file configures both the stack and the
+// suite that talks to it — without this, `cd e2e && npx playwright test` (INV-QA-0002's proof
+// command, run with a bare environment) cannot find the database and the preflight refuses.
+// `override: false` keeps an explicitly exported variable winning over the file.
+loadEnv({ path: "../.env", override: false });
+
 import { defineConfig, devices } from "@playwright/test";
 
 // Browser QA gate for the frontend. Runs against a docker-compose stack that must already be
