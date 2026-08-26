@@ -79,7 +79,18 @@ class DefaultModelIdMissingError(Exception):
 
 
 class WorkspaceAgentRepository(Protocol):
-    async def list_agents(self, workspace_id: uuid.UUID) -> list[AgentRow]: ...
+    async def list_agents(
+        self, workspace_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+    ) -> list[AgentRow]: ...
+
+    async def count_agents(self, workspace_id: uuid.UUID) -> int:
+        """Full row count for `workspace_id`, independent of `limit`/`offset` —
+        backs the paginated list response's `total` (spec §6 amendment,
+        TASK pagination fix). Kept as a separate method rather than piggy-
+        backing a window function onto `list_agents`'s SELECT so the
+        no-params byte-identical path (which never needs a count) stays
+        exactly the query it always was."""
+        ...
 
     async def get_agent(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentRow | None: ...
 
@@ -247,14 +258,46 @@ def _config_row(record: asyncpg.Record) -> AgentConfigVersionRow:
 class AsyncpgWorkspaceAgentRepository:
     settings: Settings
 
-    async def list_agents(self, workspace_id: uuid.UUID) -> list[AgentRow]:
+    async def list_agents(
+        self, workspace_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+    ) -> list[AgentRow]:
+        # Tiebreaker: `a.id` was added to the ORDER BY alongside `a.created_at`
+        # (pagination fix). `created_at` alone is not unique enough to page
+        # against — two agents created in the same instant (any seed/bulk
+        # insert, or just two requests landing in the same tick) would let
+        # Postgres reorder them between the page-1 and page-2 queries, so a
+        # row could be skipped or repeated across a window. `id` is a stable,
+        # always-unique secondary key that costs nothing when created_at
+        # already differs.
+        # The SQL text is passed as a single static literal (`+` concatenation
+        # of two constants) rather than assembled conditionally into a local
+        # variable, so `tests/invariants/test_read_then_write_atomicity.py`'s
+        # static SQL resolver can still certify this call site — that
+        # checker only follows literal/module-constant/`+`/f-string shapes,
+        # not control flow. `LIMIT $2 OFFSET $3` with `limit=None` and
+        # `offset=0` reproduces the pre-fix unbounded query exactly: Postgres
+        # treats a NULL LIMIT as "no limit" and a NULL/0 OFFSET as "from the
+        # start" (SELECT reference, LIMIT clause).
         connection = await asyncpg.connect(self.settings.database_url)
         try:
             rows = await connection.fetch(
-                _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 ORDER BY a.created_at",
+                _AGENT_SELECT_SQL
+                + " WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id LIMIT $2 OFFSET $3",
                 workspace_id,
+                limit,
+                offset or 0,
             )
             return [AgentRow(**row) for row in rows]
+        finally:
+            await connection.close()
+
+    async def count_agents(self, workspace_id: uuid.UUID) -> int:
+        connection = await asyncpg.connect(self.settings.database_url)
+        try:
+            total = await connection.fetchval(
+                "SELECT COUNT(*) FROM agents WHERE workspace_id = $1", workspace_id
+            )
+            return int(total)
         finally:
             await connection.close()
 

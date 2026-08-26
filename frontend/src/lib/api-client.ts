@@ -8,6 +8,7 @@ import {
   AgentConfigVersionSummary,
   AuthMeResponse,
   DraftConfigDefaults,
+  PaginatedAgents,
 } from "./types";
 import { SESSION_COOKIE } from "./auth/session-cookie";
 
@@ -110,8 +111,14 @@ export const apiClient = {
     request<{ workspaces: AuthMeResponse["workspaces"] }>("/api/v1/workspaces"),
 
   // --- Agents ---
-  listAgents: (workspaceId: string) =>
-    request<{ agents: Agent[] }>(`/api/v1/workspaces/${workspaceId}/agents`),
+  // Phase 1 §6 amendment (docs/specs/phase1-contracts.md §6.1): `limit`/`offset` are
+  // additive query params — omitting `page` keeps the pre-fix `{agents}` shape (typed as
+  // `PaginatedAgents` here too since `total` is optional-shaped by callers that don't read
+  // it), passing them returns a bounded window plus `total` for the pager.
+  listAgents: (workspaceId: string, page?: { limit: number; offset: number }) => {
+    const query = page ? `?limit=${page.limit}&offset=${page.offset}` : "";
+    return request<PaginatedAgents>(`/api/v1/workspaces/${workspaceId}/agents${query}`);
+  },
   getAgent: (workspaceId: string, agentId: string) =>
     request<{ agent: Agent }>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}`),
   createAgent: (workspaceId: string, name: string, reason?: string) =>

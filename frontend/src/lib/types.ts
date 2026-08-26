@@ -48,6 +48,14 @@ export interface Agent {
   updated_at: string;
 }
 
+// Phase 1 §6 amendment (docs/specs/phase1-contracts.md §6.1): `total` is only present on
+// the wire when the request supplied `limit`/`offset` — the no-params response stays
+// `{agents}` alone, so it is typed optional rather than lying about the unpaginated shape.
+export interface PaginatedAgents {
+  agents: Agent[];
+  total?: number;
+}
+
 // Mirrors agent_config_versions (phase1-contracts.md §4) exactly — field names are the wire
 // shape, not a frontend convenience shape. Do not rename to camelCase or restructure
 // model fields; `model_id` is resolved through config/env on the backend, never a literal.

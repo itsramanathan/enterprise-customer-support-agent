@@ -345,6 +345,42 @@ a.agent-card:focus-visible {
   text-transform: capitalize;
 }
 
+/* --- Agents pager (docs/specs/phase1-contracts.md §6.1) --- */
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 20px;
+  font-family: system-ui, sans-serif;
+}
+
+.pager__link {
+  display: inline-block;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  text-decoration: none;
+}
+
+.pager__link:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.pager__link--disabled {
+  color: var(--ink-500);
+  border-color: var(--paper-200);
+  cursor: not-allowed;
+}
+
+.pager__status {
+  color: var(--ink-500);
+  font-size: 0.9rem;
+}
+
 /* --- Login --- */
 
 .login-shell {

@@ -17,9 +17,9 @@ audit event in the same transaction (spec §5); (3) return the fresh
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
@@ -220,11 +220,27 @@ async def list_workspaces(
 @router.get("/workspaces/{workspace_id}/agents")
 async def list_agents(
     workspace_id: uuid.UUID,
+    # Additive pagination (spec §6 amendment, TASK pagination fix). `gt=0`/`ge=0`
+    # make FastAPI's own request-validation layer reject a nonsense `limit`
+    # (0, negative, non-numeric) with 422 — the envelope's validation status —
+    # instead of silently dropping it, which is exactly how an unbounded
+    # response would sneak back in through the front door.
+    limit: Annotated[int | None, Query(gt=0)] = None,
+    offset: Annotated[int | None, Query(ge=0)] = None,
     membership: MembershipRow = Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
-) -> dict[str, list[dict[str, object]]]:
-    agents = await repository.list_agents(workspace_id)
-    return {"agents": [_serialize_agent(agent) for agent in agents]}
+) -> dict[str, object]:
+    # No pagination params at all -> byte-identical to the pre-fix response:
+    # every row, no `total` key. Every caller that exists today sends no
+    # params, so this is what makes the change legal against the frozen §6
+    # surface without a version bump.
+    if limit is None and offset is None:
+        agents = await repository.list_agents(workspace_id)
+        return {"agents": [_serialize_agent(agent) for agent in agents]}
+
+    agents = await repository.list_agents(workspace_id, limit=limit, offset=offset or 0)
+    total = await repository.count_agents(workspace_id)
+    return {"agents": [_serialize_agent(agent) for agent in agents], "total": total}
 
 
 @router.get("/workspaces/{workspace_id}/agents/{agent_id}")

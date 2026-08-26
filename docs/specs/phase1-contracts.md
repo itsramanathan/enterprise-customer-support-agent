@@ -233,6 +233,37 @@ Errors use the existing envelope (`{code, message, request_id}`).
 401 only when there is no valid session at all. Non-membership is always 404; 403 is
 reserved for an authenticated member whose role is insufficient.
 
+### 6.1 Amendment (2026-08-26): `GET .../agents` pagination
+
+**Decision, not an edit** (per the framing note at the top of this document): `GET
+/api/v1/workspaces/{ws}/agents` gains optional `?limit=&offset=` query parameters. This is
+additive — no bump to the frozen shape above, because the no-params behavior is unchanged
+byte-for-byte:
+
+    GET /api/v1/workspaces/{ws}/agents                    -> {agents:[Agent]}              (unchanged)
+    GET /api/v1/workspaces/{ws}/agents?limit=N             -> {agents:[Agent], total:number}
+    GET /api/v1/workspaces/{ws}/agents?limit=N&offset=M    -> {agents:[Agent], total:number}
+
+Why this was needed: with no cap, a workspace that accumulated enough agents shipped its
+entire table in one response, and the dashboard page built on it became unusable — a newly
+created agent could be unreachable on it. This broke six of ten browser specs during the
+Phase 2 handoff (docs/phase2-plan.md addendum B).
+
+Rules:
+- No `limit` and no `offset` -> exactly today's response, every row, no `total` key. Every
+  caller that exists today sends no params, so it cannot observe this change.
+- `limit` present (with or without `offset`) -> a bounded window in the existing
+  `created_at` order (now tie-broken by `id` for stable paging — see
+  `api/repository.py`'s `list_agents`), plus an additive `total` carrying the full
+  workspace count, for page-count UI.
+- `limit` must be a positive integer; `0`, negative, or non-numeric is rejected with
+  `validation_error` 422 — never silently dropped. A dropped `limit` is exactly the
+  unbounded-response defect this amendment closes, reintroduced through the back door.
+  `offset` past the end of the table is a normal empty page (200), not an error.
+- Tenancy and role behavior are unchanged: `require_membership("viewer")` still gates the
+  route, and a cross-tenant `workspace_id` is still the standard 404 not-found surface. The
+  new params carry no tenancy meaning of their own.
+
 ## 7. Migrations
 
 `migrations/versions/0002_*.py` is applied and therefore **immutable** (INV-DB-0001,
