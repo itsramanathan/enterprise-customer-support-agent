@@ -115,20 +115,37 @@ gates:
     ran_at: '2026-08-26T20:44:33.886398+00:00'
   agentic_loop:
     status: pass
-    base_sha: 79d5d4b6d55ade58055936d4ccbf61db1688956e
-    head_sha: 5c5f8a82e1a923e8496c00b11f991ad5bfeace2b
+    base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
+    head_sha: bf8e98abce74a442fcf521862d1bd5f316f00ea5
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 79d5d4b..5c5f8a82e1a923e8496c00b11f991ad5bfeace2b
-      --reviewer phase1-independent-reviewer (fable)
-    evidence: Independent review, reviewer distinct from implementer; bound to committed product
-      state.
-    evidence_digest: d61d274c7282322b79472ea7bb43ae787203ec4dbf8602c6daad181f7e8e8f63
-    diff_sha256: effdcf9912c46d74b1028414b433d41905170c11084cab6a5451244da651437c
-    reviewer: phase1-independent-reviewer (fable)
+    command: review.py TASK-0002 --verdict pass --range 84167cf..bf8e98a --reviewer reviewer-0005
+      (sonnet, session d1c5c98a)
+    evidence: 'SCOPE CAVEAT, RECORDED PROMINENTLY AT THE REVIEWER''S OWN INSISTENCE - this
+      pass does not mean a line-by-line re-read. Reviewer''s statement, verbatim: ''Did NOT
+      re-read the ~230 commits in this range line by line - most of it is TASK-0002''s original
+      feature work (previously reviewed once) interleaved with a parallel harness-invariant-implementation
+      initiative (I1-I7, HAR-004/005) that is not TASK-0002 code. What was actually done:
+      delta-isolated everything committed since the last recorded pass (5c5f8a8..HEAD, i.e.
+      TASK-0005) against TASK-0002''s predicted_files list and confirmed zero of them changed
+      (auth.py, identity.py, tenancy.py, agents.py domain, routes/workspaces.py, routes/agents.py,
+      adapters/governance/audit.py, the frontend session/instructions/agent-detail pages -
+      all byte-identical). The one overlapping file, repository.py, was diffed method-by-method:
+      only list_agents/count_agents were touched; get_agent, config-version CRUD, publish,
+      archive, and the FOR-UPDATE lock were untouched. Backed by four independent runs of
+      the full pytest suite against real Postgres at today''s HEAD (373 passed, 0 skipped
+      each time), which exercises TASK-0002''s own test files unchanged. This is an interaction-and-regression
+      check building on a prior full review, not a fresh line-by-line read of the whole range
+      - flagging so a bare pass does not imply more than what was done.'' Range anchored at
+      HEAD only because review.py cannot express a narrower one; TASK-0002''s commits list
+      is empty, so 84167cf was derived by the reviewer and reported rather than taken from
+      the ledger.'
+    evidence_digest: 1a5b04aa1dd2a39b08555caaaea848bb25d051992d7e77f9ca82fb47b87160ee
+    diff_sha256: 25c1fd4ad2992ffa78aafb891a8644581c7683ab06e355674ab388e4049b3dca
+    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-26T18:07:55.878502+00:00'
+    ran_at: '2026-08-26T20:55:55.588079+00:00'
   browser_qa:
     status: pass
     base_sha: 472fef2613e7c17c971dadba88d58a481a2bd1eb
@@ -174,4 +191,4 @@ commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-26T20:44:33.886398+00:00'
+updated_at: '2026-08-26T20:55:55.588079+00:00'
