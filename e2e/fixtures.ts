@@ -103,6 +103,15 @@ const LOOKUP_POLL_MS = 250;
 
 // Wide enough to absorb agents other parallel workers create between this
 // worker's click and its lookup, without being an unbounded read.
+//
+// KNOWN ASSUMPTION, sized for this repo's actual concurrency: playwright.config.ts
+// sets no explicit `workers`, so Playwright defaults to a CPU-core count. If
+// enough agents were created concurrently to push a worker's own agent past the
+// newest-50 window before its poll caught up, `findAgentIdByName` would throw
+// before `onCreated` fires and the row would leak — the same species of defect
+// this fixture exists to close, at a threshold far above what this suite
+// reaches. Raise this number, or narrow the lookup, before running at
+// genuinely large worker counts.
 const LOOKUP_PAGE_SIZE = 50;
 
 async function createAgentThroughUI(

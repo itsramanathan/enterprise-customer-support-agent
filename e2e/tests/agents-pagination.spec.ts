@@ -153,17 +153,36 @@ test("paging through the list reaches every agent this test created, exactly onc
   let complete = false;
   for (let attempt = 0; attempt < 3 && !complete; attempt += 1) {
     seen = await sweep();
-    // Duplicates are NOT excused by drift — a stable sort must never show one
-    // row twice within a single sweep, so this is asserted every attempt.
-    expect(new Set(seen).size, "an agent appeared on more than one page").toBe(seen.length);
     complete = ownIds.every((id) => seen.includes(id));
   }
 
+  // Drift cuts BOTH ways, and the assertion has to accept both or it is
+  // asserting something the design does not promise
+  // (`.harness/tasks/TASK-0005.risk.yaml` accepts "a duplicate or skipped row
+  // across pages" as offset pagination's known drift):
+  //
+  //   - a DELETE between two page reads shifts later rows one window earlier,
+  //     so a row can slip between windows and be missed;
+  //   - an INSERT between two page reads shifts rows one window later — and
+  //     because page 1 is newest-first, a new agent lands at the very top —
+  //     so a row already counted on page 1 can reappear inside page 2's
+  //     window.
+  //
+  // An earlier version of this test retried on the missing case and treated
+  // the duplicate case as an immediate hard failure. That was asymmetric for
+  // no reason other than that the missing case is the one check.py happened
+  // to catch first: nearly every other spec in this suite creates an agent,
+  // so a coincidentally-timed insert would have failed this test with a
+  // "duplicate" message that reads like a product bug while being drift the
+  // task explicitly accepted.
+  //
+  // So the claim is: every agent this test created is REACHED by paging.
+  // Being reached twice under concurrent inserts is not evidence of anything.
   for (const id of ownIds) {
     expect(
       seen,
       `agent ${id} was not reached by paging in any of 3 sweeps — beyond what concurrent ` +
-        "deletion by other workers can explain",
+        "inserts and deletes by other workers can explain",
     ).toContain(id);
   }
 
