@@ -158,3 +158,29 @@ def test_the_default_dsn_tracks_the_compose_port_variable() -> None:
         "itself interpolates, so the default silently points at the wrong host port whenever "
         "the stack is published anywhere but 5432."
     )
+
+
+def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
+    """The preflight above is only an improvement if the suite can find the
+    database on its own. It could not: adding the preflight made
+    INV-QA-0002's proof command (`cd e2e && npx playwright test`, run with no
+    environment) fail at HEAD, because the host port this machine publishes
+    Postgres on lived nowhere except one developer's exported shell variable.
+
+    `docker-compose.yml` interpolates `${POSTGRES_PORT:-5432}` from the
+    repo-root `.env`, which is the designed single source of truth for
+    exactly this. Loading that same file here means one file configures both
+    the stack and the suite that talks to it, and the bare proof command
+    works again.
+    """
+    config = (E2E_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
+
+    # Assert on the repo-root path literal, not the bare substring ".env" —
+    # that one is satisfied by any `process.env.ANYTHING` already in the file,
+    # which is how the first version of this assertion passed without the
+    # property holding at all.
+    assert '"../.env"' in config or "'../.env'" in config, (
+        "playwright.config.ts does not load the repo-root .env, so the suite cannot discover "
+        "the host port docker-compose published Postgres on, and the invariant's proof command "
+        "fails in any shell that has not exported POSTGRES_PORT by hand."
+    )
