@@ -295,3 +295,42 @@ def test_the_maximum_allowed_limit_is_itself_accepted() -> None:
 
     assert response.status_code == 200
     assert response.json()["total"] == TOTAL_AGENTS
+
+
+def test_offset_without_limit_is_rejected_rather_than_returning_everything() -> None:
+    """The hole MAX_PAGE_SIZE did not close, found in review.
+
+    `le=MAX_PAGE_SIZE` constrains `limit` — but it never fires when `limit` is
+    ABSENT. An `?offset=N` request has no limit to constrain, so the window
+    degenerates to "everything from N to the end" while the response still
+    carries a `total` key and therefore still looks paginated to its caller.
+    Verified against the live API before this test was written: `?offset=5`
+    against 59 agents returned 54 rows with `total: 59`.
+
+    That is precisely what DEC-0005-B rules out — the server owns the ceiling,
+    or there is no ceiling. 422 rather than quietly applying a default, for the
+    same reason an over-large limit is rejected rather than clamped: a caller
+    that receives a bounded page it never asked to be bounded has no way to
+    know it is holding a fragment.
+    """
+    client = _client(_FakeRepository(_agents(TOTAL_AGENTS)))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents?offset=5")
+
+    assert response.status_code == 422, (
+        "offset without limit returned an unbounded window — the response carries `total` and "
+        "looks paginated, but contains every remaining row"
+    )
+    assert response.json()["code"] == "validation_error"
+
+
+def test_offset_zero_without_limit_is_also_rejected() -> None:
+    """`offset=0` is the sharper case, because `0` is falsy: any
+    `limit is None and not offset` style branch treats it as "no pagination
+    requested" and serves the whole table. Live check before the fix:
+    `?offset=0` returned all 59 rows."""
+    client = _client(_FakeRepository(_agents(TOTAL_AGENTS)))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents?offset=0")
+
+    assert response.status_code == 422
