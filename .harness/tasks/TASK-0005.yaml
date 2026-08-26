@@ -1,7 +1,7 @@
 id: TASK-0005
 phase: 2
 title: Step 0 hardening — e2e fixture disposal and agents-list pagination
-status: verified
+status: gated
 user_outcome: 'Today the agents list renders every agent a workspace has ever held, so a workspace
   that has accumulated agents shows an unusable page and a newly created agent can be unreachable
   on it. After this task a builder opening the agents list sees a bounded page with the total
