@@ -1,0 +1,46 @@
+id: EXP-0008
+scope:
+  repo: enterprise-customer-support-agent
+  area: test-doubles
+  files:
+    - tests/api/test_agents_pagination.py
+    - src/enterprise_support_agent/api/repository.py
+trigger:
+  when:
+    - a fake or stub repository is being written or extended
+    - a branch condition is being copied from implementation into a test double
+    - a green unit suite is being offered as evidence that a contract holds
+mistake: >
+  `AsyncpgWorkspaceAgentRepository.list_agents` branched on
+  `limit is None and not offset`. Zero is falsy, so an explicit `offset=0` read
+  as "no pagination requested" and returned the entire table, and `?offset=5`
+  returned every row from 5 to the end — while the response still carried
+  `total` and so still looked paginated. The test fake carried the SAME
+  branch, copied from the implementation, so seven passing pagination tests
+  certified the defect instead of catching it. It was found by review reading
+  the branch, not by any test.
+root_cause: >
+  The fake was written by mirroring the implementation's logic rather than the
+  contract's requirements. A double that reproduces the implementation's
+  mistakes cannot disagree with it, and a test suite built on such a double
+  can only confirm what the code already does — the one thing a test is not
+  for.
+correct_rule: >
+  Write a test double against the CONTRACT, never by copying the
+  implementation's control flow. Where the double must branch, the branch
+  should express the specification's language ("truly unpaginated means no
+  limit and no offset") rather than the implementation's expression of it.
+  Treat any falsy-vs-None check (`not x` where `x is None` is meant) as a
+  defect on sight: 0, "" and [] are legitimate values, and the two conditions
+  are only accidentally similar.
+required_check: >
+  tests/api/test_agents_pagination.py covers `?offset=N` and `?offset=0`
+  without a limit, both expecting 422. Any future paginated surface needs the
+  same pair — the ceiling on `limit` never fires when `limit` is absent.
+example_fix: "commit 81542ab — offset requires limit; `offset is None` in both the route and the fake"
+confidence: high
+times_prevented: 0
+created_at: 2026-08-26
+last_verified: 2026-08-26
+superseded_by: null
+state: ACTIVE

@@ -35,3 +35,7 @@ playwright-transform-cache-*/
 e2e/node_modules/
 e2e/playwright-report/
 e2e/test-results/
+# Playwright writes results relative to CWD, so a run started from the repo
+# root (rather than from e2e/) drops them here — an untracked directory is
+# enough to make gate.py record tree_clean=false and refuse the gate.
+test-results/

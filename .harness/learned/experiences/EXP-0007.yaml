@@ -1,0 +1,51 @@
+id: EXP-0007
+scope:
+  repo: enterprise-customer-support-agent
+  area: verification-method
+  files:
+    - e2e/tests/agents-pagination.spec.ts
+    - e2e/fixtures.ts
+    - src/enterprise_support_agent/api/repository.py
+trigger:
+  when:
+    - a fix is verified against a database that was just pruned or freshly seeded
+    - a claim is being made that a test suite leaves no rows behind
+    - a list/collection surface is being paginated, bounded, or capped
+    - about to report "verified" for work whose defect only appears at scale
+mistake: >
+  Agents-list pagination was verified by running the browser suite against a
+  freshly pruned 2-row table and observing "2 agents before, 2 after, repeated
+  twice". The claim was true and worthless: the defect only exists once the
+  table exceeds one page. Against an accumulated 50-row table the same suite
+  went 8 failed / 3 passed and GREW the table to 58 — every newly created
+  agent sorted onto the last page, the card lookup timed out, and because the
+  throw happened before the id was recorded for disposal, each failure leaked
+  the row it had just created. The pagination fix had introduced both, and the
+  verification could not see either.
+root_cause: >
+  The verification procedure destroyed the precondition of the defect before
+  measuring. Pruning to a clean baseline is the right way to make a leak COUNT
+  legible, and the exact wrong way to test behaviour that only manifests at
+  volume. Two separate scenarios were collapsed into one run, and the one that
+  mattered was never executed.
+correct_rule: >
+  A fix must be verified under the condition it exists to handle, and that
+  condition must be manufactured deliberately rather than inherited from
+  whatever state the environment happens to be in. For anything paginated,
+  capped, bounded or windowed, that means seeding PAST the boundary. Run both
+  scenarios and report both: clean-baseline for leak arithmetic, accumulated
+  for behaviour. If a defect's precondition is "lots of rows", a two-row table
+  proves nothing about it.
+required_check: >
+  e2e/tests/agents-pagination.spec.ts seeds itself past PAGE_SIZE rather than
+  depending on ambient rows, and asserts a newly created agent is visible on
+  the default page. Any future bounded surface needs the equivalent. Verify at
+  least one full-suite run against an accumulated table (>1 page) and report
+  row counts before and after that run, not only the clean-baseline one.
+example_fix: "commits bf597a4 (ordering + ownership) and 81542ab (offset ceiling)"
+confidence: high
+times_prevented: 0
+created_at: 2026-08-26
+last_verified: 2026-08-26
+superseded_by: null
+state: ACTIVE

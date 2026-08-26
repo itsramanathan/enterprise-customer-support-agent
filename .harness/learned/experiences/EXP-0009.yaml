@@ -1,0 +1,50 @@
+id: EXP-0009
+scope:
+  repo: enterprise-customer-support-agent
+  area: test-fixtures
+  files:
+    - e2e/fixtures.ts
+    - e2e/tests/helpers.ts
+    - tests/invariants/test_e2e_fixture_disposal.py
+trigger:
+  when:
+    - a test creates a row, a file, or any resource a later run can observe
+    - a spec is being moved off shared seed state onto self-created fixtures
+    - a helper returns an identifier that was read out of rendered UI
+mistake: >
+  Specs were correctly moved off the mutable seeded agent onto agents they
+  create themselves — which closed a real non-reproducibility defect — but
+  nothing deleted them. The database reached 2002 agents; six of ten specs
+  failed. Fixing disposal then exposed a second, sharper version: the fixture
+  recorded an agent's id only AFTER locating its rendered card, so any failure
+  to find that card threw before ownership was recorded and orphaned the row.
+  Failures therefore leaked, which meant the failure mode fed itself.
+root_cause: >
+  Fixture ownership was treated as creation alone. Disposal was left implicit,
+  and when it was added, the identifier it depended on was derived from the
+  UI — the least reliable view of whether the resource exists. The resource
+  exists the moment the server accepts the write; anything later is an
+  assertion about presentation, not existence.
+correct_rule: >
+  Owning a fixture means creating AND destroying it, and ownership must be
+  recorded from the authoritative source at the earliest moment the resource
+  exists — never from rendered output, and always before any assertion that
+  can throw. Teardown deletes ids it OWNS, never a before/after diff of the
+  table (parallel workers make a diff delete someone else's in-flight row),
+  must refuse structurally to touch seeded rows, and must fail loudly rather
+  than no-op when it cannot reach the store. Prefer a preflight that refuses
+  to start over a teardown that reports damage after the fact.
+required_check: >
+  tests/invariants/test_e2e_fixture_disposal.py enumerates spec files from
+  disk (asserting discovery is non-empty first) and fails if any file outside
+  e2e/fixtures.ts drives the agent-creation UI. A full-suite run must leave the
+  row count unchanged, verified on an ACCUMULATED table and with at least one
+  failing spec in the run — a suite where everything passes never exercises
+  the leak-on-failure path.
+example_fix: "commits d411dfe (disposal), b3df2bf (preflight), bf597a4 (ownership before assertion)"
+confidence: high
+times_prevented: 0
+created_at: 2026-08-26
+last_verified: 2026-08-26
+superseded_by: null
+state: ACTIVE
