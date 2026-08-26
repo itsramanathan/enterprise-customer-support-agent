@@ -109,27 +109,27 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: 4050726b0cfa70c15f240dbf0457b23406529327
+    head_sha: fa48534ed762d85d42734eadbe7a4f1ddd285a1c
     tree_clean: true
-    command: review.py TASK-0005 --verdict pass --range 8e864c5..4050726 --reviewer reviewer-0005
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..fa48534 --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'PASS across four independent review rounds, each verified by running rather
-      than reading: live API calls against the rebuilt stack, pytest against real Postgres
-      (373 passed, 0 skipped), and the full Playwright suite at default 6-worker concurrency.
-      Two substantive defects were found and closed before this verdict: (1) pagination hid
-      the newest agent past PAGE_SIZE and each resulting failure leaked the row it created
-      (reproduced at 50 rows: 8 failed/3 passed, table grew 50->58); (2) offset without limit
-      returned the whole remaining table while carrying ''total'' (?offset=5 of 59 returned
-      54 rows). One non-blocking finding accepted and fixed: drift tolerance was one-directional.
-      Reviewer''s judgment on the final delta: dropping the duplicate assertion loses no signal,
-      because the deterministic form of that bug class is already caught exactly by the fake-repository
-      tests with no concurrency involved. Terminal commit of this range is docs-only (harness
-      defects write-up); the last code commit is f594328, which the reviewer verified directly.'
-    evidence_digest: 447856f47e93248d24addf5cbc7aa0b5e2487341236b02f6b9b5144910df5612
-    diff_sha256: 88f69acf0a23ca9b555384561e8e45791343f632f911a1b7b787dc2961c6f0a7
+    evidence: 'Fourth review round of this session''s harness repairs, re-issued at HEAD because
+      prior verdicts went stale when repair commits landed (D6a) — not because anything previously
+      approved changed. Reviewer verified by RUNNING each new function against adversarial
+      input in a clean shell, not by reading: 277 harness tests, mypy clean on tools/harness,
+      and the conditions probe re-checked cold with neither POSTGRES_PORT nor DATABASE_URL
+      exported (available: True, agents: 2). Two regressions introduced by the repairs were
+      caught and fixed during the chain: _compose_database_url recreated D5 and would have
+      downgraded genuine browser_qa passes to fail, and count_assertions inflated counts on
+      docstrings, then on template-literal opening lines. Reviewer flagged one process defect:
+      commit cf51b04 mixed a GREEN with a RED, against this project''s own non-negotiable
+      rule; recorded rather than re-sequenced. Open by decision: two expect() calls on one
+      line undercount (fails safe), and an escaped quote inside a key name is unmatched.'
+    evidence_digest: a35a0ebd35d5c2393a1ae5ebe0b01511b834022838adc0cc81df2ee047c17706
+    diff_sha256: 2300fcb539e599ad01d3a9ba56da960b0551cf9ab70984a7ea4b4917233c62ac
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-26T20:55:36.811617+00:00'
+    ran_at: '2026-08-26T23:36:28.252898+00:00'
   browser_qa:
     status: pass
     base_sha: 90548bf947e63a97d555790d151ea10fe3a1a6b1
@@ -210,7 +210,7 @@ commits:
 pr: null
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-26T23:19:27.423858+00:00'
+updated_at: '2026-08-26T23:36:28.252898+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
