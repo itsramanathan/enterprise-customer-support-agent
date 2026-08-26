@@ -94,3 +94,65 @@ def test_an_equal_count_is_accepted() -> None:
     after = "def test_a():\n    assert x == 1\n"
 
     assert verifier(before, after, "tests/x.py") is True
+
+
+# --- shapes the first counter could not see --------------------------------
+#
+# Found by review running adversarial source through count_assertions rather
+# than reading it. The stripper handled `#`, `//`, `/* */` and single-line
+# quotes, but not Python triple-quoted docstrings or JS/TS template literals.
+#
+# Direction matters here. Miscounting the BEFORE side upward can mask a real
+# weakening: a proof that dropped an assertion still looks non-decreasing if
+# prose in its docstring was counted as an assertion. Every test file in this
+# repository carries long docstrings, and several use the word "assert" in
+# prose describing what they check — so this is the shape most likely to occur,
+# not a hypothetical.
+
+def test_prose_in_a_python_docstring_is_not_counted(tmp_path) -> None:
+    counter = _counter()
+    assert counter is not None, "risk.py defines no count_assertions"
+
+    source = (
+        'def test_a():\n'
+        '    """Docstring.\n'
+        '\n'
+        '    assert this line is prose describing the test, not an assertion.\n'
+        '    """\n'
+        '    assert x == 1\n'
+    )
+
+    assert counter(source, "tests/x.py") == 1
+
+
+def test_text_inside_a_template_literal_is_not_counted() -> None:
+    counter = _counter()
+    assert counter is not None, "risk.py defines no count_assertions"
+
+    source = (
+        'test("t", async () => {\n'
+        '  const msg = `run expect(foo).toBe(bar) to check this`;\n'
+        '  await expect(a).toBeVisible();\n'
+        '});\n'
+    )
+
+    assert counter(source, "e2e/tests/x.spec.ts") == 1
+
+
+def test_a_docstring_cannot_disguise_a_weakening() -> None:
+    """The consequence, end to end: a proof that genuinely LOST an assertion
+    must still be refused even when its docstring mentions the word."""
+    verifier = getattr(risk_module, "amendment_is_consistent_with_diff", None)
+    assert verifier is not None, "risk.py defines no amendment_is_consistent_with_diff"
+
+    before = 'def test_a():\n    assert x == 1\n    assert y == 2\n'
+    after = (
+        'def test_a():\n'
+        '    """We assert the thing.\n'
+        '\n'
+        '    assert mentioned again in prose.\n'
+        '    """\n'
+        '    assert x == 1\n'
+    )
+
+    assert verifier(before, after, "tests/x.py") is False

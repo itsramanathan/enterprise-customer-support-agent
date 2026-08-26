@@ -326,11 +326,48 @@ def observe_conditions(database_url: str | None = None) -> dict[str, Any]:
     return {"available": True, "dsn": _redact(dsn), "row_counts": counts}
 
 
+def _env_file_value(key: str) -> str | None:
+    """Read one key from the repo-root `.env` — the file docker-compose.yml
+    interpolates and e2e/playwright.config.ts loads.
+
+    A tiny reader rather than a dependency: this runs inside the gate, and a
+    gate that cannot start because a parsing library is missing is a worse
+    failure than the one being fixed. Handles `KEY=value`, optional quotes,
+    comments and blank lines; anything more exotic belongs in a real .env
+    library and does not appear in this repo's file.
+    """
+    env_file = REPO_ROOT / ".env"
+    if not env_file.exists():
+        return None
+    try:
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            name, _, value = line.partition("=")
+            if name.strip() == key:
+                return value.strip().strip("\"'") or None
+    except OSError:
+        return None
+    return None
+
+
 def _compose_database_url() -> str:
-    """The compose Postgres, with the published host port taken from
-    POSTGRES_PORT — the same variable docker-compose.yml interpolates, so one
-    value configures the stack and everything that talks to it."""
-    port = os.environ.get("POSTGRES_PORT", "5432")
+    """The compose Postgres, with the published host port resolved the same way
+    everything else in this repo resolves it.
+
+    Order: an explicitly exported POSTGRES_PORT wins (someone pointing at a
+    different database for one run must not be silently redirected), then the
+    repo-root `.env`, then the compose-file default.
+
+    Reading `.env` matters more than it looks. Without it, a developer who has
+    never exported POSTGRES_PORT gets no observable conditions, and
+    `_write_results` downgrades a browser_qa run that genuinely passed to
+    `fail` — the conditions gate producing a false failure in the code added to
+    make conditions trustworthy. That is D5 recreated, and this is the same fix
+    playwright.config.ts already carries.
+    """
+    port = os.environ.get("POSTGRES_PORT") or _env_file_value("POSTGRES_PORT") or "5432"
     return f"postgresql://support_agent:support_agent_dev_only@localhost:{port}/support_agent"
 
 
