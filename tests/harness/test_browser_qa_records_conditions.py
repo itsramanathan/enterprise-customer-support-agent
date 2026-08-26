@@ -89,3 +89,22 @@ def test_unavailable_conditions_are_never_reported_as_zero() -> None:
     assert conditions.get("available") is False
     assert conditions.get("reason")
     assert not conditions.get("row_counts")
+
+
+def test_this_project_is_database_backed_so_the_rule_applies_here() -> None:
+    """The conditions requirement is scoped to projects that HAVE conditions:
+    a compose file declaring a postgres service. A repository with no database
+    (including the throwaway repos test_gate_fail_closed.py builds) has no row
+    counts to record, and demanding them there would refuse evidence that
+    cannot exist rather than evidence that was not gathered.
+
+    This asserts the scoping is not so narrow that it exempts THIS repository,
+    which is the one place it has to bite."""
+    scoped = getattr(gate_module, "_project_is_database_backed", None)
+    assert scoped is not None, "gate.py defines no _project_is_database_backed"
+
+    assert scoped() is True, (
+        "this repository declares a postgres service in docker-compose.yml, so browser_qa "
+        "evidence here must record row counts; if this is False the rule is silently exempting "
+        "the project it was written for"
+    )

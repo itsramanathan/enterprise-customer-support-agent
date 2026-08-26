@@ -44,10 +44,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -125,6 +127,10 @@ class GateResult:
     status: str  # pass | fail | skipped | pending
     evidence: str
     command: str = ""
+    # What the database held before and after the run. Present for browser_qa;
+    # empty for gates where it means nothing. A gate that records only "the
+    # suite passed" cannot show what it passed AGAINST — see observe_conditions.
+    conditions: dict[str, Any] = field(default_factory=dict)
 
 
 def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
@@ -245,6 +251,120 @@ def run_agentic_loop(dry_run: bool) -> GateResult:
 HEADED_ARGS = ["--headed", "--workers=1"]
 
 
+def _project_is_database_backed() -> bool:
+    """True when this project actually has a database whose state is worth
+    recording — i.e. a compose file declaring a postgres service.
+
+    The conditions requirement is scoped to projects that HAVE conditions.
+    A repository with no database (including the throwaway repos
+    tests/harness/test_gate_fail_closed.py builds) has no row counts to
+    record, and demanding them there would be refusing evidence that cannot
+    exist rather than evidence that was not gathered.
+    """
+    compose = REPO_ROOT / "docker-compose.yml"
+    if not compose.exists():
+        return False
+    try:
+        return "postgres" in compose.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def observe_conditions(database_url: str | None = None) -> dict[str, Any]:
+    """What the database held at this moment: a row count per table.
+
+    Exists because a gate that records only "the suite passed" cannot show what
+    it passed AGAINST. Two defects this session lived exactly there — a
+    pagination bug that only appears past one page of rows, proven against a
+    freshly pruned two-row table; and a fixture leak that grew the table every
+    run while every gate recorded a pass.
+
+    Tables are enumerated from the database, never from a list kept here. A
+    Phase 2 table (sources, versions, jobs, chunks, embeddings) is therefore
+    covered the day it is created rather than the day someone remembers to add
+    it — the same enumerate-from-reality rule tests/invariants/ uses.
+
+    An unreachable database reports `available: False` WITH a reason. It must
+    never come back as an empty reading: a silent zero makes "nothing leaked"
+    and "nothing was measured" identical in the ledger, which is the ambiguity
+    this was written to remove.
+    """
+    dsn = database_url or os.environ.get("DATABASE_URL") or _compose_database_url()
+
+    try:
+        import asyncio
+
+        import asyncpg
+    except ImportError as exc:  # pragma: no cover - asyncpg is a project dep
+        return {"available": False, "reason": f"asyncpg unavailable: {exc}", "row_counts": {}}
+
+    async def _read() -> dict[str, int]:
+        connection = await asyncpg.connect(dsn, timeout=5)
+        try:
+            tables = await connection.fetch(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
+            )
+            counts: dict[str, int] = {}
+            for row in tables:
+                name = row["tablename"]
+                # Identifier comes from pg_tables, not from user input; quoted
+                # anyway so an unusual table name cannot break the statement.
+                counts[name] = int(await connection.fetchval(f'SELECT count(*) FROM "{name}"'))
+            return counts
+        finally:
+            await connection.close()
+
+    try:
+        counts = asyncio.run(_read())
+    except Exception as exc:
+        return {
+            "available": False,
+            "reason": f"could not read row counts from {_redact(dsn)}: {exc.__class__.__name__}: {exc}",
+            "row_counts": {},
+        }
+
+    return {"available": True, "dsn": _redact(dsn), "row_counts": counts}
+
+
+def _compose_database_url() -> str:
+    """The compose Postgres, with the published host port taken from
+    POSTGRES_PORT — the same variable docker-compose.yml interpolates, so one
+    value configures the stack and everything that talks to it."""
+    port = os.environ.get("POSTGRES_PORT", "5432")
+    return f"postgresql://support_agent:support_agent_dev_only@localhost:{port}/support_agent"
+
+
+def _redact(dsn: str) -> str:
+    """DSNs carry a password. Evidence blocks are committed."""
+    return re.sub(r"//[^@]*@", "//***@", dsn)
+
+
+def _describe_conditions(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """Human-readable summary appended to the gate's evidence, so the numbers
+    are legible without parsing YAML."""
+    if not before.get("available") or not after.get("available"):
+        reason = before.get("reason") or after.get("reason") or "unknown"
+        return f"[conditions] UNAVAILABLE — {reason}. This gate cannot show what it ran against."
+
+    before_counts = before.get("row_counts") or {}
+    after_counts = after.get("row_counts") or {}
+    changed = {
+        table: (before_counts.get(table, 0), after_counts.get(table, 0))
+        for table in sorted(set(before_counts) | set(after_counts))
+        if before_counts.get(table, 0) != after_counts.get(table, 0)
+    }
+    lines = [
+        "[conditions] row counts before -> after",
+        f"  tables observed: {len(after_counts)}",
+    ]
+    if changed:
+        lines.append("  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):")
+        lines.extend(f"    {table}: {b} -> {a}" for table, (b, a) in changed.items())
+    else:
+        lines.append("  unchanged by this run — the suite disposed of everything it created")
+    return "\n".join(lines)
+
+
 def run_browser_qa(dry_run: bool) -> GateResult:
     e2e_dir = REPO_ROOT / "e2e"
     if not e2e_dir.exists():
@@ -258,9 +378,18 @@ def run_browser_qa(dry_run: bool) -> GateResult:
     if dry_run:
         return GateResult(status="pending", evidence=f"[dry-run] would run: {' '.join(cmd)} (cwd={e2e_dir})", command=command_desc)
 
+    before = observe_conditions()
     returncode, output = _run(cmd, e2e_dir)
+    after = observe_conditions()
+
     status = "pass" if returncode == 0 else "fail"
-    return GateResult(status=status, evidence=_truncate(output), command=command_desc)
+    evidence = _truncate(output) + "\n\n" + _describe_conditions(before, after)
+    return GateResult(
+        status=status,
+        evidence=evidence,
+        command=command_desc,
+        conditions={"before": before, "after": after},
+    )
 
 
 def _current_head_sha(cwd: Path) -> str | None:
@@ -313,14 +442,37 @@ def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
     implementer = task.get("agent")
     for gate_name in _GATE_PY_OWNED_GATES:
         result = results[gate_name]
+
+        # A browser_qa pass that cannot say what it ran against is downgraded,
+        # not accepted. The suite passing tells you the software works under
+        # SOME condition; without the row counts, nobody can tell whether that
+        # condition resembled production or an empty table — which is exactly
+        # how a pagination defect and a fixture leak both passed this gate
+        # repeatedly (see tests/harness/test_browser_qa_records_conditions.py).
+        status = result.status
+        condition_note = ""
+        if gate_name == "browser_qa" and status == "pass" and _project_is_database_backed():
+            before = (result.conditions or {}).get("before") or {}
+            after = (result.conditions or {}).get("after") or {}
+            if not (before.get("available") and after.get("available")):
+                status = "fail"
+                condition_note = (
+                    "\n\n[gate] DOWNGRADED pass -> fail: the suite passed but the database "
+                    "conditions could not be observed, so this gate cannot show what it ran "
+                    "against. Point DATABASE_URL (or POSTGRES_PORT) at the compose Postgres "
+                    "and re-run. An unobserved condition is not a passing one."
+                )
+
+        evidence = result.evidence + condition_note
         task["gates"][gate_name] = {
-            "status": result.status,
+            "status": status,
             "base_sha": head_sha,
             "head_sha": head_sha,
             "tree_clean": tree_clean,
             "command": result.command,
-            "evidence": result.evidence,
-            "evidence_digest": hashlib.sha256(result.evidence.encode("utf-8")).hexdigest(),
+            "evidence": evidence,
+            "evidence_digest": hashlib.sha256(evidence.encode("utf-8")).hexdigest(),
+            "conditions": result.conditions or None,
             "reviewer": None,
             "implementer": implementer,
             "ran_at": now,
