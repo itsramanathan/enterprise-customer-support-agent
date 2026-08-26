@@ -114,3 +114,57 @@ def test_a_duplicate_key_would_not_be_caught_by_plain_yaml_loading(tmp_path: Pat
     loaded = yaml.safe_load(record.read_text(encoding="utf-8"))
 
     assert loaded == {"a": 2}, "yaml.safe_load silently kept the last duplicate, as expected"
+
+
+# --- key shapes the first version of the detector could not see -------------
+#
+# Found in review. Both are valid YAML that `yaml.safe_load` silently collapses,
+# so both are exactly the class this detector exists to catch — and both were
+# missed, because the first regex required a bare `[A-Za-z_][A-Za-z0-9_]*` key.
+#
+# Latent rather than live: no ledger record or schema uses a quoted or
+# hyphenated top-level key today. Fixed anyway, because "no record uses that
+# shape yet" is a fact about today, and a detector that silently ignores a
+# shape is worse than no detector for anyone who later writes one.
+
+def test_a_quoted_duplicate_key_is_detected(tmp_path: Path) -> None:
+    record = tmp_path / "quoted.yaml"
+    record.write_text('"status": proposed\nfoo: 1\n"status": gated\n', encoding="utf-8")
+
+    assert yaml.safe_load(record.read_text()) == {"status": "gated", "foo": 1}
+    assert duplicate_top_level_keys(record) == ["status"]
+
+
+def test_a_single_quoted_duplicate_key_is_detected(tmp_path: Path) -> None:
+    record = tmp_path / "single.yaml"
+    record.write_text("'status': proposed\nfoo: 1\n'status': gated\n", encoding="utf-8")
+
+    assert duplicate_top_level_keys(record) == ["status"]
+
+
+def test_a_hyphenated_duplicate_key_is_detected(tmp_path: Path) -> None:
+    record = tmp_path / "hyphen.yaml"
+    record.write_text("foo-bar: 1\nbaz: 2\nfoo-bar: 3\n", encoding="utf-8")
+
+    assert yaml.safe_load(record.read_text()) == {"foo-bar": 3, "baz": 2}
+    assert duplicate_top_level_keys(record) == ["foo-bar"]
+
+
+def test_a_quoted_and_unquoted_spelling_of_one_key_is_the_same_key(tmp_path: Path) -> None:
+    """`"status":` and `status:` are the same key to YAML, so they must be the
+    same key to the detector. Comparing raw text rather than parsed names would
+    read these as two different keys and miss the collision."""
+    record = tmp_path / "mixed.yaml"
+    record.write_text('status: proposed\nfoo: 1\n"status": gated\n', encoding="utf-8")
+
+    assert yaml.safe_load(record.read_text()) == {"status": "gated", "foo": 1}
+    assert duplicate_top_level_keys(record) == ["status"]
+
+
+def test_a_colon_inside_a_quoted_scalar_is_not_read_as_a_key(tmp_path: Path) -> None:
+    """Guard against widening the regex into false positives: a value that
+    contains a colon is not a second key."""
+    record = tmp_path / "colonvalue.yaml"
+    record.write_text('title: "a: b"\nnote: "c: d"\n', encoding="utf-8")
+
+    assert duplicate_top_level_keys(record) == []
