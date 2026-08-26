@@ -395,6 +395,40 @@ def proof_kind_for(proof: str) -> str:
     return "pytest"
 
 
+def amendment_is_declared(claim: dict[str, Any]) -> bool:
+    """True when a claim declares, with a reason, that its proof was amended
+    during this task — and declares it as a strengthening.
+
+    Replaces a rule that counted commits. Counting could only ask "was this
+    file touched more than once", which conflates weakening a test after it
+    failed (the thing worth stopping) with strengthening one after it passed
+    for the wrong reason (the thing worth encouraging). TASK-0005 did the
+    latter twice; one of those corrections fixed an assertion that passed
+    without checking anything.
+
+    The rule keeps its teeth in three ways: an undeclared amendment still
+    fails, a declaration without a real reason still fails, and a declaration
+    that honestly says "weakened" still fails. Declaring makes an amendment
+    visible and reviewable; it does not make it permitted.
+    """
+    amendment = claim.get("proof_amended")
+    if not isinstance(amendment, dict):
+        return False
+
+    reason = amendment.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return False
+
+    # Absent `direction` is treated as strengthened only when the reason is
+    # substantive; the point is a human sentence a reviewer can weigh, not a
+    # field being present.
+    direction = (amendment.get("direction") or "strengthened").strip().lower()
+    if direction != "strengthened":
+        return False
+
+    return len(reason.strip()) >= 20
+
+
 def _collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
     """Collect, then run — the two-step shape matters and is preserved for both
     runners. A proof that no longer collects has stopped being a proof even if
@@ -603,11 +637,15 @@ def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] |
 
                 # --- hard error: proof modified within the same task -------
                 touching = _commits_touching(proof_path, task_commits, repo_root)
-                if len(touching) > 1:
+                if len(touching) > 1 and not amendment_is_declared(row):
                     result.errors.append(
                         f"surface '{sid}' claim '{claim}': proof '{proof_path}' was modified "
                         f"in {len(touching)} commits within this task ({[s[:12] for s in touching]}) "
-                        f"— the proof is itself a mutation surface"
+                        f"— the proof is itself a mutation surface. If the proof was "
+                        f"STRENGTHENED, declare it on the claim: proof_amended: {{reason: "
+                        f"'<what changed and why the earlier version was too weak>', direction: "
+                        f"strengthened}}. An undeclared amendment, an empty reason, or a "
+                        f"declared weakening all still fail."
                     )
                     result.ok = False
 

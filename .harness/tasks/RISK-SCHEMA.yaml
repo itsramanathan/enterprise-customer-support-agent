@@ -127,6 +127,20 @@ surfaces:
         # below. Required per claim.
         disposition: "blocking | accepted-risk | deferred"
         required_by: "prototype | developer-preview | production"
+        # OPTIONAL. Present only when this claim's proof file was edited more
+        # than once during the task, which verify otherwise refuses as a
+        # "mutation surface". Declaring it does not make an amendment
+        # permitted — it makes it visible and reviewable. Verify still refuses
+        # an undeclared amendment, an empty or trivial `reason`, and a
+        # `direction: weakened`, which is the case the rule exists to stop.
+        #
+        # Exists because counting commits could not tell weakening a test after
+        # watching it fail from STRENGTHENING one after watching it pass for
+        # the wrong reason. Both are edits; only one is a defect. See D2 in
+        # docs/harness-defects-2026-08-26.md.
+        proof_amended:
+          reason: "what changed, and why the earlier version was too weak (>= 20 chars)"
+          direction: "strengthened   # anything else is refused"
         # Only present (and required) when disposition: accepted-risk — see
         # the accepted-risk register rule below.
         accepted_risk:
