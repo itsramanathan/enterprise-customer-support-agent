@@ -97,18 +97,26 @@ gates:
     ran_at: '2026-08-26T20:41:59.079165+00:00'
   agentic_loop:
     status: pass
-    base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
-    head_sha: de631f67d302d4edbd8a3cf78dd1a72a6e3c3559
+    base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
+    head_sha: 60ce0e47a04f808c99146d2bbe8b01fca6f791d4
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range ac03019..de631f67d302d4edbd8a3cf78dd1a72a6e3c3559
-      --reviewer phase1-independent-reviewer (fable)
-    evidence: Independent review, reviewer distinct from implementer; bound to committed product
-      state.
-    evidence_digest: d61d274c7282322b79472ea7bb43ae787203ec4dbf8602c6daad181f7e8e8f63
-    diff_sha256: 6bd417f7e8e8e725c9dc33ed94724c8071daabf705bd9eeca41666788dfed738
-    reviewer: phase1-independent-reviewer (fable)
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..60ce0e4 --reviewer reviewer-0005
+      (sonnet, session d1c5c98a)
+    evidence: 'Re-issued because HEAD moved, not because TASK-0001''s code changed; review.py
+      cannot record a verdict over a range that stops short of HEAD, so the label is wider
+      than what was read. Reviewer''s scope statement, verbatim: ''Reviewed 37f2bc6..70d9acd
+      directly (TASK-0001''s own 11 commits). For 70d9acd..HEAD, isolated TASK-0005''s delta
+      (5c5f8a8..HEAD) and confirmed it touches none of TASK-0001''s contract files (errors.py,
+      health.py, config.py, migrations) except one point of contact - the new offset-without-limit
+      422 renders through RequestValidationError into TASK-0001''s error envelope - which
+      was live-verified against the running app, not assumed. /health and /ready were live-checked
+      and correct. The 70d9acd..5c5f8a8 middle segment is TASK-0002''s work, covered by the
+      TASK-0002 scope statement rather than re-read here.'''
+    evidence_digest: a29602bc0fba687e02a9a939256c5fe7774f2244d3596d787403473a638473df
+    diff_sha256: 9f386a6f2743ec6edfc6f2e4c5fb7f09aa8bfb50ca7429878f0ae89065351471
+    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-26T18:07:55.725311+00:00'
+    ran_at: '2026-08-26T20:55:45.302519+00:00'
   browser_qa:
     status: pass
     base_sha: 67dec796d0a8d2e848c4324e38e3e3eeb37687b6
@@ -169,4 +177,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-26T20:41:59.079165+00:00'
+updated_at: '2026-08-26T20:55:45.302519+00:00'
