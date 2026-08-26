@@ -75,7 +75,10 @@ test("a newly created agent is visible on the default page even when the workspa
   await api.dispose();
 });
 
-test("paging through the list reaches every agent exactly once", async ({ page, agents }) => {
+test("paging through the list reaches every agent this test created, exactly once", async ({
+  page,
+  agents,
+}) => {
   test.slow();
 
   await signIn(page);
@@ -92,22 +95,46 @@ test("paging through the list reaches every agent exactly once", async ({ page, 
     return response.json();
   };
 
+  // Seed past one page and remember exactly which agents are OURS.
+  //
+  // The first version of this test asserted `pagesSeen.length === total`, which
+  // failed for a reason that had nothing to do with the product:
+  // playwright.config.ts runs fullyParallel, so other workers create and delete
+  // agents while this one pages, and any absolute count is stale the moment it
+  // is read. Asserting against ids this test owns is both parallel-safe and a
+  // sharper claim — "every agent I created is reachable by paging, exactly
+  // once" is what a user cares about; the table's total is not.
+  const ownIds: string[] = [];
   let { total } = await read(0);
   while (total <= PAGE_SIZE) {
-    await agents.create("QA pagination seed");
+    const { id } = await agents.create("QA pagination seed");
+    ownIds.push(id);
     total += 1;
   }
 
+  // Always own at least one agent, even when the table already exceeded a page
+  // and the loop above never ran. Without this the test asserts over an empty
+  // `ownIds` and passes vacuously — which the precondition below caught on an
+  // accumulated 62-row table, exactly the scenario this spec exists for.
+  const { id: needleId } = await agents.create("QA pagination needle");
+  ownIds.push(needleId);
+
+  expect(ownIds.length, "precondition: this test must own at least one agent").toBeGreaterThan(0);
+  expect(total, "precondition: the workspace must exceed one page").toBeGreaterThan(PAGE_SIZE);
+
   const seen: string[] = [];
-  for (let offset = 0; offset < total; offset += PAGE_SIZE) {
+  for (let offset = 0; ; offset += PAGE_SIZE) {
     const body = await read(offset);
-    seen.push(...body.agents.map((agent: { id: string }) => agent.id));
+    const ids = body.agents.map((agent: { id: string }) => agent.id);
+    if (ids.length === 0) break;
+    seen.push(...ids);
+    if (offset > body.total + PAGE_SIZE) break; // guard against a non-terminating window
   }
 
-  // No duplicates and nothing dropped: the two failure modes an unstable sort
-  // produces when a window is taken twice.
   expect(new Set(seen).size, "an agent appeared on more than one page").toBe(seen.length);
-  expect(seen.length, "paging did not reach every agent").toBe(total);
+  for (const id of ownIds) {
+    expect(seen, `agent ${id} was created but paging never reached it`).toContain(id);
+  }
 
   await api.dispose();
 });

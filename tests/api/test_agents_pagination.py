@@ -86,7 +86,15 @@ class _FakeRepository:
         offset: int | None = None,
     ) -> list[AgentRow]:
         rows = [agent for agent in self._agents if agent.workspace_id == workspace_id]
-        rows.sort(key=lambda agent: (agent.created_at, agent.id))
+        if limit is None and not offset:
+            # Unpaginated: oldest-first, the order this route always had.
+            rows.sort(key=lambda agent: (agent.created_at, agent.id))
+            return rows
+        # Paginated: newest-first, so page 1 holds the most recently created
+        # agents (DEC-0005-F). The fake mirrors the real statements in
+        # api/repository.py; if it did not, these tests would certify an
+        # ordering the database does not actually produce.
+        rows.sort(key=lambda agent: (agent.created_at, agent.id), reverse=True)
         start = offset or 0
         return rows[start : start + limit] if limit is not None else rows[start:]
 
@@ -134,6 +142,34 @@ def test_limit_bounds_the_number_of_agents_returned() -> None:
     assert len(response.json()["agents"]) == 10
 
 
+def test_the_first_page_holds_the_most_recently_created_agents() -> None:
+    """DEC-0005-F. Oldest-first plus a window hides a just-created agent on the
+    last page, which is invisible from the page the dashboard lands on — the
+    regression pagination introduced and the browser suite caught. Page 1 must
+    be the newest agents, so "the newest agent is reachable" holds by
+    construction rather than by luck."""
+    client = _client(_FakeRepository(_agents(TOTAL_AGENTS)))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents?limit=5")
+
+    assert response.status_code == 200
+    names = [agent["name"] for agent in response.json()["agents"]]
+    assert names == [f"Agent {index:02d}" for index in range(29, 24, -1)]
+
+
+def test_the_unpaginated_path_keeps_its_original_oldest_first_order() -> None:
+    """The other half of the asymmetry, and the reason it is legal: a caller
+    that sends no parameters still gets the exact order it always got. If this
+    ever fails, §6.1's byte-identical promise is broken."""
+    client = _client(_FakeRepository(_agents(TOTAL_AGENTS)))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents")
+
+    assert response.status_code == 200
+    names = [agent["name"] for agent in response.json()["agents"]]
+    assert names == [f"Agent {index:02d}" for index in range(TOTAL_AGENTS)]
+
+
 def test_offset_selects_the_next_window_in_created_at_order() -> None:
     """Paging is only useful if the second page is the rows the first page
     did not show. Names are asserted, not just the count, so an off-by-one
@@ -144,7 +180,8 @@ def test_offset_selects_the_next_window_in_created_at_order() -> None:
 
     assert response.status_code == 200
     names = [agent["name"] for agent in response.json()["agents"]]
-    assert names == [f"Agent {index:02d}" for index in range(10, 20)]
+    # Newest-first: page 1 is Agent 29..20, so page 2 is Agent 19..10.
+    assert names == [f"Agent {index:02d}" for index in range(19, 9, -1)]
 
 
 def test_total_reports_the_full_count_not_the_page_size() -> None:
@@ -168,8 +205,9 @@ def test_a_final_partial_page_is_returned_without_padding() -> None:
 
     assert response.status_code == 200
     body = response.json()
+    # Newest-first: the tail of the ordering is the OLDEST five agents.
     assert [agent["name"] for agent in body["agents"]] == [
-        f"Agent {index:02d}" for index in range(25, 30)
+        f"Agent {index:02d}" for index in range(4, -1, -1)
     ]
     assert body["total"] == TOTAL_AGENTS
 

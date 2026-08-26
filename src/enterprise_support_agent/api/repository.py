@@ -228,6 +228,30 @@ _AGENT_SELECT_SQL = """
     LEFT JOIN agent_config_versions v ON v.id = a.active_version_id
 """
 
+
+# Suffixes, not whole statements, and PURE LITERALS rather than constants built
+# from `_AGENT_SELECT_SQL`. `tests/invariants/test_read_then_write_atomicity.py`
+# resolves module constants with an EMPTY constant table
+# (`_module_string_constants` passes `{}` into `_resolve_sql_expr`), so a
+# constant defined in terms of another constant resolves to None and is not
+# registered — the call site then reads as unresolvable and the invariant fails
+# closed. Concatenating `constant + constant` at the call site IS resolvable,
+# because that resolution runs with the table populated.
+
+# The unpaginated list: exactly the clause this route has always issued —
+# oldest-first, no window. This is the byte-identical path (spec §6.1).
+_AGENT_LIST_CLAUSE = " WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id"
+
+# The paginated window: NEWEST-first, so page 1 holds what someone most recently
+# created. `a.id` tie-breaks — `created_at` alone is not unique enough to page
+# against, and two agents created in the same instant could otherwise be
+# reordered between the page-1 and page-2 queries, dropping or repeating a row.
+# `LIMIT NULL` means "no limit" and `OFFSET 0` means "from the start" in
+# Postgres, so an offset-only request still works through this statement.
+_AGENT_PAGE_CLAUSE = (
+    " WHERE a.workspace_id = $1 ORDER BY a.created_at DESC, a.id DESC LIMIT $2 OFFSET $3"
+)
+
 _CONFIG_VERSION_COLUMNS = """
     id, agent_id, workspace_id, version_number, instructions, model_id, temperature,
     guardrails, status, created_by, created_at, published_at
@@ -261,32 +285,41 @@ class AsyncpgWorkspaceAgentRepository:
     async def list_agents(
         self, workspace_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
     ) -> list[AgentRow]:
-        # Tiebreaker: `a.id` was added to the ORDER BY alongside `a.created_at`
-        # (pagination fix). `created_at` alone is not unique enough to page
-        # against — two agents created in the same instant (any seed/bulk
-        # insert, or just two requests landing in the same tick) would let
-        # Postgres reorder them between the page-1 and page-2 queries, so a
-        # row could be skipped or repeated across a window. `id` is a stable,
-        # always-unique secondary key that costs nothing when created_at
-        # already differs.
-        # The SQL text is passed as a single static literal (`+` concatenation
-        # of two constants) rather than assembled conditionally into a local
-        # variable, so `tests/invariants/test_read_then_write_atomicity.py`'s
-        # static SQL resolver can still certify this call site — that
-        # checker only follows literal/module-constant/`+`/f-string shapes,
-        # not control flow. `LIMIT $2 OFFSET $3` with `limit=None` and
-        # `offset=0` reproduces the pre-fix unbounded query exactly: Postgres
-        # treats a NULL LIMIT as "no limit" and a NULL/0 OFFSET as "from the
-        # start" (SELECT reference, LIMIT clause).
+        """Two statements, deliberately, and they order differently.
+
+        Unpaginated is the statement this route always had — oldest-first,
+        unchanged, which is what keeps the no-params response byte-identical
+        for every caller that exists today (spec §6.1).
+
+        Paginated orders NEWEST-first. Oldest-first plus a page window puts a
+        just-created agent on the LAST page, invisible on the page the
+        dashboard lands on — a regression pagination itself introduced, since
+        before it every row rendered and the newest was always on screen. It
+        broke 8 of 12 browser specs and leaked a row per failure. Page 1 =
+        newest makes "the newest agent is reachable" true by construction
+        instead of by luck (DEC-0005-F).
+
+        The asymmetry is real and documented in §6.1 rather than left to be
+        discovered. It is available only because nothing paginated before this
+        change, so the paginated surface's order was still ours to define.
+
+        Both statements are module-level literals rather than one string built
+        through control flow: `tests/invariants/test_read_then_write_atomicity.py`'s
+        static SQL resolver follows literal/module-constant/`+`/f-string shapes
+        only, so a conditional expression inside `fetch(...)` would make this
+        call site uncertifiable — and would hand three parameters to a
+        one-parameter statement.
+        """
         connection = await asyncpg.connect(self.settings.database_url)
         try:
-            rows = await connection.fetch(
-                _AGENT_SELECT_SQL
-                + " WHERE a.workspace_id = $1 ORDER BY a.created_at, a.id LIMIT $2 OFFSET $3",
-                workspace_id,
-                limit,
-                offset or 0,
-            )
+            if limit is None and not offset:
+                rows = await connection.fetch(
+                    _AGENT_SELECT_SQL + _AGENT_LIST_CLAUSE, workspace_id
+                )
+            else:
+                rows = await connection.fetch(
+                    _AGENT_SELECT_SQL + _AGENT_PAGE_CLAUSE, workspace_id, limit, offset or 0
+                )
             return [AgentRow(**row) for row in rows]
         finally:
             await connection.close()

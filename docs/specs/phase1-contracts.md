@@ -266,6 +266,15 @@ Rules:
   whole table and the response is unbounded again. Rejecting rather than clamping is
   deliberate: a caller that asked for a million rows and silently received 200 would page
   wrongly, believing it already held everything.
+- **The two paths order differently, deliberately** (added 2026-08-26, DEC-0005-F). No-params
+  is oldest-first — unchanged, which is what makes it byte-identical. The paginated path is
+  **newest-first** (`created_at DESC, id DESC`), so page 1 holds the most recently created
+  agents. Oldest-first plus a window puts a just-created agent on the *last* page, invisible
+  on the page the dashboard lands on: a regression pagination itself introduced, since before
+  it every row rendered. It broke 8 of 12 browser specs and leaked a row per failure before
+  being caught in review. The asymmetry is stated here rather than left to be discovered; it
+  was available only because nothing paginated before this change, so the paginated surface's
+  order was still ours to define.
 - Tenancy and role behavior are unchanged: `require_membership("viewer")` still gates the
   route, and a cross-tenant `workspace_id` is still the standard 404 not-found surface. The
   new params carry no tenancy meaning of their own.

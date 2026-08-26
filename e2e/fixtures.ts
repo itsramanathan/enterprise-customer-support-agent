@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, request, type Page } from "@playwright/test";
 import { Client } from "pg";
 
 // The single module allowed to drive the agent-creation UI
@@ -37,20 +37,96 @@ export function databaseUrl(): string {
 // to /agents itself. (Moved here from tests/helpers.ts — this is now the only place in the
 // repo allowed to touch these selectors; see CREATION_MARKERS in
 // tests/invariants/test_e2e_fixture_disposal.py.)
-async function createAgentThroughUI(page: Page, namePrefix: string): Promise<{ id: string; href: string }> {
+const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
+const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
+
+// Ask the API which agent this name belongs to, rather than reading an id off a
+// rendered card.
+//
+// The card-reading version is what leaked: the id existed only if the card could
+// be found, so when the list began paginating oldest-first and a just-created
+// agent landed on the last page, the lookup timed out and the throw happened
+// BEFORE the caller recorded anything. Every such failure orphaned the row it
+// had just made — a suite run went 8 failed / 3 passed and grew the table
+// 50 -> 58.
+//
+// Watching for the create POST in the browser does not work either: creation
+// goes through the Next.js server, so the browser never sees a request to
+// /api/v1/..., and a `waitForResponse` on it simply times out (learned the
+// hard way, one full suite run).
+//
+// The row exists the moment the server has it, so ownership is established from
+// the server's own view of the world. Page 1 is newest-first, so a
+// just-created agent is on it by construction.
+async function findAgentIdByName(page: Page, agentName: string): Promise<string> {
+  const api = await request.newContext({
+    baseURL: API_BASE_URL,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    // Poll: the click returns as soon as the browser has navigated, which can
+    // be marginally before the row is visible to a separate API connection.
+    // A single immediate read loses that race (observed: "not among the 10
+    // newest" while the row was mid-flight).
+    const deadline = Date.now() + LOOKUP_TIMEOUT_MS;
+    let lastSeen = 0;
+    for (;;) {
+      const response = await api.get(
+        `/api/v1/workspaces/${WORKSPACE_ID}/agents?limit=${LOOKUP_PAGE_SIZE}`,
+      );
+      if (!response.ok()) {
+        throw new Error(
+          `Looking up "${agentName}" returned ${response.status()} from the agents API.`,
+        );
+      }
+      const body = (await response.json()) as { agents: Array<{ id: string; name: string }> };
+      lastSeen = body.agents.length;
+      const match = body.agents.find((agent) => agent.name === agentName);
+      if (match) return match.id;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `Created agent "${agentName}" never appeared among the ${lastSeen} newest agents ` +
+            `within ${LOOKUP_TIMEOUT_MS}ms. Either creation failed, or the paginated list is no ` +
+            "longer newest-first — the latter would silently reintroduce the leak this fixture " +
+            "exists to prevent.",
+        );
+      }
+      await page.waitForTimeout(LOOKUP_POLL_MS);
+    }
+  } finally {
+    await api.dispose();
+  }
+}
+
+const LOOKUP_TIMEOUT_MS = 10_000;
+const LOOKUP_POLL_MS = 250;
+
+// Wide enough to absorb agents other parallel workers create between this
+// worker's click and its lookup, without being an unbounded read.
+const LOOKUP_PAGE_SIZE = 50;
+
+async function createAgentThroughUI(
+  page: Page,
+  namePrefix: string,
+  onCreated: (id: string) => void,
+): Promise<{ id: string; href: string }> {
   await page.goto("/agents");
-  const agentName = `${namePrefix} ${Date.now()}`;
+  const agentName = `${namePrefix} ${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
   await page.getByLabel("New agent name").fill(agentName);
   await page.getByRole("button", { name: "Create agent" }).click();
 
-  const link = page
-    .locator("li", { has: page.locator(".agent-card__name", { hasText: agentName }) })
-    .locator("a.agent-card");
-  await expect(link).toBeVisible();
-  const href = await link.getAttribute("href");
-  if (!href) throw new Error(`Newly created agent "${agentName}" had no href.`);
-  const id = href.split("/").filter(Boolean).pop();
-  if (!id) throw new Error(`Could not extract agent id from href "${href}".`);
+  // Establish ownership FIRST, before any assertion that could throw.
+  const id = await findAgentIdByName(page, agentName);
+  onCreated(id);
+
+  const href = `/agents/${id}`;
+  await expect(
+    page.locator(`a.agent-card[href="${href}"]`),
+    `agent "${agentName}" exists (id ${id}) but its card is not on the page the dashboard ` +
+      "lands on — it is owned and will be disposed of, but the list is not showing new work",
+  ).toBeVisible();
+
   return { id, href };
 }
 
@@ -60,9 +136,12 @@ class AgentOwner {
   constructor(private readonly page: Page) {}
 
   async create(namePrefix: string): Promise<{ id: string; href: string }> {
-    const created = await createAgentThroughUI(this.page, namePrefix);
-    this.ownedIds.push(created.id);
-    return created;
+    // The callback records the id the instant the server confirms creation, so
+    // a failure anywhere after that point still leaves the row owned and
+    // disposable. Recording after the await returned is what leaked.
+    return createAgentThroughUI(this.page, namePrefix, (id) => {
+      this.ownedIds.push(id);
+    });
   }
 
   ids(): readonly string[] {
