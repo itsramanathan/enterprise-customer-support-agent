@@ -116,7 +116,13 @@ class Finding:
         return f"[{tag}] {self.check_id} {self.record}: {self.message}"
 
 
-_TOP_LEVEL_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
+# Matches a top-level key in any spelling YAML accepts: bare, single-quoted or
+# double-quoted, and including hyphens and dots. The quotes are captured
+# separately so `"status":` and `status:` normalise to the same key — they ARE
+# the same key to YAML, so a detector that treated them as different would miss
+# the collision it exists to find. Anchored at column zero, so an indented key
+# (or a colon inside a value) is not a match.
+_TOP_LEVEL_KEY_RE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([A-Za-z_][\w.\-]*))\s*:""")
 
 
 # --- shell / git helpers ----------------------------------------------------
@@ -151,7 +157,7 @@ def duplicate_top_level_keys(path: Path) -> list[str]:
         match = _TOP_LEVEL_KEY_RE.match(raw_line)
         if match is None:
             continue
-        key = match.group(1)
+        key = match.group(1) or match.group(2) or match.group(3)
         value = raw_line.split(":", 1)[1].strip()
         if value in (">", "|", ">-", "|-", ">+", "|+"):
             in_block_scalar = True
