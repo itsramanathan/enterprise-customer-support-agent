@@ -117,36 +117,28 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: bf8e98abce74a442fcf521862d1bd5f316f00ea5
+    head_sha: aa2dbd7cdf1a0369d914c5d3d24dc149ea8b6bd2
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..bf8e98a --reviewer reviewer-0005
+    command: review.py TASK-0002 --verdict pass --range 84167cf..aa2dbd7 --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'SCOPE CAVEAT, RECORDED PROMINENTLY AT THE REVIEWER''S OWN INSISTENCE - this
-      pass does not mean a line-by-line re-read. Reviewer''s statement, verbatim: ''Did NOT
-      re-read the ~230 commits in this range line by line - most of it is TASK-0002''s original
-      feature work (previously reviewed once) interleaved with a parallel harness-invariant-implementation
-      initiative (I1-I7, HAR-004/005) that is not TASK-0002 code. What was actually done:
-      delta-isolated everything committed since the last recorded pass (5c5f8a8..HEAD, i.e.
-      TASK-0005) against TASK-0002''s predicted_files list and confirmed zero of them changed
-      (auth.py, identity.py, tenancy.py, agents.py domain, routes/workspaces.py, routes/agents.py,
-      adapters/governance/audit.py, the frontend session/instructions/agent-detail pages -
-      all byte-identical). The one overlapping file, repository.py, was diffed method-by-method:
-      only list_agents/count_agents were touched; get_agent, config-version CRUD, publish,
-      archive, and the FOR-UPDATE lock were untouched. Backed by four independent runs of
-      the full pytest suite against real Postgres at today''s HEAD (373 passed, 0 skipped
-      each time), which exercises TASK-0002''s own test files unchanged. This is an interaction-and-regression
-      check building on a prior full review, not a fresh line-by-line read of the whole range
-      - flagging so a bare pass does not imply more than what was done.'' Range anchored at
-      HEAD only because review.py cannot express a narrower one; TASK-0002''s commits list
-      is empty, so 84167cf was derived by the reviewer and reported rather than taken from
-      the ledger.'
-    evidence_digest: 1a5b04aa1dd2a39b08555caaaea848bb25d051992d7e77f9ca82fb47b87160ee
-    diff_sha256: 25c1fd4ad2992ffa78aafb891a8644581c7683ab06e355674ab388e4049b3dca
+    evidence: 'Fourth review round of this session''s harness repairs, re-issued at HEAD because
+      prior verdicts went stale when repair commits landed (D6a), not because anything previously
+      approved changed. Reviewer verified by RUNNING each new function against adversarial
+      input in a clean shell: 277 harness tests, mypy clean, conditions probe re-checked cold
+      (available: True, agents: 2). Two regressions introduced by the repairs were caught
+      and fixed during the chain: _compose_database_url recreated D5 and would have downgraded
+      genuine browser_qa passes to fail, and count_assertions inflated counts on docstrings
+      then on template-literal opening lines. Range anchored at HEAD only because review.py
+      cannot express a narrower one; the reviewer''s earlier scope statement stands — delta
+      isolation against TASK-0002''s predicted_files (all byte-identical) plus method-level
+      diffing of repository.py, NOT a line-by-line re-read of ~230 commits.'
+    evidence_digest: 33639e087e6046bb4203c71000176cfa0b97d3ca0fa004651b82b5a153c503d0
+    diff_sha256: aba7ca1c7e7c7c9632da4b4f9dfc4e74b9921ce007d43d1d05777f937663fa04
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-26T20:55:55.588079+00:00'
+    ran_at: '2026-08-26T23:36:59.255997+00:00'
   browser_qa:
     status: pass
     base_sha: c98291f96095c8776b3ca7e5b072f802fcbaea39
@@ -217,4 +209,4 @@ commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-26T23:16:15.846788+00:00'
+updated_at: '2026-08-26T23:36:59.255997+00:00'
