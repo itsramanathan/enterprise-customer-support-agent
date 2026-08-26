@@ -484,7 +484,15 @@ def count_assertions(source: str, path: str) -> int:
                 continue
 
         if is_ts and line.count("`") % 2 == 1:
+            # `continue`, not fall through: the regex below can only strip a
+            # COMPLETE backtick pair, so text after an unterminated opening
+            # backtick would stay exposed and be counted. Skipping the opening
+            # line matches how the docstring branch above already behaves, and
+            # keeps the error on the safe side — a missed assertion undercounts,
+            # where a counted one inflates, and inflation is what masks a
+            # weakening.
             in_template = True
+            continue
 
         stripped = re.sub(r'("[^"]*"|\'[^\']*\'|`[^`]*`)', "", line)
         if is_ts:
