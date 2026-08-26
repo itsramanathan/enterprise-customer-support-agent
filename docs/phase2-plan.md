@@ -270,3 +270,33 @@ per-instance proofs labeled honestly per the INV-SEC-0001 lesson):
    transport-failure injection on train, keyboard-path disable confirmation).
 4. Gate choreography per §6.3; risk.py verify must pass with every blocking
    claim proven at HEAD; reconciliation; then — and only then — `complete`.
+
+---
+
+## Addendum — two defects found during the Phase 2 handoff (2026-08-26)
+
+Found by running the browser suite against a stack that had been up 23 hours,
+not by inspection. Both belong in Phase 2's prerequisite list.
+
+**A. The e2e suite creates fixtures and never cleans them up.** The database had
+accumulated **2002 agents**. Every spec that calls `createAgent` leaves its
+agent behind, so the environment degrades monotonically with every run. Six of
+ten specs failed on `expect(locator).toBeVisible()`; a `docker compose down -v`
+and reseed returned the suite to 10/10, which confirms the cause.
+
+This is the unintended cost of a correct earlier fix. Specs were changed to
+create their own agents precisely so they would stop depending on mutable seed
+state — right call, and it closed a real defect. Nobody added teardown, so
+fixture ownership without fixture disposal simply moved the pollution from
+"shared seed row" to "unbounded growth". Owning a fixture means creating AND
+destroying it.
+
+**B. The agents list has no pagination.** At 2002 rows the page is unusable and
+the created agent is not reachable, which is what actually broke the assertions.
+This is a real product defect, not test debt: any workspace that accumulates
+agents over time hits it. It has no entry in the 28-defect register.
+
+Both matter for Phase 2 specifically. Ingestion creates far more rows than agent
+CRUD does — sources, jobs, chunks, embeddings — so an unbounded-growth failure
+mode and an unpaginated list are the shapes most likely to recur, at higher
+volume, in the phase about to start.
