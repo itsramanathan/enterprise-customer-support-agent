@@ -114,4 +114,12 @@ satisfy the others.
   Applicability section of `.harness/learned/skills/add-api-route.md` —
   this exact simplification generated a real TOCTOU defect once a route
   needed atomicity it didn't declare.
-- **Push is gated.** `origin` is `jkarthi-6666/enterprise-customer-support-agent` while the local git user is `itsramanathan`. Push rights are unconfirmed and the home CLAUDE.md gates publishing to `main`. Batch commits locally; ask before pushing.
+- **Push is gated — by policy, not by access.** `origin` is
+  `itsramanathan/enterprise-customer-support-agent`, the repository owner's own
+  GitHub, and the local git user matches it. Push rights are NOT in question. What
+  gates publishing is the home CLAUDE.md rule that commits and pushes happen only
+  when the owner asks. Batch commits locally; ask before pushing.
+  (An earlier version of this line named `jkarthi-6666` and called push rights
+  unconfirmed. That was stale and was repeated back to the owner several times as
+  the reason for not pushing — the wrong reason for a correct action. Verify
+  `git remote -v` rather than trusting this paragraph.)
