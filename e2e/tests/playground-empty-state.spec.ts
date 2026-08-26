@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { signIn, createAgent } from "./helpers";
+import { test, expect } from "../fixtures";
+import { signIn } from "./helpers";
 
 // A freshly created agent has no published configuration ({"config": null} from GET
 // /agents/{id}/config), so Playground Overview must render the real empty state rather than
@@ -10,9 +10,9 @@ import { signIn, createAgent } from "./helpers";
 // the UI, changes it with no code change — the exact drift that made INV-QA-0001's proof
 // non-reproducible). A freshly created agent always starts with nothing published, so this
 // spec owns the fact it asserts.
-test("Playground Overview shows the no-published-configuration empty state", async ({ page }) => {
+test("Playground Overview shows the no-published-configuration empty state", async ({ page, agents }) => {
   await signIn(page);
-  const { id, href } = await createAgent(page, "QA playground empty");
+  const { id, href } = await agents.create("QA playground empty");
 
   const response = await page.goto(`${href}/playground/overview`);
   expect(response?.ok()).toBeTruthy();

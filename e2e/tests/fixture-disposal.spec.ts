@@ -1,5 +1,6 @@
-import { test, expect, request } from "@playwright/test";
-import { signIn, createAgent } from "./helpers";
+import { request } from "@playwright/test";
+import { test, expect } from "../fixtures";
+import { signIn } from "./helpers";
 
 // The seeded demo workspace the demo user owns (src/enterprise_support_agent/api/seed.py).
 // Declared here rather than exported from helpers.ts so this RED commit adds a test and
@@ -30,9 +31,9 @@ const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
 test.describe.serial("an agent created by a spec does not outlive the test that created it", () => {
   let createdAgentId = "";
 
-  test("creates an agent, which exists while its owning test runs", async ({ page }) => {
+  test("creates an agent, which exists while its owning test runs", async ({ page, agents }) => {
     await signIn(page);
-    const { id } = await createAgent(page, "QA disposal");
+    const { id } = await agents.create("QA disposal");
     createdAgentId = id;
 
     // Assert it is really there first, so the next test cannot pass for the

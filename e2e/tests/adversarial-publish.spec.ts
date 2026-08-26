@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { signIn, createAgent } from "./helpers";
+import { test, expect } from "../fixtures";
+import { signIn } from "./helpers";
 
 // Adversarial browser floor for the publish surface (docs/harness-fix-plan.md M8, Problem 2).
 // The existing specs (config-versioning.spec.ts, agents-list.spec.ts, ...) are all happy-path.
@@ -20,9 +20,10 @@ test.describe("adversarial: publish surface", () => {
   // "unsaved" content apart from the served side).
   test("publishing with an unsaved edit in the form publishes the last-saved draft, not the dirty value", async ({
     page,
+    agents,
   }) => {
     await signIn(page);
-    const { id, href } = await createAgent(page, "QA dirty-state");
+    const { id, href } = await agents.create("QA dirty-state");
 
     await page.goto(`${href}/build/instructions`);
     const modelInput = page.getByLabel("Model");
@@ -68,9 +69,12 @@ test.describe("adversarial: publish surface", () => {
   // 2. Alternate valid order: publish -> dirty edit -> navigate away mid-edit -> return. The
   // active-version banner must never lie: it must still say v1 when the builder comes back,
   // and the discarded unsaved edit must not have leaked into what's live or what's shown.
-  test("navigating away mid-edit and back never lies about the active published version", async ({ page }) => {
+  test("navigating away mid-edit and back never lies about the active published version", async ({
+    page,
+    agents,
+  }) => {
     await signIn(page);
-    const { href } = await createAgent(page, "QA alt-order");
+    const { href } = await agents.create("QA alt-order");
 
     await page.goto(`${href}/build/instructions`);
     const modelInput = page.getByLabel("Model");
@@ -135,9 +139,10 @@ test.describe("adversarial: publish surface", () => {
   // surfaces must agree.
   test("archiving a published agent: the agents-list card and Playground Overview agree nothing is live", async ({
     page,
+    agents,
   }) => {
     await signIn(page);
-    const { id, href } = await createAgent(page, "QA archive-confirm");
+    const { id, href } = await agents.create("QA archive-confirm");
 
     await page.goto(`${href}/build/instructions`);
     await page.getByLabel("Model").fill("archive-target-model");

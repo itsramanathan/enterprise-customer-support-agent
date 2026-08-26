@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../fixtures";
 import { signIn } from "./helpers";
 
 // Spec §8 assertions 2 & 3 / INV-QA-0001, exercised together against the real Build >
@@ -15,18 +15,10 @@ import { signIn } from "./helpers";
 // whatever agent it runs against (publishes real versions), and other specs
 // (agents-list.spec.ts, playground-empty-state.spec.ts) depend on the seeded agent staying in
 // its unpublished "draft" seed state. Sharing it would make suite order/parallelism-dependent.
-test("saving a draft never moves the active published version; publishing does", async ({ page }) => {
+test("saving a draft never moves the active published version; publishing does", async ({ page, agents }) => {
   await signIn(page);
 
-  await page.goto("/agents");
-  const agentName = `QA versioning ${Date.now()}`;
-  await page.getByLabel("New agent name").fill(agentName);
-  await page.getByRole("button", { name: "Create agent" }).click();
-
-  const newAgentLink = page.locator("li", { has: page.locator(".agent-card__name", { hasText: agentName }) }).locator("a.agent-card");
-  await expect(newAgentLink).toBeVisible();
-  const href = await newAgentLink.getAttribute("href");
-  if (!href) throw new Error("Newly created agent card had no href.");
+  const { href } = await agents.create("QA versioning");
 
   await page.goto(`${href}/build/instructions`);
   const activeBadge = page.locator(".instructions-form__badge--active");

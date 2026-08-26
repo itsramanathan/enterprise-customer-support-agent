@@ -29,25 +29,7 @@ export async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/agents$/);
 }
 
-// Creates a fresh agent via the real UI (POST /workspaces/{id}/agents under the hood) and
-// returns its id and detail-page href. New agents always start in "draft" status with no
-// published version (backend default; api/routes/v1.py's create_agent never accepts a target
-// status) — this is what lets specs assert a specific agent lifecycle state without depending
-// on any row another test, or a human, might have mutated. Caller must already be signed in.
-// Assumes the current page can navigate; navigates to /agents itself.
-export async function createAgent(page: Page, namePrefix: string): Promise<{ id: string; href: string }> {
-  await page.goto("/agents");
-  const agentName = `${namePrefix} ${Date.now()}`;
-  await page.getByLabel("New agent name").fill(agentName);
-  await page.getByRole("button", { name: "Create agent" }).click();
-
-  const link = page
-    .locator("li", { has: page.locator(".agent-card__name", { hasText: agentName }) })
-    .locator("a.agent-card");
-  await expect(link).toBeVisible();
-  const href = await link.getAttribute("href");
-  if (!href) throw new Error(`Newly created agent "${agentName}" had no href.`);
-  const id = href.split("/").filter(Boolean).pop();
-  if (!id) throw new Error(`Could not extract agent id from href "${href}".`);
-  return { id, href };
-}
+// Agent creation lives in ../fixtures.ts now, not here: it is the only module allowed to drive
+// the agent-creation UI, because it is also the only module that disposes of what it creates
+// (tests/invariants/test_e2e_fixture_disposal.py). Specs that need an agent should import
+// `test`/`expect` from "../fixtures" and use the `agents` fixture's `create(namePrefix)`.

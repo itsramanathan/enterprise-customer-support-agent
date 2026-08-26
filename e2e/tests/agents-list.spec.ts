@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { signIn, createAgent } from "./helpers";
+import { test, expect } from "../fixtures";
+import { signIn } from "./helpers";
 
 // Guards against the collapsed-card regression: the card rendered at ~40px wide with its
 // text overflowing outside the box and "Draft" clipped to "ft". Text-presence assertions
@@ -11,9 +11,9 @@ import { signIn, createAgent } from "./helpers";
 // failure that made INV-QA-0001's proof non-reproducible). A freshly created agent always
 // starts "draft" with nothing published (backend default), so this spec owns the fact it
 // asserts and is safe to run repeatedly against a database another run already touched.
-test("a freshly created agent card renders with correct text and non-collapsed layout", async ({ page }) => {
+test("a freshly created agent card renders with correct text and non-collapsed layout", async ({ page, agents }) => {
   await signIn(page);
-  const { href } = await createAgent(page, "QA layout");
+  const { href } = await agents.create("QA layout");
 
   const card = page.locator("li", { has: page.locator(`a.agent-card[href="${href}"]`) });
   await expect(card).toBeVisible();
