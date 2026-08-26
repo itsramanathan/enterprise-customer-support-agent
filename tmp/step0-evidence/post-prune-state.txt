@@ -1,0 +1,48 @@
+# Step 0.1 prune — post-prune evidence
+ran_at_utc: 2026-08-26T19:09:04Z
+head_sha: 66d68a36cf1ff09907213efa91453a5d1868cb52
+dsn: postgresql://support_agent:***@localhost:55432/support_agent  (compose postgres — NOTE host port 55432, not 5432)
+
+## before (measured immediately pre-DELETE, inside the same psql session)
+qa_rows=139  production_rows=2  total=141
+# 139 not 122: the browser RED spec created more QA agents while it ran,
+# which is the leak reproducing live during this session.
+
+## statement
+DELETE FROM agents WHERE name LIKE 'QA %' AND id NOT IN (seeded demo id, seeded other id);
+# single transaction, guarded by a DO block that RAISEs (aborting the
+# transaction) unless exactly 2 production agents survive and both seeded
+# ids are still present.
+DELETE 139
+
+## after
+qa_rows=1 production_rows=2 total=3
+00000000-0000-0000-0000-000000000002|Demo Agent|draft
+00000000-0000-0000-0000-000000000004|Other Agent|draft
+c7e85681-4224-412c-b837-636b60c53036|QA disposal 1787771326863|draft
+agent_config_versions=0
+audit_events=700
+
+## notes
+- agent_config_versions 104 -> 0 via ON DELETE CASCADE; every version row belonged
+  to a leaked QA agent (both seeded agents are 'draft' with nothing published).
+- audit_events retained (656 -> 699, grew during this session's runs): no FK to
+  agents, and phase1-contracts §5 treats the audit log as append-only.
+- rollback path: psql < tmp/step0-evidence/pre-prune-full.sql against a scratch db.
+
+## RED tests re-run AFTER the prune (must stay red — proves they are
+## reproducers, not artifacts of the polluted database)
+pytest tests/api/test_agents_pagination.py tests/invariants/test_e2e_fixture_disposal.py -> exit 1, 9 failed 2 passed (identical to pre-prune)
+npx playwright test fixture-disposal -> exit 1, 1 failed 1 passed (identical to pre-prune)
+
+## why the "after" block shows qa_rows=1, not 0
+The prune itself left qa_rows=0 / total=2 (verified in the psql transcript at
+the time: "qa_rows 0 | production_rows 2 | total 2", both seeded agents listed
+and nothing else). The single QA row visible above was created MINUTES LATER
+by the post-prune RED re-run of e2e/tests/fixture-disposal.spec.ts, which
+creates an agent and — this being the whole defect — does not remove it.
+
+Left in place and recorded rather than swept, because it is the cleanest
+possible statement of the problem: at HEAD, merely running the test that
+detects the leak causes the leak. It stops accumulating when the GREEN
+fixture disposal lands, and the same spec is what proves it.
