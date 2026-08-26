@@ -378,13 +378,80 @@ def _proof_file(proof: str) -> str:
     return proof.split("::", 1)[0]
 
 
+def proof_kind_for(proof: str) -> str:
+    """Which runner can execute this proof — decided by the file, not by the
+    claim's declared `kind:`.
+
+    The claim's `kind` says what SORT of evidence it is (api, browser, infra,
+    static, interleaving); this says what program can run the file. They are
+    related but not the same, and conflating them is how a claim ends up
+    labelled `browser` while its proof is a pytest module, or vice versa. The
+    file extension is the only thing that decides whether pytest or Playwright
+    can load it.
+    """
+    path = _proof_file(proof)
+    if path.endswith((".ts", ".tsx", ".js", ".mjs")):
+        return "browser"
+    return "pytest"
+
+
 def _collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
+    """Collect, then run — the two-step shape matters and is preserved for both
+    runners. A proof that no longer collects has stopped being a proof even if
+    nothing reports a failure, which is the whole point of proof liveness.
+
+    Until this dispatched on the runner, every proof went through pytest, so a
+    Playwright spec could never be attached to a claim at all (see
+    tests/harness/test_risk_proof_dispatch.py, and D1 in
+    docs/harness-defects-2026-08-26.md).
+    """
+    if proof_kind_for(proof) == "browser":
+        return _browser_collects_and_passes(proof, repo_root)
+    return _pytest_collects_and_passes(proof, repo_root)
+
+
+def _pytest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
     rc, out = _run([sys.executable, "-m", "pytest", "--collect-only", "-q", proof], repo_root)
     if rc != 0 or "no tests ran" in out.lower() or "0 collected" in out.lower():
         return False, f"collection failed:\n{out}"
     rc, out = _run([sys.executable, "-m", "pytest", "-q", proof], repo_root)
     if rc != 0:
         return False, f"proof did not pass at HEAD:\n{out}"
+    return True, out
+
+
+def _browser_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
+    """Playwright equivalent, run from `e2e/` because that is where the config
+    and node_modules live.
+
+    Two traps this has to handle, both learned the hard way in TASK-0005:
+
+    1. `npx playwright test --list` reports `Total: 0 tests in 0 files` for the
+       WHOLE suite when ANY spec fails to import — so a zero-collection result
+       says nothing about THIS proof specifically. The message therefore names
+       the possibility rather than blaming the proof.
+    2. Paths are given relative to the repository root (`e2e/tests/x.spec.ts`)
+       but Playwright resolves them relative to `e2e/`, so the prefix is
+       stripped before handing the path over.
+    """
+    e2e_root = repo_root / "e2e"
+    if not e2e_root.exists():
+        return False, f"browser proof {proof!r} but no e2e/ directory exists at {e2e_root}"
+
+    path = _proof_file(proof)
+    relative = path[len("e2e/"):] if path.startswith("e2e/") else path
+
+    rc, out = _run(["npx", "playwright", "test", "--list", relative], e2e_root)
+    if rc != 0 or "0 tests" in out.lower():
+        return False, (
+            f"collection failed for browser proof {relative!r}:\n{out}\n"
+            "(note: Playwright reports 0 tests for the entire suite when any one spec fails to "
+            "import, so this may be another file's broken import rather than this proof)"
+        )
+
+    rc, out = _run(["npx", "playwright", "test", relative], e2e_root)
+    if rc != 0:
+        return False, f"browser proof did not pass at HEAD:\n{out}"
     return True, out
 
 
