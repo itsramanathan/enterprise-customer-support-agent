@@ -6,6 +6,9 @@ import { defineConfig, devices } from "@playwright/test";
 // health-check dependency chain (postgres -> migrate -> app/frontend) that a webServer block
 // can't express.
 export default defineConfig({
+  // Verifies the agents table is reachable before any spec creates a row it would
+  // then be unable to delete — see global-setup.ts.
+  globalSetup: "./global-setup.ts",
   testDir: "./tests",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

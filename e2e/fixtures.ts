@@ -16,14 +16,17 @@ const SEEDED_AGENT_ID = "00000000-0000-0000-0000-000000000002"; // Demo Agent
 const OTHER_AGENT_ID = "00000000-0000-0000-0000-000000000004"; // Other Agent
 const PROTECTED_AGENT_IDS: readonly string[] = [SEEDED_AGENT_ID, OTHER_AGENT_ID];
 
-// docker-compose.yml publishes the postgres service's 5432 on the HOST at 55432 on this
-// machine (a separate, unrelated local Postgres already owns host port 5432 and has no
-// `support_agent` role) — so the compose-file-literal default below is deliberately NOT what
-// this machine uses; E2E_DATABASE_URL/DATABASE_URL override it. Set one of those explicitly if
-// your host maps the port differently.
-const DEFAULT_DATABASE_URL = "postgresql://support_agent:support_agent_dev_only@localhost:5432/support_agent";
+// docker-compose.yml publishes the postgres service as `${POSTGRES_PORT:-5432}:5432`, so the
+// host port is whatever POSTGRES_PORT said when the stack came up — 55432 on this machine,
+// where an unrelated local Postgres already owns 5432 and has no `support_agent` role. The
+// default below follows that SAME variable rather than hardcoding 5432, so a developer who
+// moves the published port does not additionally have to discover that a second, differently
+// named variable governs whether e2e teardown can delete anything. E2E_DATABASE_URL and
+// DATABASE_URL still override the whole DSN.
+const POSTGRES_PORT = process.env.POSTGRES_PORT ?? "5432";
+const DEFAULT_DATABASE_URL = `postgresql://support_agent:support_agent_dev_only@localhost:${POSTGRES_PORT}/support_agent`;
 
-function databaseUrl(): string {
+export function databaseUrl(): string {
   return process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
 }
 
@@ -92,8 +95,9 @@ async function disposeOwnedAgents(ownedIds: readonly string[]): Promise<void> {
   } catch (err) {
     throw new Error(
       `agents fixture: could not connect to Postgres at ${databaseUrl()} to dispose of owned agents ` +
-        `${idsToDelete.join(", ")}. On this machine docker-compose publishes Postgres on host port ` +
-        `55432, not 5432 — set E2E_DATABASE_URL (or DATABASE_URL). Underlying error: ${err}`,
+        `${idsToDelete.join(", ")}. The default DSN follows POSTGRES_PORT (the variable ` +
+        "docker-compose.yml interpolates when publishing the port); set that, or override the " +
+        `whole DSN with E2E_DATABASE_URL / DATABASE_URL. Underlying error: ${err}`,
     );
   }
 
