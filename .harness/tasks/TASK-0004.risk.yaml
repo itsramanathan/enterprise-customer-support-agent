@@ -1,0 +1,431 @@
+# TASK-0004.risk.yaml — Phase 2 (Knowledge) slice 1, written at PROPOSAL time
+# (2026-08-26), before any implementation exists. Companion to TASK-0004.yaml;
+# supersedes the TASK-0003 id for Phase 2 (see TASK-0003.yaml's tombstone —
+# TASK-0003.risk.yaml is risk.py's pinned, permanently-unverifiable worked
+# example and stays untouched).
+#
+# Every evidence row is honestly `proof: null` — Phase 2 has no code yet, so
+# `risk.py verify` MUST fail on this file today. That is the correct
+# pre-implementation state, the same posture the worked example demonstrates.
+# Claims are NOT laundered into accepted-risk/deferred to quiet verify.
+#
+# property_framing is authored NOW, by the planning session, with
+# implementation_started_at honestly null. BINDING DUTY on the implementer:
+# stamp implementation_started_at on each surface when its code starts —
+# risk.py verify's ordering check (authored_at <= implementation_started_at)
+# is what makes this framing an oracle rather than a post-hoc rationalization.
+#
+# TOOL QUIRK, observed 2026-08-26: `python3 -m tools.harness.risk verify`
+# re-dumps this file through yaml.safe_dump, stripping every comment. These
+# comments were restored once already. Do not treat their absence after a
+# verify run as someone deleting them — but DO restore them, and flag the
+# quirk to the harness owners (comments carrying framing context should
+# survive the tool that exists to protect framing).
+
+task: TASK-0004
+
+surfaces:
+  # -------------------------------------------------------------------------
+  # Surface 1: source CRUD (text & Q&A only in this slice)
+  # -------------------------------------------------------------------------
+  - id: knowledge-source-write
+    route: "POST|PUT|DELETE /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources[/{sid}]"
+
+    property_framing:
+      property_author: "phase2-planner (fable, session bd92c503, TASK-0004 proposal)"
+      authored_at: "2026-08-26T00:00:00Z"
+      independent_approver: {}
+      implementation_started_at: null
+
+    actors:
+      matrix:
+        - role: builder
+          allowed: true
+          expect: 201
+        - role: viewer
+          allowed: false
+          expect: 403   # in-workspace role denial — the caller may know the
+                        # agent exists, so a plain 403, not 404.
+        - role: non-member
+          allowed: false
+          expect: 404   # deliberately indistinguishable from "agent does not
+                        # exist" — tenancy-leak-safe denial, same shape as
+                        # Phase 1's cross-tenant rule.
+      equivalent_verbs:
+        - verb: "knowledge.train"
+          when: "PUT with changed content followed by train has the same
+            retrieval-visible effect as any other content mutation — the
+            train surface below must not be reachable at a lower tier."
+
+    state:
+      persists:
+        - "knowledge_sources.(title, source_type, disabled_at)"
+        - "knowledge_source_versions.(content_sha256, sanitized content, status)"
+        - "audit_events — one per mutation"
+      before: "source absent, or present with N immutable versions"
+      after: "source present; an edit appended version N+1 (content_sha256
+        computed server-side per ADR 0003); no existing version row mutated;
+        DELETE set disabled_at (tombstone), destroying nothing"
+      illegal_transitions:
+        - "disabled source -> new content accepted (a tombstoned source is
+           read-only history; re-enable is a separate deliberate act, not a
+           side effect of an edit)"
+        - "unsanitized content -> persisted source version (sanitize precedes
+           persistence — the PII scrub boundary IS the persistence boundary,
+           closing the Phase 1 defect class on this surface by construction)"
+
+    atomicity:
+      mechanism: "single transaction"
+      midway_failure: "source row and its version row commit together or not
+        at all — a crash between the two never leaves a source with zero
+        versions or an orphan version; the audit event rides the same
+        transaction."
+
+    concurrency:
+      contended:
+        - "knowledge_sources.(workspace_id, id)"
+        - "knowledge_source_versions.(source_id, version)"
+      interleavings:
+        - "edit || train (an edit racing a running ingestion of the prior
+           version must not change what that job activates)"
+        - "edit || disable (an edit racing a tombstone must not resurrect the
+           source)"
+      accepted_race: null
+
+    trust:
+      inputs:
+        - field: content
+          required: true
+          supplied_by: "UI"
+          on_missing: "422 — a source cannot exist without content"
+        - field: source_type
+          required: true
+          supplied_by: "UI"
+          on_missing: "422 — must be one of text|qa in this slice; types the
+            UI does not offer (file, url) are rejected, not silently accepted"
+        - cookie: session
+          required: true
+          supplied_by: "UI"
+          on_missing: "401 fail-closed — including on a malformed user_id,
+            which must never raise a 500"
+      # A raw API caller can send: oversized content the UI's textarea would
+      # never produce, a source_type the UI does not offer, or cross-tenant
+      # workspace/agent ids the UI never constructs. e2e cannot cover these.
+      below_ui_reachable: true
+
+    evidence:
+      - claim: "a builder can create, edit, and disable a text and a qa source;
+          each mutation writes an audit event in the same transaction"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a viewer in the same workspace gets 403 for create, edit, and
+          disable; the sources list stays readable to them"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a non-member gets the identical 404 a nonexistent agent would
+          return, for every verb on this surface"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a disabled source never has new content accepted — edit and
+          train on it are rejected with 409"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "unsanitized content is never persisted as a source version:
+          seeded PII patterns submitted in the body are absent from every
+          persisted source version row"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "missing content or missing source_type fails 422; a missing or
+          forged session cookie fails 401 including malformed user_id, never
+          a 500; a source_type the UI does not offer is rejected"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "content above the documented size limit is rejected at the API
+          even though the UI textarea never produces it (below-UI shape)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "an edit racing a running train (edit || train) never changes
+          which version that job activates; an edit racing a disable
+          (edit || disable) never resurrects the source"
+        proof: null
+        kind: interleaving
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "the full sources journey passes as builder and is denied as
+          viewer (role-variant journey, M8 trio); the disable confirmation is
+          completable and cancelable via the keyboard path alone (M8 trio)"
+        proof: null
+        kind: e2e
+        disposition: blocking
+        required_by: developer-preview
+        verified_sha: null
+
+  # -------------------------------------------------------------------------
+  # Surface 2: ingestion job + atomic activation (train)
+  # -------------------------------------------------------------------------
+  - id: ingestion-train-activate
+    route: "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/train + JOB ingestion.run(source_version_id)"
+
+    property_framing:
+      property_author: "phase2-planner (fable, session bd92c503, TASK-0004 proposal)"
+      authored_at: "2026-08-26T00:00:00Z"
+      independent_approver: {}
+      implementation_started_at: null
+
+    actors:
+      matrix:
+        - role: builder
+          allowed: true
+          expect: 202
+        - role: viewer
+          allowed: false
+          expect: 403   # may read job status; may not trigger training.
+        - role: non-member
+          allowed: false
+          expect: 404   # tenancy-leak-safe, as above.
+      equivalent_verbs: []
+
+    state:
+      persists:
+        - "ingestion_jobs.(status: queued->running->succeeded|failed, error)"
+        - "knowledge_chunks — staged rows with provenance (workspace_id,
+           agent_id, source_id, source_version_id)"
+        - "knowledge_sources.active_version_id — flipped only on success"
+      before: "source has active version N serving retrieval (or none)"
+      after: "on success: version N+1 chunks retrievable, active_version_id =
+        N+1, exactly once. On failure: job failed with a visible error and
+        version N still serving, untouched"
+      illegal_transitions:
+        - "failed ingestion job -> chunks visible to retrieval (a failed or
+           mid-flight job's staged chunks must never be retrievable)"
+        - "partially written chunks -> activation pointer flipped (the flip
+           commits only after all staged chunk rows are committed)"
+        - "disabled source -> version activated (a tombstone racing or
+           preceding activation wins; re-check under the activation
+           transaction, not at enqueue time)"
+
+    atomicity:
+      mechanism: "compare-and-set WHERE"
+      midway_failure: "a crash anywhere in parse/sanitize/chunk/embed/stage
+        leaves the job failed and active_version_id untouched — the previous
+        version keeps serving. The activation flip is a single transaction
+        whose WHERE clause binds (source_id, expected job id, disabled_at IS
+        NULL), so a stale or duplicate job can never flip the pointer."
+
+    concurrency:
+      contended:
+        - "knowledge_sources.active_version_id"
+        - "ingestion_jobs.(source_id)"
+      interleavings:
+        - "train || train (two jobs for the same source — exactly one may
+           activate; the loser fails visibly, it does not half-activate)"
+        - "train || disable (a tombstone racing a running job — activation
+           must lose, per the illegal transition above)"
+      accepted_race: null
+
+    trust:
+      inputs:
+        - cookie: session
+          required: true
+          supplied_by: "UI"
+          on_missing: "401 fail-closed"
+      # A raw API caller can spam train faster than the UI's disabled-button
+      # state permits, target a disabled source directly, or replay a train
+      # for a stale version id. The UI cannot produce these shapes.
+      below_ui_reachable: true
+
+    evidence:
+      - claim: "a builder can trigger train and poll the job to succeeded;
+          preview then returns the new version's chunks"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a viewer gets 403 triggering train; a non-member gets the
+          identical 404 a nonexistent source would return"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a failed ingestion job never leaves chunks visible to
+          retrieval, and the previous active version keeps serving unchanged"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "partially written chunks never coexist with a flipped
+          activation pointer — the flip is observable only after every staged
+          chunk row is committed"
+        proof: null
+        kind: infra
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a disabled source never has a version activated, including
+          when the tombstone lands while the job is mid-flight"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "seeded PII patterns in submitted content are absent from every
+          persisted chunk and embedding row (the scrub runs before embed and
+          before persistence, not after)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "two concurrent train calls (train || train) on one source
+          yield exactly one activation and one visible failure; train racing
+          disable (train || disable) never activates"
+        proof: null
+        kind: interleaving
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a missing session cookie on train fails 401; a raw replay of
+          train for a stale version id is rejected, not double-activated
+          (below-UI shape)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a transport failure injected mid-train surfaces as a failed
+          job with a visible error in the UI, previous answers still serving
+          (M8 trio: transport-failure injection)"
+        proof: null
+        kind: e2e
+        disposition: blocking
+        required_by: developer-preview
+        verified_sha: null
+
+  # -------------------------------------------------------------------------
+  # Surface 3: retrieval preview (read-only)
+  # -------------------------------------------------------------------------
+  - id: knowledge-retrieval-preview
+    route: "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/retrieval-preview"
+
+    property_framing:
+      property_author: "phase2-planner (fable, session bd92c503, TASK-0004 proposal)"
+      authored_at: "2026-08-26T00:00:00Z"
+      independent_approver: {}
+      implementation_started_at: null
+
+    actors:
+      matrix:
+        - role: viewer
+          allowed: true
+          expect: 200   # read-only; every workspace member may preview.
+        - role: non-member
+          allowed: false
+          expect: 404   # tenancy-leak-safe — must not reveal the agent exists.
+      equivalent_verbs: []
+
+    state:
+      persists: []      # read-only surface; no rows written.
+      before: "agent has zero or more sources with active versions"
+      after: "unchanged — the preview must be side-effect free"
+      illegal_transitions:
+        - "inactive source version -> chunks returned (only the active
+           version's chunks are retrievable; staged, superseded, failed, and
+           disabled-source chunks are structurally excluded by the query)"
+        - "another workspace chunks -> returned (the index query is bound to
+           workspace_id and agent_id; isolation lives in the query shape, not
+           in post-filtering)"
+
+    atomicity:
+      mechanism: "none"
+      midway_failure: "read-only single query; a failure returns an error
+        envelope, never partial cross-version results."
+
+    concurrency:
+      contended: []     # no writes; activation contention is surface 2's.
+      interleavings: []
+      accepted_race: null
+
+    trust:
+      inputs:
+        - field: query
+          required: true
+          supplied_by: "UI"
+          on_missing: "422 — an empty preview query is rejected, not treated
+            as match-all"
+        - cookie: session
+          required: true
+          supplied_by: "UI"
+          on_missing: "401 fail-closed"
+      # A raw API caller can aim the preview at a workspace/agent id pair the
+      # UI never constructs (cross-tenant probe) — the exact shape browser
+      # journeys structurally cannot exercise.
+      below_ui_reachable: true
+
+    evidence:
+      - claim: "a viewer receives ranked chunks with provenance (source id,
+          version, title) for a seeded corpus, deterministic under the offline
+          embedding baseline"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a non-member probing the preview gets the identical 404 a
+          nonexistent agent would return (below-UI cross-tenant shape)"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "an inactive source version never has chunks returned:
+          superseded, staged, failed, and disabled-source chunks are all
+          excluded"
+        proof: null
+        kind: infra
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "another workspace chunks are never returned even for an
+          identical query against an identically-seeded corpus in a second
+          workspace"
+        proof: null
+        kind: infra
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+      - claim: "a missing query fails 422; a missing session cookie fails 401"
+        proof: null
+        kind: api
+        disposition: blocking
+        required_by: production
+        verified_sha: null
+
+production_impacting: true
+
+created_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-26T00:00:00Z"

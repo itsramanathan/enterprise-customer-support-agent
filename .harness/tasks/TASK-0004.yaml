@@ -1,0 +1,119 @@
+# TASK-0004 — Phase 2 (Knowledge) slice 1, proposed 2026-08-26.
+#
+# Supersedes the TASK-0003 id for Phase 2 work — see TASK-0003.yaml's
+# tombstone for why that id could not be reused (its risk YAML is risk.py's
+# permanently-failing worked example, pinned by tests/harness/test_risk.py).
+#
+# Full plan: scratchpad phase2-plan.md (this session); to be frozen into
+# docs/specs/phase2-contracts.md before implementation starts, mirroring
+# docs/specs/phase1-contracts.md.
+#
+# Deliberately OUT of this slice (see the plan for justification): file
+# uploads + malware hook (slice 2), URL crawl/SSRF (slice 3), the nightly
+# 02:00 UTC scheduler (manual trigger only, per ADR 0003 rule 4), Bayesian
+# authority/reranking/freshness (Phase 3, when a runtime consumes retrieval),
+# Notion/ticket imports, real embedding providers (DEC-04 open — env-selected
+# deterministic offline baseline instead; no hardcoded model IDs).
+id: TASK-0004
+phase: 2
+title: "Knowledge slice 1 — text & Q&A sources, versioned ingestion, atomic activation, retrieval preview"
+status: proposed
+user_outcome: "Before this slice an agent knows only canned data. After it, a builder can add
+  text and Q&A sources to an agent, edit them (each edit is a new immutable source version),
+  press Train and watch the ingestion job progress to succeeded or failed with a visible
+  per-source error, see exactly which source versions are active, and run a retrieval preview
+  that answers only from active, workspace-scoped sources with provenance shown. A failed
+  retrain visibly leaves the previous knowledge version serving; disabling a source visibly
+  removes its chunks from preview results; a member of another workspace gets the not-found
+  surface for all of it."
+contracts_touched:
+  - KnowledgeSource
+  - SourceVersion
+  - IngestionJob
+  - KnowledgeChunk provenance
+  - vector-index activation
+  - KnowledgeIngestion port (new — stated decision, existing KnowledgeEngine port not mutated)
+  - DB connection pool lifecycle (repository methods take a lifespan-managed pool)
+predicted_files:
+  # backend — prerequisites folded in (fail-closed verify_session, pool, request state)
+  - src/enterprise_support_agent/api/auth.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/seed.py
+  # backend — knowledge slice
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/ports/knowledge_engine.py
+  - src/enterprise_support_agent/ports/knowledge_ingestion.py
+  - src/enterprise_support_agent/adapters/knowledge/chunking_fixed_window.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+  - src/enterprise_support_agent/adapters/knowledge/pgvector_knowledge_store.py
+  - src/enterprise_support_agent/adapters/knowledge/sanitizer.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  # migrations (0001-0005 immutable per INV-DB-0001 — new revisions only)
+  - migrations/versions/0006_knowledge_sources_versions_jobs.py
+  - migrations/versions/0007_knowledge_chunks_pgvector.py
+  # tests
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_knowledge_pii_boundary.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_knowledge_path_offline.py
+  # frontend
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/sources/page.tsx
+  - frontend/src/lib/api-client.ts
+  # e2e
+  - e2e/tests/knowledge-sources.spec.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-cross-tenant.spec.ts
+risk: TASK-0004.risk.yaml
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+worktree: null
+agent: null
+gates:
+  developer_loop:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+  agentic_loop:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    diff_sha256: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+  browser_qa:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+commits: []
+pr: null
+learned: []
+created_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-26T00:00:00Z"

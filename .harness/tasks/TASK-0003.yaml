@@ -1,0 +1,74 @@
+# TASK-0003 — TOMBSTONE. This id is consumed, not available for real work.
+#
+# TASK-0003.risk.yaml was authored (U3, 2026-08-25) as risk.py's permanent
+# worked example, targeting Memory & State (ADR 0006-0009) under the OLD
+# blueprint roadmap's phase numbering. kickoff.yaml's Phase 2 is "Knowledge
+# sources and training pipeline" — a different capability. The two were
+# reconciled on 2026-08-26 by SUPERSESSION, not reuse:
+#
+#   - tests/harness/test_risk.py pins .harness/tasks/TASK-0003.risk.yaml as a
+#     worked example whose `risk.py verify` must FAIL forever
+#     (test_task_0003_risk_yaml_verify_fails_on_unproven_blocking_claim).
+#     A real task's gates require verify to eventually PASS at HEAD. Both
+#     cannot hold at one HEAD, so TASK-0003 can never be a real task without
+#     editing a harness test at gate time — refused.
+#   - SCHEMA.yaml: ids are assigned once and never reused.
+#
+# The real Phase 2 (Knowledge) task is TASK-0004 (.harness/tasks/TASK-0004.yaml
+# + TASK-0004.risk.yaml). The Memory & State property framing in
+# TASK-0003.risk.yaml remains valid pre-authored work; a future Memory & State
+# task may copy those surfaces forward under its own id.
+id: TASK-0003
+phase: 2
+title: "Tombstone — id consumed by the risk.py worked example; superseded by TASK-0004"
+status: abandoned
+user_outcome: "None. This id ships no user-visible outcome; see TASK-0004 for the Phase 2 (Knowledge) slice."
+contracts_touched: []
+predicted_files: []
+risk: TASK-0003.risk.yaml
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+worktree: null
+agent: null
+gates:
+  developer_loop:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+  agentic_loop:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    diff_sha256: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+  browser_qa:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+commits: []
+pr: null
+learned: []
+created_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-26T00:00:00Z"

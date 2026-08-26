@@ -1,3 +1,8 @@
+# NOTE (2026-08-26): SUPERSEDED for real Phase 2 work. kickoff.yaml's Phase 2
+# is Knowledge, not Memory & State; this file stays as risk.py's pinned worked
+# example (tests/harness/test_risk.py:689,697 require it to lint clean and to
+# FAIL verify forever). The real Phase 2 task is TASK-0004 (+ its risk YAML);
+# see TASK-0003.yaml's tombstone for the full reconciliation.
 # TASK-0003.risk.yaml — worked example for the next phase (Memory & State,
 # per ROADMAP.md EPIC 2 / ADR 0006-0009), written against RISK-SCHEMA.yaml.
 #
