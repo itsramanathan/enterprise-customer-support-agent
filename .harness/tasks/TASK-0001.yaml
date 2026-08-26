@@ -33,50 +33,28 @@ worktree: null
 agent: orchestrator (multi-agent Phase 0 build + background security review)
 gates:
   developer_loop:
-    status: fail
-    base_sha: d7a79cdf989bc4fe2faed15ab7e61c84b7bea54c
-    head_sha: d7a79cdf989bc4fe2faed15ab7e61c84b7bea54c
+    status: pass
+    base_sha: 5bda4ef42f4b7a87046132fee18710130e2ffd62
+    head_sha: 5bda4ef42f4b7a87046132fee18710130e2ffd62
     tree_clean: true
     command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy src
       tools/harness tests; npm run lint; npm run typecheck; npm run test
-    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................\
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................\
       \ [ 20%]\n........................................................................ [\
-      \ 40%]\n.......................................F................................ [ 61%]\n\
+      \ 40%]\n........................................................................ [ 61%]\n\
       ........................................................................ [ 81%]\n..................................................................\
-      \       [100%]\n=================================== FAILURES ===================================\n\
-      _ test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions _\n\
-      \n    def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions()\
-      \ -> None:\n        \"\"\"Scoped to BLOCKING findings — the ones that actually determine\
-      \ exit\n        code. Non-blocking findings (e.g. memory.stale WARNs from\n        check_stale_memory)\
-      \ are informational, consumed by retrieval, and\n        expected to come and go as\
-      \ ordinary drift is flagged — they are not\n        part of the \"check.py refuses X\"\
-      \ property this test asserts, and\n        sanctioning every WARN by name would itself\
-      \ become the kind of\n        accumulating allowlist this test exists to prevent.\"\"\
-      \"\n        findings = check.run_all(repo_root=REPO_ROOT, write=False)\n        seen\
-      \ = {(f.check_id, f.record) for f in findings if f.blocking}\n    \n        unsanctioned\
-      \ = seen - set(SANCTIONED_EXCEPTIONS)\n>       assert not unsanctioned, (\n        \
-      \    f\"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. \"\n  \
-      \          \"Either this is a real defect (fix it, or route it to whoever owns the \"\
-      \n            \"affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS.\"\
-      \n        )\nE       AssertionError: check.py raised finding(s) with no sanctioned owner:\
-      \ {('gate.unprovenanced_pass', 'TASK-0001.browser_qa'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass', 'TASK-0002.agentic_loop')}.\
-      \ Either this is a real defect (fix it, or route it to whoever owns the affected record),\
-      \ or it needs a named, owned entry in SANCTIONED_EXCEPTIONS.\nE       assert not {('gate.unprovenanced_pass',\
-      \ 'TASK-0001.agentic_loop'), ('gate.unprovenanced_pass', 'TASK-0001.browser_qa'), ('gate.unprovenanced_pass',\
-      \ 'TASK-0002.agentic_loop')}\n\ntests/harness/test_check.py:1479: AssertionError\n===============================\
-      \ warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \       [100%]\n=============================== warnings summary ===============================\n\
+      ../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
       \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
       \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
       \ 11 warnings\ntests/api/test_auth_routes.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
       \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
       \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
-      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n===========================\
-      \ short test summary info ============================\nFAILED tests/harness/test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions\n\
-      1 failed, 353 passed, 16 warnings in 45.40s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy\
-      \ src tools/harness tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46:\
-      \ note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n354 passed,\
+      \ 16 warnings in 40.27s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness\
+      \ tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default\
+      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286: note: By default\
       \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\nSuccess: no issues found in 137 source files\n\n\n$ npm run\
@@ -84,13 +62,13 @@ gates:
       \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
       \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
       \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  10:49:25\n\
-      \   Duration  167ms (transform 187ms, setup 0ms, import 242ms, tests 44ms, environment\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  10:52:12\n\
+      \   Duration  216ms (transform 248ms, setup 0ms, import 307ms, tests 45ms, environment\
       \ 0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
-    evidence_digest: 232093ccef8fff72d3be801276fd1e36afe6ebade3006b3d657f66b3318db258
+    evidence_digest: ce9d3bd472161dac1d7382b2408af6ce4cfc60e9868add4ee7d60f9c0a45c5c1
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-26T17:49:48.899857+00:00'
+    ran_at: '2026-08-26T17:52:33.429143+00:00'
   agentic_loop:
     status: pass
     base_sha: ac03019863bf8c35cbbec95513dd143d7212fd4e
@@ -107,32 +85,32 @@ gates:
     ran_at: '2026-08-26T17:49:49.173732+00:00'
   browser_qa:
     status: pass
-    base_sha: d7a79cdf989bc4fe2faed15ab7e61c84b7bea54c
-    head_sha: d7a79cdf989bc4fe2faed15ab7e61c84b7bea54c
+    base_sha: 5bda4ef42f4b7a87046132fee18710130e2ffd62
+    head_sha: 5bda4ef42f4b7a87046132fee18710130e2ffd62
     tree_clean: true
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
     evidence: "\nRunning 10 tests using 1 worker\n\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (3.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
+      \ the last-saved draft, not the dirty value (2.9s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:71:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (4.0s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
+      \ the active published version (3.4s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:136:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.2s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ and Playground Overview agree nothing is live (3.3s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.4s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
+      \ (1.5s)\n  ✓   5 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions\
       \ renders its phase-labelled coming-next card (1.8s)\n  ✓   6 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.0s)\n\
+      \ › saving a draft never moves the active published version; publishing does (2.6s)\n\
       \  ✓   7 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (1.0s)\n  ✓   8 [chromium] › tests/forged-cookie.spec.ts:14:5\
-      \ › a forged session cookie is rejected in a single redirect hop, not a loop (336ms)\n\
-      \  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
-      \ to /login, and signing in reaches /agents (841ms)\n  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5\
-      \ › Playground Overview shows the no-published-configuration empty state (1.9s)\n\n\
-      \  10 passed (22.8s)\n"
-    evidence_digest: 01257cd8ba00786e417b777fd2ed5211ac9d6edf2d1c3aadb4424ee8da9a25cf
+      \ renders the not-found surface, not the agent's data (760ms)\n  ✓   8 [chromium] ›\
+      \ tests/forged-cookie.spec.ts:14:5 › a forged session cookie is rejected in a single\
+      \ redirect hop, not a loop (302ms)\n  ✓   9 [chromium] › tests/login-wall.spec.ts:6:5\
+      \ › unauthenticated /agents redirects to /login, and signing in reaches /agents (830ms)\n\
+      \  ✓  10 [chromium] › tests/playground-empty-state.spec.ts:13:5 › Playground Overview\
+      \ shows the no-published-configuration empty state (1.8s)\n\n  10 passed (20.3s)\n"
+    evidence_digest: aad60b413842054a28f1c3abb9154e8f694775cb0fd858b10f3dfadb26cfeebe
     reviewer: null
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-26T17:49:48.899857+00:00'
+    ran_at: '2026-08-26T17:52:33.429143+00:00'
 commits:
 - 37f2bc6
 - 672f65d
@@ -154,4 +132,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-26T17:49:49.173732+00:00'
+updated_at: '2026-08-26T17:52:33.429143+00:00'
