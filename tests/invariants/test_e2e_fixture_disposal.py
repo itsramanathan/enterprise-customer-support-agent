@@ -116,3 +116,45 @@ def test_the_fixture_refuses_to_delete_the_seeded_agents() -> None:
             f"fixtures.ts does not name the seeded agent {seeded_id}, so nothing stops teardown "
             "from deleting it."
         )
+
+
+def test_a_preflight_refuses_to_run_the_suite_without_a_reachable_database() -> None:
+    """Failing loudly during teardown is necessary but not sufficient: by the
+    time teardown discovers it cannot reach Postgres, the agent already
+    exists and is already orphaned. Every test in the run leaks one row
+    before anyone is told.
+
+    So the suite must check reachability BEFORE the first test creates
+    anything — `globalSetup` in playwright.config.ts — turning
+    leak-then-complain into refuse-to-start. Verified against the real
+    failure mode: running with no DSN configured leaked one agent per test
+    and only then reported the error.
+    """
+    config = (E2E_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
+    assert "globalSetup" in config, (
+        "playwright.config.ts declares no globalSetup, so nothing verifies the database is "
+        "reachable before specs start creating agents that teardown will not be able to delete."
+    )
+
+    preflight = E2E_ROOT / "global-setup.ts"
+    assert preflight.exists(), f"{preflight.relative_to(REPO_ROOT)} does not exist."
+    source = preflight.read_text(encoding="utf-8")
+    assert "Client" in source and "connect" in source, (
+        "global-setup.ts must actually open a connection — asserting the variable is merely set "
+        "would pass against a DSN pointing at the wrong database, which is the exact failure "
+        "seen on this machine (host port 5432 holds an unrelated Postgres with no support_agent "
+        "role)."
+    )
+
+
+def test_the_default_dsn_tracks_the_compose_port_variable() -> None:
+    """`docker-compose.yml` publishes Postgres as `${POSTGRES_PORT:-5432}:5432`.
+    A developer who sets POSTGRES_PORT to bring the stack up on a non-default
+    port should not additionally have to discover that a second, differently
+    named variable governs whether e2e teardown works."""
+    source = (E2E_ROOT / "fixtures.ts").read_text(encoding="utf-8")
+    assert "POSTGRES_PORT" in source, (
+        "fixtures.ts's default DSN ignores POSTGRES_PORT, the variable docker-compose.yml "
+        "itself interpolates, so the default silently points at the wrong host port whenever "
+        "the stack is published anywhere but 5432."
+    )
