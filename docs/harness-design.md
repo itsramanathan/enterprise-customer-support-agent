@@ -1,0 +1,261 @@
+# The harness: what it is, how it works, and what it cannot do
+
+Written 2026-08-26, after the Step 0 repairs (D1, D2, D9, and the conditions
+gate). Describes the harness **as it actually behaves today**, not as it was
+originally planned. Where a rule has a known limit, the limit is stated next to
+the rule rather than in a footnote.
+
+Audience: whoever picks this up next, including a future session that has none
+of today's context.
+
+---
+
+## 1. The one-sentence version
+
+The harness is a **notary, not an investigator**. It checks that recorded
+evidence is real, fresh, and passing. It does not generate evidence, and until
+this session it never checked the conditions evidence was gathered under.
+
+Understanding that sentence explains both what it is good at (refusing forged,
+stale, or self-reviewed claims) and what it missed this session (three real
+defects, all found by a reviewer who ran the software).
+
+---
+
+## 2. The pieces
+
+| File | Job | Writes |
+|---|---|---|
+| `tools/harness/check.py` | Validator. Reads the whole ledger, reports findings, exits non-zero on any blocking one. | Nothing (except `--write` for eval README) |
+| `tools/harness/gate.py` | Runs developer_loop and browser_qa, records results with provenance. | `gates.developer_loop`, `gates.browser_qa` |
+| `tools/harness/review.py` | Sole writer of the human-judgment gate. | `gates.agentic_loop` |
+| `tools/harness/risk.py` | Lints and verifies the risk YAML — claims, actors, proofs. | `TASK-NNNN.risk.yaml` |
+| `tools/harness/retrieve.py` | Surfaces relevant memories before work; reconciles predictions after. | `retrieval`, `reconciliation` |
+| `tools/harness/_gate_provenance.py` | The single definition of "a genuine pass", shared by gate.py and check.py. | Nothing |
+
+The shared-definition point matters: `gate_is_valid_pass` lives in one place
+specifically so a gate cannot be "pass enough" for one tool and not another.
+
+---
+
+## 3. The ledger
+
+`.harness/tasks/TASK-NNNN.yaml` is the record of one task. Schema in
+`SCHEMA.yaml`. The fields that carry weight:
+
+- **`status`** — derived, never hand-set. `verified` is legal only when every
+  required gate is a provenance-complete pass at the task's current head.
+  `complete` additionally needs the reconciliation block.
+- **`predicted_files`** — written BEFORE any code exists. Its value is being
+  wrong in an interesting way; see §7.
+- **`commits`** — binds the record to history. TASK-0002's is empty, which is a
+  real gap: its gate provenance has nothing to anchor to.
+- **`gates`** — three of them, described next.
+
+`.harness/tasks/TASK-NNNN.risk.yaml` is the pre-implementation thinking:
+surfaces, actors who can and cannot reach them, illegal transitions,
+interleavings, and one claim per property with a proof attached.
+
+`.harness/learned/` holds experiences, invariants, skills and the repo model.
+Records carry applicability fields (`preconditions`, `not_applicable_when`,
+`expires_when`, `last_verified_sha`) so a rule can expire instead of accruing
+forever.
+
+---
+
+## 4. The three gates
+
+**`developer_loop`** — runs `pytest`, `mypy`, and the frontend's lint,
+typecheck and tests. Fails closed. A `SKIPPED-BLOCKING` infra test fails this
+gate even though pytest exits 0: an untested claim is not a passing one.
+
+**`agentic_loop`** — a verdict on a diff, written only by `review.py`. It
+refuses a reviewer whose id equals the task's `agent`, refuses a dirty tree,
+and computes `diff_sha256` over the stated range itself rather than trusting
+what it is told.
+
+**This is the single most valuable rule in the harness.** Every defect found
+this session was found by the reviewer that rule forces to exist.
+
+**`browser_qa`** — runs the Playwright suite against the live compose stack.
+Since this session it also records `conditions`: a row count per table before
+and after the run. A pass whose conditions could not be observed is
+**downgraded to fail**.
+
+---
+
+## 5. Provenance: why a gate goes stale
+
+Every gate records `base_sha`, `head_sha`, `tree_clean`, `command`, `evidence`,
+`evidence_digest`, `ran_at`. A recorded pass stays fresh only while HEAD is
+reachable from it through commits that touch **nothing but**
+`.harness/tasks/TASK-NNNN.yaml` (`_gate_provenance.LEDGER_TASK_RECORD_RE`).
+
+Consequences, all observed live this session:
+
+- Any code commit — or docs, or `.gitignore` — re-stales **every** prior task's
+  gates.
+- `tree_is_clean` exempts only the task's OWN ledger file, so gating several
+  tasks in a row requires committing each before running the next.
+- `developer_loop` runs `test_check.py`, which fails while any gate anywhere is
+  stale. So the first task gated sees the others stale and fails. **Gating
+  converges only by iteration** — two full rounds, in practice. The
+  `harness(gates): TASK-000N post-convergence` commits in the git log are the
+  residue of exactly this.
+
+**Practical rule: finish all code first, then gate, then commit only
+`TASK-NNNN.yaml` files until you are done.**
+
+---
+
+## 6. The risk YAML and its proofs
+
+`risk.py lint` checks structure. `risk.py verify` runs each claim's proof and
+requires every blocking claim to be proven at HEAD.
+
+Repaired this session:
+
+- **Proofs dispatch by runner** (`proof_kind_for`). A `.ts` proof goes to
+  Playwright, everything else to pytest. Before this, every proof went through
+  pytest, so a browser proof could never be attached to a claim at all — and
+  Phase 2's definition-of-done claims are browser-observable by construction.
+- **`kind:` must agree with the proof** (`kind_matches_proof`). Dispatch is by
+  extension because a label cannot change what program loads a file; this is
+  the other half, so the label cannot describe evidence that never ran.
+- **Amendments are declared, then checked** (`amendment_is_declared` plus
+  `amendment_is_consistent_with_diff`). A proof edited more than once during a
+  task must say so with a reason. The declaration is then checked against what
+  the commits did: a proof that LOST assertions while claiming to be
+  strengthened is refused regardless of the sentence.
+
+The two-layer shape is deliberate. The declaration carries the human reason a
+reviewer needs; the diff check refuses the lazy bad-faith case automatically.
+Neither alone is enough — a declaration can be talked around, and a count
+cannot tell whether an assertion is any good.
+
+**Known limit:** the count is coarse. It counts `assert` at statement start and
+`expect(` calls, excluding comments and strings. Equality passes, because
+tightening `assert x` into `assert x == 1` strengthens a test without changing
+the count.
+
+---
+
+## 7. Reconciliation
+
+At completion, `retrieve.py`'s `reconcile` diffs `predicted_files` against what
+the task's commits actually touched. The point is not accuracy — it is learning
+where prediction fails.
+
+TASK-0005's result: 20 unpredicted files. Most were ledger and evidence,
+inherent to doing the work. The genuine misses clustered in one place —
+**configuration and environment**: a preflight, a config loader, `.env.example`,
+`.gitignore`, a response type. The prediction was accurate about product code
+and blind to how the test suite finds the database it talks to, which is also
+where most of the task's time went.
+
+**Known defect:** `retrieve.py reconcile TASK-NNNN --range ...` crashes. The
+subparser declares `task_id`, then the top-level parser declares it again with
+`nargs="?"` and clobbers it to `None`. Call `reconcile()` directly until fixed.
+
+---
+
+## 8. Universal invariants
+
+`tests/invariants/` enumerates from reality rather than a maintained list:
+
+| Test | Enumerates | Asserts |
+|---|---|---|
+| `test_route_authz` | every `{workspace_id}` route | resolves membership |
+| `test_route_indistinguishability` | same | non-member and unknown-workspace responses are identical |
+| `test_mutating_routes_audited` | every mutating route | emits an audit event in the same transaction |
+| `test_mutating_routes_typed_body` | every POST/PUT/PATCH/DELETE | declares a Pydantic model |
+| `test_read_then_write_atomicity` | repository methods | read-then-write holds a lock in one transaction |
+| `test_session_token_path` | session-token paths | all go through `api/auth.py` |
+| `test_page_routes_have_browser_coverage` | frontend pages | each has a browser assertion |
+| `test_e2e_fixture_disposal` | spec files | no agent creation outside the owning fixture |
+
+**The enumeration basis is the limit.** These enumerate HTTP routes, repository
+methods and spec files. A defect that is not any of those — database state that
+survives between runs, an ingestion job's state machine, a chunk's provenance —
+is invisible to all of them by construction. Phase 2 adds exactly those shapes,
+which is why `docs/phase2-plan.md` §5 proposes new invariants rather than
+assuming the existing seven will stretch.
+
+**Every guard must assert its discovery is non-empty before concluding zero
+violations.** A guard that silently finds nothing to check passes vacuously and
+reads identical to a real pass.
+
+---
+
+## 9. Running it
+
+```bash
+# validate the whole ledger — the mechanical check, not the prose
+python3 -m tools.harness.check
+
+# gates for one task (needs the compose stack up, and a clean tree)
+DATABASE_URL="postgresql://support_agent:support_agent_dev_only@localhost:${POSTGRES_PORT}/support_agent" \
+  python3 -m tools.harness.gate TASK-NNNN
+
+# the human-judgment gate — reviewer must differ from the task's agent
+python3 -m tools.harness.review TASK-NNNN --verdict pass --range BASE..HEAD --reviewer "<id>"
+
+# risk YAML
+python3 -m tools.harness.risk lint TASK-NNNN
+python3 -m tools.harness.risk verify TASK-NNNN --dry-run   # --dry-run: see §10
+
+# retrieval (NOTE: the documented task-id form does not parse — use --files)
+python3 -m tools.harness.retrieve --files <paths>
+```
+
+`POSTGRES_PORT` lives in the repo-root `.env`, which is what `docker-compose.yml`
+interpolates and what `e2e/playwright.config.ts` loads. One value configures
+the stack and everything that talks to it. The Python side still reads
+`DATABASE_URL` only — an open gap, see §10.
+
+---
+
+## 10. Known defects, live
+
+Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
+
+| | Defect | Status |
+|---|---|---|
+| D1 | risk.py ran all proofs through pytest | **fixed** |
+| D2 | mutation-surface rule punished strengthening a test | **fixed**, two layers |
+| D3 | `retrieve.py TASK-NNNN` and `reconcile` do not parse | open |
+| D4 | one bad import zeroes Playwright's suite-wide collection | open, mitigated by an honest message |
+| D5 | Python side needs `DATABASE_URL` passed by hand | half-fixed |
+| D6 | gate freshness has a half-life of one commit | open, by design |
+| D6a | re-stamping a stale gate means re-reviewing everything since | open |
+| D7 | `risk.py verify` strips YAML comments | open — use `--dry-run` |
+| D9 | duplicate ledger keys collapsed silently | **fixed** |
+
+D6 and D6a are the ones that scale badly. They are not bugs so much as a
+design that cannot distinguish *"this changed"* from *"time passed"*, and it
+imposes the cost of the first on every instance of the second.
+
+---
+
+## 11. What this design cannot do, stated plainly
+
+1. **It cannot tell you a test is weak.** Every gate answers "did the recorded
+   command pass at this commit with a clean tree" — a question about
+   bookkeeping. A vacuous assertion produces impeccable records.
+2. **It cannot make an oracle independent.** A fake written by copying the
+   implementation agrees with the implementation. Seven green tests certified
+   an unbounded-response defect this session because the fake carried the same
+   faulty branch.
+3. **It cannot vary conditions.** It now RECORDS them (§4), which makes a wrong
+   condition visible after the fact. It still will not run your suite against a
+   realistic table unless you make it.
+4. **It cannot replace review.** The one component that caught every real
+   defect this session is the independent reviewer — and the harness's
+   contribution was the rule forcing that reviewer to be a different identity.
+
+The correct reading is not "the harness failed". It refused forged passes,
+stale evidence, self-review, vacuous discovery, an unresolvable SQL call site,
+a kickoff contradiction and a dirty tree — all this session, all correctly.
+The gap is narrower and more specific: **it verifies records about behaviour
+rather than behaviour under realistic conditions**, and the fix for that is
+§4's conditions block plus tests that manufacture their own preconditions.
