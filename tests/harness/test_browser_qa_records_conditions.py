@@ -108,3 +108,72 @@ def test_this_project_is_database_backed_so_the_rule_applies_here() -> None:
         "evidence here must record row counts; if this is False the rule is silently exempting "
         "the project it was written for"
     )
+
+
+# --- the conditions gate recreated D5, in the code added to prevent D5-shaped
+# --- problems ------------------------------------------------------------
+#
+# `_compose_database_url()` read POSTGRES_PORT from bare os.environ. The
+# repo-root `.env` — the file docker-compose.yml interpolates, and the file
+# `e2e/playwright.config.ts` was fixed THIS SESSION to load — was ignored.
+#
+# Reproduced in a shell with neither POSTGRES_PORT nor DATABASE_URL exported,
+# which is the default state on this machine:
+#
+#     _compose_database_url() -> ...@localhost:5432/...   (wrong; 55432 is real)
+#     observe_conditions()    -> available: False
+#
+# Walk that through _write_results: a browser_qa run that PASSED gets
+# downgraded to fail, because its conditions could not be observed. So the
+# code added to make browser evidence more trustworthy would have made every
+# cold-start gate run report a false failure.
+#
+# Worse than the original D5 in kind, not just in place: D5 made infra tests
+# SKIP, loudly, with a banner. This records a gate that ran and passed as
+# failed, which is a stronger and more confusing false signal.
+
+def test_the_compose_dsn_reads_the_same_env_file_docker_compose_does(monkeypatch) -> None:
+    """One file configures the stack and everything that talks to it. The e2e
+    side already does this; the Python side must too, or a developer who never
+    exports POSTGRES_PORT gets a gate that fails for a reason unrelated to
+    their code."""
+    monkeypatch.delenv("POSTGRES_PORT", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    builder = getattr(gate_module, "_compose_database_url", None)
+    assert builder is not None, "gate.py defines no _compose_database_url"
+
+    dsn = builder()
+
+    env_file = gate_module.REPO_ROOT / ".env"
+    if not env_file.exists():
+        import pytest
+
+        pytest.skip("no repo-root .env on this machine; nothing to read a port from")
+
+    expected_port = None
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("POSTGRES_PORT="):
+            expected_port = line.split("=", 1)[1].strip()
+    if expected_port is None:
+        import pytest
+
+        pytest.skip(".env declares no POSTGRES_PORT")
+
+    assert f":{expected_port}/" in dsn, (
+        f"the compose DSN is {dsn!r}, ignoring POSTGRES_PORT={expected_port} from the repo-root "
+        ".env — the same file docker-compose.yml interpolates and playwright.config.ts loads. "
+        "A gate run without that variable exported by hand would observe no conditions and "
+        "downgrade a genuine pass to fail."
+    )
+
+
+def test_an_explicit_environment_variable_still_wins(monkeypatch) -> None:
+    """The .env is a default, not an override. Someone pointing at a different
+    database for one run must not be silently redirected back."""
+    monkeypatch.setenv("POSTGRES_PORT", "15999")
+
+    dsn = gate_module._compose_database_url()
+
+    assert ":15999/" in dsn
