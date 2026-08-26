@@ -181,6 +181,23 @@ gates:
     reviewer: null
     implementer: team-lead (opus-5, session d1c5c98a)
     ran_at: '2026-08-26T21:26:36.451541+00:00'
+commits:
+- de1b109
+- ca3e087
+- 66d68a3
+- 8c5e025
+- d411dfe
+- 7b92a38
+- b3df2bf
+- a40ec68
+- 7b41cf4
+- ff9c0fc
+- 73c930d
+- 995c68a
+pr: null
+learned: []
+created_at: '2026-08-26T00:00:00Z'
+updated_at: '2026-08-26T21:26:36.451541+00:00'
 # Reconciliation, run 2026-08-26 over 8e864c5..HEAD.
 #
 # NOTE ON HOW THIS WAS RUN: `retrieve.py reconcile TASK-0005 --range ...` crashes
@@ -212,107 +229,12 @@ gates:
 # was accurate about product code (repository, routes, page, specs) and blind to
 # everything about how the suite finds the database it talks to — which is also
 # where most of this task's real time went.
-reconciliation:
-  ran_at: '2026-08-26T21:28:13.472723+00:00'
-  range: 8e864c5..HEAD
-  predicted_files:
-  - src/enterprise_support_agent/api/repository.py
-  - src/enterprise_support_agent/api/routes/v1.py
-  - frontend/src/lib/api-client.ts
-  - frontend/src/app/(dashboard)/agents/page.tsx
-  - frontend/src/app/globals.css
-  - e2e/fixtures.ts
-  - e2e/tests/helpers.ts
-  - e2e/tests/config-versioning.spec.ts
-  - e2e/tests/agents-list.spec.ts
-  - e2e/tests/adversarial-publish.spec.ts
-  - e2e/tests/build-coming-next.spec.ts
-  - e2e/tests/playground-empty-state.spec.ts
-  - e2e/package.json
-  - tests/api/test_agents_pagination.py
-  - tests/invariants/test_e2e_fixture_disposal.py
-  - e2e/tests/fixture-disposal.spec.ts
-  - e2e/tests/agents-pagination.spec.ts
-  - docs/specs/phase1-contracts.md
-  actual_files:
-  - .env.example
-  - .gitignore
-  - .harness/kickoff.yaml
-  - .harness/learned/experiences/EXP-0007.yaml
-  - .harness/learned/experiences/EXP-0008.yaml
-  - .harness/learned/experiences/EXP-0009.yaml
-  - .harness/tasks/TASK-0001.yaml
-  - .harness/tasks/TASK-0002.yaml
-  - .harness/tasks/TASK-0005.risk.yaml
-  - .harness/tasks/TASK-0005.yaml
-  - docs/harness-defects-2026-08-26.md
-  - docs/phase2-launch-prompt.md
-  - docs/specs/phase1-contracts.md
-  - e2e/fixtures.ts
-  - e2e/global-setup.ts
-  - e2e/package-lock.json
-  - e2e/package.json
-  - e2e/playwright.config.ts
-  - e2e/tests/adversarial-publish.spec.ts
-  - e2e/tests/agents-list.spec.ts
-  - e2e/tests/agents-pagination.spec.ts
-  - e2e/tests/build-coming-next.spec.ts
-  - e2e/tests/config-versioning.spec.ts
-  - e2e/tests/fixture-disposal.spec.ts
-  - e2e/tests/helpers.ts
-  - e2e/tests/playground-empty-state.spec.ts
-  - frontend/src/app/(dashboard)/agents/page.tsx
-  - frontend/src/app/globals.css
-  - frontend/src/lib/api-client.ts
-  - frontend/src/lib/types.ts
-  - src/enterprise_support_agent/api/repository.py
-  - src/enterprise_support_agent/api/routes/v1.py
-  - tests/api/test_agents_pagination.py
-  - tests/invariants/test_e2e_fixture_disposal.py
-  - tmp/step0-evidence/pg_dump.err
-  - tmp/step0-evidence/post-prune-state.txt
-  - tmp/step0-evidence/pre-prune-full.sql
-  - tmp/step0-evidence/pre-prune-state.txt
-  unpredicted:
-  - .env.example
-  - .gitignore
-  - .harness/kickoff.yaml
-  - .harness/learned/experiences/EXP-0007.yaml
-  - .harness/learned/experiences/EXP-0008.yaml
-  - .harness/learned/experiences/EXP-0009.yaml
-  - .harness/tasks/TASK-0001.yaml
-  - .harness/tasks/TASK-0002.yaml
-  - .harness/tasks/TASK-0005.risk.yaml
-  - .harness/tasks/TASK-0005.yaml
-  - docs/harness-defects-2026-08-26.md
-  - docs/phase2-launch-prompt.md
-  - e2e/global-setup.ts
-  - e2e/package-lock.json
-  - e2e/playwright.config.ts
-  - frontend/src/lib/types.ts
-  - tmp/step0-evidence/pg_dump.err
-  - tmp/step0-evidence/post-prune-state.txt
-  - tmp/step0-evidence/pre-prune-full.sql
-  - tmp/step0-evidence/pre-prune-state.txt
-  unpredicted_contracts: []
-
-commits:
-- de1b109
-- ca3e087
-- 66d68a3
-- 8c5e025
-- d411dfe
-- 7b92a38
-- b3df2bf
-- a40ec68
-- 7b41cf4
-- ff9c0fc
-- 73c930d
-- 995c68a
-pr: null
-learned: []
-created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-26T21:26:36.451541+00:00'
+# NOTE: this file briefly carried TWO top-level `reconciliation:` keys — the
+# hand-written one above and the tool-generated one below. yaml.safe_load keeps
+# only the last, so the commentary was attached to a block nothing read, and
+# check.py exited 0 on it. Repaired by deleting the duplicate and moving the
+# commentary here, onto the block that is actually read. check.py now detects
+# this class (record.duplicate_key).
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py

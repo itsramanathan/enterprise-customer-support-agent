@@ -116,7 +116,78 @@ class Finding:
         return f"[{tag}] {self.check_id} {self.record}: {self.message}"
 
 
+_TOP_LEVEL_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
+
+
 # --- shell / git helpers ----------------------------------------------------
+
+
+def duplicate_top_level_keys(path: Path) -> list[str]:
+    """Top-level keys declared more than once in a YAML record, in order.
+
+    `yaml.safe_load` resolves a duplicate silently by keeping the last one, so
+    a record can display one block to a reader and hand a different one to
+    every tool. Nothing else in this file can see that: by the time the
+    document is a dict, the evidence is gone. So this reads the raw text.
+
+    Deliberately narrow — top-level keys only, matched at column zero. A key
+    repeating under different parents (`status:` under each gate) is ordinary
+    and must not be reported, and a full duplicate-aware YAML parse would be a
+    much larger change than the defect warrants.
+    """
+    seen: dict[str, int] = {}
+    duplicates: list[str] = []
+    in_block_scalar = False
+    block_indent = 0
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        if in_block_scalar:
+            # Inside a `>` or `|` block, indented text is DATA, not structure.
+            if raw_line.strip() and (len(raw_line) - len(raw_line.lstrip())) <= block_indent:
+                in_block_scalar = False
+            else:
+                continue
+        if not raw_line or raw_line[0] in " #-":
+            continue
+        match = _TOP_LEVEL_KEY_RE.match(raw_line)
+        if match is None:
+            continue
+        key = match.group(1)
+        value = raw_line.split(":", 1)[1].strip()
+        if value in (">", "|", ">-", "|-", ">+", "|+"):
+            in_block_scalar = True
+            block_indent = 0
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 2:
+            duplicates.append(key)
+    return duplicates
+
+
+def check_duplicate_ledger_keys(harness_dir: Path) -> list[Finding]:
+    """Every ledger record, not just tasks: an experience or invariant with a
+    duplicated key misreports just as silently."""
+    findings: list[Finding] = []
+    directories = [
+        harness_dir / "tasks",
+        harness_dir / "learned" / "invariants",
+        harness_dir / "learned" / "experiences",
+    ]
+    for directory in directories:
+        if not directory.exists():
+            continue
+        for record in sorted(directory.glob("*.yaml")):
+            duplicates = duplicate_top_level_keys(record)
+            if duplicates:
+                findings.append(
+                    Finding(
+                        True,
+                        "record.duplicate_key",
+                        record.name,
+                        f"declares {duplicates} more than once at the top level; "
+                        "yaml.safe_load keeps only the last, so the record a reader sees and "
+                        "the record every tool reads are different documents",
+                    )
+                )
+    return findings
 
 
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
@@ -1001,6 +1072,10 @@ def run_all(
 
     findings: list[Finding] = []
     findings += check_discovery_non_vacuous(tasks, invariants, doc_pointers)
+    # Before schema conformance, deliberately: a duplicated key is invisible
+    # to every check downstream of yaml.safe_load, because by then the losing
+    # block has already been discarded.
+    findings += check_duplicate_ledger_keys(harness_dir)
     findings += check_schema_conformance(schema, tasks)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
