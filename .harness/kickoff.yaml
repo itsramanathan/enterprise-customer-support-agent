@@ -59,7 +59,13 @@ phases:
     # ingestion-boundary PII scrubbing and Bayesian source-authority conflict
     # resolution — far too much for one task. Scope a first slice with a DoD as
     # sharp as phase 1's three claims and defer the rest explicitly.
-    status: next
+    # in-progress, not next, as of 2026-08-26: TASK-0005 (Step 0 hardening —
+    # e2e fixture disposal and agents-list pagination) is phase-2 work with a
+    # passing browser_qa gate, so "next" became a contradiction check.py
+    # reports (kickoff.contradiction). TASK-0004, the knowledge slice this
+    # phase is actually about, has NOT started — its contracts are not yet
+    # frozen into docs/specs/phase2-contracts.md.
+    status: in-progress
   - id: 3
     name: "Playground and grounded conversation runtime"
     status: not-started

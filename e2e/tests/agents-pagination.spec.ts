@@ -122,18 +122,49 @@ test("paging through the list reaches every agent this test created, exactly onc
   expect(ownIds.length, "precondition: this test must own at least one agent").toBeGreaterThan(0);
   expect(total, "precondition: the workspace must exceed one page").toBeGreaterThan(PAGE_SIZE);
 
-  const seen: string[] = [];
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const body = await read(offset);
-    const ids = body.agents.map((agent: { id: string }) => agent.id);
-    if (ids.length === 0) break;
-    seen.push(...ids);
-    if (offset > body.total + PAGE_SIZE) break; // guard against a non-terminating window
+  // Offset paging CANNOT guarantee completeness while other writers are
+  // deleting rows: playwright.config.ts runs 6 workers, each disposing of its
+  // own agents, and a deletion between two page reads shifts every later row
+  // one window earlier — so a row can slip between the windows. That is the
+  // offset-drift race already recorded as ACCEPTED in TASK-0005's risk YAML,
+  // not a defect, and asserting completeness from a single sweep asserts
+  // something offset pagination never promised. (Observed exactly that: this
+  // test failed under 6 workers with "agent ... was created but paging never
+  // reached it".)
+  //
+  // So: sweep, and allow a bounded number of retries. A sweep that runs
+  // without a concurrent deletion mid-flight sees everything; requiring ONE
+  // clean sweep tests the property that actually holds — paging reaches every
+  // row when the table is not being mutated underneath it — while tolerating
+  // the drift the design accepts.
+  const sweep = async (): Promise<string[]> => {
+    const collected: string[] = [];
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const body = await read(offset);
+      const ids = body.agents.map((agent: { id: string }) => agent.id);
+      if (ids.length === 0) break;
+      collected.push(...ids);
+      if (offset > body.total + PAGE_SIZE) break; // never loop unbounded
+    }
+    return collected;
+  };
+
+  let seen: string[] = [];
+  let complete = false;
+  for (let attempt = 0; attempt < 3 && !complete; attempt += 1) {
+    seen = await sweep();
+    // Duplicates are NOT excused by drift — a stable sort must never show one
+    // row twice within a single sweep, so this is asserted every attempt.
+    expect(new Set(seen).size, "an agent appeared on more than one page").toBe(seen.length);
+    complete = ownIds.every((id) => seen.includes(id));
   }
 
-  expect(new Set(seen).size, "an agent appeared on more than one page").toBe(seen.length);
   for (const id of ownIds) {
-    expect(seen, `agent ${id} was created but paging never reached it`).toContain(id);
+    expect(
+      seen,
+      `agent ${id} was not reached by paging in any of 3 sweeps — beyond what concurrent ` +
+        "deletion by other workers can explain",
+    ).toContain(id);
   }
 
   await api.dispose();
