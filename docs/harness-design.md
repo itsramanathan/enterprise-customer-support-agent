@@ -82,6 +82,14 @@ Since this session it also records `conditions`: a row count per table before
 and after the run. A pass whose conditions could not be observed is
 **downgraded to fail**.
 
+That downgrade is sharp enough to cut the wrong way, and did: the first version
+resolved the database port from bare environment variables, so a developer who
+had never exported `POSTGRES_PORT` got no conditions and a genuine pass
+recorded as a failure. It now reads the repo-root `.env`, the same file compose
+and `playwright.config.ts` use. Worth remembering when adding any further
+"refuse unless observed" rule — the failure mode of an over-strict gate is a
+confident false negative.
+
 ---
 
 ## 5. Provenance: why a gate goes stale
@@ -194,8 +202,9 @@ reads identical to a real pass.
 python3 -m tools.harness.check
 
 # gates for one task (needs the compose stack up, and a clean tree)
-DATABASE_URL="postgresql://support_agent:support_agent_dev_only@localhost:${POSTGRES_PORT}/support_agent" \
-  python3 -m tools.harness.gate TASK-NNNN
+# POSTGRES_PORT is read from the repo-root .env, so this works with nothing
+# exported. Export it only to point at a different database for one run.
+python3 -m tools.harness.gate TASK-NNNN
 
 # the human-judgment gate — reviewer must differ from the task's agent
 python3 -m tools.harness.review TASK-NNNN --verdict pass --range BASE..HEAD --reviewer "<id>"
@@ -225,7 +234,7 @@ Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
 | D2 | mutation-surface rule punished strengthening a test | **fixed**, two layers |
 | D3 | `retrieve.py TASK-NNNN` and `reconcile` do not parse | open |
 | D4 | one bad import zeroes Playwright's suite-wide collection | open, mitigated by an honest message |
-| D5 | Python side needs `DATABASE_URL` passed by hand | half-fixed |
+| D5 | Python side needs `DATABASE_URL` passed by hand | half-fixed — `gate.py`'s conditions probe now reads `.env`; `pytest`'s infra tests still do not |
 | D6 | gate freshness has a half-life of one commit | open, by design |
 | D6a | re-stamping a stale gate means re-reviewing everything since | open |
 | D7 | `risk.py verify` strips YAML comments | open — use `--dry-run` |

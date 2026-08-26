@@ -435,22 +435,59 @@ def count_assertions(source: str, path: str) -> int:
     in prose, which is exactly the move this exists to make harder.
     """
     total = 0
+    is_ts = path.endswith((".ts", ".tsx", ".js", ".mjs"))
     in_block_comment = False
+    in_docstring = False
+    docstring_delim = ""
+    in_template = False
+
     for raw in source.splitlines():
         line = raw.strip()
+
+        # Python triple-quoted strings and TS template literals span lines and
+        # routinely contain the words this counts. Every test file in this
+        # repository has long docstrings, several using "assert" in prose to
+        # describe what they check. Counting those inflates a proof's assertion
+        # count — and inflating the BEFORE side is precisely what would let a
+        # real weakening pass as non-decreasing.
+        if in_docstring:
+            if docstring_delim in line:
+                in_docstring = False
+            continue
+        if in_template:
+            if "`" in line:
+                in_template = False
+            continue
         if in_block_comment:
             if "*/" in line:
                 in_block_comment = False
             continue
+
+        if line.startswith("#") or line.startswith("//"):
+            continue
         if line.startswith("/*"):
             in_block_comment = "*/" not in line
             continue
-        if line.startswith("#") or line.startswith("//"):
-            continue
-        # Strip string literals before matching, so "assert ..." in a string
-        # does not count.
-        stripped = re.sub(r"(\"[^\"]*\"|'[^']*')", "", line)
-        if path.endswith((".ts", ".tsx", ".js", ".mjs")):
+
+        if not is_ts:
+            opened = ""
+            for delim in ('"""', "'''"):
+                if line.startswith(delim):
+                    opened = delim
+                    break
+            if opened:
+                # A one-line docstring opens and closes on the same line and is
+                # simply skipped; an unbalanced one opens a multi-line block.
+                if line.count(opened) == 1:
+                    in_docstring = True
+                    docstring_delim = opened
+                continue
+
+        if is_ts and line.count("`") % 2 == 1:
+            in_template = True
+
+        stripped = re.sub(r'("[^"]*"|\'[^\']*\'|`[^`]*`)', "", line)
+        if is_ts:
             if _TS_ASSERT_RE.search(stripped):
                 total += 1
         elif _PY_ASSERT_RE.match(stripped):
