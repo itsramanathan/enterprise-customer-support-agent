@@ -62,6 +62,17 @@ def test_pytest_shaped_kinds_with_python_proofs_agree() -> None:
         assert checker({"kind": kind, "proof": "tests/api/test_x.py"}) is True, kind
 
 
+def test_the_schemas_own_word_for_a_browser_proof_is_accepted() -> None:
+    """RISK-SCHEMA.yaml's vocabulary calls this kind `e2e`; check.py's invariant
+    records and IMPLEMENTATION_LOOP say `browser`. Both name one idea, and a
+    claim rejected over which name it used would be a tax on nothing."""
+    checker = _checker()
+    assert checker is not None, "risk.py defines no kind_matches_proof"
+
+    assert checker({"kind": "e2e", "proof": "e2e/tests/x.spec.ts"}) is True
+    assert checker({"kind": "e2e", "proof": "tests/api/test_x.py"}) is False
+
+
 def test_a_claim_with_no_proof_is_not_a_mismatch() -> None:
     """An unproven claim is the honest pre-implementation state and is already
     reported by verify's own no-proof error. It must not ALSO be reported as a

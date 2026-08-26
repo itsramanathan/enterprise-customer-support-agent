@@ -182,6 +182,14 @@ def lint_risk(risk: dict[str, Any]) -> list[str]:
                     f"surface '{sid}' claim '{claim}': disposition '{disposition}' "
                     f"not one of {VALID_DISPOSITIONS}"
                 )
+            if not kind_matches_proof(row):
+                errors.append(
+                    f"surface '{sid}' claim '{claim}': declares kind '{row.get('kind')}' but its "
+                    f"proof '{_proof_file(row.get('proof') or '')}' resolves to the "
+                    f"{proof_kind_for(row.get('proof') or '')} runner — the label a reader sees "
+                    f"and the evidence that actually runs disagree"
+                )
+
             if disposition == "accepted-risk":
                 block = row.get("accepted_risk") or {}
                 missing = [k for k in ("owner", "date", "reason") if not block.get(k)]
@@ -393,6 +401,41 @@ def proof_kind_for(proof: str) -> str:
     if path.endswith((".ts", ".tsx", ".js", ".mjs")):
         return "browser"
     return "pytest"
+
+
+# Evidence kinds whose proof must be a browser spec. RISK-SCHEMA.yaml's
+# vocabulary calls this `e2e`; `browser` is accepted as a synonym because
+# check.py's invariant records and IMPLEMENTATION_LOOP both use that word, and
+# a claim rejected over which of two names for one idea it used would be a
+# tax on nothing.
+_BROWSER_KINDS = {"e2e", "browser"}
+
+
+def kind_matches_proof(claim: dict[str, Any]) -> bool:
+    """True when a claim's declared evidence kind agrees with the runner its
+    proof file actually resolves to.
+
+    `proof_kind_for` decides the RUNNER from the extension, which is correct —
+    a label cannot change what program can load a file. This is the other half:
+    the label must not disagree with the evidence. A claim reading `kind: api`
+    whose proof is a Playwright spec describes something that never happened,
+    and the ledger is read by people who will not re-derive the runner from the
+    extension.
+
+    A claim with no proof is NOT a mismatch. That is the honest
+    pre-implementation state and verify already reports it; emitting a second
+    error for one condition would train authors to ignore both.
+    """
+    proof = claim.get("proof")
+    if not proof:
+        return True
+
+    declared = (claim.get("kind") or "").strip().lower()
+    if not declared:
+        return True  # absent kind is a separate schema concern, not a mismatch
+
+    is_browser_proof = proof_kind_for(proof) == "browser"
+    return (declared in _BROWSER_KINDS) == is_browser_proof
 
 
 def amendment_is_declared(claim: dict[str, Any]) -> bool:
