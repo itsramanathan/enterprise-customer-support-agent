@@ -312,7 +312,12 @@ class AsyncpgWorkspaceAgentRepository:
         """
         connection = await asyncpg.connect(self.settings.database_url)
         try:
-            if limit is None and not offset:
+            # `offset is None`, NOT `not offset`: 0 is falsy, so `not offset`
+            # reads an explicit `offset=0` as "no pagination requested" and
+            # serves the whole table. The route rejects offset-without-limit
+            # before reaching here, and this branch matches that definition of
+            # "truly unpaginated" rather than a looser one.
+            if limit is None and offset is None:
                 rows = await connection.fetch(
                     _AGENT_SELECT_SQL + _AGENT_LIST_CLAUSE, workspace_id
                 )

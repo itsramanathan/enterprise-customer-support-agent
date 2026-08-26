@@ -86,7 +86,11 @@ class _FakeRepository:
         offset: int | None = None,
     ) -> list[AgentRow]:
         rows = [agent for agent in self._agents if agent.workspace_id == workspace_id]
-        if limit is None and not offset:
+        if limit is None and offset is None:
+            # `offset is None`, not `not offset` — the fake carried the same
+            # falsy-zero bug as the real repository, so these tests certified
+            # the defect instead of catching it. A fake that mirrors the
+            # implementation's mistake is worse than no fake.
             # Unpaginated: oldest-first, the order this route always had.
             rows.sort(key=lambda agent: (agent.created_at, agent.id))
             return rows

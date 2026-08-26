@@ -20,6 +20,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field, field_validator
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
@@ -245,6 +246,29 @@ async def list_agents(
     if limit is None and offset is None:
         agents = await repository.list_agents(workspace_id)
         return {"agents": [_serialize_agent(agent) for agent in agents]}
+
+    # `offset` without `limit` is the ceiling's blind spot: `le=MAX_PAGE_SIZE`
+    # constrains a limit that is PRESENT, and never fires when one is absent.
+    # Such a request degenerates to "everything from N to the end" while the
+    # response still carries `total` and so still reads as paginated — measured
+    # before this guard: `?offset=5` against 59 agents returned 54 rows with
+    # `total: 59`. Rejecting rather than defaulting a limit in, for the same
+    # reason an over-large limit is rejected rather than clamped (DEC-0005-B):
+    # a caller handed a bounded page it never asked to be bounded has no way to
+    # know it holds a fragment.
+    if limit is None:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", "limit"),
+                    "msg": (
+                        "`offset` requires `limit`; without one the response would be "
+                        f"unbounded. `limit` may be 1..{MAX_PAGE_SIZE}."
+                    ),
+                    "type": "value_error.missing",
+                }
+            ]
+        )
 
     agents = await repository.list_agents(workspace_id, limit=limit, offset=offset or 0)
     total = await repository.count_agents(workspace_id)

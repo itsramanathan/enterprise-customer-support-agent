@@ -266,6 +266,13 @@ Rules:
   whole table and the response is unbounded again. Rejecting rather than clamping is
   deliberate: a caller that asked for a million rows and silently received 200 would page
   wrongly, believing it already held everything.
+- **`offset` requires `limit`** (added 2026-08-26, DEC-0005-G): `?offset=N` alone is 422.
+  `MAX_PAGE_SIZE`'s ceiling constrains a `limit` that is present and never fires when one is
+  absent, so an offset-only request degenerated to "every row from N to the end" while still
+  carrying `total` — measured before the guard: `?offset=5` against 59 agents returned 54
+  rows with `total: 59`. Rejected rather than given a default limit, for the same reason an
+  over-large limit is rejected rather than clamped: a caller handed a bounded page it never
+  asked to be bounded cannot tell it holds a fragment.
 - **The two paths order differently, deliberately** (added 2026-08-26, DEC-0005-F). No-params
   is oldest-first — unchanged, which is what makes it byte-identical. The paginated path is
   **newest-first** (`created_at DESC, id DESC`), so page 1 holds the most recently created
