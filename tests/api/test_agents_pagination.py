@@ -232,7 +232,14 @@ def test_an_unbounded_limit_is_rejected_rather_than_honored() -> None:
         "an arbitrarily large limit was accepted — the response is unbounded again, which is "
         "the defect this whole contract exists to close"
     )
-    assert set(response.json().keys()) == {"code", "message", "request_id"}
+    body = response.json()
+    # The envelope is `{code, message, request_id, details?}` — `details` is an
+    # optional documented member (api/errors.py, tests/api/test_errors.py), and
+    # a validation failure is exactly the case that populates it. Assert the
+    # required members and the code, not an exact key set that would forbid the
+    # optional one.
+    assert {"code", "message", "request_id"} <= set(body.keys())
+    assert body["code"] == "validation_error"
 
 
 def test_the_maximum_allowed_limit_is_itself_accepted() -> None:

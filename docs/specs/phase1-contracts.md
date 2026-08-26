@@ -260,6 +260,12 @@ Rules:
   `validation_error` 422 — never silently dropped. A dropped `limit` is exactly the
   unbounded-response defect this amendment closes, reintroduced through the back door.
   `offset` past the end of the table is a normal empty page (200), not an error.
+- `limit` has a **server-owned maximum** (`MAX_PAGE_SIZE`, currently 200, in
+  `api/routes/v1.py`); above it the request is rejected 422, not silently clamped. A
+  caller-chosen page size with no upper bound is not pagination — `?limit=1000000` pulls the
+  whole table and the response is unbounded again. Rejecting rather than clamping is
+  deliberate: a caller that asked for a million rows and silently received 200 would page
+  wrongly, believing it already held everything.
 - Tenancy and role behavior are unchanged: `require_membership("viewer")` still gates the
   route, and a cross-tenant `workspace_id` is still the standard 404 not-found surface. The
   new params carry no tenancy meaning of their own.

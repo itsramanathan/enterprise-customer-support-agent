@@ -217,6 +217,14 @@ async def list_workspaces(
     return {"workspaces": [_serialize_membership(m) for m in memberships]}
 
 
+# Server-owned ceiling on `limit`. A caller-chosen page size with no upper
+# bound is not pagination — `?limit=1000000` pulls the whole table and the
+# response is unbounded again, which is the defect this route was just fixed
+# to close. 200 is comfortably above any page a UI renders (the dashboard
+# asks for 25) while staying a bounded response.
+MAX_PAGE_SIZE = 200
+
+
 @router.get("/workspaces/{workspace_id}/agents")
 async def list_agents(
     workspace_id: uuid.UUID,
@@ -225,7 +233,7 @@ async def list_agents(
     # (0, negative, non-numeric) with 422 — the envelope's validation status —
     # instead of silently dropping it, which is exactly how an unbounded
     # response would sneak back in through the front door.
-    limit: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int | None, Query(gt=0, le=MAX_PAGE_SIZE)] = None,
     offset: Annotated[int | None, Query(ge=0)] = None,
     membership: MembershipRow = Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
