@@ -21,7 +21,7 @@ git:
   # ddd0c2d (the prior value here) was never a verified commit either; not
   # advancing this to a sha that still isn't verified — leaving unset until
   # a real verified state exists.
-  last_verified_commit: null
+  last_verified_commit: 6830694
 
 # One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
 # is the only phase with a completion record; it lives in the task ledger
@@ -54,7 +54,12 @@ phases:
     status: in-progress
   - id: 2
     name: "Knowledge sources and training pipeline"
-    status: not-started
+    # NEXT. ADRs 0001-0005 cover ingestion, differential crawling, chunking,
+    # embedding-provider abstraction, retrieval, reranking, freshness scoring,
+    # ingestion-boundary PII scrubbing and Bayesian source-authority conflict
+    # resolution — far too much for one task. Scope a first slice with a DoD as
+    # sharp as phase 1's three claims and defer the rest explicitly.
+    status: next
   - id: 3
     name: "Playground and grounded conversation runtime"
     status: not-started
