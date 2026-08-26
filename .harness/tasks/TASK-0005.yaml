@@ -22,10 +22,43 @@
 # counts under tmp/step0-evidence/ — and sequenced AFTER both RED tests are
 # written and failing, so the live specimen outlives the reproducers that
 # replace it.
+# Ledger decisions for this task (docs/specs/phase1-contracts.md line 4 requires a
+# change to that document to be stated here, not merely edited in):
+#
+# DEC-0005-A — `GET .../agents` gains optional `limit`/`offset` plus an additive
+#   `total`. Recorded as spec §6.1. Additive: a caller sending no parameters gets
+#   the response it always got, so no existing client can observe the change.
+#
+# DEC-0005-B — `limit` carries a SERVER-OWNED maximum (MAX_PAGE_SIZE = 200),
+#   rejecting above it with 422 rather than clamping. A caller-chosen page size
+#   with no ceiling is not pagination; clamping silently would let a caller
+#   believe it held every row when it held 200.
+#
+# DEC-0005-C — ORDER BY gains `a.id` as a tiebreaker. Consequence worth stating
+#   plainly rather than burying: this also makes the UNPAGINATED response's order
+#   deterministic among rows sharing a `created_at`, where it was previously
+#   whatever Postgres chose. Same rows, same count, same shape — but "byte-
+#   identical" is the load-bearing word in the additive-compatibility claim, and
+#   strictly the ordering of ties may now differ from before. The change is
+#   strictly toward determinism, and stable ordering is a precondition for paging
+#   at all, so it is accepted knowingly.
+#
+# DEC-0005-D — NO product DELETE-agent route. e2e teardown disposes of its own
+#   rows through a direct Postgres connection. A delete endpoint would contradict
+#   the archive-as-removal design (spec §3/§4), enroll a new route in I1/I2/I3/I6
+#   plus browser coverage, and amend the frozen §6 surface — all driven by test
+#   debt rather than a product need. Decided with the repository owner.
+#
+# DEC-0005-E — Pruning the 139 already-leaked agents from the dev database was an
+#   OPERATIONS step, evidenced under tmp/step0-evidence/, not a task commit:
+#   there is no honest failing test for "the dev database holds junk rows".
+#   Sequenced after the RED tests so the specimen outlived the reproducers that
+#   replace it, and both REDs were re-run afterwards to prove they were not
+#   artifacts of the polluted state.
 id: TASK-0005
 phase: 2
 title: "Step 0 hardening — e2e fixture disposal and agents-list pagination"
-status: proposed
+status: in-progress
 user_outcome: "Today the agents list renders every agent a workspace has ever held, so a
   workspace that has accumulated agents shows an unusable page and a newly created agent can be
   unreachable on it. After this task a builder opening the agents list sees a bounded page with
@@ -62,11 +95,24 @@ predicted_files:
   - docs/specs/phase1-contracts.md
 risk: TASK-0005.risk.yaml
 retrieval:
+  # Run as `retrieve.py --files <predicted_files>` on 2026-08-26. The documented
+  # form `retrieve.py TASK-NNNN` does NOT parse at this HEAD — argparse gives the
+  # `reconcile` subparser the positional, so a task id is rejected as an invalid
+  # subcommand choice ("invalid choice: 'TASK-0005'"). Harness defect, routed to
+  # the retrieve.py owner; the --files form is the working equivalent.
+  #
+  # Honest result: nothing matched on path. The two below print unconditionally
+  # because they are severity: critical, not because they matched this task's
+  # files. Notable gap worth a learned-memory update: INV-QA-0001/0002 scope
+  # e2e/tests/** and so do NOT cover e2e/fixtures.ts, the file that now owns
+  # every agent the browser suite creates.
   experiences: []
-  invariants: []
+  invariants:
+    - INV-DB-0001   # critical, always printed — not a path match
+    - INV-SEC-0001  # critical, always printed — not a path match
   skills: []
-worktree: null
-agent: null
+worktree: null   # no worktree: single-writer session, subagents held disjoint path ownership
+agent: "team-lead (opus-5, session d1c5c98a)"
 gates:
   developer_loop:
     status: pending
@@ -102,7 +148,19 @@ gates:
     reviewer: null
     implementer: null
     ran_at: null
-commits: []
+commits:
+  - "de1b109"   # ledger: TASK-0005 proposed + risk YAML
+  - "ca3e087"   # RED  : pagination — unbounded list
+  - "66d68a3"   # RED  : e2e — nothing disposes of created agents
+  - "8c5e025"   # evidence: pre/post-prune DB state + rollback path
+  - "d411dfe"   # GREEN: fixture disposes of the agents it creates
+  - "7b92a38"   # RED  : suite starts against an unreachable database
+  - "b3df2bf"   # GREEN: preflight refuses to start
+  - "a40ec68"   # RED  : preflight broke INV-QA-0002's own proof command
+  - "7b41cf4"   # GREEN: one env file configures stack and suite
+  - "ff9c0fc"   # GREEN: additive limit/offset pagination
+  - "73c930d"   # RED  : limit had no ceiling
+  - "995c68a"   # GREEN: server-owned MAX_PAGE_SIZE
 pr: null
 learned: []
 created_at: "2026-08-26T00:00:00Z"
