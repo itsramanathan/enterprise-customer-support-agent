@@ -156,3 +156,50 @@ def test_a_docstring_cannot_disguise_a_weakening() -> None:
     )
 
     assert verifier(before, after, "tests/x.py") is False
+
+
+def test_assertion_text_on_a_template_literals_opening_line_is_not_counted() -> None:
+    """The narrower sibling of the docstring gap, found by review after the
+    docstring fix landed.
+
+    `in_template` is set when a line has an odd number of backticks, but that
+    line then FALLS THROUGH to the counting step, and the regex can only strip
+    a complete `...` pair — so assertion-shaped text after an unterminated
+    opening backtick stays exposed and is counted.
+
+    Direction is why this matters rather than being a curiosity: like the
+    docstring case and unlike the two-expects-on-one-line case, it INFLATES a
+    count. Inflating the "before" side of a proof_amended comparison is what
+    lets a real weakening pass as non-decreasing — the exact masking the whole
+    second layer exists to prevent, narrowed to a multi-line template whose
+    opening line happens to contain assertion-shaped text. This repository's
+    e2e specs build a lot of multi-line assertion-failure messages.
+    """
+    counter = _counter()
+    assert counter is not None, "risk.py defines no count_assertions"
+
+    source = (
+        "const msg = `the check calls expect(foo).toBe(bar) inside\n"
+        "a multi-line message that keeps going\n"
+        "and ends here`;\n"
+        "expect(1).toBe(1);\n"
+    )
+
+    assert counter(source, "e2e/tests/x.spec.ts") == 1
+
+
+def test_a_multi_line_template_cannot_disguise_a_weakening() -> None:
+    """The consequence end to end, matching the docstring case's test: a proof
+    that genuinely lost an assertion is still refused when a template literal
+    inflates the earlier count."""
+    verifier = getattr(risk_module, "amendment_is_consistent_with_diff", None)
+    assert verifier is not None, "risk.py defines no amendment_is_consistent_with_diff"
+
+    before = "expect(a).toBe(1);\nexpect(b).toBe(2);\n"
+    after = (
+        "const msg = `we used to expect(b).toBe(2) here but\n"
+        "that check was removed`;\n"
+        "expect(a).toBe(1);\n"
+    )
+
+    assert verifier(before, after, "e2e/tests/x.spec.ts") is False
