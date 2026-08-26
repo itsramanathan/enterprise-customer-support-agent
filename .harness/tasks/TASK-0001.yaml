@@ -99,25 +99,31 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: 60ce0e47a04f808c99146d2bbe8b01fca6f791d4
+    head_sha: 45d741f281f1d55689153f11e5f9e66dac6262b8
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..60ce0e4 --reviewer reviewer-0005
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..45d741f --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'Re-issued because HEAD moved, not because TASK-0001''s code changed; review.py
-      cannot record a verdict over a range that stops short of HEAD, so the label is wider
-      than what was read. Reviewer''s scope statement, verbatim: ''Reviewed 37f2bc6..70d9acd
-      directly (TASK-0001''s own 11 commits). For 70d9acd..HEAD, isolated TASK-0005''s delta
-      (5c5f8a8..HEAD) and confirmed it touches none of TASK-0001''s contract files (errors.py,
-      health.py, config.py, migrations) except one point of contact - the new offset-without-limit
-      422 renders through RequestValidationError into TASK-0001''s error envelope - which
-      was live-verified against the running app, not assumed. /health and /ready were live-checked
-      and correct. The 70d9acd..5c5f8a8 middle segment is TASK-0002''s work, covered by the
-      TASK-0002 scope statement rather than re-read here.'''
-    evidence_digest: a29602bc0fba687e02a9a939256c5fe7774f2244d3596d787403473a638473df
-    diff_sha256: 9f386a6f2743ec6edfc6f2e4c5fb7f09aa8bfb50ca7429878f0ae89065351471
+    evidence: 'Fourth review round of this session''s harness repairs, re-issued at HEAD because
+      prior verdicts went stale when repair commits landed (D6a) — not because anything previously
+      approved changed. Reviewer verified by RUNNING each new function against adversarial
+      input in a clean shell, not by reading: 277 harness tests, mypy clean on tools/harness,
+      and the conditions probe re-checked cold with neither POSTGRES_PORT nor DATABASE_URL
+      exported (available: True, agents: 2). Two regressions introduced by the repairs were
+      caught and fixed during the chain: _compose_database_url recreated D5 and would have
+      downgraded genuine browser_qa passes to fail, and count_assertions inflated counts on
+      docstrings, then on template-literal opening lines. Reviewer flagged one process defect:
+      commit cf51b04 mixed a GREEN with a RED, against this project''s own non-negotiable
+      rule; recorded rather than re-sequenced. Open by decision: two expect() calls on one
+      line undercount (fails safe), and an escaped quote inside a key name is unmatched. For
+      TASK-0001 and TASK-0002 the range is anchored at HEAD only because review.py cannot
+      express a narrower one; the reviewer''s own scope statements from earlier rounds — delta
+      isolation against predicted_files rather than a line-by-line re-read — remain the honest
+      description of what was examined.'
+    evidence_digest: 98c2bbc4f257ec4c4e981681a0dffff3c97e44896cd410859add1fca9f443d5d
+    diff_sha256: ada4c3d8b5c0599685327ec177bff43ee512cf4b869f31cbfa76862140056c75
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-26T20:55:45.302519+00:00'
+    ran_at: '2026-08-26T23:36:44.944796+00:00'
   browser_qa:
     status: pass
     base_sha: 9e6e7c9a7525ae57696f250718a7ea938f11ef06
@@ -203,4 +209,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-26T23:13:04.788646+00:00'
+updated_at: '2026-08-26T23:36:44.944796+00:00'
