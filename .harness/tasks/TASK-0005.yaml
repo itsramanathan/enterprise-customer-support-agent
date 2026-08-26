@@ -1,0 +1,109 @@
+# TASK-0005 — Step 0 hardening, proposed 2026-08-26.
+#
+# Root cause shared by both halves: fixture growth is unbounded and the
+# surface that displays it is unbounded too. The Phase 2 plan's 2026-08-26
+# addendum (docs/phase2-plan.md, "Addendum — two defects found during the
+# Phase 2 handoff") records both as Phase 2 prerequisites; this task is
+# where they land.
+#
+# Deliberately NOT in this task: a product DELETE-agent route. Teardown is
+# test infrastructure and disposes of its own rows via a direct Postgres
+# connection. Adding hard-delete to the product would contradict the
+# archive-as-removal design frozen in docs/specs/phase1-contracts.md §3-§4,
+# enroll a new route in I1/I2/I3/I6 plus browser coverage, and amend the
+# frozen §6 surface — all driven by test debt rather than a product need.
+# Decided with the repository owner, 2026-08-26.
+#
+# Pruning the already-leaked 122 rows out of the dev database is an
+# operations step, not part of this task: there is no honest failing test
+# for "the dev database holds junk rows" (a row-count assertion is
+# environment-dependent and goes red again after every e2e run until the
+# fixture fix lands). It is evidenced instead — pre-prune pg_dump plus
+# counts under tmp/step0-evidence/ — and sequenced AFTER both RED tests are
+# written and failing, so the live specimen outlives the reproducers that
+# replace it.
+id: TASK-0005
+phase: 2
+title: "Step 0 hardening — e2e fixture disposal and agents-list pagination"
+status: proposed
+user_outcome: "Today the agents list renders every agent a workspace has ever held, so a
+  workspace that has accumulated agents shows an unusable page and a newly created agent can be
+  unreachable on it. After this task a builder opening the agents list sees a bounded page with
+  the total count and can page through the rest, and the newest agent is reachable no matter how
+  many exist. Separately but from the same root cause: an e2e run no longer leaves its agents
+  behind, so the dashboard a human opens after a test run looks the way it did before it."
+contracts_touched:
+  - "GET /workspaces/{ws}/agents pagination (additive limit/offset + total — amends docs/specs/phase1-contracts.md §6, stated decision not a silent edit)"
+  - Repository.list_agents signature (limit/offset)
+  - e2e fixture ownership and disposal contract
+predicted_files:
+  # backend — pagination
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  # frontend — opts in to the paginated surface
+  - frontend/src/lib/api-client.ts
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - frontend/src/app/globals.css
+  # e2e — fixture ownership and disposal
+  - e2e/fixtures.ts
+  - e2e/tests/helpers.ts
+  - e2e/tests/config-versioning.spec.ts
+  - e2e/tests/agents-list.spec.ts
+  - e2e/tests/adversarial-publish.spec.ts
+  - e2e/tests/build-coming-next.spec.ts
+  - e2e/tests/playground-empty-state.spec.ts
+  - e2e/package.json
+  # tests
+  - tests/api/test_agents_pagination.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - e2e/tests/fixture-disposal.spec.ts
+  - e2e/tests/agents-pagination.spec.ts
+  # contract record
+  - docs/specs/phase1-contracts.md
+risk: TASK-0005.risk.yaml
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+worktree: null
+agent: null
+gates:
+  developer_loop:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+  agentic_loop:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    diff_sha256: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+  browser_qa:
+    status: pending
+    base_sha: null
+    head_sha: null
+    tree_clean: null
+    command: null
+    evidence: null
+    evidence_digest: null
+    reviewer: null
+    implementer: null
+    ran_at: null
+commits: []
+pr: null
+learned: []
+created_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-26T00:00:00Z"
