@@ -1,16 +1,44 @@
+# STATUS: verified, deliberately NOT complete.
+#
+# `verified` is legal and mechanically true: all three required gates are
+# provenance-complete passes at this HEAD, and check.py exits 0 with zero
+# findings. The agentic verdict is a real independent review — four rounds,
+# three substantive defects found and closed, each re-verified by running
+# rather than reading.
+#
+# `complete` additionally requires risk.py verify to pass with every blocking
+# claim proven at HEAD (IMPLEMENTATION_LOOP step 9, phase2-plan §7.4), and it
+# cannot, for two reasons that are properties of risk.py and not of this work
+# (docs/harness-defects-2026-08-26.md, D1 and D2):
+#
+#   D1 — risk.py runs every proof through pytest unconditionally, so a .ts
+#        Playwright proof can never collect. The strongest evidence this task
+#        has (fixture-disposal.spec.ts; the 62-row accumulated-table run with
+#        62 agents before and after) cannot be attached to the claims it
+#        demonstrates.
+#   D2 — the mutation-surface rule hard-errors on any proof file touched by
+#        more than one of the task's commits. Both test files were touched by
+#        the RED commit and then by corrections that made them STRONGER — one
+#        of which fixed an assertion that passed vacuously.
+#
+# Nine claims therefore remain blocking with proof: null and an inline reason
+# each. That is the honest record: they are unproven THROUGH THIS TOOL, not
+# unproven in fact. Do not launder them into accepted-risk to make the tool
+# quiet.
 id: TASK-0005
 phase: 2
-title: Step 0 hardening — e2e fixture disposal and agents-list pagination
-status: in-progress
-user_outcome: 'Today the agents list renders every agent a workspace has ever held, so a workspace
-  that has accumulated agents shows an unusable page and a newly created agent can be unreachable
-  on it. After this task a builder opening the agents list sees a bounded page with the total
-  count and can page through the rest, and the newest agent is reachable no matter how many
-  exist. Separately but from the same root cause: an e2e run no longer leaves its agents behind,
-  so the dashboard a human opens after a test run looks the way it did before it.'
+title: "Step 0 hardening \u2014 e2e fixture disposal and agents-list pagination"
+status: verified
+user_outcome: 'Today the agents list renders every agent a workspace has ever held,
+  so a workspace that has accumulated agents shows an unusable page and a newly created
+  agent can be unreachable on it. After this task a builder opening the agents list
+  sees a bounded page with the total count and can page through the rest, and the
+  newest agent is reachable no matter how many exist. Separately but from the same
+  root cause: an e2e run no longer leaves its agents behind, so the dashboard a human
+  opens after a test run looks the way it did before it.'
 contracts_touched:
-- GET /workspaces/{ws}/agents pagination (additive limit/offset + total — amends docs/specs/phase1-contracts.md
-  §6, stated decision not a silent edit)
+- "GET /workspaces/{ws}/agents pagination (additive limit/offset + total \u2014 amends\
+  \ docs/specs/phase1-contracts.md \xA76, stated decision not a silent edit)"
 - Repository.list_agents signature (limit/offset)
 - e2e fixture ownership and disposal contract
 predicted_files:
@@ -47,32 +75,34 @@ gates:
     base_sha: 89263a294c0d618f910a06818cd0720d965681f6
     head_sha: 89263a294c0d618f910a06818cd0720d965681f6
     tree_clean: true
-    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy src
-      tools/harness tests; npm run lint; npm run typecheck; npm run test
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m
+      mypy src tools/harness tests; npm run lint; npm run typecheck; npm run test
     evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................\
-      \ [ 19%]\n........................................................................ [\
-      \ 38%]\n........................................................................ [ 57%]\n\
-      ........................................................................ [ 77%]\n........................................................................\
-      \ [ 96%]\n..............                                                           [100%]\n\
-      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \ [ 19%]\n........................................................................\
+      \ [ 38%]\n........................................................................\
+      \ [ 57%]\n........................................................................\
+      \ [ 77%]\n........................................................................\
+      \ [ 96%]\n..............                                                   \
+      \        [100%]\n=============================== warnings summary ===============================\n\
+      ../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
-      \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
-      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
-      \ 11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:\
-      \ 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
-      \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
-      \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
-      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n374 passed,\
-      \ 22 warnings in 88.08s (0:01:28)\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness\
-      \ tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default\
-      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
-      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286: note: By default\
-      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
-      \  [annotation-unchecked]\nSuccess: no issues found in 139 source files\n\n\n$ npm run\
-      \ lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck\
-      \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
-      \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
-      \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2`\
+      \ instead.\n    from starlette.testclient import TestClient as TestClient  #\
+      \ noqa\n\ntests/api/test_agent_config_and_lifecycle.py: 11 warnings\ntests/api/test_agents_pagination.py:\
+      \ 6 warnings\ntests/api/test_auth_routes.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
+      \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated.\
+      \ Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.\n    response = await handler(conn,\
+      \ exc)  # type: ignore[arg-type]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      374 passed, 22 warnings in 88.08s (0:01:28)\n\n\n$ /opt/anaconda3/bin/python3\
+      \ -m mypy src tools/harness tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46:\
+      \ note: By default the bodies of untyped functions are not checked, consider\
+      \ using --check-untyped-defs  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286:\
+      \ note: By default the bodies of untyped functions are not checked, consider\
+      \ using --check-untyped-defs  [annotation-unchecked]\nSuccess: no issues found\
+      \ in 139 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
+      \ lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n> frontend@0.1.0\
+      \ typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\n\
+      > frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
       \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  14:25:03\n\
       \   Duration  136ms (transform 210ms, setup 0ms, import 243ms, tests 42ms, environment\
       \ 0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
@@ -85,20 +115,22 @@ gates:
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
     head_sha: 4050726b0cfa70c15f240dbf0457b23406529327
     tree_clean: true
-    command: review.py TASK-0005 --verdict pass --range 8e864c5..4050726 --reviewer reviewer-0005
-      (sonnet, session d1c5c98a)
-    evidence: 'PASS across four independent review rounds, each verified by running rather
-      than reading: live API calls against the rebuilt stack, pytest against real Postgres
-      (373 passed, 0 skipped), and the full Playwright suite at default 6-worker concurrency.
-      Two substantive defects were found and closed before this verdict: (1) pagination hid
-      the newest agent past PAGE_SIZE and each resulting failure leaked the row it created
-      (reproduced at 50 rows: 8 failed/3 passed, table grew 50->58); (2) offset without limit
-      returned the whole remaining table while carrying ''total'' (?offset=5 of 59 returned
-      54 rows). One non-blocking finding accepted and fixed: drift tolerance was one-directional.
-      Reviewer''s judgment on the final delta: dropping the duplicate assertion loses no signal,
-      because the deterministic form of that bug class is already caught exactly by the fake-repository
-      tests with no concurrency involved. Terminal commit of this range is docs-only (harness
-      defects write-up); the last code commit is f594328, which the reviewer verified directly.'
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..4050726 --reviewer
+      reviewer-0005 (sonnet, session d1c5c98a)
+    evidence: 'PASS across four independent review rounds, each verified by running
+      rather than reading: live API calls against the rebuilt stack, pytest against
+      real Postgres (373 passed, 0 skipped), and the full Playwright suite at default
+      6-worker concurrency. Two substantive defects were found and closed before this
+      verdict: (1) pagination hid the newest agent past PAGE_SIZE and each resulting
+      failure leaked the row it created (reproduced at 50 rows: 8 failed/3 passed,
+      table grew 50->58); (2) offset without limit returned the whole remaining table
+      while carrying ''total'' (?offset=5 of 59 returned 54 rows). One non-blocking
+      finding accepted and fixed: drift tolerance was one-directional. Reviewer''s
+      judgment on the final delta: dropping the duplicate assertion loses no signal,
+      because the deterministic form of that bug class is already caught exactly by
+      the fake-repository tests with no concurrency involved. Terminal commit of this
+      range is docs-only (harness defects write-up); the last code commit is f594328,
+      which the reviewer verified directly.'
     evidence_digest: 447856f47e93248d24addf5cbc7aa0b5e2487341236b02f6b9b5144910df5612
     diff_sha256: 88f69acf0a23ca9b555384561e8e45791343f632f911a1b7b787dc2961c6f0a7
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
@@ -110,39 +142,160 @@ gates:
     head_sha: 89263a294c0d618f910a06818cd0720d965681f6
     tree_clean: true
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
-    evidence: "◇ injected env (0) from ../.env // tip: ◈ encrypted .env [www.dotenvx.com]\n\
-      \nRunning 14 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌁ auth\
-      \ for agents [www.vestauth.com]\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
-      \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (3.3s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7\
-      \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (3.8s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7\
-      \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.5s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
-      \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.8s)\n  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created\
-      \ agent is visible on the default page even when the workspace holds more agents than\
-      \ fit on one page (33.0s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:78:5\
-      \ › paging through the list reaches every agent this test created, exactly once (33.7s)\n\
-      \  ✓   7 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders\
-      \ its phase-labelled coming-next card (2.2s)\n  ✓   8 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (2.8s)\n\
-      \  ✓   9 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (918ms)\n  ✓  10 [chromium] ›\
-      \ tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec does not outlive\
-      \ the test that created it › creates an agent, which exists while its owning test runs\
-      \ (1.8s)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:51:7 › an agent created\
-      \ by a spec does not outlive the test that created it › and is gone from the API once\
-      \ that test has ended (463ms)\n  ✓  12 [chromium] › tests/forged-cookie.spec.ts:14:5\
-      \ › a forged session cookie is rejected in a single redirect hop, not a loop (267ms)\n\
-      \  ✓  13 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
-      \ to /login, and signing in reaches /agents (702ms)\n  ✓  14 [chromium] › tests/playground-empty-state.spec.ts:13:5\
-      \ › Playground Overview shows the no-published-configuration empty state (2.2s)\n\n\
-      \  14 passed (1.5m)\n"
+    evidence: "\u25C7 injected env (0) from ../.env // tip: \u25C8 encrypted .env\
+      \ [www.dotenvx.com]\n\nRunning 14 tests using 1 worker\n\n\u25C7 injected env\
+      \ (0) from ../.env // tip: \u2301 auth for agents [www.vestauth.com]\n  \u2713\
+      \   1 [chromium] \u203A tests/adversarial-publish.spec.ts:21:7 \u203A adversarial:\
+      \ publish surface \u203A publishing with an unsaved edit in the form publishes\
+      \ the last-saved draft, not the dirty value (3.3s)\n  \u2713   2 [chromium]\
+      \ \u203A tests/adversarial-publish.spec.ts:72:7 \u203A adversarial: publish\
+      \ surface \u203A navigating away mid-edit and back never lies about the active\
+      \ published version (3.8s)\n  \u2713   3 [chromium] \u203A tests/adversarial-publish.spec.ts:140:7\
+      \ \u203A adversarial: publish surface \u203A archiving a published agent: the\
+      \ agents-list card and Playground Overview agree nothing is live (3.5s)\n  \u2713\
+      \   4 [chromium] \u203A tests/agents-list.spec.ts:14:5 \u203A a freshly created\
+      \ agent card renders with correct text and non-collapsed layout (1.8s)\n  \u2713\
+      \   5 [chromium] \u203A tests/agents-pagination.spec.ts:32:5 \u203A a newly\
+      \ created agent is visible on the default page even when the workspace holds\
+      \ more agents than fit on one page (33.0s)\n  \u2713   6 [chromium] \u203A tests/agents-pagination.spec.ts:78:5\
+      \ \u203A paging through the list reaches every agent this test created, exactly\
+      \ once (33.7s)\n  \u2713   7 [chromium] \u203A tests/build-coming-next.spec.ts:11:5\
+      \ \u203A Build > Suggestions renders its phase-labelled coming-next card (2.2s)\n\
+      \  \u2713   8 [chromium] \u203A tests/config-versioning.spec.ts:18:5 \u203A\
+      \ saving a draft never moves the active published version; publishing does (2.8s)\n\
+      \  \u2713   9 [chromium] \u203A tests/cross-tenant.spec.ts:15:5 \u203A a cross-tenant\
+      \ agent request renders the not-found surface, not the agent's data (918ms)\n\
+      \  \u2713  10 [chromium] \u203A tests/fixture-disposal.spec.ts:34:7 \u203A an\
+      \ agent created by a spec does not outlive the test that created it \u203A creates\
+      \ an agent, which exists while its owning test runs (1.8s)\n  \u2713  11 [chromium]\
+      \ \u203A tests/fixture-disposal.spec.ts:51:7 \u203A an agent created by a spec\
+      \ does not outlive the test that created it \u203A and is gone from the API\
+      \ once that test has ended (463ms)\n  \u2713  12 [chromium] \u203A tests/forged-cookie.spec.ts:14:5\
+      \ \u203A a forged session cookie is rejected in a single redirect hop, not a\
+      \ loop (267ms)\n  \u2713  13 [chromium] \u203A tests/login-wall.spec.ts:6:5\
+      \ \u203A unauthenticated /agents redirects to /login, and signing in reaches\
+      \ /agents (702ms)\n  \u2713  14 [chromium] \u203A tests/playground-empty-state.spec.ts:13:5\
+      \ \u203A Playground Overview shows the no-published-configuration empty state\
+      \ (2.2s)\n\n  14 passed (1.5m)\n"
     evidence_digest: 33cfc5919e965f13401ec1693581515b3bc06bf478e485940d4e2b270c04875b
     reviewer: null
     implementer: team-lead (opus-5, session d1c5c98a)
     ran_at: '2026-08-26T21:26:36.451541+00:00'
+# Reconciliation, run 2026-08-26 over 8e864c5..HEAD.
+#
+# NOTE ON HOW THIS WAS RUN: `retrieve.py reconcile TASK-0005 --range ...` crashes
+# with an AttributeError — the `reconcile` subparser declares `task_id`, then the
+# top-level parser declares it again with nargs="?", clobbering it to None. Same
+# root cause as the `retrieve.py TASK-NNNN` defect (docs/harness-defects D3).
+# `reconcile()` was called directly and its output written here verbatim.
+#
+# 20 unpredicted files. The plan (docs/phase2-plan.md §6.5) predicted exactly
+# this shape and called it the mechanism working rather than a failure. Sorted
+# by what they say:
+#
+#   Ledger and evidence, inherent to doing the work at all — not predictable
+#   from a pre-code file list: .harness/tasks/*.yaml, .harness/kickoff.yaml,
+#   .harness/learned/experiences/EXP-0007..0009.yaml, tmp/step0-evidence/*,
+#   docs/harness-defects-2026-08-26.md, docs/phase2-launch-prompt.md.
+#
+#   Genuine prediction misses, each one a thing the plan did not know it needed:
+#     - e2e/global-setup.ts — the preflight. Did not exist as an idea until
+#       teardown was seen failing loudly AFTER leaking a row per test.
+#     - e2e/playwright.config.ts — loads the repo-root .env, discovered only
+#       when the preflight broke INV-QA-0002's own proof command.
+#     - .env.example / .gitignore — the single source for POSTGRES_PORT, and the
+#       repo-root test-results/ directory that silently made every gate record
+#       tree_clean=false.
+#     - frontend/src/lib/types.ts — the paginated response type.
+#
+# The misses cluster in one place: configuration and environment. The prediction
+# was accurate about product code (repository, routes, page, specs) and blind to
+# everything about how the suite finds the database it talks to — which is also
+# where most of this task's real time went.
+reconciliation:
+  ran_at: '2026-08-26T21:28:13.472723+00:00'
+  range: 8e864c5..HEAD
+  predicted_files:
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - frontend/src/lib/api-client.ts
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - frontend/src/app/globals.css
+  - e2e/fixtures.ts
+  - e2e/tests/helpers.ts
+  - e2e/tests/config-versioning.spec.ts
+  - e2e/tests/agents-list.spec.ts
+  - e2e/tests/adversarial-publish.spec.ts
+  - e2e/tests/build-coming-next.spec.ts
+  - e2e/tests/playground-empty-state.spec.ts
+  - e2e/package.json
+  - tests/api/test_agents_pagination.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - e2e/tests/fixture-disposal.spec.ts
+  - e2e/tests/agents-pagination.spec.ts
+  - docs/specs/phase1-contracts.md
+  actual_files:
+  - .env.example
+  - .gitignore
+  - .harness/kickoff.yaml
+  - .harness/learned/experiences/EXP-0007.yaml
+  - .harness/learned/experiences/EXP-0008.yaml
+  - .harness/learned/experiences/EXP-0009.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0005.risk.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - docs/harness-defects-2026-08-26.md
+  - docs/phase2-launch-prompt.md
+  - docs/specs/phase1-contracts.md
+  - e2e/fixtures.ts
+  - e2e/global-setup.ts
+  - e2e/package-lock.json
+  - e2e/package.json
+  - e2e/playwright.config.ts
+  - e2e/tests/adversarial-publish.spec.ts
+  - e2e/tests/agents-list.spec.ts
+  - e2e/tests/agents-pagination.spec.ts
+  - e2e/tests/build-coming-next.spec.ts
+  - e2e/tests/config-versioning.spec.ts
+  - e2e/tests/fixture-disposal.spec.ts
+  - e2e/tests/helpers.ts
+  - e2e/tests/playground-empty-state.spec.ts
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - frontend/src/app/globals.css
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - tests/api/test_agents_pagination.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tmp/step0-evidence/pg_dump.err
+  - tmp/step0-evidence/post-prune-state.txt
+  - tmp/step0-evidence/pre-prune-full.sql
+  - tmp/step0-evidence/pre-prune-state.txt
+  unpredicted:
+  - .env.example
+  - .gitignore
+  - .harness/kickoff.yaml
+  - .harness/learned/experiences/EXP-0007.yaml
+  - .harness/learned/experiences/EXP-0008.yaml
+  - .harness/learned/experiences/EXP-0009.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0005.risk.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - docs/harness-defects-2026-08-26.md
+  - docs/phase2-launch-prompt.md
+  - e2e/global-setup.ts
+  - e2e/package-lock.json
+  - e2e/playwright.config.ts
+  - frontend/src/lib/types.ts
+  - tmp/step0-evidence/pg_dump.err
+  - tmp/step0-evidence/post-prune-state.txt
+  - tmp/step0-evidence/pre-prune-full.sql
+  - tmp/step0-evidence/pre-prune-state.txt
+  unpredicted_contracts: []
+
 commits:
 - de1b109
 - ca3e087
@@ -160,3 +313,91 @@ pr: null
 learned: []
 created_at: '2026-08-26T00:00:00Z'
 updated_at: '2026-08-26T21:26:36.451541+00:00'
+reconciliation:
+  predicted_files:
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - frontend/src/lib/api-client.ts
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - frontend/src/app/globals.css
+  - e2e/fixtures.ts
+  - e2e/tests/helpers.ts
+  - e2e/tests/config-versioning.spec.ts
+  - e2e/tests/agents-list.spec.ts
+  - e2e/tests/adversarial-publish.spec.ts
+  - e2e/tests/build-coming-next.spec.ts
+  - e2e/tests/playground-empty-state.spec.ts
+  - e2e/package.json
+  - tests/api/test_agents_pagination.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - e2e/tests/fixture-disposal.spec.ts
+  - e2e/tests/agents-pagination.spec.ts
+  - docs/specs/phase1-contracts.md
+  actual_files:
+  - .env.example
+  - .gitignore
+  - .harness/kickoff.yaml
+  - .harness/learned/experiences/EXP-0007.yaml
+  - .harness/learned/experiences/EXP-0008.yaml
+  - .harness/learned/experiences/EXP-0009.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0005.risk.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - docs/harness-defects-2026-08-26.md
+  - docs/phase2-launch-prompt.md
+  - docs/specs/phase1-contracts.md
+  - e2e/fixtures.ts
+  - e2e/global-setup.ts
+  - e2e/package-lock.json
+  - e2e/package.json
+  - e2e/playwright.config.ts
+  - e2e/tests/adversarial-publish.spec.ts
+  - e2e/tests/agents-list.spec.ts
+  - e2e/tests/agents-pagination.spec.ts
+  - e2e/tests/build-coming-next.spec.ts
+  - e2e/tests/config-versioning.spec.ts
+  - e2e/tests/fixture-disposal.spec.ts
+  - e2e/tests/helpers.ts
+  - e2e/tests/playground-empty-state.spec.ts
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - frontend/src/app/globals.css
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - tests/api/test_agents_pagination.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tmp/step0-evidence/pg_dump.err
+  - tmp/step0-evidence/post-prune-state.txt
+  - tmp/step0-evidence/pre-prune-full.sql
+  - tmp/step0-evidence/pre-prune-state.txt
+  unpredicted:
+  - .env.example
+  - .gitignore
+  - .harness/kickoff.yaml
+  - .harness/learned/experiences/EXP-0007.yaml
+  - .harness/learned/experiences/EXP-0008.yaml
+  - .harness/learned/experiences/EXP-0009.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0005.risk.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - docs/harness-defects-2026-08-26.md
+  - docs/phase2-launch-prompt.md
+  - e2e/global-setup.ts
+  - e2e/package-lock.json
+  - e2e/playwright.config.ts
+  - frontend/src/lib/types.ts
+  - tmp/step0-evidence/pg_dump.err
+  - tmp/step0-evidence/post-prune-state.txt
+  - tmp/step0-evidence/pre-prune-full.sql
+  - tmp/step0-evidence/pre-prune-state.txt
+  predicted_contracts:
+  - "GET /workspaces/{ws}/agents pagination (additive limit/offset + total \u2014\
+    \ amends docs/specs/phase1-contracts.md \xA76, stated decision not a silent edit)"
+  - Repository.list_agents signature (limit/offset)
+  - e2e fixture ownership and disposal contract
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-26T21:28:13.472723+00:00'
