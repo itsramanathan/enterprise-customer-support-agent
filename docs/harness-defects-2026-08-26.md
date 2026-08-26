@@ -176,6 +176,41 @@ stop describing a later commit. The cost is that it scales badly. `docs/phase2-p
 prior task's gates — including browser QA — after each merge. Across Phase 2's
 slices that is a large and growing tax on work that has not changed.
 
+### D6a — and "re-run the gates" is not what it sounds like
+
+`review.py` refuses any range that does not end at the current HEAD:
+
+```
+refuse: range '37f2bc6..70d9acd' ends at 70d9acd..., but current HEAD is f594328...
+```
+
+The constraint is sound in isolation — a verdict bound to a range that stops
+short of HEAD says nothing about the commits after it. The consequence is not:
+there is **no way to record "this old task's verdict still holds"**. Re-stamping
+TASK-0001's agentic gate requires a verdict labelled over `37f2bc6..HEAD`,
+which includes the whole of TASK-0002 and TASK-0005. The tool can only express
+"someone reviewed everything from there to here".
+
+So the two gates a script can re-run cheaply (developer_loop, browser_qa) are
+not the expensive part. The expensive part is that every prior task's *human*
+verdict must be re-issued over an ever-growing range, and the honest way to do
+that gets more costly with every commit — while the thing being certified has
+not changed at all.
+
+The reviewer re-reviewing TASK-0002 here reached the right method independently
+and said so plainly: isolate the delta since the last recorded state, confirm
+the task's own `predicted_files` are byte-identical (they were), and diff only
+the methods that did change. That is a better use of review effort than
+re-reading 230 unchanged commits — and the harness has nowhere to put it,
+because its only vocabulary is a commit range ending at HEAD.
+
+A fix would need a way to say "verdict V still applies, because the delta since
+it does not touch this task's surfaces" — an explicit re-affirmation carrying
+the delta it was checked against, rather than a fresh verdict over a range
+nobody read.
+
+### D6 resolution taken
+
 Resolved for now the way the owner directed: re-run TASK-0001/0002's gates at
 the current HEAD rather than adding `SANCTIONED_EXCEPTIONS` entries. Flagged
 because the arithmetic gets worse with every task, not better.
