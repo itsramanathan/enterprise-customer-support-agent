@@ -42,6 +42,18 @@ WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 _NOW = datetime(2026, 8, 26, tzinfo=timezone.utc)
 TOTAL_AGENTS = 30
 
+# The server-side ceiling on `limit`, read from the route rather than
+# duplicated, so this test cannot drift from the value actually enforced — a
+# hardcoded copy would keep passing after someone changed the route.
+# Fetched with getattr rather than a plain import ON PURPOSE: while the route
+# has no ceiling, a plain import is a COLLECTION error, which takes this whole
+# file down instead of failing one test. A red test must fail inside a test
+# body.
+def _max_page_size() -> int | None:
+    from enterprise_support_agent.api.routes import v1
+
+    return getattr(v1, "MAX_PAGE_SIZE", None)
+
 
 def _agents(count: int) -> list[AgentRow]:
     """`count` agents in a stable created_at order, so a window assertion
@@ -196,3 +208,45 @@ def test_a_nonsense_limit_is_rejected_rather_than_silently_ignored() -> None:
     for bad in ("0", "-1", "abc"):
         response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents?limit={bad}")
         assert response.status_code == 422, f"limit={bad} was not rejected"
+
+
+def test_an_unbounded_limit_is_rejected_rather_than_honored() -> None:
+    """The ceiling the first pass missed.
+
+    Rejecting `limit=0` closes the front door, but nothing stopped
+    `?limit=1000000`, which re-opens the exact defect this contract exists to
+    close: one request pulls the whole table and the response is unbounded
+    again. A caller cannot be trusted to choose a sane page size — the server
+    owns the ceiling, or there is no ceiling.
+
+    422 rather than a silent clamp, matching how a nonsense `limit` is
+    handled: a caller that asked for 1,000,000 rows and received 200 with no
+    indication is being lied to, and will page incorrectly on the assumption
+    it holds everything.
+    """
+    client = _client(_FakeRepository(_agents(TOTAL_AGENTS)))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents?limit=1000000")
+
+    assert response.status_code == 422, (
+        "an arbitrarily large limit was accepted — the response is unbounded again, which is "
+        "the defect this whole contract exists to close"
+    )
+    assert set(response.json().keys()) == {"code", "message", "request_id"}
+
+
+def test_the_maximum_allowed_limit_is_itself_accepted() -> None:
+    """The boundary is inclusive and usable: whatever ceiling the route
+    enforces must be a value a client can actually request, or the documented
+    maximum is a lie."""
+    maximum = _max_page_size()
+    assert maximum is not None, (
+        "api/routes/v1.py defines no MAX_PAGE_SIZE, so there is no server-owned ceiling on "
+        "`limit` at all and the response is unbounded on request."
+    )
+    client = _client(_FakeRepository(_agents(TOTAL_AGENTS)))
+
+    response = client.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents?limit={maximum}")
+
+    assert response.status_code == 200
+    assert response.json()["total"] == TOTAL_AGENTS
