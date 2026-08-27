@@ -93,28 +93,32 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: aa2dbd7cdf1a0369d914c5d3d24dc149ea8b6bd2
+    head_sha: bc7426c7d5e220aa5c36ea2849539b4fdf783104
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..aa2dbd7 --reviewer reviewer-0005
+    command: review.py TASK-0002 --verdict pass --range 84167cf..bc7426c --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'Fourth review round of this session''s harness repairs, re-issued at HEAD because
-      prior verdicts went stale when repair commits landed (D6a), not because anything previously
-      approved changed. Reviewer verified by RUNNING each new function against adversarial
-      input in a clean shell: 277 harness tests, mypy clean, conditions probe re-checked cold
-      (available: True, agents: 2). Two regressions introduced by the repairs were caught
-      and fixed during the chain: _compose_database_url recreated D5 and would have downgraded
-      genuine browser_qa passes to fail, and count_assertions inflated counts on docstrings
-      then on template-literal opening lines. Range anchored at HEAD only because review.py
-      cannot express a narrower one; the reviewer''s earlier scope statement stands — delta
-      isolation against TASK-0002''s predicted_files (all byte-identical) plus method-level
-      diffing of repository.py, NOT a line-by-line re-read of ~230 commits.'
-    evidence_digest: 33639e087e6046bb4203c71000176cfa0b97d3ca0fa004651b82b5a153c503d0
-    diff_sha256: aba7ca1c7e7c7c9632da4b4f9dfc4e74b9921ce007d43d1d05777f937663fa04
+    evidence: 'Final review round of this session. Reviewer independently reproduced every
+      claim against live execution rather than reading reports: full suite 451 passed/0 failures,
+      mypy clean over 147 files, both risk YAMLs lint clean, and all four real-runner behaviours
+      re-run by hand (pytest all-skipped -> refused; pytest, vitest and playwright real proofs
+      -> accepted). Eleven harness defects fixed across this session, each reproduced before
+      being fixed: duplicate ledger keys; browser proofs unrunnable; kind-vs-proof mismatch;
+      proof amendments (declaration plus diff check); conditions recorded in browser_qa; the
+      gate/ledger deadlock; the AST guard protecting it; three-runner dispatch by location;
+      and proof-liveness blindness to skipped tests, shared by all three runners and predating
+      this session. Two product regressions were caught by review along the way and fixed:
+      pagination hid the newest agent past one page, and offset-without-limit returned the
+      whole table. Two residual limits are named rather than hidden: a proof is a file rather
+      than a test function, so precision depends on the one-file-per-claim convention; and
+      the summary regexes are output-shape dependent, verified safe today and failing closed
+      if a runner changes format.'
+    evidence_digest: 97020df436d06e0f4084eda61c8f5d809f98d02732c686bf315806bb73107da2
+    diff_sha256: fb13da53b1c8e00d4d8e7da3f65324c9eb3baec5cd8163effcd3d2fff80f5127
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-26T23:36:59.255997+00:00'
+    ran_at: '2026-08-27T00:36:39.305151+00:00'
   browser_qa:
     status: pass
     base_sha: 0bd386c58721771ef95cc32e87f56d8556b78a41
@@ -185,4 +189,4 @@ commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-27T00:15:33.674575+00:00'
+updated_at: '2026-08-27T00:36:39.305151+00:00'
