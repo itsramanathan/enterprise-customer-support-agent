@@ -57,7 +57,7 @@ from typing import Any
 from tools.harness import _gate_provenance
 from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
-from tools.harness._store import load_yaml
+from tools.harness._store import load_yaml, write_yaml_atomic
 from tools.harness._yaml import DuplicateKeyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -480,10 +480,8 @@ def _current_head_sha(cwd: Path) -> str | None:
 
 
 def _dump_yaml(path: Path, data: Any) -> None:
-    import yaml
-
-    with path.open("w", encoding="utf-8") as fh:
-        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+    # Fix 06 §2: routed through the shared atomic writer.
+    write_yaml_atomic(path, data)
 
 
 def run_gates_for_task(

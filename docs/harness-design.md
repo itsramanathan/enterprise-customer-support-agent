@@ -276,9 +276,27 @@ inherent to doing the work. The genuine misses clustered in one place —
 and blind to how the test suite finds the database it talks to, which is also
 where most of the task's time went.
 
-**Known defect:** `retrieve.py reconcile TASK-NNNN --range ...` crashes. The
-subparser declares `task_id`, then the top-level parser declares it again with
-`nargs="?"` and clobbers it to `None`. Call `reconcile()` directly until fixed.
+**Fixed (fix 06, docs/harness-fixes/06-retrieve-cli.md):** `retrieve.py`'s CLI
+is two independent parsers dispatched by literally checking `argv[0] ==
+"reconcile"` in `main(argv)` — no `add_subparsers`, no positional shared
+between them. Before this fix, the `reconcile` subparser and the top-level
+parser both declared a `task_id` positional, so argparse tried to resolve
+`retrieve.py TASK-0002` by matching `TASK-0002` as a SUBCOMMAND NAME and
+failed ("invalid choice") — 3 of the 4 forms documented in the module
+docstring did not parse. All four now do:
+
+```
+python3 -m tools.harness.retrieve TASK-0002
+python3 -m tools.harness.retrieve --files docker-compose.yml
+python3 -m tools.harness.retrieve TASK-0002 --diff BASE..HEAD
+python3 -m tools.harness.retrieve reconcile TASK-0002 --range BASE..HEAD
+```
+
+`reconcile --dry-run` prints the block and writes nothing. Every YAML write
+under `tools/harness/` (this one included) now goes through
+`tools.harness._store.write_yaml_atomic` — write to a sibling temp file,
+fsync, `os.replace` — so a crash mid-write leaves the original record
+byte-identical rather than truncated.
 
 ### Commit anchors (fix 04)
 
@@ -430,8 +448,11 @@ python3 -m tools.harness.review TASK-NNNN --verdict pass --range BASE..HEAD --re
 python3 -m tools.harness.risk lint TASK-NNNN
 python3 -m tools.harness.risk verify TASK-NNNN --dry-run   # --dry-run: see §10
 
-# retrieval (NOTE: the documented task-id form does not parse — use --files)
+# retrieval — all four documented forms parse (fix 06)
+python3 -m tools.harness.retrieve TASK-NNNN
 python3 -m tools.harness.retrieve --files <paths>
+python3 -m tools.harness.retrieve TASK-NNNN --diff BASE..HEAD
+python3 -m tools.harness.retrieve reconcile TASK-NNNN --range BASE..HEAD
 ```
 
 `POSTGRES_PORT` lives in the repo-root `.env`, which is what `docker-compose.yml`
@@ -449,7 +470,7 @@ Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
 |---|---|---|
 | D1 | risk.py ran all proofs through pytest | **fixed** |
 | D2 | mutation-surface rule punished strengthening a test | **fixed**, two layers |
-| D3 | `retrieve.py TASK-NNNN` and `reconcile` do not parse | open |
+| D3 | `retrieve.py TASK-NNNN` and `reconcile` do not parse | **fixed** (fix 06) |
 | D4 | one bad import zeroes Playwright's suite-wide collection | open, mitigated by an honest message |
 | D5 | Python side needs `DATABASE_URL` passed by hand | half-fixed — `gate.py`'s conditions probe now reads `.env`; `pytest`'s infra tests still do not |
 | D6 | gate freshness has a half-life of one commit | open, by design |

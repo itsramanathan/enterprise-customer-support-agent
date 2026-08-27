@@ -8,8 +8,11 @@ and the "one .yaml document per file" assumption in one place.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from tools.harness._yaml import load_strict_file
 
@@ -77,3 +80,35 @@ def load_experiences(harness_dir: Path) -> list[dict[str, Any]]:
 
 def load_invariants(harness_dir: Path) -> list[dict[str, Any]]:
     return load_records(harness_dir / "learned" / "invariants", "INV-")
+
+
+def write_yaml_atomic(path: Path, data: Any) -> None:
+    """Write `data` as YAML to `path` atomically (fix 06,
+    docs/harness-fixes/06-retrieve-cli.md §2).
+
+    Every writer under tools/harness/ used to `path.open("w")` and dump
+    straight into the target — a crash mid-dump (disk full, the process
+    killed, an exception raised by the data itself) truncates the file in
+    place with no way back. This writes into a sibling temp file in the
+    SAME directory (so the final `os.replace` is on the same filesystem —
+    required for it to be atomic at all), fsyncs it, then replaces the
+    target in one atomic filesystem operation: `path` is either its OLD
+    complete content or its NEW complete content, never a partial write.
+
+    On any exception before the replace, the temp file is removed and the
+    exception re-raised — the caller sees the same failure it would have
+    without this wrapper, but the target is left exactly as it was.
+    `_store.py` is the one module under tools/harness/ permitted to open a
+    file in write mode (see tests/harness/test_atomic_writes.py's AST
+    rule) — every other writer routes through this function instead."""
+    tmp_path = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise

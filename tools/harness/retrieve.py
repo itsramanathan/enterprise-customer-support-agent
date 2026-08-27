@@ -48,10 +48,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-from tools.harness._store import DEFAULT_HARNESS_DIR, REPO_ROOT, load_experiences, load_invariants, load_tasks
+from tools.harness._store import (
+    DEFAULT_HARNESS_DIR,
+    REPO_ROOT,
+    load_experiences,
+    load_invariants,
+    load_tasks,
+    write_yaml_atomic,
+)
 from tools.harness._yaml import DuplicateKeyError, load_strict_file
+
+_TASK_ID_RE = re.compile(r"^TASK-\d{4}$")
 
 MAX_HITS = 15
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -401,12 +408,23 @@ def _contract_stems(files: list[str]) -> list[str]:
     return sorted({Path(f).stem for f in files if "src/contracts/" in f.replace("\\", "/")})
 
 
-def reconcile(harness_dir: Path, repo_root: Path, task_id: str, range_spec: str) -> dict[str, Any]:
+def reconcile(
+    harness_dir: Path, repo_root: Path, task_id: str, range_spec: str, *, dry_run: bool = False
+) -> dict[str, Any]:
     """Raises `tools.harness._yaml.DuplicateKeyError` (uncaught here, on
     purpose) if `task_id`'s record can't be loaded faithfully — fix 03 §5:
     a tool must never write into a record it could not load faithfully.
     `main()` catches it, prints `refuse: ...`, and exits non-zero WITHOUT
-    reaching the `yaml.safe_dump` write below."""
+    reaching the write below.
+
+    Fix 06 §2/§3: the whole reconciliation block is computed FIRST; the
+    task record is written exactly once, at the very end, via
+    `write_yaml_atomic` — an exception raised anywhere before that single
+    write (a bad range spec, a git failure, `DuplicateKeyError`) leaves the
+    task file byte-identical to what it was before this call, never
+    partially updated. `dry_run=True` computes and returns the block
+    exactly as normal but skips the write entirely — the caller can print
+    it without touching the ledger."""
     task_path = harness_dir / "tasks" / f"{task_id}.yaml"
     task = load_strict_file(task_path) or {}
 
@@ -429,9 +447,9 @@ def reconcile(harness_dir: Path, repo_root: Path, task_id: str, range_spec: str)
         "ran_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    task["reconciliation"] = block
-    with task_path.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(task, f, sort_keys=False)
+    if not dry_run:
+        task["reconciliation"] = block
+        write_yaml_atomic(task_path, task)
 
     return block
 
@@ -478,49 +496,81 @@ def format_report(header: str, result: RetrievalResult) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    subparsers = parser.add_subparsers(dest="command")
+def _normalize_task_id(raw: str) -> str:
+    return raw if raw.startswith("TASK-") else f"TASK-{raw}"
 
-    reconcile_parser = subparsers.add_parser("reconcile", help="reconcile predicted_files against actual changes")
-    reconcile_parser.add_argument("task_id")
-    reconcile_parser.add_argument("--range", required=True, help="BASE..HEAD")
-    reconcile_parser.add_argument("--repo", type=Path, default=REPO_ROOT)
-    reconcile_parser.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR)
 
+def _validate_task_id(raw: str, parser: argparse.ArgumentParser) -> str:
+    """Normalize `raw` (`0002` -> `TASK-0002`) and require the result match
+    `^TASK-\\d{4}$`. A shape that doesn't match after normalization is a
+    PARSE error — `parser.error()`, exit 2, message names the expected
+    shape — not a "no task found" (exit 1, reserved for a well-shaped id
+    that genuinely isn't on disk)."""
+    candidate = _normalize_task_id(raw)
+    if not _TASK_ID_RE.match(candidate):
+        parser.error(f"invalid task id {raw!r} — expected TASK-NNNN (4 digits), e.g. TASK-0002")
+    return candidate
+
+
+def build_retrieve_parser() -> argparse.ArgumentParser:
+    """Fix 06 §1: a standalone parser with no `add_subparsers` and no
+    positional shared with `build_reconcile_parser()` below — the two
+    parsers are dispatched between in `main()` by literally checking
+    `argv[0] == "reconcile"`, never by argparse subcommand resolution
+    (that resolution is exactly what mis-bound `retrieve.py TASK-0002` at
+    HEAD, since the parent parser's own `task_id` positional collided with
+    the `reconcile` subparser's)."""
+    parser = argparse.ArgumentParser(
+        prog="retrieve",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("task_id", nargs="?", help="Task id, e.g. TASK-0002")
     parser.add_argument("--files", nargs="+", default=None, help="Explicit file paths instead of a task id")
     parser.add_argument("--diff", metavar="BASE..HEAD", default=None, help="retrieve against actual git diff")
     parser.add_argument("--repo", type=Path, default=REPO_ROOT)
     parser.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR)
-    args = parser.parse_args()
+    return parser
 
-    if getattr(args, "command", None) == "reconcile":
-        task_id = args.task_id if args.task_id.startswith("TASK-") else f"TASK-{args.task_id}"
-        try:
-            block = reconcile(args.harness_dir, args.repo, task_id, args.range)
-        except DuplicateKeyError as exc:
-            print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
-            return 1
-        print(f"## Reconciliation for {task_id}")
-        print(f"  unpredicted files: {block['unpredicted'] or 'none'}")
-        print(f"  unpredicted contracts: {block['unpredicted_contracts'] or 'none'}")
-        return 0
 
-    if not args.task_id and not args.files:
-        parser.error("provide a task id or --files")
+def build_reconcile_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="retrieve reconcile",
+        description="Reconcile predicted_files against actually-changed files at completion.",
+    )
+    parser.add_argument("task_id")
+    parser.add_argument("--range", required=True, help="BASE..HEAD")
+    parser.add_argument("--repo", type=Path, default=REPO_ROOT)
+    parser.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR)
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print the reconciliation block, write nothing to the task record"
+    )
+    return parser
 
+
+def run_reconcile(args: argparse.Namespace) -> int:
+    try:
+        block = reconcile(args.harness_dir, args.repo, args.task_id, args.range, dry_run=args.dry_run)
+    except DuplicateKeyError as exc:
+        print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
+        return 1
+    print(f"## Reconciliation for {args.task_id}" + (" (dry run, not written)" if args.dry_run else ""))
+    print(f"  unpredicted files: {block['unpredicted'] or 'none'}")
+    print(f"  unpredicted contracts: {block['unpredicted_contracts'] or 'none'}")
+    return 0
+
+
+def run_retrieve(args: argparse.Namespace) -> int:
     if args.task_id:
         tasks = load_tasks(args.harness_dir)
-        task_id = args.task_id if args.task_id.startswith("TASK-") else f"TASK-{args.task_id}"
-        task = next((t for t in tasks if t.get("id") == task_id), None)
+        task = next((t for t in tasks if t.get("id") == args.task_id), None)
         if task is None:
-            print(f"no task found with id {task_id} under {args.harness_dir / 'tasks'}", file=sys.stderr)
+            print(f"no task found with id {args.task_id} under {args.harness_dir / 'tasks'}", file=sys.stderr)
             return 1
         predicted_files = task.get("predicted_files", []) or (args.files or [])
         title = task.get("title", "")
         contracts_touched = task.get("contracts_touched", [])
-        header = f"## Retrieved memory for {task_id}: {title}"
+        header = f"## Retrieved memory for {args.task_id}: {title}"
     else:
         predicted_files = args.files
         title = ""
@@ -537,6 +587,29 @@ def main() -> int:
 
     print(format_report(header, result))
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Fix 06 §1: `argv` is accepted so tests can drive this in-process, but
+    the real defect this fix closes only shows up through argparse's own
+    process-level exit-code/usage-text behavior — see
+    tests/harness/test_retrieve_cli.py, which drives every case via
+    `subprocess.run`, not by calling `main()` directly."""
+    argv = sys.argv[1:] if argv is None else argv
+
+    if argv and argv[0] == "reconcile":
+        reconcile_parser = build_reconcile_parser()
+        args = reconcile_parser.parse_args(argv[1:])
+        args.task_id = _validate_task_id(args.task_id, reconcile_parser)
+        return run_reconcile(args)
+
+    retrieve_parser = build_retrieve_parser()
+    args = retrieve_parser.parse_args(argv)
+    if args.task_id is not None:
+        args.task_id = _validate_task_id(args.task_id, retrieve_parser)
+    if not args.task_id and not args.files:
+        retrieve_parser.error("provide a task id or --files")
+    return run_retrieve(args)
 
 
 if __name__ == "__main__":

@@ -42,9 +42,10 @@ rationale behind each tool named below.
 7. **Browser QA.** Whenever `user_outcome` is browser-observable (almost
    always), a real Playwright run against the live service writes
    `gates.browser_qa` with the same provenance shape.
-8. **Reconcile.** At completion, `retrieve.py --reconcile TASK-NNNN` diffs
-   `predicted_files` against `git diff --name-only` over the task's
-   `commits`, writes `reconciliation:`, and re-runs retrieval over any
+8. **Reconcile.** At completion, `python3 -m tools.harness.retrieve
+   reconcile TASK-NNNN --range BASE..HEAD` diffs `predicted_files` against
+   `git diff --name-only` over the task's `commits`, writes
+   `reconciliation:`, and re-runs retrieval over any
    unpredicted files.
 9. **Status is derived, never hand-set.** `verified` requires every
    required gate to be a provenance-complete `pass` at the task's current

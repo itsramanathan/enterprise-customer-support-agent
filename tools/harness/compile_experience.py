@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from tools.harness._store import load_yaml
+from tools.harness._store import load_yaml, write_yaml_atomic
 from tools.harness._yaml import DuplicateKeyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -38,12 +38,6 @@ EXPERIENCES_DIR = REPO_ROOT / ".harness" / "learned" / "experiences"
 CANDIDATES_DIR = REPO_ROOT / ".harness" / "learned" / "_candidates"
 
 _CORRECTION_RE = re.compile(r"\bfix\b", re.IGNORECASE)
-
-
-def _dump_yaml(path: Path, data: Any) -> str:
-    import yaml
-
-    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=88)
 
 
 def _next_experience_id() -> str:
@@ -160,7 +154,7 @@ def compile_experience(task_id: str, *, tasks_dir: Path | None = None) -> Path |
     }
 
     out_path = CANDIDATES_DIR / f"{exp_id}.yaml"
-    out_path.write_text(_dump_yaml(out_path, candidate), encoding="utf-8")
+    write_yaml_atomic(out_path, candidate)
     print(f"{task_id}: wrote candidate {out_path}")
     return out_path
 

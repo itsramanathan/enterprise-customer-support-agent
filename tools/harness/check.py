@@ -61,8 +61,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from tools.harness._gate_provenance import (
     ATTESTATION_PATHS_REL,
     LEDGER_TASK_RECORD_RE,
@@ -82,6 +80,7 @@ from tools.harness._store import (
     load_invariants,
     load_tasks,
     load_yaml,
+    write_yaml_atomic,
 )
 from tools.harness._yaml import DuplicateKeyError, load_strict_file
 
@@ -575,8 +574,9 @@ def _current_head_sha(cwd: Path) -> str | None:
 
 
 def _dump_yaml(path: Path, data: Any) -> None:
-    with path.open("w", encoding="utf-8") as fh:
-        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+    # Fix 06 §2: routed through the shared atomic writer — a crash mid-dump
+    # must never truncate a ledger record in place.
+    write_yaml_atomic(path, data)
 
 
 # --- 1. schema conformance ---------------------------------------------------

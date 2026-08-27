@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness._proof_runner import Outcome, ReasonCode, _proof_file, proof_kind_for, run_proof
-from tools.harness._store import load_yaml
+from tools.harness._store import load_yaml, write_yaml_atomic
 from tools.harness._yaml import DuplicateKeyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -889,10 +889,8 @@ def _resolve_task(risk: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _dump_yaml(path: Path, data: Any) -> None:
-    import yaml
-
-    with path.open("w", encoding="utf-8") as fh:
-        yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+    # Fix 06 §2: routed through the shared atomic writer.
+    write_yaml_atomic(path, data)
 
 
 def _cmd_lint(args: argparse.Namespace) -> int:
