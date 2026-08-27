@@ -1,5 +1,5 @@
 import { request } from "@playwright/test";
-import { test, expect } from "../fixtures";
+import { test, expect, checkRequiredSeeds } from "../fixtures";
 import { signIn } from "./helpers";
 import { sweepRunNamespace } from "../global-teardown";
 
@@ -27,24 +27,46 @@ test("an agent the fixture creates is named within this run's namespace", async 
   }
 });
 
-test.describe("a spec that declares a mismatched requiresSeed", () => {
-  test.use({
-    requiresSeed: [
+// The `_seedCheck` auto fixture in fixtures.ts is a thin wrapper around
+// `checkRequiredSeeds` — asserting the wrapped function's throw-and-message
+// behavior directly is simpler and more deterministic than trying to
+// observe "a fixture threw before the test body ran, on purpose" through
+// Playwright's own pass/fail reporting (a throwing auto fixture just fails
+// the test outright, which is not itself proof the RIGHT thing was
+// checked). This is the "declares a seed with a deliberately wrong status"
+// case the design calls for, exercised as a direct unit test of the
+// function every `test.use({ requiresSeed })` declaration goes through.
+//
+// Deliberately does NOT assert against SEEDS.demoAgent's status: that row
+// is mutable shared state (any other run, or a human clicking Publish,
+// changes it with no code change — the exact non-reproducibility defect
+// helpers.ts's own comment documents from INV-QA-0001's history). Instead
+// creates a fresh, self-owned agent — "draft" by backend construction,
+// per createAgentThroughUI's own doc comment — so the mismatch this test
+// pins is guaranteed reproducible.
+test("a declared requiresSeed mismatch throws, naming the seed and the mismatch, before any test body could run", async ({
+  page,
+  agents,
+}) => {
+  await signIn(page);
+  const { id } = await agents.create("QA seed mismatch");
+
+  await expect(
+    checkRequiredSeeds([
       {
-        id: "00000000-0000-0000-0000-000000000002",
-        name: "Demo Agent",
-        // Deliberately wrong — the seeded Demo Agent is never archived by
-        // any fixture in this suite.
+        id,
+        // Deliberately wrong — a freshly created agent always starts
+        // "draft", never "archived".
         status: "archived",
       },
-    ],
-  });
+    ]),
+  ).rejects.toThrow(/status: expected "archived", found "draft"/);
+});
 
-  test("fails before the test body runs, naming the seed and the mismatch", async ({ page }) => {
-    // If we get here, the requiresSeed check did not fire.
-    await signIn(page);
-    expect(true, "requiresSeed check did not fail on a deliberately wrong declared status").toBe(false);
-  });
+test("a declared requiresSeed for a nonexistent id throws, naming the seed", async () => {
+  await expect(
+    checkRequiredSeeds([{ id: "00000000-0000-0000-0000-00000000dead" }]),
+  ).rejects.toThrow(/00000000-0000-0000-0000-00000000dead.*does not exist/s);
 });
 
 test("an interrupted run's leaked agent is recovered by the sweep", async ({ page }) => {

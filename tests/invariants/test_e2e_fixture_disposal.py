@@ -191,12 +191,13 @@ def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
 # run owns its state, and seed dependence is declared, not assumed.
 # --------------------------------------------------------------------------
 
-# Constants a spec importing means "this spec depends on a seeded row's
-# current state" — the exact silent dependence fix 11 closes.
-_SEED_CONSTANT_MARKERS = (
-    re.compile(r"\bSEEDED_AGENT_ID\b"),
-    re.compile(r"\bOTHER_AGENT_ID\b"),
-    re.compile(r"\bSEEDED_AGENT_NAME\b"),
+# An actual IMPORT of a seed constant means "this spec depends on a seeded
+# row's current state" — matched against `import { ... } from` specifier
+# lists specifically, not the whole file, so a comment merely NAMING a seed
+# constant (e.g. explaining why a spec does NOT use it — see
+# config-versioning.spec.ts) is not a false positive.
+_SEED_CONSTANT_IMPORT_RE = re.compile(
+    r"import\s*\{[^}]*\b(?:SEEDED_AGENT_ID|OTHER_AGENT_ID|SEEDED_AGENT_NAME)\b[^}]*\}\s*from",
 )
 
 
@@ -209,7 +210,7 @@ def test_every_spec_that_imports_a_seed_constant_declares_requires_seed() -> Non
     offenders: list[str] = []
     for spec in _spec_files():
         source = spec.read_text(encoding="utf-8")
-        if not any(marker.search(source) for marker in _SEED_CONSTANT_MARKERS):
+        if not _SEED_CONSTANT_IMPORT_RE.search(source):
             continue
         if "requiresSeed" not in source:
             offenders.append(spec.relative_to(REPO_ROOT).as_posix())

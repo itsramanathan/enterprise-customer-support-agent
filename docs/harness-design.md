@@ -645,6 +645,66 @@ truth every tool loads a record by.
 
 ---
 
+## 9c. Browser-state ownership (fix 11)
+
+Closes review point #5 (the valid part) and `LIM-e2e-interrupted-run-leak`.
+Step 0 gave each spec fixture-owned agents (`e2e/fixtures.ts`'s `agents`
+fixture, disposed per-test) and gate.py records row counts before/after —
+two gaps remained: silent seed dependence, and an interrupted run's rows
+never reaching that per-test disposal.
+
+**Per-run namespace.** `e2e/fixtures.ts` exports `RUN_ID` —
+`process.env.E2E_RUN_ID`, or 8 random hex characters per worker process if
+unset. `gate.py`'s `run_browser_qa` sets `E2E_RUN_ID` explicitly on the
+Playwright subprocess's environment (`_e2e_run_id()`, same fallback), so
+its own recorded `conditions.run_id` and the namespace fixtures.ts uses
+always agree — a bare `npx playwright test` (no gate) still gets a
+well-formed, if merely random, namespace of its own. Every agent the
+`agents` fixture creates is named `e2e-${RUN_ID}-<local>`
+(`AgentOwner.name`/`.create`); specs pass only a short semantic local name,
+never a full literal — `tests/invariants/test_e2e_fixture_disposal.py`'s
+`test_no_spec_hardcodes_a_run_namespaced_literal_name` guards this.
+
+**Declared seed dependence.** A spec that reads a seeded row's current
+state declares exactly what it expects via
+`test.use({ requiresSeed: [{ id, name?, status? }] })`. An `auto` fixture
+(`_seedCheck`) runs `checkRequiredSeeds` before every test body, regardless
+of whether that test also uses `agents`. The check reads Postgres directly
+— not the tenancy-scoped API — deliberately: a declared seed may live in a
+workspace the spec's own identity is not a member of
+(`cross-tenant.spec.ts`'s `OTHER_AGENT_ID` is exactly this; `seed.py` never
+gives any user membership in `OTHER_WORKSPACE_ID`, since that absence IS
+the fixture). The API's `require_membership` fail-closed behaviour 404s a
+real, undrifted seed the same way it 404s a genuinely deleted one — it
+cannot tell "drifted" from "not visible to this identity" apart, which is
+exactly the distinction this check exists to make. On mismatch it throws
+naming the seed id and the expected vs. actual field, before the test body
+runs. `SEEDS` (id/name for the two seeded agents) moved from
+`tests/helpers.ts` into `fixtures.ts` as the single owner;
+`helpers.ts` re-exports the same three names so existing spec imports
+didn't need to change. `tests/invariants/test_e2e_fixture_disposal.py`'s
+`test_every_spec_that_imports_a_seed_constant_declares_requires_seed`
+guards every spec that imports one of them.
+
+**Interrupted-run sweep.** `e2e/global-teardown.ts` (new, wired as
+`playwright.config.ts`'s `globalTeardown`) exports `sweepRunNamespace(runId
+= RUN_ID)`: deletes `agents WHERE name LIKE 'e2e-${runId}-%' AND id <> ALL
+(PROTECTED)`, logs "leak recovered N" when N > 0 (the steady-state count is
+0, since per-test disposal already ran). It also reports, without
+deleting, `e2e-%` rows belonging to OTHER run ids (`reportOtherRunAgents`)
+— those may be a concurrent run in progress; `E2E_SWEEP_STALE_HOURS=<n>`,
+when set, additionally deletes ones older than n hours.
+`global-setup.ts` prints the same stale-run report before this run's first
+spec creates anything, so a past interrupted run's leak is visible up
+front rather than discovered only when someone happens to run the sweep.
+
+`LIM-e2e-interrupted-run-leak`'s `regression_check` was pointed at this
+fix's own sweep test once it landed, `check.py` confirmed
+`limitation.stale_fixed` fired, and the entry was removed — the fix 09
+forcing function, exercised as designed.
+
+---
+
 ## 10. Known defects, live
 
 Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:

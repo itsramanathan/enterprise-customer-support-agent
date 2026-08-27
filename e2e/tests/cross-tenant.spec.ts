@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../fixtures";
 import { signIn, OTHER_AGENT_ID } from "./helpers";
 
 // Spec §8 assertion 1 / INV-QA-0001: a member of workspace A requesting workspace B's agent
@@ -12,6 +12,13 @@ import { signIn, OTHER_AGENT_ID } from "./helpers";
 // while signed in as the demo user exercises the real cross-tenant path: the agent exists,
 // just not in a workspace this session can see, and the backend must 404 rather than leak
 // that distinction (spec §3: non-membership/cross-tenant is always 404, never 403).
+//
+// Fix 11: this test's whole premise depends on OTHER_AGENT_ID still being named "Other Agent"
+// (the final assertion checks that name never renders) — declare that dependence so a drifted
+// seed (renamed/deleted) fails here, before the test body, with a message naming the seed,
+// instead of failing confusingly at the last assertion below.
+test.use({ requiresSeed: [{ id: OTHER_AGENT_ID, name: "Other Agent" }] });
+
 test("a cross-tenant agent request renders the not-found surface, not the agent's data", async ({ page }) => {
   await signIn(page);
 

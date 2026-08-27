@@ -181,23 +181,6 @@ limitations:
     review_by: "2026-12-01"
   recorded_at: "2026-08-27"
 
-- id: LIM-e2e-interrupted-run-leak
-  title: >-
-    a killed Playwright run never reaches a spec fixture's teardown, so
-    the agents it created stay in the database — seen live in Step 0 (3
-    leaked rows, found by hand; the dev database separately accumulated
-    139 leaked rows before that was pruned)
-  owner: >-
-    repo-owner — e2e/fixtures.ts's per-spec teardown only runs on a
-    completed test; nothing today refuses to start a run, or sweeps
-    stale rows, when a PRIOR run was interrupted before its own teardown
-    could execute
-  disposition:
-    kind: fixed_by
-    fix: "docs/harness-fixes/11-browser-state-ownership.md"
-  regression_check:
-  recorded_at: "2026-08-27"
-
 - id: LIM-task-0005-proof-null-claims
   title: >-
     TASK-0005.risk.yaml carries 13 blocking claims across two surfaces,

@@ -87,10 +87,13 @@ def _setup(tmp_path, monkeypatch, e2e: bool = True):
     _write_task(tasks_dir, task_id, PENDING)
     head = _commit_all(repo, "init")
 
-    def _stub_run(cmd: list[str], cwd: Path) -> tuple[int, str]:
+    def _stub_run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
         # Real git plumbing must still run for real (gate.py's own
         # provenance computation depends on it); only the expensive dev-loop
         # / browser commands (pytest, mypy, npx playwright) are stubbed.
+        # `env` (fix 11: run_browser_qa passes E2E_RUN_ID through it) is
+        # accepted and ignored here — this stub never actually launches
+        # Playwright.
         if cmd[0] == "git":
             proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
             return proc.returncode, proc.stdout + proc.stderr

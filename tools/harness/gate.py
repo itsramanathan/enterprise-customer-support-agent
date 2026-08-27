@@ -44,7 +44,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -149,8 +151,14 @@ class GateResult:
     reason_code: str | None = None
 
 
-def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
-    """Run a command for real and return (returncode, combined output)."""
+def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
+    """Run a command for real and return (returncode, combined output).
+
+    `env`, when given, is the FULL environment for the subprocess (fix 11:
+    `run_browser_qa` passes `{**os.environ, "E2E_RUN_ID": ...}` so the
+    Playwright process it launches agrees with gate.py's own recorded run
+    id) — `None` means "inherit this process's environment unchanged",
+    `subprocess.run`'s own default."""
     try:
         proc = subprocess.run(
             cmd,
@@ -158,6 +166,7 @@ def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
             capture_output=True,
             text=True,
             timeout=600,
+            env=env,
         )
     except FileNotFoundError as exc:
         return 127, f"command not found: {exc}"
@@ -412,21 +421,45 @@ def _describe_conditions(before: dict[str, Any], after: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _e2e_run_id() -> str:
+    """Fix 11 (docs/harness-fixes/11-browser-state-ownership.md): the id
+    that names this run's agent namespace (`e2e-<run_id>-*`). An explicit
+    `E2E_RUN_ID` always wins (lets a developer re-run against a namespace
+    they already know); otherwise 8 lowercase hex characters, matching
+    `e2e/fixtures.ts`'s own fallback so a bare `npx playwright test` (no
+    gate) still gets a well-formed namespace."""
+    explicit = os.environ.get("E2E_RUN_ID")
+    if explicit:
+        return explicit
+    return secrets.token_hex(4)
+
+
 def run_browser_qa(dry_run: bool) -> GateResult:
     e2e_dir = REPO_ROOT / "e2e"
     if not e2e_dir.exists():
         reason = f"e2e/ does not exist at {e2e_dir}; no Playwright suite to run."
         return GateResult(status="skipped", evidence=reason)
 
+    run_id = _e2e_run_id()
+    api_base_url = os.environ.get("E2E_API_BASE_URL", "http://localhost:8000")
+    # gate.py sets E2E_RUN_ID explicitly (never lets the Playwright process
+    # invent its own) so the namespace fixtures.ts names agents with and the
+    # run id recorded in conditions below always agree.
+    subprocess_env = {**os.environ, "E2E_RUN_ID": run_id}
+
     npx = shutil.which("npx")
     base = ["npx", "playwright", "test"] if npx else ["playwright", "test"]
     cmd = base + HEADED_ARGS
-    command_desc = " ".join(cmd) + f" (cwd={e2e_dir})"
+    command_desc = " ".join(cmd) + f" (cwd={e2e_dir}, E2E_RUN_ID={run_id})"
     if dry_run:
-        return GateResult(status="pending", evidence=f"[dry-run] would run: {' '.join(cmd)} (cwd={e2e_dir})", command=command_desc)
+        return GateResult(
+            status="pending",
+            evidence=f"[dry-run] would run: {' '.join(cmd)} (cwd={e2e_dir}, E2E_RUN_ID={run_id})",
+            command=command_desc,
+        )
 
     before = observe_conditions()
-    returncode, output = _run(cmd, e2e_dir)
+    returncode, output = _run(cmd, e2e_dir, env=subprocess_env)
     after = observe_conditions()
 
     status = "pass" if returncode == 0 else "fail"
@@ -435,7 +468,7 @@ def run_browser_qa(dry_run: bool) -> GateResult:
         status=status,
         evidence=evidence,
         command=command_desc,
-        conditions={"before": before, "after": after},
+        conditions={"before": before, "after": after, "run_id": run_id, "api_base_url": api_base_url},
     )
 
 

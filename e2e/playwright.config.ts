@@ -19,6 +19,10 @@ export default defineConfig({
   // Verifies the agents table is reachable before any spec creates a row it would
   // then be unable to delete — see global-setup.ts.
   globalSetup: "./global-setup.ts",
+  // Fix 11: recovers whatever an interrupted run left behind in ITS OWN
+  // namespace (per-test disposal already handles the normal case) — see
+  // global-teardown.ts.
+  globalTeardown: "./global-teardown.ts",
   testDir: "./tests",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

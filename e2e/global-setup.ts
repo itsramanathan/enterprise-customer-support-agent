@@ -1,5 +1,6 @@
 import { Client } from "pg";
-import { databaseFingerprint, databaseUrl } from "./fixtures";
+import { databaseFingerprint, databaseUrl, RUN_ID } from "./fixtures";
+import { reportOtherRunAgents } from "./global-teardown";
 
 // Refuse to start rather than leak.
 //
@@ -28,6 +29,21 @@ export default async function globalSetup(): Promise<void> {
     // enough for a developer to confirm which database the suite is about
     // to run against.
     console.log(`e2e preflight: connected to ${fingerprint}`);
+    console.log(`e2e preflight: this run's namespace is e2e-${RUN_ID}-*`);
+
+    // Fix 11: print the same stale-agent report global-teardown.ts prints,
+    // BEFORE this run's first spec creates anything — an interrupted PAST
+    // run's leak is visible up front rather than only discovered by
+    // whoever happens to run the sweep next.
+    const otherRuns = await reportOtherRunAgents(RUN_ID);
+    if (otherRuns.length > 0) {
+      console.log(
+        `e2e preflight: ${otherRuns.length} agent(s) from other run(s) already present ` +
+          "(a concurrent run, or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n> to let " +
+          "this run's own teardown sweep ones older than n hours): " +
+          otherRuns.map((row) => `${row.name} (${row.created_at})`).join(", "),
+      );
+    }
   } catch (err) {
     throw new Error(
       `e2e preflight: cannot reach the agents table at ${fingerprint}.\n\n` +

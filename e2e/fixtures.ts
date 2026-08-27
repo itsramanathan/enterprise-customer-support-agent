@@ -9,13 +9,45 @@ import { Client } from "pg";
 // (the old shared `createAgent` helper, and an inline creation in config-versioning.spec.ts)
 // that nothing ever cleaned up after.
 
-// Seeded fixture ids from src/enterprise_support_agent/api/seed.py (see tests/helpers.ts for
-// the full provenance comment). Teardown must be structurally incapable of deleting these —
-// they anchor the whole suite's workspace/tenancy assumptions — so they are named here, in the
-// one file that issues DELETEs, and filtered out both in memory and in the SQL itself.
-const SEEDED_AGENT_ID = "00000000-0000-0000-0000-000000000002"; // Demo Agent
-const OTHER_AGENT_ID = "00000000-0000-0000-0000-000000000004"; // Other Agent
-const PROTECTED_AGENT_IDS: readonly string[] = [SEEDED_AGENT_ID, OTHER_AGENT_ID];
+// Seeded fixture ids from src/enterprise_support_agent/api/seed.py. Fix 11: this is now the
+// SINGLE owner of the seed constants — tests/helpers.ts used to keep its own copy
+// (SEEDED_AGENT_ID/SEEDED_AGENT_NAME/OTHER_AGENT_ID) that this file duplicated privately for
+// its own PROTECTED_AGENT_IDS use; two copies of the same three ids is how a rename in one
+// place quietly stops matching the other. helpers.ts now re-exports these instead of defining
+// its own. Teardown must be structurally incapable of deleting them — they anchor the whole
+// suite's workspace/tenancy assumptions — so they are named here, in the one file that issues
+// DELETEs, and filtered out both in memory and in the SQL itself.
+export const SEEDS = {
+  demoAgent: { id: "00000000-0000-0000-0000-000000000002", name: "Demo Agent" },
+  otherAgent: { id: "00000000-0000-0000-0000-000000000004", name: "Other Agent" },
+} as const;
+
+// The demo user (seed.py) `SeededIdentityProvider` authenticates by email only — `secret` is
+// accepted but ignored. helpers.ts's `signIn` uses this to drive the real login FORM; the
+// `requiresSeed` check below uses it to sign in through a plain API call, independent of
+// whatever the test body's own `signIn(page)` does (and possibly before it, since a declared
+// seed must be verified BEFORE the test body runs).
+export const DEMO_USER_EMAIL = "demo@acme.com";
+
+const PROTECTED_AGENT_IDS: readonly string[] = [SEEDS.demoAgent.id, SEEDS.otherAgent.id];
+
+// Fix 11 — per-run namespace (docs/harness-fixes/11-browser-state-ownership.md). gate.py sets
+// E2E_RUN_ID explicitly when it launches Playwright, so its own recorded conditions and this
+// namespace agree on what run created a row; run directly (`npx playwright test`, no gate),
+// each worker process falls back to its own random 8-hex id at import time. Every agent the
+// `agents` fixture creates is named `e2e-${RUN_ID}-<local>` — see `AgentOwner.name` below —
+// so a global sweep (global-teardown.ts) can tell "this run's rows" from a concurrent run's
+// (or a PAST, interrupted run's) rows apart, by a literal, greppable prefix, not by anything
+// tracked only in memory.
+function randomRunId(): string {
+  let hex = "";
+  for (let i = 0; i < 8; i++) {
+    hex += Math.floor(Math.random() * 16).toString(16);
+  }
+  return hex;
+}
+
+export const RUN_ID = process.env.E2E_RUN_ID ?? randomRunId();
 
 // docker-compose.yml publishes the postgres service as `${POSTGRES_PORT:-5432}:5432`, so the
 // host port is whatever POSTGRES_PORT said when the stack came up — 55432 on this machine,
@@ -155,19 +187,105 @@ async function createAgentThroughUI(
 class AgentOwner {
   private readonly ownedIds: string[] = [];
 
-  constructor(private readonly page: Page) {}
+  constructor(
+    private readonly page: Page,
+    readonly runId: string,
+  ) {}
 
-  async create(namePrefix: string): Promise<{ id: string; href: string }> {
+  // Fix 11: the run-namespace prefix in one place. Specs pass only a short
+  // semantic LOCAL name ("QA layout", "QA dirty-state", ...) — never a full
+  // literal agent name — so `e2e-${RUN_ID}-` is impossible to omit or
+  // misspell at a create site (tests/invariants/test_e2e_fixture_disposal.py's
+  // `test_no_spec_hardcodes_a_run_namespaced_literal_name` guards this).
+  name(local: string): string {
+    return `e2e-${this.runId}-${local}`;
+  }
+
+  async create(local: string): Promise<{ id: string; href: string }> {
     // The callback records the id the instant the server confirms creation, so
     // a failure anywhere after that point still leaves the row owned and
     // disposable. Recording after the await returned is what leaked.
-    return createAgentThroughUI(this.page, namePrefix, (id) => {
+    return createAgentThroughUI(this.page, this.name(local), (id) => {
       this.ownedIds.push(id);
     });
   }
 
   ids(): readonly string[] {
     return this.ownedIds;
+  }
+}
+
+// Fix 11 — declared seed dependence. A spec that reads a seeded row's
+// current state (`SEEDS.demoAgent`/`SEEDS.otherAgent`) declares exactly
+// what it expects via `test.use({ requiresSeed: [...] })`; this runs BEFORE
+// the test body (an `auto` fixture) and fails there, naming the seed, the
+// expected state, and the actual state, rather than failing somewhere
+// inside the test with an error that does not obviously point at a
+// drifted seed.
+export interface RequiredSeed {
+  id: string;
+  name?: string;
+  status?: string;
+}
+
+// Exported so seed-dependence.spec.ts can assert its throw-and-message
+// behavior directly (a unit test of the function the `_seedCheck` auto
+// fixture wraps), rather than fighting Playwright's own pass/fail
+// reporting for "a fixture threw before the test body ran, on purpose."
+export async function checkRequiredSeeds(seeds: readonly RequiredSeed[]): Promise<void> {
+  if (seeds.length === 0) return;
+
+  // A direct Postgres read, not the tenancy-scoped API — deliberately, not
+  // for convenience. A declared seed may live in a workspace the spec's own
+  // signed-in identity is NOT a member of: cross-tenant.spec.ts's
+  // OTHER_AGENT_ID is exactly this (seed.py never gives ANY user membership
+  // in OTHER_WORKSPACE_ID — that absence IS the fixture the spec tests
+  // against). The API's `require_membership` fail-closed behavior 404s a
+  // real, undrifted seed the SAME way it 404s a genuinely deleted one — it
+  // cannot tell "drifted" from "not visible to this identity" apart, which
+  // is exactly the distinction this check exists to make. Test
+  // infrastructure, not product code — the same posture `disposeOwnedAgents`
+  // below already takes with its own direct connection. Also runs
+  // independent of, and before, the test body's own `signIn(page)`.
+  const client = new Client({ connectionString: databaseUrl() });
+  try {
+    await client.connect();
+  } catch (err) {
+    throw new Error(
+      `requiresSeed check: could not connect to Postgres at ${databaseUrl()} to verify declared ` +
+        `seed state. Underlying error: ${err}`,
+    );
+  }
+  try {
+    for (const seed of seeds) {
+      const result = await client.query<{ name: string; status: string }>(
+        "SELECT name, status FROM agents WHERE id = $1",
+        [seed.id],
+      );
+      if (result.rowCount === 0) {
+        throw new Error(
+          `requiresSeed: seed agent ${seed.id} (declared via test.use({ requiresSeed })) does not ` +
+            "exist — the seed this spec depends on is missing or its id has drifted.",
+        );
+      }
+      const row = result.rows[0];
+      const mismatches: string[] = [];
+      if (seed.name !== undefined && row.name !== seed.name) {
+        mismatches.push(`name: expected "${seed.name}", found "${row.name}"`);
+      }
+      if (seed.status !== undefined && row.status !== seed.status) {
+        mismatches.push(`status: expected "${seed.status}", found "${row.status}"`);
+      }
+      if (mismatches.length > 0) {
+        throw new Error(
+          `requiresSeed: seed agent ${seed.id} does not match this spec's declared expectation ` +
+            `— ${mismatches.join("; ")}. The seed has drifted (renamed, republished, archived, ` +
+            "deleted) since this spec was written.",
+        );
+      }
+    }
+  } finally {
+    await client.end();
   }
 }
 
@@ -226,10 +344,26 @@ async function disposeOwnedAgents(ownedIds: readonly string[]): Promise<void> {
 // `test.extend(...)` — Playwright's own base `test`, extended with the `agents` fixture below.
 // Every spec that needs an agent imports THIS `test` (never `@playwright/test`'s directly), so
 // disposal is fixture-scoped and still runs even when a test fails part-way through.
-const extendedTest = test.extend<{ agents: AgentOwner }>({
+//
+// `requiresSeed` is a per-spec OPTION (declared via `test.use({ requiresSeed: [...] })`, default
+// empty) rather than a fixture a spec asks for — `_seedCheck` consumes it as an `auto` fixture,
+// so the check runs before every test's body regardless of whether that test also uses `agents`.
+const extendedTest = test.extend<{
+  agents: AgentOwner;
+  requiresSeed: RequiredSeed[];
+  _seedCheck: void;
+}>({
+  requiresSeed: [[], { option: true }],
+  _seedCheck: [
+    async ({ requiresSeed }, use) => {
+      await checkRequiredSeeds(requiresSeed);
+      await use();
+    },
+    { auto: true },
+  ],
   // eslint-disable-next-line no-empty-pattern
   agents: async ({ page }, use) => {
-    const owner = new AgentOwner(page);
+    const owner = new AgentOwner(page, RUN_ID);
     await use(owner);
     await disposeOwnedAgents(owner.ids());
   },
