@@ -44,8 +44,8 @@ agent: team-lead (opus-5, session d1c5c98a)
 gates:
   developer_loop:
     status: pass
-    base_sha: 21a4c9a9605b4f61149258bea38475128fb2c22a
-    head_sha: 21a4c9a9605b4f61149258bea38475128fb2c22a
+    base_sha: 447699c100baa99336e72cff9e83eb887c3ca648
+    head_sha: 447699c100baa99336e72cff9e83eb887c3ca648
     tree_clean: true
     command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy src
       tools/harness tests; npm run lint; npm run typecheck; npm run test
@@ -64,7 +64,7 @@ gates:
       \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
       \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
       \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n451 passed,\
-      \ 22 warnings in 26.74s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness\
+      \ 22 warnings in 20.18s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness\
       \ tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default\
       \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286: note: By default\
@@ -74,14 +74,14 @@ gates:
       \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
       \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
       \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  17:41:11\n\
-      \   Duration  134ms (transform 199ms, setup 0ms, import 249ms, tests 41ms, environment\
+      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  19:34:29\n\
+      \   Duration  122ms (transform 200ms, setup 0ms, import 234ms, tests 38ms, environment\
       \ 0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
-    evidence_digest: 0dade364e406bb006997fb5b6b5596338b4f343df5e730cf80258ff248ba97fb
+    evidence_digest: f8c3fd6fd548b49d63343845ce092258e93cb7891d9bbb64f5d4d552f5bddf29
     conditions: null
     reviewer: null
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-27T00:42:36.464621+00:00'
+    ran_at: '2026-08-27T02:36:01.508126+00:00'
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
@@ -100,51 +100,51 @@ gates:
     ran_at: '2026-08-27T02:30:16.343705+00:00'
   browser_qa:
     status: pass
-    base_sha: 21a4c9a9605b4f61149258bea38475128fb2c22a
-    head_sha: 21a4c9a9605b4f61149258bea38475128fb2c22a
+    base_sha: 447699c100baa99336e72cff9e83eb887c3ca648
+    head_sha: 447699c100baa99336e72cff9e83eb887c3ca648
     tree_clean: true
     command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
-    evidence: "◇ injected env (0) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]\n\
-      \nRunning 14 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ enable\
-      \ debugging { debug: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
+    evidence: "◇ injected env (0) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env'\
+      \ }\n\nRunning 14 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘\
+      \ suppress logs { quiet: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
       \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (3.3s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7\
+      \ the last-saved draft, not the dirty value (2.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7\
       \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (3.7s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7\
+      \ the active published version (3.5s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7\
       \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.7s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
+      \ and Playground Overview agree nothing is live (3.4s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
       \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.9s)\n  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created\
+      \ (1.6s)\n  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created\
       \ agent is visible on the default page even when the workspace holds more agents than\
-      \ fit on one page (29.0s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:78:5\
-      \ › paging through the list reaches every agent this test created, exactly once (29.7s)\n\
+      \ fit on one page (33.8s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:78:5\
+      \ › paging through the list reaches every agent this test created, exactly once (33.5s)\n\
       \  ✓   7 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders\
-      \ its phase-labelled coming-next card (1.7s)\n  ✓   8 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.4s)\n\
+      \ its phase-labelled coming-next card (2.0s)\n  ✓   8 [chromium] › tests/config-versioning.spec.ts:18:5\
+      \ › saving a draft never moves the active published version; publishing does (3.1s)\n\
       \  ✓   9 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (979ms)\n  ✓  10 [chromium] ›\
+      \ renders the not-found surface, not the agent's data (700ms)\n  ✓  10 [chromium] ›\
       \ tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec does not outlive\
       \ the test that created it › creates an agent, which exists while its owning test runs\
-      \ (1.7s)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:51:7 › an agent created\
+      \ (1.6s)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:51:7 › an agent created\
       \ by a spec does not outlive the test that created it › and is gone from the API once\
-      \ that test has ended (506ms)\n  ✓  12 [chromium] › tests/forged-cookie.spec.ts:14:5\
-      \ › a forged session cookie is rejected in a single redirect hop, not a loop (284ms)\n\
+      \ that test has ended (445ms)\n  ✓  12 [chromium] › tests/forged-cookie.spec.ts:14:5\
+      \ › a forged session cookie is rejected in a single redirect hop, not a loop (196ms)\n\
       \  ✓  13 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
-      \ to /login, and signing in reaches /agents (770ms)\n  ✓  14 [chromium] › tests/playground-empty-state.spec.ts:13:5\
-      \ › Playground Overview shows the no-published-configuration empty state (2.2s)\n\n\
-      \  14 passed (1.4m)\n\n\n[conditions] row counts before -> after\n  tables observed:\
+      \ to /login, and signing in reaches /agents (1.1s)\n  ✓  14 [chromium] › tests/playground-empty-state.spec.ts:13:5\
+      \ › Playground Overview shows the no-published-configuration empty state (2.0s)\n\n\
+      \  14 passed (1.5m)\n\n\n[conditions] row counts before -> after\n  tables observed:\
       \ 7\n  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n  \
-      \  audit_events: 13113 -> 13180"
-    evidence_digest: 9e6432c8aada19ad2ec7bef1ec1ca1934f260d95a9cc5e7aa59d73d3327a2fd3
+      \  audit_events: 13822 -> 13895"
+    evidence_digest: 898e0fca5bab57aa6d92d0d5eb6dff158c1153cb727e194a13fc9545c0a93042
     conditions:
       before:
         available: true
         dsn: postgresql://***@localhost:55432/support_agent
         row_counts:
           agent_config_versions: 0
-          agents: 5
+          agents: 2
           alembic_version: 1
-          audit_events: 13113
+          audit_events: 13822
           users: 1
           workspace_memberships: 1
           workspaces: 2
@@ -153,15 +153,15 @@ gates:
         dsn: postgresql://***@localhost:55432/support_agent
         row_counts:
           agent_config_versions: 0
-          agents: 5
+          agents: 2
           alembic_version: 1
-          audit_events: 13180
+          audit_events: 13895
           users: 1
           workspace_memberships: 1
           workspaces: 2
     reviewer: null
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-27T00:42:36.464621+00:00'
+    ran_at: '2026-08-27T02:36:01.508126+00:00'
 commits:
 - de1b109
 - ca3e087
@@ -178,7 +178,7 @@ commits:
 pr: null
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-27T02:30:16.343705+00:00'
+updated_at: '2026-08-27T02:36:01.508126+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
