@@ -3,16 +3,19 @@ scope:
   repo: enterprise-customer-support-agent
   area: multi-agent-shared-working-tree
   files:
-    - docker-compose.yml
-    - .git/index
+  - docker-compose.yml
+  - .git/index
 trigger:
   when:
-    - multiple agents are about to edit the same file concurrently in a shared working tree
-    - an edit against a shared config file (compose, env, schema) fails mid-write or reports a stale-state conflict
-    - a config value's default happens to be correct and is being used as evidence nothing is wrong
-    - any commit is made while another agent may be working in the same tree
-    - a commit is about to run as `git add <paths> && git commit`
-    - a commit's file list is wider than what its message describes
+  - multiple agents are about to edit the same file concurrently in a shared working 
+    tree
+  - an edit against a shared config file (compose, env, schema) fails mid-write or 
+    reports a stale-state conflict
+  - a config value's default happens to be correct and is being used as evidence nothing
+    is wrong
+  - any commit is made while another agent may be working in the same tree
+  - a commit is about to run as `git add <paths> && git commit`
+  - a commit's file list is wider than what its message describes
 mistake: >
   Two incidents, one cause. (1) Three agents edited docker-compose.yml
   concurrently in a shared working tree. An edit failed mid-write against a
@@ -72,5 +75,5 @@ confidence: high
 times_prevented: 0
 created_at: 2026-08-22
 last_verified: 2026-08-22  # merged EXP-0006 candidate (shared git index) in on 2026-08-22
-superseded_by: null
+superseded_by:
 state: ACTIVE

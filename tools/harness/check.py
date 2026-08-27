@@ -82,7 +82,7 @@ from tools.harness._store import (
     load_yaml,
     write_yaml_atomic,
 )
-from tools.harness._yaml import DuplicateKeyError, load_strict_file
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -812,12 +812,19 @@ def _invariant_path(harness_dir: Path, invariant_id: str) -> Path:
 
 
 def _stamp_invariant(harness_dir: Path, invariant_id: str, **fields: Any) -> None:
+    # Fix 07 §2: load_roundtrip/dump_roundtrip (not load_yaml/_dump_yaml) —
+    # check.py --write owns only proof_status, last_verified*, stale*,
+    # interpreter, python_version on an invariant record; `record.update`
+    # mutates only those keys on the loaded CommentedMap, preserving every
+    # comment/blank-line/quote-style on everything else (statement,
+    # derived_from, severity, ...) — this is the fix for the comment-loss
+    # gap flagged during fix05b's INV-QA-0002 repoint.
     path = _invariant_path(harness_dir, invariant_id)
     if not path.exists():
         return
-    record = load_yaml(path)
+    record = load_roundtrip(path)
     record.update(fields)
-    _dump_yaml(path, record)
+    dump_roundtrip(path, record)
 
 
 def check_proof_liveness(

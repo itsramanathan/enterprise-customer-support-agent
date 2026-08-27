@@ -1,3 +1,65 @@
+# Restored 2026-08-27 (fix 07 §5, docs/harness-fixes/07-record-preservation.md):
+# this header (DEC-0005-A..E) was present when TASK-0005 was in-progress
+# (commit c9e8a3728f836182e37f220efcf05493dc665a9d) and lost by the next
+# ledger-only write, which rebuilt the record with yaml.safe_dump — the exact
+# defect fix 07 closes. Restored verbatim from that commit; no value changed.
+# TASK-0005 — Step 0 hardening, proposed 2026-08-26.
+#
+# Root cause shared by both halves: fixture growth is unbounded and the
+# surface that displays it is unbounded too. The Phase 2 plan's 2026-08-26
+# addendum (docs/phase2-plan.md, "Addendum — two defects found during the
+# Phase 2 handoff") records both as Phase 2 prerequisites; this task is
+# where they land.
+#
+# Deliberately NOT in this task: a product DELETE-agent route. Teardown is
+# test infrastructure and disposes of its own rows via a direct Postgres
+# connection. Adding hard-delete to the product would contradict the
+# archive-as-removal design frozen in docs/specs/phase1-contracts.md §3-§4,
+# enroll a new route in I1/I2/I3/I6 plus browser coverage, and amend the
+# frozen §6 surface — all driven by test debt rather than a product need.
+# Decided with the repository owner, 2026-08-26.
+#
+# Pruning the already-leaked 122 rows out of the dev database is an
+# operations step, not part of this task: there is no honest failing test
+# for "the dev database holds junk rows" (a row-count assertion is
+# environment-dependent and goes red again after every e2e run until the
+# fixture fix lands). It is evidenced instead — pre-prune pg_dump plus
+# counts under tmp/step0-evidence/ — and sequenced AFTER both RED tests are
+# written and failing, so the live specimen outlives the reproducers that
+# replace it.
+# Ledger decisions for this task (docs/specs/phase1-contracts.md line 4 requires a
+# change to that document to be stated here, not merely edited in):
+#
+# DEC-0005-A — `GET .../agents` gains optional `limit`/`offset` plus an additive
+#   `total`. Recorded as spec §6.1. Additive: a caller sending no parameters gets
+#   the response it always got, so no existing client can observe the change.
+#
+# DEC-0005-B — `limit` carries a SERVER-OWNED maximum (MAX_PAGE_SIZE = 200),
+#   rejecting above it with 422 rather than clamping. A caller-chosen page size
+#   with no ceiling is not pagination; clamping silently would let a caller
+#   believe it held every row when it held 200.
+#
+# DEC-0005-C — ORDER BY gains `a.id` as a tiebreaker. Consequence worth stating
+#   plainly rather than burying: this also makes the UNPAGINATED response's order
+#   deterministic among rows sharing a `created_at`, where it was previously
+#   whatever Postgres chose. Same rows, same count, same shape — but "byte-
+#   identical" is the load-bearing word in the additive-compatibility claim, and
+#   strictly the ordering of ties may now differ from before. The change is
+#   strictly toward determinism, and stable ordering is a precondition for paging
+#   at all, so it is accepted knowingly.
+#
+# DEC-0005-D — NO product DELETE-agent route. e2e teardown disposes of its own
+#   rows through a direct Postgres connection. A delete endpoint would contradict
+#   the archive-as-removal design (spec §3/§4), enroll a new route in I1/I2/I3/I6
+#   plus browser coverage, and amend the frozen §6 surface — all driven by test
+#   debt rather than a product need. Decided with the repository owner.
+#
+# DEC-0005-E — Pruning the 139 already-leaked agents from the dev database was an
+#   OPERATIONS step, evidenced under tmp/step0-evidence/, not a task commit:
+#   there is no honest failing test for "the dev database holds junk rows".
+#   Sequenced after the RED tests so the specimen outlived the reproducers that
+#   replace it, and both REDs were re-run afterwards to prove they were not
+#   artifacts of the polluted state.
 id: TASK-0005
 phase: 2
 title: Step 0 hardening — e2e fixture disposal and agents-list pagination
@@ -9,8 +71,8 @@ user_outcome: 'Today the agents list renders every agent a workspace has ever he
   exist. Separately but from the same root cause: an e2e run no longer leaves its agents behind,
   so the dashboard a human opens after a test run looks the way it did before it.'
 contracts_touched:
-- GET /workspaces/{ws}/agents pagination (additive limit/offset + total — amends docs/specs/phase1-contracts.md
-  §6, stated decision not a silent edit)
+- GET /workspaces/{ws}/agents pagination (additive limit/offset + total — amends 
+  docs/specs/phase1-contracts.md §6, stated decision not a silent edit)
 - Repository.list_agents signature (limit/offset)
 - e2e fixture ownership and disposal contract
 predicted_files:
@@ -39,7 +101,7 @@ retrieval:
   - INV-DB-0001
   - INV-SEC-0001
   skills: []
-worktree: null
+worktree:
 agent: team-lead (opus-5, session d1c5c98a)
 gates:
   developer_loop:
@@ -47,39 +109,38 @@ gates:
     base_sha: 447699c100baa99336e72cff9e83eb887c3ca648
     head_sha: 447699c100baa99336e72cff9e83eb887c3ca648
     tree_clean: true
-    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy src
-      tools/harness tests; npm run lint; npm run typecheck; npm run test
-    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................\
-      \ [ 15%]\n........................................................................ [\
-      \ 31%]\n........................................................................ [ 47%]\n\
-      ........................................................................ [ 63%]\n........................................................................\
-      \ [ 79%]\n........................................................................ [\
-      \ 95%]\n...................                                                      [100%]\n\
-      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
-      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:\
-      \ Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
-      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:\
-      \ 11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:\
-      \ 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:\
-      \ StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'\
-      \ instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n--\
-      \ Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n451 passed,\
-      \ 22 warnings in 20.18s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness\
-      \ tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default\
-      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
-      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:286: note: By default\
-      \ the bodies of untyped functions are not checked, consider using --check-untyped-defs\
-      \  [annotation-unchecked]\nSuccess: no issues found in 147 source files\n\n\n$ npm run\
-      \ lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck\
-      \ (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm\
-      \ run test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN \
-      \ v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tests; npm run lint; npm run typecheck; npm run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [ 15%]\n........................................................................ [ 31%]\n\
+      ........................................................................ [ 47%]\n........................................................................
+      [ 63%]\n........................................................................ [ 79%]\n\
+      ........................................................................ [ 95%]\n...................\
+      \                                                      [100%]\n===============================
+      warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n-- Docs:
+      https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n451 passed, 22 warnings
+      in 20.18s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness tests (cwd=.)\n\
+      exit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default the bodies
+      of untyped functions are not checked, consider using --check-untyped-defs  [annotation-unchecked]\n\
+      tests/harness/test_gate_fail_closed.py:286: note: By default the bodies of untyped functions
+      are not checked, consider using --check-untyped-defs  [annotation-unchecked]\nSuccess:
+      no issues found in 147 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n>
+      frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n\
+      > frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\
+      \n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
       \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  19:34:29\n\
-      \   Duration  122ms (transform 200ms, setup 0ms, import 234ms, tests 38ms, environment\
-      \ 0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+      \   Duration  122ms (transform 200ms, setup 0ms, import 234ms, tests 38ms, environment
+      0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
     evidence_digest: f8c3fd6fd548b49d63343845ce092258e93cb7891d9bbb64f5d4d552f5bddf29
-    conditions: null
-    reviewer: null
+    conditions:
+    reviewer:
     implementer: team-lead (opus-5, session d1c5c98a)
     ran_at: '2026-08-27T02:36:01.508126+00:00'
   agentic_loop:
@@ -87,12 +148,13 @@ gates:
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
     head_sha: 8d6ea80c3182cb9325fa185fba4c37fce8c18f56
     tree_clean: true
-    command: review.py TASK-0005 --verdict pass --range 8e864c5..8d6ea80 --reviewer reviewer-0005
-      (sonnet, session d1c5c98a)
-    evidence: Re-issued after a docs-only commit (the session dream, docs/dreams/2026-08-26-step0-harness-dream.md,
-      0 code). Nothing previously reviewed changed; the reviewer's last verdict at bc7f75a
-      and its scope statements stand. Recorded to keep the ledger consistent with the freshness
-      rule rather than to work around it.
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..8d6ea80 --reviewer 
+      reviewer-0005 (sonnet, session d1c5c98a)
+    evidence: Re-issued after a docs-only commit (the session dream, 
+      docs/dreams/2026-08-26-step0-harness-dream.md, 0 code). Nothing previously 
+      reviewed changed; the reviewer's last verdict at bc7f75a and its scope statements 
+      stand. Recorded to keep the ledger consistent with the freshness rule rather than 
+      to work around it.
     evidence_digest: 3612a61a487e55250abab809c8628dd7da0125f8f0e46c173ac8dab4debcf082
     diff_sha256: 8468cbcf355d456ec8f6548326a64114726d07c56aae8cfd40c15d4c7326152c
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
@@ -103,38 +165,38 @@ gates:
     base_sha: 447699c100baa99336e72cff9e83eb887c3ca648
     head_sha: 447699c100baa99336e72cff9e83eb887c3ca648
     tree_clean: true
-    command: npx playwright test --headed --workers=1 (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
-    evidence: "◇ injected env (0) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env'\
-      \ }\n\nRunning 14 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘\
-      \ suppress logs { quiet: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7\
-      \ › adversarial: publish surface › publishing with an unsaved edit in the form publishes\
-      \ the last-saved draft, not the dirty value (2.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7\
-      \ › adversarial: publish surface › navigating away mid-edit and back never lies about\
-      \ the active published version (3.5s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7\
-      \ › adversarial: publish surface › archiving a published agent: the agents-list card\
-      \ and Playground Overview agree nothing is live (3.4s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5\
-      \ › a freshly created agent card renders with correct text and non-collapsed layout\
-      \ (1.6s)\n  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created\
-      \ agent is visible on the default page even when the workspace holds more agents than\
-      \ fit on one page (33.8s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:78:5\
-      \ › paging through the list reaches every agent this test created, exactly once (33.5s)\n\
-      \  ✓   7 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders\
-      \ its phase-labelled coming-next card (2.0s)\n  ✓   8 [chromium] › tests/config-versioning.spec.ts:18:5\
-      \ › saving a draft never moves the active published version; publishing does (3.1s)\n\
-      \  ✓   9 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request\
-      \ renders the not-found surface, not the agent's data (700ms)\n  ✓  10 [chromium] ›\
-      \ tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec does not outlive\
-      \ the test that created it › creates an agent, which exists while its owning test runs\
-      \ (1.6s)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:51:7 › an agent created\
-      \ by a spec does not outlive the test that created it › and is gone from the API once\
-      \ that test has ended (445ms)\n  ✓  12 [chromium] › tests/forged-cookie.spec.ts:14:5\
-      \ › a forged session cookie is rejected in a single redirect hop, not a loop (196ms)\n\
-      \  ✓  13 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects\
-      \ to /login, and signing in reaches /agents (1.1s)\n  ✓  14 [chromium] › tests/playground-empty-state.spec.ts:13:5\
-      \ › Playground Overview shows the no-published-configuration empty state (2.0s)\n\n\
-      \  14 passed (1.5m)\n\n\n[conditions] row counts before -> after\n  tables observed:\
-      \ 7\n  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n  \
-      \  audit_events: 13822 -> 13895"
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e)
+    evidence: "◇ injected env (0) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env'
+      }\n\nRunning 14 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ suppress
+      logs { quiet: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7 ›
+      adversarial: publish surface › publishing with an unsaved edit in the form publishes
+      the last-saved draft, not the dirty value (2.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (3.5s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (3.4s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (1.6s)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (33.8s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:78:5 › paging through
+      the list reaches every agent this test created, exactly once (33.5s)\n  ✓   7 [chromium]
+      › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders its phase-labelled
+      coming-next card (2.0s)\n  ✓   8 [chromium] › tests/config-versioning.spec.ts:18:5 ›
+      saving a draft never moves the active published version; publishing does (3.1s)\n  ✓\
+      \   9 [chromium] › tests/cross-tenant.spec.ts:15:5 › a cross-tenant agent request renders
+      the not-found surface, not the agent's data (700ms)\n  ✓  10 [chromium] › tests/fixture-disposal.spec.ts:34:7
+      › an agent created by a spec does not outlive the test that created it › creates an
+      agent, which exists while its owning test runs (1.6s)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:51:7
+      › an agent created by a spec does not outlive the test that created it › and is gone
+      from the API once that test has ended (445ms)\n  ✓  12 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (196ms)\n\
+      \  ✓  13 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects
+      to /login, and signing in reaches /agents (1.1s)\n  ✓  14 [chromium] › tests/playground-empty-state.spec.ts:13:5
+      › Playground Overview shows the no-published-configuration empty state (2.0s)\n\n  14
+      passed (1.5m)\n\n\n[conditions] row counts before -> after\n  tables observed: 7\n \
+      \ CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n    audit_events:
+      13822 -> 13895"
     evidence_digest: 898e0fca5bab57aa6d92d0d5eb6dff158c1153cb727e194a13fc9545c0a93042
     conditions:
       before:
@@ -159,7 +221,7 @@ gates:
           users: 1
           workspace_memberships: 1
           workspaces: 2
-    reviewer: null
+    reviewer:
     implementer: team-lead (opus-5, session d1c5c98a)
     ran_at: '2026-08-27T02:36:01.508126+00:00'
 commits:
@@ -175,7 +237,7 @@ commits:
 - ff9c0fc
 - 73c930d
 - 995c68a
-pr: null
+pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
 updated_at: '2026-08-27T02:36:01.508126+00:00'
@@ -260,8 +322,8 @@ reconciliation:
   - tmp/step0-evidence/pre-prune-full.sql
   - tmp/step0-evidence/pre-prune-state.txt
   predicted_contracts:
-  - GET /workspaces/{ws}/agents pagination (additive limit/offset + total — amends docs/specs/phase1-contracts.md
-    §6, stated decision not a silent edit)
+  - GET /workspaces/{ws}/agents pagination (additive limit/offset + total — amends 
+    docs/specs/phase1-contracts.md §6, stated decision not a silent edit)
   - Repository.list_agents signature (limit/offset)
   - e2e fixture ownership and disposal contract
   actual_contracts: []

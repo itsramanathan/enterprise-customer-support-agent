@@ -171,6 +171,45 @@ def _make_yaml() -> YAML:
     return y
 
 
+def _make_rt_yaml() -> YAML:
+    """Fix 07: `_make_yaml()` plus the two settings that matter ONLY for a
+    round-trip WRITE path (`load_roundtrip`/`dump_roundtrip`) — never for
+    `load_strict`'s plain-dict readers, which every other tool in the
+    harness still depends on returning exactly the types they do today.
+    `preserve_quotes=True` is a LOAD-time setting: turning it on globally
+    would make `load_strict` start returning ruamel's
+    `SingleQuotedScalarString`/`DoubleQuotedScalarString` (str SUBCLASSES)
+    through `_to_plain` instead of plain `str` for every quoted scalar in
+    every record any reader loads — a type change with no test coverage
+    and no reason to make it. Kept in a separate constructor instead of a
+    flag on `_make_yaml` so that boundary can never blur by one caller
+    forgetting to pass `roundtrip=False`. `width=88` matches every writer's
+    former `yaml.safe_dump(..., width=88)` call."""
+    y = _make_yaml()
+    y.preserve_quotes = True
+    y.width = 88
+    return y
+
+
+def _load_with_duplicate_check(y: YAML, text: str, path: Path | None) -> Any:
+    """Shared by `load_strict` and `load_roundtrip`: parse with `y`,
+    normalising ruamel's own `DuplicateKeyError` into this module's stable
+    `(path, key, line, column, parent)` shape either way — a writer that
+    switches from `load_strict`/`load_yaml` to `load_roundtrip` (fix 07 §2)
+    must keep the exact same `except DuplicateKeyError` refuse-path it had
+    before; this is what makes that true."""
+    try:
+        return y.load(text)
+    except _RuamelDuplicateKeyError as exc:
+        mark = exc.problem_mark
+        line0 = mark.line if mark is not None else 0
+        column = (mark.column + 1) if mark is not None else 0
+        lines = text.splitlines()
+        key = _extract_key_from_line(lines[line0]) if 0 <= line0 < len(lines) else "?"
+        parent = _find_parent_path(text, line0)
+        raise DuplicateKeyError(path=path, key=key, line=line0 + 1, column=column, parent=parent) from exc
+
+
 def load_strict(text: str, *, path: Path | None = None) -> Any:
     """Parses `text` with ruamel's round-trip loader
     (`allow_duplicate_keys=False`) and returns plain `dict`/`list`
@@ -180,16 +219,7 @@ def load_strict(text: str, *, path: Path | None = None) -> Any:
     distinguish via `except DuplicateKeyError` vs. a broader
     `except Exception`."""
     y = _make_yaml()
-    try:
-        raw = y.load(text)
-    except _RuamelDuplicateKeyError as exc:
-        mark = exc.problem_mark
-        line0 = mark.line if mark is not None else 0
-        column = (mark.column + 1) if mark is not None else 0
-        lines = text.splitlines()
-        key = _extract_key_from_line(lines[line0]) if 0 <= line0 < len(lines) else "?"
-        parent = _find_parent_path(text, line0)
-        raise DuplicateKeyError(path=path, key=key, line=line0 + 1, column=column, parent=parent) from exc
+    raw = _load_with_duplicate_check(y, text, path)
     return _to_plain(raw)
 
 
@@ -200,9 +230,33 @@ def load_strict_file(path: Path) -> Any:
 
 
 def load_roundtrip(path: Path) -> CommentedMap:
-    """Fix 07's entry point: returns ruamel's own `CommentedMap`,
-    preserving comments/anchors/key-ordering for a later round-trip write.
-    Not used by fix 03's readers — those go through `load_strict`/
-    `load_strict_file`, which convert to plain types."""
-    y = _make_yaml()
-    return y.load(path.read_text(encoding="utf-8"))
+    """Fix 07's entry point for writers: returns ruamel's own
+    `CommentedMap`, preserving comments/anchors/key-ordering/quote-style
+    for a later round-trip write via `dump_roundtrip`. Raises
+    `DuplicateKeyError` exactly like `load_strict`/`load_yaml` — a writer
+    switched over to this function keeps its existing
+    `except DuplicateKeyError: refuse` path unchanged (fix 03 §5). Not
+    used by fix 03's plain readers — those go through `load_strict`/
+    `load_strict_file`, which convert to plain types via `_to_plain`."""
+    y = _make_rt_yaml()
+    text = path.read_text(encoding="utf-8")
+    return _load_with_duplicate_check(y, text, path)
+
+
+def dump_roundtrip(path: Path, data: Any) -> None:
+    """Fix 07's entry point for writers: dumps `data` — a `CommentedMap`
+    loaded via `load_roundtrip` and mutated in place (comments/order/quote
+    style preserved for every key the caller didn't touch), or an ordinary
+    `dict` for a record with nothing to preserve (a fresh record, or one
+    that's fully regenerated each run, e.g. `evals/README.yaml`) —
+    atomically, via `tools.harness._store._atomic_write`. Imported
+    locally rather than at module level: `_store.py` already imports FROM
+    this module at its own module level (`load_strict_file`, and now this
+    function), so an unconditional `_store` import here would be a
+    circular import; deferring it to call time means by the time this
+    function is actually invoked, `_store` is already fully loaded either
+    way."""
+    from tools.harness._store import _atomic_write
+
+    y = _make_rt_yaml()
+    _atomic_write(path, lambda fh: y.dump(data, fh))

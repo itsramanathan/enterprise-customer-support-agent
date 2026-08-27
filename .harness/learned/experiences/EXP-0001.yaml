@@ -3,13 +3,13 @@ scope:
   repo: enterprise-customer-support-agent
   area: frontend-auth
   files:
-    - frontend/src/lib/auth/session.ts
-    - frontend/src/app/api/session/route.ts
+  - frontend/src/lib/auth/session.ts
+  - frontend/src/app/api/session/route.ts
 trigger:
   when:
-    - about to design or review a session/auth cookie scheme
-    - readSession() or an equivalent decoder is being written or touched
-    - a claim is being made that httpOnly cookies are sufficient for integrity
+  - about to design or review a session/auth cookie scheme
+  - readSession() or an equivalent decoder is being written or touched
+  - a claim is being made that httpOnly cookies are sufficient for integrity
 mistake: >
   The session cookie was base64-encoded JSON with no signature. readSession()
   decoded the base64, parsed the JSON, and trusted the result as an
@@ -35,5 +35,5 @@ confidence: high
 times_prevented: 0
 created_at: 2026-08-22
 last_verified: 2026-08-22
-superseded_by: null
+superseded_by:
 state: ACTIVE

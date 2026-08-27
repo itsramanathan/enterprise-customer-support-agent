@@ -33,20 +33,20 @@ title: "One-line description of the slice"
 # repair is U7's job (see `retro_normalized` below), not a schema addition.
 vocabularies:
   status:
-    - proposed     # task file created, not yet retrieved
-    - retrieved    # retrieval step filled `retrieval`
-    - in-progress  # an agent has started work in a worktree
-    - gated        # all gate commands have run; NOT all required gates passed
-    - verified     # all required gates passed, each with full provenance,
+  - proposed       # task file created, not yet retrieved
+  - retrieved      # retrieval step filled `retrieval`
+  - in-progress    # an agent has started work in a worktree
+  - gated          # all gate commands have run; NOT all required gates passed
+  - verified       # all required gates passed, each with full provenance,
                     # at the task's current head_sha
-    - complete     # user_outcome confirmed working in the browser against the
+  - complete       # user_outcome confirmed working in the browser against the
                     # real service, AND `reconciliation` block is present
-    - abandoned    # work stopped without completion
+  - abandoned      # work stopped without completion
   gate_status:
-    - pending
-    - pass
-    - fail
-    - skipped
+  - pending
+  - pass
+  - fail
+  - skipped
   # reason_code (fix 05, docs/harness-fixes/05-proof-runner-outcomes.md §5)
   # — NOT part of `status` above; a separate, optional field on the
   # developer_loop gate block only, set by gate.py's run_developer_loop.
@@ -105,9 +105,9 @@ status: proposed
 # it as null) — its presence, not its value, is what marks a normalized
 # record. Shape when present:
 retro_normalized:
-  from: null      # the illegal/incorrect prior value, e.g. "done"
-  by: null        # agent-or-human id who performed the correction
-  date: null      # ISO-8601 date of the correction
+  from:           # the illegal/incorrect prior value, e.g. "done"
+  by:             # agent-or-human id who performed the correction
+  date:           # ISO-8601 date of the correction
 
 # Plain language: the thing a person can do after this task lands. Not "files
 # exist" — per §8, a phase/task is only done when this outcome is true in the
@@ -136,7 +136,7 @@ predicted_files: []
 # a path — the binding rule applies from the next task forward only, per the
 # plan's ancestry rule (the risk YAML's introducing commit must be an
 # ancestor of the task's first `commits` entry).
-risk: null
+risk:
 
 # Filled by the retrieval step before an agent starts work. Each list holds
 # ids of prior learning artifacts judged relevant to predicted_files /
@@ -148,13 +148,13 @@ retrieval:
 
 # Filesystem path of the git worktree the agent worked in. Written by the
 # agent (or orchestrator) when work starts (in-progress).
-worktree: null
+worktree:
 
 # Identifier of the agent (name/model/session) that did the work. Written
 # when work starts (in-progress). This is the `implementer` referenced in
 # each gate's provenance block below, and review.py refuses to accept this
 # same id as a gate's `reviewer`.
-agent: null
+agent:
 
 # --- Gates -------------------------------------------------------------------
 # Three required gates. `status` is one of `vocabularies.gate_status` above.
@@ -218,39 +218,39 @@ agent: null
 gates:
   developer_loop:
     status: pending
-    base_sha: null
-    head_sha: null
-    tree_clean: null
-    command: null
-    evidence: null
-    evidence_digest: null
-    reviewer: null
-    implementer: null
-    ran_at: null
-    reason_code: null  # fix 05 — see vocabularies.gate_status note above; optional, developer_loop only
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+    reason_code:       # fix 05 — see vocabularies.gate_status note above; optional, developer_loop only
   agentic_loop:
     status: pending
-    base_sha: null
-    head_sha: null
-    tree_clean: null
-    command: null
-    evidence: null
-    evidence_digest: null
-    diff_sha256: null
-    reviewer: null
-    implementer: null
-    ran_at: null
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
   browser_qa:
     status: pending
-    base_sha: null
-    head_sha: null
-    tree_clean: null
-    command: null
-    evidence: null
-    evidence_digest: null
-    reviewer: null
-    implementer: null
-    ran_at: null
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
 
 # Git commit shas that implement this task, in order. Appended by the agent
 # as commits land; finalized at complete. The first entry here is what M5's
@@ -288,7 +288,7 @@ commits: []
 
 # URL of the pull request for this task, or null if not opened / not used.
 # Written by the agent when the PR is opened.
-pr: null
+pr:
 
 # Experience ids (e.g. EXP-0001) produced by working this task — the new
 # lessons this task adds to .harness/learned/. Written at completion time by
@@ -322,7 +322,7 @@ reconciliation:
   predicted_contracts: []
   actual_contracts: []
   unpredicted_contracts: []
-  ran_at: null
+  ran_at:
 
 # ISO-8601 timestamp. Written once, at proposal time, never changed.
 created_at: "1970-01-01T00:00:00Z"

@@ -22,7 +22,8 @@ id: TASK-0003
 phase: 2
 title: "Tombstone — id consumed by the risk.py worked example; superseded by TASK-0004"
 status: abandoned
-user_outcome: "None. This id ships no user-visible outcome; see TASK-0004 for the Phase 2 (Knowledge) slice."
+user_outcome: "None. This id ships no user-visible outcome; see TASK-0004 for the Phase 2
+  (Knowledge) slice."
 contracts_touched: []
 predicted_files: []
 risk: TASK-0003.risk.yaml
@@ -30,45 +31,45 @@ retrieval:
   experiences: []
   invariants: []
   skills: []
-worktree: null
-agent: null
+worktree:
+agent:
 gates:
   developer_loop:
     status: pending
-    base_sha: null
-    head_sha: null
-    tree_clean: null
-    command: null
-    evidence: null
-    evidence_digest: null
-    reviewer: null
-    implementer: null
-    ran_at: null
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
   agentic_loop:
     status: pending
-    base_sha: null
-    head_sha: null
-    tree_clean: null
-    command: null
-    evidence: null
-    evidence_digest: null
-    diff_sha256: null
-    reviewer: null
-    implementer: null
-    ran_at: null
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
   browser_qa:
     status: pending
-    base_sha: null
-    head_sha: null
-    tree_clean: null
-    command: null
-    evidence: null
-    evidence_digest: null
-    reviewer: null
-    implementer: null
-    ran_at: null
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
 commits: []
-pr: null
+pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
 updated_at: "2026-08-26T00:00:00Z"

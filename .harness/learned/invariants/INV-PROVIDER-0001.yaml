@@ -1,45 +1,42 @@
 id: INV-PROVIDER-0001
-statement: 'Every `provider_adapters` instance reachable from `create_app()` must
-  actually satisfy its port''s Protocol — not just by public-method-name superset
-  (what discovery itself checks to find it) but by parameter-count-compatible
-  signatures for every one of the Protocol''s methods. The reachable set itself is
-  pinned to a known floor: a newly-wired adapter changes that set and fails this
-  invariant until its own conformance is proven, so a new instance cannot be
-  silently absorbed into "already covered." Blueprint-era adapter stubs that
-  satisfy a port structurally but are not wired into `create_app()` are explicitly
-  out of scope of this claim — they become relevant the moment something actually
-  wires one up, at which point the floor assertion fails and coverage must be
-  extended.
+statement: 'Every `provider_adapters` instance reachable from `create_app()` must actually
+  satisfy its port''s Protocol — not just by public-method-name superset (what discovery itself
+  checks to find it) but by parameter-count-compatible signatures for every one of the Protocol''s
+  methods. The reachable set itself is pinned to a known floor: a newly-wired adapter changes
+  that set and fails this invariant until its own conformance is proven, so a new instance
+  cannot be silently absorbed into "already covered." Blueprint-era adapter stubs that satisfy
+  a port structurally but are not wired into `create_app()` are explicitly out of scope of
+  this claim — they become relevant the moment something actually wires one up, at which point
+  the floor assertion fails and coverage must be extended.
 
   '
 severity: high
 covers:
 - provider_adapters
 derived_from: []
-origin: 'Fix 02b (review of fix 02, docs/harness-fixes/02-discovery-categories.md
-  §3): provider_adapters was declared present: false because the original discovery
-  rule only matched explicit class inheritance, and no adapter in this repo
-  subclasses its port explicitly — Python''s Protocol is structurally typed. Once
-  discovery gained a structural (duck-typed) match path, provider_adapters flipped
-  to present: true with 24 discovered (class, port) pairs across 22 classes, of
-  which exactly one — SeededIdentityProvider -> IdentityProvider — is reachable
-  from create_app() (via select_identity_provider in api/main.py). This invariant
-  is the disposition rule''s "reachable ⇒ write the covering invariant" half,
-  applied for the first time; the other 23 pairs are blueprint-era stubs (Slack/
-  email/voice/etc. adapters) nothing wires up yet, out of scope of this claim by
-  construction (the floor assertion, not a sanctioned exception, is what keeps
-  a newly-wired one from being silently absorbed — see the proof file''s module
+origin: 'Fix 02b (review of fix 02, docs/harness-fixes/02-discovery-categories.md §3): provider_adapters
+  was declared present: false because the original discovery rule only matched explicit class
+  inheritance, and no adapter in this repo subclasses its port explicitly — Python''s Protocol
+  is structurally typed. Once discovery gained a structural (duck-typed) match path, provider_adapters
+  flipped to present: true with 24 discovered (class, port) pairs across 22 classes, of which
+  exactly one — SeededIdentityProvider -> IdentityProvider — is reachable from create_app()
+  (via select_identity_provider in api/main.py). This invariant is the disposition rule''s
+  "reachable ⇒ write the covering invariant" half, applied for the first time; the other 23
+  pairs are blueprint-era stubs (Slack/ email/voice/etc. adapters) nothing wires up yet, out
+  of scope of this claim by construction (the floor assertion, not a sanctioned exception,
+  is what keeps a newly-wired one from being silently absorbed — see the proof file''s module
   docstring for why a sanctioned-exceptions entry would be structurally dead here).
 
   '
 proof:
   path: tests/invariants/test_provider_adapters_reachable_conform.py
-  command: python3 -m pytest -q tests/invariants/test_provider_adapters_reachable_conform.py
+  command: python3 -m pytest -q 
+    tests/invariants/test_provider_adapters_reachable_conform.py
 proof_kind: static
 quantification: universal
-proof_status: null
+proof_status:
 created_at: 2026-08-26
 last_verified: 2026-08-26
-superseded_by: null
+superseded_by:
 state: ACTIVE
-last_verified_sha: null
+last_verified_sha:

@@ -41,295 +41,265 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 1: e2e-fixture-disposal (test infrastructure, not production_impacting)
   # -------------------------------------------------------------------------
-  - id: e2e-fixture-disposal
-    route: "E2E TEST INFRASTRUCTURE — e2e/fixtures.ts test.extend() fixture; not a product API route. Two known creation paths must converge on it: the createAgent helper (e2e/tests/helpers.ts:38, 6 call sites) and the inline creation at e2e/tests/config-versioning.spec.ts:23."
+- id: e2e-fixture-disposal
+  route: "E2E TEST INFRASTRUCTURE — e2e/fixtures.ts test.extend() fixture; not a product API
+    route. Two known creation paths must converge on it: the createAgent helper (e2e/tests/helpers.ts:38,
+    6 call sites) and the inline creation at e2e/tests/config-versioning.spec.ts:23."
 
-    property_framing:
-      property_author: "step0-hardening-planner (fable, TASK-0005 proposal)"
-      authored_at: "2026-08-26T00:00:00Z"
-      independent_approver: {}
-      implementation_started_at: null
+  property_framing:
+    property_author: "step0-hardening-planner (fable, TASK-0005 proposal)"
+    authored_at: "2026-08-26T00:00:00Z"
+    independent_approver: {}
+    implementation_started_at:
 
-    actors:
-      matrix:
-        - role: fixture-owner-worker
-          allowed: true
-          expect: "teardown deletes only its own created ids"
-        - role: concurrent-worker
-          allowed: false
-          expect: "its in-flight agents are never deleted by another worker's teardown"
-        - role: seeded-agent
-          allowed: false
-          expect: "never deleted by any teardown — hard guard on ids
-            00000000-0000-0000-0000-000000000002 (Demo Agent) and
-            00000000-0000-0000-0000-000000000004 (Other Agent), explicitly
-            required by the repository owner"
-      equivalent_verbs: []
+  actors:
+    matrix:
+    - role: fixture-owner-worker
+      allowed: true
+      expect: "teardown deletes only its own created ids"
+    - role: concurrent-worker
+      allowed: false
+      expect: "its in-flight agents are never deleted by another worker's teardown"
+    - role: seeded-agent
+      allowed: false
+      expect: "never deleted by any teardown — hard guard on ids 00000000-0000-0000-0000-000000000002
+        (Demo Agent) and 00000000-0000-0000-0000-000000000004 (Other Agent), explicitly required
+        by the repository owner"
+    equivalent_verbs: []
 
-    state:
-      persists:
-        - "agents table rows created via the e2e fixture (and via any
-           creation path that converges on it)"
-      before: "agent rows created during a test run, tracked by the fixture
-        instance that created them"
-      after: "fixture-owned rows are deleted in teardown by exact id;
-        concurrent-worker rows and seeded-agent rows are unaffected"
-      illegal_transitions:
-        - "fixture-owner-worker teardown -> deletes a concurrent-worker's
-           in-flight agent (violates id-ownership scoping under
-           fullyParallel: true — a before/after table-delta delete would hit
-           this)"
-        - "any teardown -> deletes a seeded-agent row
-           (00000000-0000-0000-0000-000000000002 Demo Agent or
-           00000000-0000-0000-0000-000000000004 Other Agent)"
-        - "agent created via a new inline path outside the fixture -> no
-           teardown owner, leaked permanently (the exact defect this task
-           fixes, silently reintroduced by a future spec that doesn't use
-           the fixture)"
+  state:
+    persists:
+    - "agents table rows created via the e2e fixture (and via any creation path that converges
+      on it)"
+    before: "agent rows created during a test run, tracked by the fixture instance that created
+      them"
+    after: "fixture-owned rows are deleted in teardown by exact id; concurrent-worker rows
+      and seeded-agent rows are unaffected"
+    illegal_transitions:
+    - "fixture-owner-worker teardown -> deletes a concurrent-worker's in-flight agent (violates
+      id-ownership scoping under fullyParallel: true — a before/after table-delta delete would
+      hit this)"
+    - "any teardown -> deletes a seeded-agent row (00000000-0000-0000-0000-000000000002 Demo
+      Agent or 00000000-0000-0000-0000-000000000004 Other Agent)"
+    - "agent created via a new inline path outside the fixture -> no teardown owner, leaked
+      permanently (the exact defect this task fixes, silently reintroduced by a future spec
+      that doesn't use the fixture)"
 
-    atomicity:
-      mechanism: "id-ownership list — the fixture records exactly the ids it
-        created and deletes only that recorded set in teardown, never a
-        before/after table delta"
-      midway_failure: "a teardown crash after partially deleting its
-        recorded ids leaves the remainder of THAT worker's own ids leaked
-        until manual cleanup — bounded to one test's rows, never touching
-        another worker's or the seeded rows, since the delete targets an
-        explicit id list, not a scan or a delta"
+  atomicity:
+    mechanism: "id-ownership list — the fixture records exactly the ids it created and deletes
+      only that recorded set in teardown, never a before/after table delta"
+    midway_failure: "a teardown crash after partially deleting its recorded ids leaves the
+      remainder of THAT worker's own ids leaked until manual cleanup — bounded to one test's
+      rows, never touching another worker's or the seeded rows, since the delete targets an
+      explicit id list, not a scan or a delta"
 
-    concurrency:
-      contended:
-        - "agents table rows in the shared dev Postgres database, visible to
-           all parallel e2e workers"
-      interleavings:
-        - "fixture-owner-worker teardown || concurrent-worker teardown (two
-           workers' teardowns running at the same time must operate on
-           disjoint id sets)"
-        - "fixture-owner-worker teardown || concurrent-worker creation (a
-           teardown running while another worker is still creating agents
-           must never delete an id it doesn't own, even mid-creation)"
-      accepted_race: null
+  concurrency:
+    contended:
+    - "agents table rows in the shared dev Postgres database, visible to all parallel e2e
+      workers"
+    interleavings:
+    - "fixture-owner-worker teardown || concurrent-worker teardown (two workers' teardowns
+      running at the same time must operate on disjoint id sets)"
+    - "fixture-owner-worker teardown || concurrent-worker creation (a teardown running while
+      another worker is still creating agents must never delete an id it doesn't own, even
+      mid-creation)"
+    accepted_race:
 
-    trust:
-      inputs:
-        - env: DATABASE_URL
-          required: true
-          supplied_by: "compose-env"
-          on_missing: "the fixture must fail closed — refuse to run rather
-            than silently skip teardown, since a silently skipped teardown
-            reintroduces the leak invisibly"
+  trust:
+    inputs:
+    - env: DATABASE_URL
+      required: true
+      supplied_by: "compose-env"
+      on_missing: "the fixture must fail closed — refuse to run rather than silently skip
+        teardown, since a silently skipped teardown reintroduces the leak invisibly"
       # This is test infrastructure, not a UI-vs-API surface — there is no
       # UI path at all, only the fixture's direct Postgres connection. The
       # below_ui_reachable question (does a raw caller reach shapes the UI
       # cannot) does not apply here, so honestly false rather than forced
       # true to sidestep the question.
-      below_ui_reachable: false
+    below_ui_reachable: false
 
-    evidence:
-      - claim: "the fixture-owner-worker's teardown deletes exactly the
-          agent ids it created and recorded — a before/after table-delta
-          count would either over- or under-delete, so id-ownership scoping
-          is the mechanism used instead"
-        proof: null
-        kind: e2e
-        disposition: blocking
-        required_by: developer-preview
-      - claim: "under fullyParallel: true, a concurrent-worker's in-flight
-          agents are never deleted by another worker's teardown running at
-          the same time — two workers' recorded id sets never overlap and
-          each teardown targets only its own set, so a fixture-owner-worker
-          teardown never deletes a concurrent-worker's in-flight agent"
-        proof: null
-        kind: interleaving
-        disposition: blocking
-        required_by: developer-preview
-      - claim: "the seeded-agent row
-          00000000-0000-0000-0000-000000000002 (Demo Agent) and the
-          seeded-agent row 00000000-0000-0000-0000-000000000004 (Other
-          Agent) are never touched: verified directly against Postgres that
-          any teardown never deletes a seeded-agent row, after a full e2e
-          suite run — hard guard, explicitly required"
-        proof: null
-        kind: infra
-        disposition: blocking
-        required_by: developer-preview
-      - claim: "a class-level guard test forbids agent creation outside the
-          fixture: the createAgent helper (e2e/tests/helpers.ts:38, 6 call
-          sites) and the inline creation at
-          e2e/tests/config-versioning.spec.ts:23 both converge on the
-          fixture, and a new inline creation path added later is caught by
-          the guard — an agent created via a new inline path outside the
-          fixture has no teardown owner and would be leaked permanently,
-          but is instead flagged at test-suite time, never silently leaked
-          permanently with no teardown owner"
-        proof: null
-        kind: static
-        disposition: blocking
-        required_by: developer-preview
-      - claim: "a teardown running while another worker is still creating
-          agents (fixture-owner-worker teardown || concurrent-worker
-          creation) never deletes an id it doesn't own, even mid-creation"
-        proof: null
-        kind: interleaving
-        disposition: blocking
-        required_by: developer-preview
-      - claim: "when DATABASE_URL is missing, the fixture fails closed and
-          refuses to run rather than silently skipping teardown"
-        proof: null
-        kind: infra
-        disposition: blocking
-        required_by: developer-preview
+  evidence:
+  - claim: "the fixture-owner-worker's teardown deletes exactly the agent ids it created and
+      recorded — a before/after table-delta count would either over- or under-delete, so id-ownership
+      scoping is the mechanism used instead"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "under fullyParallel: true, a concurrent-worker's in-flight agents are never deleted
+      by another worker's teardown running at the same time — two workers' recorded id sets
+      never overlap and each teardown targets only its own set, so a fixture-owner-worker
+      teardown never deletes a concurrent-worker's in-flight agent"
+    proof:
+    kind: interleaving
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "the seeded-agent row 00000000-0000-0000-0000-000000000002 (Demo Agent) and the
+      seeded-agent row 00000000-0000-0000-0000-000000000004 (Other Agent) are never touched:
+      verified directly against Postgres that any teardown never deletes a seeded-agent row,
+      after a full e2e suite run — hard guard, explicitly required"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "a class-level guard test forbids agent creation outside the fixture: the createAgent
+      helper (e2e/tests/helpers.ts:38, 6 call sites) and the inline creation at e2e/tests/config-versioning.spec.ts:23
+      both converge on the fixture, and a new inline creation path added later is caught by
+      the guard — an agent created via a new inline path outside the fixture has no teardown
+      owner and would be leaked permanently, but is instead flagged at test-suite time, never
+      silently leaked permanently with no teardown owner"
+    proof:
+    kind: static
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "a teardown running while another worker is still creating agents (fixture-owner-worker
+      teardown || concurrent-worker creation) never deletes an id it doesn't own, even mid-creation"
+    proof:
+    kind: interleaving
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "when DATABASE_URL is missing, the fixture fails closed and refuses to run rather
+      than silently skipping teardown"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: developer-preview
 
   # -------------------------------------------------------------------------
   # Surface 2: agents-list-pagination (real product defect, production_impacting)
   # -------------------------------------------------------------------------
-  - id: agents-list-pagination
-    route: "GET /api/v1/workspaces/{ws}/agents"
+- id: agents-list-pagination
+  route: "GET /api/v1/workspaces/{ws}/agents"
 
-    property_framing:
-      property_author: "step0-hardening-planner (fable, TASK-0005 proposal)"
-      authored_at: "2026-08-26T00:00:00Z"
-      independent_approver: {}
-      implementation_started_at: null
+  property_framing:
+    property_author: "step0-hardening-planner (fable, TASK-0005 proposal)"
+    authored_at: "2026-08-26T00:00:00Z"
+    independent_approver: {}
+    implementation_started_at:
 
-    actors:
-      matrix:
-        - role: viewer
-          allowed: true
-          expect: 200   # gated by require_membership("viewer"), unchanged
-        - role: non-member
-          allowed: false
-          expect: 404   # existing cross-tenant behavior, must not regress
-      equivalent_verbs: []
+  actors:
+    matrix:
+    - role: viewer
+      allowed: true
+      expect: 200       # gated by require_membership("viewer"), unchanged
+    - role: non-member
+      allowed: false
+      expect: 404       # existing cross-tenant behavior, must not regress
+    equivalent_verbs: []
 
-    state:
-      persists: []   # read-only listing; no rows written by this surface
-      before: "repository.list_agents returns ALL rows for the workspace,
-        unbounded, ordered by created_at — no LIMIT — as {agents:[...]}"
-      after: "with no limit/offset params: the identical {agents:[...]}
-        envelope, byte-for-byte compatible with today. With limit/offset
-        supplied: {agents:[...], total: N} where agents is the requested
-        page (same created_at order) and total is the full unfiltered
-        workspace count"
-      illegal_transitions:
-        - "existing caller with no params -> response shape changes (the
-           {agents:[...]} envelope must remain exact; adding total or any
-           wrapper for the no-params case breaks additive compatibility with
-           docs/specs/phase1-contracts.md §6 and every existing caller)"
-        - "cross-tenant workspace id with limit/offset -> 200 (must still
-           404 identically to the existing cross-tenant check — the new
-           params must not open a bypass of tenant isolation)"
-        - "role below viewer with limit/offset -> 200 (require_membership
-           (\"viewer\") must gate the paginated path exactly as it gates the
-           unpaginated path — the new params must not create a second,
-           unguarded entry point)"
+  state:
+    persists: []     # read-only listing; no rows written by this surface
+    before: "repository.list_agents returns ALL rows for the workspace, unbounded, ordered
+      by created_at — no LIMIT — as {agents:[...]}"
+    after: "with no limit/offset params: the identical {agents:[...]} envelope, byte-for-byte
+      compatible with today. With limit/offset supplied: {agents:[...], total: N} where agents
+      is the requested page (same created_at order) and total is the full unfiltered workspace
+      count"
+    illegal_transitions:
+    - "existing caller with no params -> response shape changes (the {agents:[...]} envelope
+      must remain exact; adding total or any wrapper for the no-params case breaks additive
+      compatibility with docs/specs/phase1-contracts.md §6 and every existing caller)"
+    - "cross-tenant workspace id with limit/offset -> 200 (must still 404 identically to the
+      existing cross-tenant check — the new params must not open a bypass of tenant isolation)"
+    - "role below viewer with limit/offset -> 200 (require_membership (\"viewer\") must gate
+      the paginated path exactly as it gates the unpaginated path — the new params must not
+      create a second, unguarded entry point)"
 
-    atomicity:
-      mechanism: "none (read-only listing; no write-side lock applies) —
-        offset drift under concurrent inserts is explicitly accepted, see
-        concurrency.accepted_race below, and is not remediated by an
-        atomicity mechanism here"
-      midway_failure: "N/A — a single read query; a failure returns a
-        500/error envelope, never a partial or inconsistent page"
+  atomicity:
+    mechanism: "none (read-only listing; no write-side lock applies) — offset drift under
+      concurrent inserts is explicitly accepted, see concurrency.accepted_race below, and
+      is not remediated by an atomicity mechanism here"
+    midway_failure: "N/A — a single read query; a failure returns a 500/error envelope, never
+      a partial or inconsistent page"
 
-    concurrency:
-      contended:
-        - "agents table rows for the workspace (concurrent inserts while a
-           paginated listing is mid-flight)"
-      interleavings:
-        - "list page N (offset-based) || concurrent agent creation (an
-           insert between page fetches can shift offsets, causing a
-           duplicate or skipped row across pages — offset pagination's known
-           drift)"
-      accepted_race: "offset drift under concurrent inserts is accepted for
-        this additive change — cursor-based pagination would close it but is
-        out of scope here. Documented as a known limitation, not silently
-        ignored: total and the returned page can disagree by the number of
-        rows inserted between the two queries."
+  concurrency:
+    contended:
+    - "agents table rows for the workspace (concurrent inserts while a paginated listing is
+      mid-flight)"
+    interleavings:
+    - "list page N (offset-based) || concurrent agent creation (an insert between page fetches
+      can shift offsets, causing a duplicate or skipped row across pages — offset pagination's
+      known drift)"
+    accepted_race: "offset drift under concurrent inserts is accepted for this additive change
+      — cursor-based pagination would close it but is out of scope here. Documented as a known
+      limitation, not silently ignored: total and the returned page can disagree by the number
+      of rows inserted between the two queries."
 
-    trust:
-      inputs:
-        - field: limit
-          required: false
-          supplied_by: "UI (opt-in) | raw-API-caller"
-          on_missing: "defaults to today's unbounded behavior — omission
-            must be indistinguishable from pre-change behavior"
-        - field: offset
-          required: false
-          supplied_by: "UI (opt-in) | raw-API-caller"
-          on_missing: "defaults to 0 / today's behavior"
-        - cookie: session
-          required: true
-          supplied_by: "UI"
-          on_missing: "401 fail-closed, unchanged from today"
+  trust:
+    inputs:
+    - field: limit
+      required: false
+      supplied_by: "UI (opt-in) | raw-API-caller"
+      on_missing: "defaults to today's unbounded behavior — omission must be indistinguishable
+        from pre-change behavior"
+    - field: offset
+      required: false
+      supplied_by: "UI (opt-in) | raw-API-caller"
+      on_missing: "defaults to 0 / today's behavior"
+    - cookie: session
+      required: true
+      supplied_by: "UI"
+      on_missing: "401 fail-closed, unchanged from today"
       # A raw API caller can send limit/offset values before the frontend
       # opts in, or probe an out-of-range offset / a cross-tenant workspace
       # id with limit/offset attached — shapes the UI does not construct
       # today.
-      below_ui_reachable: true
+    below_ui_reachable: true
 
-    evidence:
-      - claim: "an existing caller sending no limit/offset params gets a
-          response whose shape never changes: the exact byte-identical
-          {agents:[...]} envelope as before this change, with no new total
-          field and no wrapper — the response shape changes only when
-          limit/offset are supplied, and additive compatibility for every
-          existing caller is preserved"
-        proof: null
-        kind: api
-        disposition: blocking
-        required_by: production
-      - claim: "a caller with limit/offset receives
-          {agents:[...], total: N} where agents is the requested page,
-          correctly sliced by created_at order, and total is the full
-          unfiltered workspace count"
-        proof: null
-        kind: api
-        disposition: blocking
-        required_by: production
-      - claim: "a viewer receives 200 for both the no-params and the
-          paginated path; a non-member (cross-tenant workspace id) with
-          limit/offset still gets the identical 404 the unpaginated path
-          returns today — no new bypass path"
-        proof: null
-        kind: api
-        disposition: blocking
-        required_by: production
-      - claim: "require_membership(\"viewer\") still gates the paginated
-          path exactly as it gates the unpaginated path — a role below
-          viewer is rejected identically (never 200) whether or not
-          limit/offset are supplied, matching the unpaginated path's
-          existing role gate"
-        proof: null
-        kind: api
-        disposition: blocking
-        required_by: production
-      - claim: "two pages fetched with a concurrent agent insert between
-          them (list page N (offset-based) || concurrent agent creation)
-          exhibit only the documented, accepted offset-drift behavior — no
-          crash, no silent double-count, no unbounded divergence between
-          total and the returned page"
-        proof: null
-        kind: interleaving
-        disposition: blocking
-        required_by: production
-      - claim: "a missing session cookie fails 401 on both the paginated
-          and unpaginated path, unchanged from today; a raw API caller
-          sending an out-of-range offset or a cross-tenant workspace id with
-          limit/offset gets the same 404/401 behavior a UI-only path cannot
-          construct (below-UI shape)"
-        proof: null
-        kind: api
-        disposition: blocking
-        required_by: production
-      - claim: "a viewer can page through the agents list once the frontend
-          opts into limit/offset, and the flow is completable via the
-          keyboard path alone (M8 trio: keyboard-path on a
-          production-impacting change)"
-        proof: null
-        kind: e2e
-        disposition: blocking
-        required_by: developer-preview
+  evidence:
+  - claim: "an existing caller sending no limit/offset params gets a response whose shape
+      never changes: the exact byte-identical {agents:[...]} envelope as before this change,
+      with no new total field and no wrapper — the response shape changes only when limit/offset
+      are supplied, and additive compatibility for every existing caller is preserved"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a caller with limit/offset receives {agents:[...], total: N} where agents is the
+      requested page, correctly sliced by created_at order, and total is the full unfiltered
+      workspace count"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a viewer receives 200 for both the no-params and the paginated path; a non-member
+      (cross-tenant workspace id) with limit/offset still gets the identical 404 the unpaginated
+      path returns today — no new bypass path"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "require_membership(\"viewer\") still gates the paginated path exactly as it gates
+      the unpaginated path — a role below viewer is rejected identically (never 200) whether
+      or not limit/offset are supplied, matching the unpaginated path's existing role gate"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "two pages fetched with a concurrent agent insert between them (list page N (offset-based)
+      || concurrent agent creation) exhibit only the documented, accepted offset-drift behavior
+      — no crash, no silent double-count, no unbounded divergence between total and the returned
+      page"
+    proof:
+    kind: interleaving
+    disposition: blocking
+    required_by: production
+  - claim: "a missing session cookie fails 401 on both the paginated and unpaginated path,
+      unchanged from today; a raw API caller sending an out-of-range offset or a cross-tenant
+      workspace id with limit/offset gets the same 404/401 behavior a UI-only path cannot
+      construct (below-UI shape)"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a viewer can page through the agents list once the frontend opts into limit/offset,
+      and the flow is completable via the keyboard path alone (M8 trio: keyboard-path on a
+      production-impacting change)"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
 
 production_impacting: true
 

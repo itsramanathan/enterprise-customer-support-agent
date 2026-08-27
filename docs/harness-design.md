@@ -263,6 +263,65 @@ regex metacharacters targets literally, not as a pattern.
 
 ---
 
+## 6b. Record ownership (fix 07)
+
+Before fix 07, every writer under `tools/harness/` (`check.py --write`,
+`gate.py`, `retrieve.py reconcile`, `review.py`, `risk.py verify`) loaded a
+record with the plain-dict reader, rebuilt the WHOLE thing, and dumped it
+back with `yaml.safe_dump` — which has no concept of comments, blank-line
+grouping, quote style, or block-scalar style, so all of that was silently
+discarded on every write. Evidence: `TASK-0005.yaml`'s DEC-0005-A..E
+decision-comment block, present while the task was in progress, had 0
+comment lines by the time this fix landed.
+
+**One round-trip loader.** `tools/harness/_yaml.py` adds
+`load_roundtrip(path) -> CommentedMap` (ruamel's `YAML(typ="rt")`,
+`preserve_quotes=True`, `width=88` — kept in a separate `_make_rt_yaml()`
+constructor from the plain-dict `load_strict`/`load_yaml` path, so turning
+on `preserve_quotes` for writers can never change what a READER gets back)
+and `dump_roundtrip(path, data)`, which writes atomically via
+`_store._atomic_write` (the same core `write_yaml_atomic` uses — fix 06).
+No module under `tools/harness/` calls `yaml.safe_dump` any more, `_yaml.py`
+included: ruamel's dumper serializes a plain `dict` exactly as well as
+PyYAML's did, so `write_yaml_atomic` (for a writer with nothing to
+preserve — a fresh record, or a fully-regenerated one like
+`evals/README.yaml`) is now a thin wrapper over `dump_roundtrip` too.
+
+**Writers mutate in place, never rebuild.** Each writer loads with
+`load_roundtrip`, changes ONLY the keys it owns, and dumps the same object
+back — every comment, blank line, and quote style on every OTHER key
+survives byte-for-byte:
+
+| tool | keys it may touch |
+|---|---|
+| `gate.py` | `gates.developer_loop`, `gates.browser_qa`, `updated_at` |
+| `review.py` | `gates.agentic_loop`, `updated_at` |
+| `retrieve.py reconcile` | `reconciliation`, `updated_at` |
+| `risk.py verify` | `surfaces[*].evidence[*].verified_sha`, `updated_at` |
+| `check.py --write` | invariant `proof_status`, `last_verified*`, `stale*`, `interpreter`, `python_version`; `learned/evals/README.yaml` (fully generated — exempt from round-trip preservation, since it has no prior human authorship to preserve) |
+
+**Known, unavoidable normalisations.** ruamel's round-trip dumper does not
+preserve a literal `null` scalar (`key: null` always re-serializes as
+`key:`, blank) the way it DOES preserve quote style or block-scalar
+style — this is a deliberate ruamel representer choice, not a bug in this
+harness. Long lines also re-wrap at `width=88` on ANY round-trip, even one
+that touches no data. Both are one-time, semantics-preserving
+normalisations (verified: `load_strict(old) == load_strict(new)` for
+every file the fix's one-time ledger pass touched), not evidence of a
+writer misbehaving.
+
+**Restoring what was lost.** Comments a record had before a
+non-round-trip write later erased them are gone from disk but not from
+git history. `TASK-0005.yaml`'s DEC-0005-A..E decision block and a few
+other records' scattered notes were restored verbatim from the commit
+where they last existed, each with a one-line note recording the source
+sha — never reconstructed from memory, and never restored where the
+underlying claim had since changed (a comment describing a proof
+mechanism the record no longer even points to reads as false evidence,
+not saved context).
+
+---
+
 ## 7. Reconciliation
 
 At completion, `retrieve.py`'s `reconcile` diffs `predicted_files` against what
@@ -475,7 +534,7 @@ Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
 | D5 | Python side needs `DATABASE_URL` passed by hand | half-fixed — `gate.py`'s conditions probe now reads `.env`; `pytest`'s infra tests still do not |
 | D6 | gate freshness has a half-life of one commit | open, by design |
 | D6a | re-stamping a stale gate means re-reviewing everything since | open |
-| D7 | `risk.py verify` strips YAML comments | open — use `--dry-run` |
+| D7 | `risk.py verify` strips YAML comments | **fixed** (fix 07) |
 | D9 | duplicate ledger keys collapsed silently | **fixed** |
 
 D6 and D6a are the ones that scale badly. They are not bugs so much as a

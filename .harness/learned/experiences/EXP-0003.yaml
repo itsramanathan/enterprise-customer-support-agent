@@ -5,8 +5,10 @@ scope:
   files: []
 trigger:
   when:
-    - an orchestrator is about to issue a directive that touches migrations, startup behavior, or any previously-decided architectural concern
-    - a new agent is being briefed on a topic another agent may already have been briefed on differently
+  - an orchestrator is about to issue a directive that touches migrations, startup 
+    behavior, or any previously-decided architectural concern
+  - a new agent is being briefed on a topic another agent may already have been briefed 
+    on differently
 mistake: >
   The orchestrator told one agent "migrations run at application startup"
   and later told a second agent to add a one-shot `migrate` compose service
@@ -37,5 +39,5 @@ confidence: medium
 times_prevented: 0
 created_at: 2026-08-22
 last_verified: 2026-08-22
-superseded_by: null
+superseded_by:
 state: ACTIVE

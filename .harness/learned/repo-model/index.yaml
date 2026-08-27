@@ -1,41 +1,41 @@
 documents:
-  - path: BLUEPRINT.md
-    authoritative_for: >
-      Python ports-and-adapters architecture: hexagonal layering,
-      typing.Protocol ports, one pattern per component, the package
-      tree, and the three-stage scaling narrative.
-  - path: docs/COMPONENT_INVENTORY.md
-    authoritative_for: >
-      The list of 12 named components and what each one is responsible
-      for.
-  - path: docs/COMPONENT_CONNECTIONS.md
-    authoritative_for: >
-      The 44 edges between components, the 8-step request trajectory,
-      and the mermaid diagram of how components connect.
-  - path: ADR/
-    authoritative_for: >
-      Individual architectural decisions (ADR 0001-0036), one file per
-      decision, each with its own scope. The source of truth for "why
-      was X decided this way" — check the relevant ADR before assuming
-      or re-deciding.
-  - path: .harness/product_build_memory.md
-    authoritative_for: >
-      Running build memory for the product across sessions — check
-      before starting new implementation work to avoid re-deciding
-      something already settled.
-  - path: .harness/checkpoints.md
-    authoritative_for: >
-      Append-only per-session checkpoint log: what was built (committed
-      vs. uncommitted), contradiction checks against prior checkpoints,
-      and learned-behavior items. Written by an independent agent, not
-      the session being checkpointed.
+- path: BLUEPRINT.md
+  authoritative_for: >
+    Python ports-and-adapters architecture: hexagonal layering,
+    typing.Protocol ports, one pattern per component, the package
+    tree, and the three-stage scaling narrative.
+- path: docs/COMPONENT_INVENTORY.md
+  authoritative_for: >
+    The list of 12 named components and what each one is responsible
+    for.
+- path: docs/COMPONENT_CONNECTIONS.md
+  authoritative_for: >
+    The 44 edges between components, the 8-step request trajectory,
+    and the mermaid diagram of how components connect.
+- path: ADR/
+  authoritative_for: >
+    Individual architectural decisions (ADR 0001-0036), one file per
+    decision, each with its own scope. The source of truth for "why
+    was X decided this way" — check the relevant ADR before assuming
+    or re-deciding.
+- path: .harness/product_build_memory.md
+  authoritative_for: >
+    Running build memory for the product across sessions — check
+    before starting new implementation work to avoid re-deciding
+    something already settled.
+- path: .harness/checkpoints.md
+  authoritative_for: >
+    Append-only per-session checkpoint log: what was built (committed
+    vs. uncommitted), contradiction checks against prior checkpoints,
+    and learned-behavior items. Written by an independent agent, not
+    the session being checkpointed.
 
 component_to_files:
   api_routes:
     description: FastAPI v1 router — the versioned HTTP boundary.
     files:
-      - src/enterprise_support_agent/api/routes/v1.py
-      - src/enterprise_support_agent/api/main.py
+    - src/enterprise_support_agent/api/routes/v1.py
+    - src/enterprise_support_agent/api/main.py
   repository:
     description: >
       Protocol + asyncpg implementation over workspaces/agents tables. NOT
@@ -44,27 +44,29 @@ component_to_files:
       upsert_draft_config, publish_draft_config) alongside the read methods
       — corrected here after check.py/U7 found this description stale.
     files:
-      - src/enterprise_support_agent/api/repository.py
+    - src/enterprise_support_agent/api/repository.py
   config:
     description: Settings loading (env-backed, never hardcoded literals).
     files:
-      - src/enterprise_support_agent/api/config.py
+    - src/enterprise_support_agent/api/config.py
   errors:
     description: Shared AppError base class and status/code conventions.
     files:
-      - src/enterprise_support_agent/api/errors.py
+    - src/enterprise_support_agent/api/errors.py
   request_context:
     description: Per-request context plumbing.
     files:
-      - src/enterprise_support_agent/api/request_context.py
+    - src/enterprise_support_agent/api/request_context.py
   seed:
-    description: Dev-only data seeding; talks to the database directly, bypasses repository.py.
+    description: Dev-only data seeding; talks to the database directly, bypasses 
+      repository.py.
     files:
-      - src/enterprise_support_agent/api/seed.py
+    - src/enterprise_support_agent/api/seed.py
   migrations:
-    description: Alembic migration config and revisions; applied only via the compose `migrate` service.
+    description: Alembic migration config and revisions; applied only via the compose 
+      `migrate` service.
     files:
-      - alembic.ini
+    - alembic.ini
   frontend_auth:
     description: >
       Cookie NAME/shape helpers, safe-redirect validation, and a
@@ -74,30 +76,30 @@ component_to_files:
       issuer/verifier, and INV-SEC-0001's original proof path) was deleted
       then, and this record is corrected to stop naming it.
     files:
-      - frontend/src/lib/auth/session-cookie.ts
-      - frontend/src/lib/auth/safe-redirect.ts
-      - frontend/src/lib/auth/forward-set-cookie.ts
-      - frontend/middleware.ts
+    - frontend/src/lib/auth/session-cookie.ts
+    - frontend/src/lib/auth/safe-redirect.ts
+    - frontend/src/lib/auth/forward-set-cookie.ts
+    - frontend/middleware.ts
   backend_auth:
     description: >
       Session cookie issuance/verification (HMAC-signed, server-side) and
       the /api/v1/auth/login route. INV-SEC-0001's real proof
       (tests/api/test_auth_session.py) targets this component.
     files:
-      - src/enterprise_support_agent/api/auth.py
+    - src/enterprise_support_agent/api/auth.py
   frontend_dashboard:
     description: Authenticated dashboard shell and the /agents list/detail views.
     files:
-      - frontend/src/app/(dashboard)
-      - frontend/src/app/login
+    - frontend/src/app/(dashboard)
+    - frontend/src/app/login
   frontend_components:
     description: Shared UI components — agent cards, nav, loading/empty/error states.
     files:
-      - frontend/src/components
+    - frontend/src/components
   frontend_styles:
     description: Global CSS — source of the collapsed-card layout defect in EXP-0002.
     files:
-      - frontend/src/app/globals.css
+    - frontend/src/app/globals.css
 
 # Fix 02 (docs/harness-fixes/02-discovery-categories.md): every key in
 # tests/invariants/_discovery.py's CANONICAL_CATEGORIES must appear here,
@@ -113,12 +115,12 @@ component_to_files:
 # and add/extend a covering invariant in the SAME commit — see
 # IMPLEMENTATION_LOOP.md.
 discovery_categories:
-  api_routes:               {present: true}    # 17 APIRoutes; covers: INV-API-0001
-  page_routes:               {present: true}    # 33 page.tsx files; covers: INV-QA-0001
-  repository_classes:        {present: true}    # AsyncpgWorkspaceAgentRepository, PostgresReadinessCheck; covers: INV-DATA-0001
-  migrations:                {present: true}    # 5 revisions under migrations/versions/; covers: INV-DB-0001
-  audit_events:              {present: true}    # 6 write_audit_event(...) call sites in repository.py; covers: INV-AUDIT-0001
-  authorization_decisions:   {present: true}    # 10 require_membership Depends() sites; covers: INV-AUTHZ-0001
+  api_routes: {present: true}                  # 17 APIRoutes; covers: INV-API-0001
+  page_routes: {present: true}                  # 33 page.tsx files; covers: INV-QA-0001
+  repository_classes: {present: true}           # AsyncpgWorkspaceAgentRepository, PostgresReadinessCheck; covers: INV-DATA-0001
+  migrations: {present: true}                   # 5 revisions under migrations/versions/; covers: INV-DB-0001
+  audit_events: {present: true}                 # 6 write_audit_event(...) call sites in repository.py; covers: INV-AUDIT-0001
+  authorization_decisions: {present: true}      # 10 require_membership Depends() sites; covers: INV-AUTHZ-0001
   # Fix 02b (review of fix 02): both of these were WRONGLY declared absent
   # — the discovery RULE was blind, not the repo. persistent_entities now
   # parses `op.execute("CREATE TABLE ...")` (this repo's actual migration
@@ -128,17 +130,17 @@ discovery_categories:
   # its port as an explicit base class) in addition to explicit
   # inheritance. See docs/harness-design.md's "Discovery categories"
   # section and the fix-02b report for the full disposition.
-  persistent_entities:        {present: true}    # 6 tables: agents, agent_config_versions, audit_events, users, workspace_memberships, workspaces; covers: INV-DATA-0002
-  provider_adapters:          {present: true}    # 24 (class, port) pairs across 22 classes; covers: INV-PROVIDER-0001 (proves the ONE reachable pair — SeededIdentityProvider -> IdentityProvider; the other 23 are blueprint stubs, unreachable from create_app())
+  persistent_entities: {present: true}           # 6 tables: agents, agent_config_versions, audit_events, users, workspace_memberships, workspaces; covers: INV-DATA-0002
+  provider_adapters: {present: true}             # 24 (class, port) pairs across 22 classes; covers: INV-PROVIDER-0001 (proves the ONE reachable pair — SeededIdentityProvider -> IdentityProvider; the other 23 are blueprint stubs, unreachable from create_app())
   # Absent at HEAD, confirmed by actually running each discovery rule
   # (not guessed) — flips as later phases land the corresponding code:
-  status_enums:               {present: false}   # agents.status is a plain str (domain/agents.py); the state-machine seed for TASK-0004
-  background_jobs:            {present: false}   # flips when TASK-0004 lands ingestion_runner.py
-  scheduled_work:              {present: false}
-  queue_consumers:             {present: false}
-  cross_service_calls:         {present: false}
-  idempotency_boundaries:       {present: false}   # identifier-seeded; flips when TASK-0004's 2PC idempotency work lands
-  provenance_flows:             {present: false}   # identifier-seeded; flips when TASK-0004's provenance-producing flows land
+  status_enums: {present: false}                 # agents.status is a plain str (domain/agents.py); the state-machine seed for TASK-0004
+  background_jobs: {present: false}              # flips when TASK-0004 lands ingestion_runner.py
+  scheduled_work: {present: false}
+  queue_consumers: {present: false}
+  cross_service_calls: {present: false}
+  idempotency_boundaries: {present: false}         # identifier-seeded; flips when TASK-0004's 2PC idempotency work lands
+  provenance_flows: {present: false}               # identifier-seeded; flips when TASK-0004's provenance-producing flows land
 
 created_at: 2026-08-22
 last_verified: 2026-08-25

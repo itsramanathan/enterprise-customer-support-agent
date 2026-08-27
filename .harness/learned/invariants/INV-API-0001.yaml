@@ -1,24 +1,23 @@
 id: INV-API-0001
-statement: 'The API route set FastAPI actually registers, discovered from the running
-  app via `iter_api_routes(create_app())` and never named by hand, must not silently
-  drop to zero or drift unnoticed — every other route-level invariant in this suite
-  (authorization, audit completeness, workspace-enumeration indistinguishability)
-  reasons "for every registered route" and is only as trustworthy as this discovery
-  step actually finding what is really there. A route added, removed, or renamed next
-  phase must be reflected in this count, not silently missed.
+statement: 'The API route set FastAPI actually registers, discovered from the running app
+  via `iter_api_routes(create_app())` and never named by hand, must not silently drop to zero
+  or drift unnoticed — every other route-level invariant in this suite (authorization, audit
+  completeness, workspace-enumeration indistinguishability) reasons "for every registered
+  route" and is only as trustworthy as this discovery step actually finding what is really
+  there. A route added, removed, or renamed next phase must be reflected in this count, not
+  silently missed.
 
   '
 severity: high
 covers:
 - api_routes
 derived_from: []
-origin: 'Fix 02 (docs/harness-fixes/02-discovery-categories.md §3): api_routes is
-  present: true and required a covering invariant to close discovery.uncovered_category,
-  but the design doc named only audit_events/authorization_decisions/repository_classes
-  explicitly. No existing EXP motivated this record directly — it formalizes the
-  non-vacuity sanity floor test_route_authz.py already asserted
-  (`len(routes) == 17`) as its own invariant rather than leaving that assertion as
-  an uncredited side effect of an authorization test.
+origin: 'Fix 02 (docs/harness-fixes/02-discovery-categories.md §3): api_routes is present:
+  true and required a covering invariant to close discovery.uncovered_category, but the design
+  doc named only audit_events/authorization_decisions/repository_classes explicitly. No existing
+  EXP motivated this record directly — it formalizes the non-vacuity sanity floor test_route_authz.py
+  already asserted (`len(routes) == 17`) as its own invariant rather than leaving that assertion
+  as an uncredited side effect of an authorization test.
 
   '
 proof:
@@ -26,9 +25,9 @@ proof:
   command: python3 -m pytest -q tests/invariants/test_route_authz.py
 proof_kind: static
 quantification: universal
-proof_status: null
+proof_status:
 created_at: 2026-08-26
 last_verified: 2026-08-26
-superseded_by: null
+superseded_by:
 state: ACTIVE
-last_verified_sha: null
+last_verified_sha:

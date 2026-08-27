@@ -3,13 +3,15 @@ scope:
   repo: enterprise-customer-support-agent
   area: frontend-quality-gates
   files:
-    - frontend/src/app/globals.css
-    - frontend/middleware.ts
+  - frontend/src/app/globals.css
+  - frontend/middleware.ts
 trigger:
   when:
-    - about to claim a frontend change is verified based on typecheck/lint/build/unit tests alone
-    - a route or component that renders in a real browser has not been opened visually
-    - reviewing whether "tests pass" is sufficient evidence for a UI or auth-redirect change
+  - about to claim a frontend change is verified based on typecheck/lint/build/unit 
+    tests alone
+  - a route or component that renders in a real browser has not been opened visually
+  - reviewing whether "tests pass" is sufficient evidence for a UI or auth-redirect 
+    change
 mistake: >
   Three serious defects shipped past typecheck, lint, build, and 24 passing
   unit tests: (1) the unsigned session cookie (EXP-0001), (2) an infinite
@@ -43,5 +45,5 @@ confidence: high
 times_prevented: 0
 created_at: 2026-08-22
 last_verified: 2026-08-22
-superseded_by: null
+superseded_by:
 state: ACTIVE

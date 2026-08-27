@@ -46,7 +46,8 @@ rationale behind each tool named below.
    reconcile TASK-NNNN --range BASE..HEAD` diffs `predicted_files` against
    `git diff --name-only` over the task's `commits`, writes
    `reconciliation:`, and re-runs retrieval over any
-   unpredicted files.
+   unpredicted files. Human-authored comments in ledger records survive
+   every tool write (fix 07) — put decisions in comments, they are kept.
 9. **Status is derived, never hand-set.** `verified` requires every
    required gate to be a provenance-complete `pass` at the task's current
    `head_sha`; `gated` is the honest state when gates ran but that isn't

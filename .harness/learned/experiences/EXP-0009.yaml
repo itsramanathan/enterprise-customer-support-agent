@@ -3,14 +3,14 @@ scope:
   repo: enterprise-customer-support-agent
   area: test-fixtures
   files:
-    - e2e/fixtures.ts
-    - e2e/tests/helpers.ts
-    - tests/invariants/test_e2e_fixture_disposal.py
+  - e2e/fixtures.ts
+  - e2e/tests/helpers.ts
+  - tests/invariants/test_e2e_fixture_disposal.py
 trigger:
   when:
-    - a test creates a row, a file, or any resource a later run can observe
-    - a spec is being moved off shared seed state onto self-created fixtures
-    - a helper returns an identifier that was read out of rendered UI
+  - a test creates a row, a file, or any resource a later run can observe
+  - a spec is being moved off shared seed state onto self-created fixtures
+  - a helper returns an identifier that was read out of rendered UI
 mistake: >
   Specs were correctly moved off the mutable seeded agent onto agents they
   create themselves — which closed a real non-reproducibility defect — but
@@ -46,5 +46,5 @@ confidence: high
 times_prevented: 0
 created_at: 2026-08-26
 last_verified: 2026-08-26
-superseded_by: null
+superseded_by:
 state: ACTIVE

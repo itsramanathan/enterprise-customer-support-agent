@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TextIO
 
-import yaml
-
-from tools.harness._yaml import load_strict_file
+from tools.harness._yaml import dump_roundtrip, load_strict_file
 
 # tools/harness/_store.py -> tools/harness -> tools -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -82,33 +80,52 @@ def load_invariants(harness_dir: Path) -> list[dict[str, Any]]:
     return load_records(harness_dir / "learned" / "invariants", "INV-")
 
 
-def write_yaml_atomic(path: Path, data: Any) -> None:
-    """Write `data` as YAML to `path` atomically (fix 06,
-    docs/harness-fixes/06-retrieve-cli.md §2).
+def _atomic_write(path: Path, write_fn: Callable[[TextIO], None]) -> None:
+    """Shared atomic-write core (fix 06 §2): write into a sibling temp file
+    in the SAME directory (so the final `os.replace` is on the same
+    filesystem — required for it to be atomic at all), fsync it, then
+    replace the target in one atomic filesystem operation — `path` is
+    either its OLD complete content or its NEW complete content, never a
+    partial write. On any exception before the replace, the temp file is
+    removed and the exception re-raised — the caller sees the same failure
+    it would have without this wrapper, but the target is left exactly as
+    it was. `write_fn` receives the open temp file handle and does the
+    actual serialization; both `write_yaml_atomic` below (plain-dict
+    writers) and `tools.harness._yaml.dump_roundtrip` (comment-preserving
+    writers, fix 07) share this one mechanism rather than each
+    reimplementing temp-file/fsync/replace.
 
-    Every writer under tools/harness/ used to `path.open("w")` and dump
-    straight into the target — a crash mid-dump (disk full, the process
-    killed, an exception raised by the data itself) truncates the file in
-    place with no way back. This writes into a sibling temp file in the
-    SAME directory (so the final `os.replace` is on the same filesystem —
-    required for it to be atomic at all), fsyncs it, then replaces the
-    target in one atomic filesystem operation: `path` is either its OLD
-    complete content or its NEW complete content, never a partial write.
-
-    On any exception before the replace, the temp file is removed and the
-    exception re-raised — the caller sees the same failure it would have
-    without this wrapper, but the target is left exactly as it was.
     `_store.py` is the one module under tools/harness/ permitted to open a
     file in write mode (see tests/harness/test_atomic_writes.py's AST
-    rule) — every other writer routes through this function instead."""
+    rule) — every writer, round-trip or not, routes through this
+    function (directly, or via `write_yaml_atomic`/`dump_roundtrip`)."""
     tmp_path = path.with_name(f"{path.name}.tmp-{os.getpid()}")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with tmp_path.open("w", encoding="utf-8") as fh:
-            yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
+            write_fn(fh)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, path)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def write_yaml_atomic(path: Path, data: Any) -> None:
+    """Write `data` as YAML to `path` atomically (fix 06,
+    docs/harness-fixes/06-retrieve-cli.md §2).
+
+    Fix 07: the actual serialization is now `tools.harness._yaml.
+    dump_roundtrip` (ruamel's round-trip dumper) rather than
+    `yaml.safe_dump` — every YAML write under tools/harness/ goes through
+    one serializer (see tests/harness/test_no_direct_safe_load.py's
+    extended AST rule: no `yaml.safe_dump` anywhere under tools/harness/,
+    `_yaml.py` included — ruamel's dumper handles a plain `dict` exactly
+    as well as PyYAML's did, so there was no need for a fallback). This
+    function stays the name every caller with nothing to preserve already
+    uses (a fresh record, or a fully-regenerated one like
+    `evals/README.yaml`); a writer that must preserve existing comments
+    calls `load_roundtrip`/`dump_roundtrip` directly instead — see
+    docs/harness-fixes/07-record-preservation.md §2's ownership table."""
+    dump_roundtrip(path, data)

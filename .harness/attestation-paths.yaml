@@ -6,12 +6,12 @@
 # Unclassified = stale. This file is validated by check.py; see forbidden.
 version: 1
 patterns:
-  - '^\.harness/tasks/TASK-\d{4}\.yaml$'          # gate/verdict writes
-  - '^\.harness/learned/experiences/EXP-\d{4}\.yaml$'
-  - '^\.harness/checkpoints\.md$'
-  - '^docs/dreams/[^/]+\.md$'
-  - '^docs/harness-[^/]+\.md$'                    # defects, design, assessments
-  - '^docs/harness-fixes/[^/]+\.md$'
+- '^\.harness/tasks/TASK-\d{4}\.yaml$'            # gate/verdict writes
+- '^\.harness/learned/experiences/EXP-\d{4}\.yaml$'
+- '^\.harness/checkpoints\.md$'
+- '^docs/dreams/[^/]+\.md$'
+- '^docs/harness-[^/]+\.md$'                      # defects, design, assessments
+- '^docs/harness-fixes/[^/]+\.md$'
 # NOT attestation, deliberately not listed above: docs/specs/*.md (frozen
 # capability contracts — a change there changes what a task's evidence is
 # evidence FOR, same reasoning as SCHEMA.yaml) and root-level docs like

@@ -57,8 +57,8 @@ from typing import Any
 from tools.harness import _gate_provenance
 from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
-from tools.harness._store import load_yaml, write_yaml_atomic
-from tools.harness._yaml import DuplicateKeyError
+from tools.harness._store import load_yaml
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
@@ -479,11 +479,6 @@ def _current_head_sha(cwd: Path) -> str | None:
     return output.strip() if returncode == 0 else None
 
 
-def _dump_yaml(path: Path, data: Any) -> None:
-    # Fix 06 §2: routed through the shared atomic writer.
-    write_yaml_atomic(path, data)
-
-
 def run_gates_for_task(
     task_id: str, dry_run: bool = False, *, tasks_dir: Path | None = None
 ) -> dict[str, GateResult]:
@@ -514,7 +509,14 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
     task_path = tasks_dir / f"{task_id}.yaml"
     if not task_path.exists():
         raise FileNotFoundError(f"no task file at {task_path}")
-    task = load_yaml(task_path)
+    # Fix 07 §2: load_roundtrip (not load_yaml) — this task's OWNED keys
+    # (gates.developer_loop, gates.browser_qa, updated_at) are mutated in
+    # place on the loaded CommentedMap below, and dumped back with
+    # dump_roundtrip, so every comment/blank-line/quote-style on every
+    # OTHER key (title, predicted_files, gates.agentic_loop, ...) survives
+    # this write byte-for-byte. load_roundtrip raises the same normalised
+    # DuplicateKeyError load_yaml did — main()'s refuse-path is unchanged.
+    task = load_roundtrip(task_path)
     now = datetime.now(timezone.utc).isoformat()
     head_sha = _current_head_sha(REPO_ROOT)
     # ignore_path: this task's OWN ledger record may already carry an
@@ -572,7 +574,7 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
             "ran_at": now,
         }
     task["updated_at"] = now
-    _dump_yaml(task_path, task)
+    dump_roundtrip(task_path, task)
 
 
 def _required_gates_pass_fresh(task_id: str, *, tasks_dir: Path | None = None) -> tuple[bool, str]:

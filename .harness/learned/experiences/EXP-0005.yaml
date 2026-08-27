@@ -1,16 +1,17 @@
 id: EXP-0005
 related:
-  - EXP-0006  # the enforcement-coverage half of this lesson
+- EXP-0006    # the enforcement-coverage half of this lesson
 scope:
   repo: enterprise-customer-support-agent
   area: database-migrations
   files:
-    - alembic.ini
+  - alembic.ini
 trigger:
   when:
-    - about to edit an existing Alembic revision file in place rather than creating a new one
-    - unsure whether a given revision has already been applied to a live database volume
-    - a change needs to add or alter columns on a table that already has data
+  - about to edit an existing Alembic revision file in place rather than creating a new 
+    one
+  - unsure whether a given revision has already been applied to a live database volume
+  - a change needs to add or alter columns on a table that already has data
 mistake: >
   Migration `0002` was edited in place on the assumption it had never run.
   It had already been applied to a live volume, so `alembic_version`
@@ -46,5 +47,5 @@ confidence: high
 times_prevented: 0
 created_at: 2026-08-22
 last_verified: 2026-08-22
-superseded_by: null
+superseded_by:
 state: ACTIVE

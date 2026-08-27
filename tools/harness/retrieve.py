@@ -54,9 +54,8 @@ from tools.harness._store import (
     load_experiences,
     load_invariants,
     load_yaml,
-    write_yaml_atomic,
 )
-from tools.harness._yaml import DuplicateKeyError, load_strict_file
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 _TASK_ID_RE = re.compile(r"^TASK-\d{4}$")
 
@@ -419,14 +418,19 @@ def reconcile(
 
     Fix 06 §2/§3: the whole reconciliation block is computed FIRST; the
     task record is written exactly once, at the very end, via
-    `write_yaml_atomic` — an exception raised anywhere before that single
+    `dump_roundtrip` — an exception raised anywhere before that single
     write (a bad range spec, a git failure, `DuplicateKeyError`) leaves the
     task file byte-identical to what it was before this call, never
     partially updated. `dry_run=True` computes and returns the block
     exactly as normal but skips the write entirely — the caller can print
-    it without touching the ledger."""
+    it without touching the ledger.
+
+    Fix 07 §2: `load_roundtrip` (not `load_strict_file`) — reconcile()
+    owns only `reconciliation` and `updated_at`; setting those on the
+    loaded CommentedMap and dumping it back with `dump_roundtrip`
+    preserves every comment/blank-line/quote-style on every other key."""
     task_path = harness_dir / "tasks" / f"{task_id}.yaml"
-    task = load_strict_file(task_path) or {}
+    task: Any = load_roundtrip(task_path) or {}
 
     predicted_files = list(task.get("predicted_files", []) or [])
     predicted_contracts = list(task.get("contracts_touched", []) or [])
@@ -449,7 +453,11 @@ def reconcile(
 
     if not dry_run:
         task["reconciliation"] = block
-        write_yaml_atomic(task_path, task)
+        # Fix 07 §2: `updated_at` is a declared owned key for this writer
+        # (docs/harness-fixes/07-record-preservation.md §2's table), matching
+        # gate.py/review.py's stamp — previously never written here.
+        task["updated_at"] = block["ran_at"]
+        dump_roundtrip(task_path, task)
 
     return block
 

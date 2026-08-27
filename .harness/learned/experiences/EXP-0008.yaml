@@ -3,13 +3,13 @@ scope:
   repo: enterprise-customer-support-agent
   area: test-doubles
   files:
-    - tests/api/test_agents_pagination.py
-    - src/enterprise_support_agent/api/repository.py
+  - tests/api/test_agents_pagination.py
+  - src/enterprise_support_agent/api/repository.py
 trigger:
   when:
-    - a fake or stub repository is being written or extended
-    - a branch condition is being copied from implementation into a test double
-    - a green unit suite is being offered as evidence that a contract holds
+  - a fake or stub repository is being written or extended
+  - a branch condition is being copied from implementation into a test double
+  - a green unit suite is being offered as evidence that a contract holds
 mistake: >
   `AsyncpgWorkspaceAgentRepository.list_agents` branched on
   `limit is None and not offset`. Zero is falsy, so an explicit `offset=0` read
@@ -37,10 +37,11 @@ required_check: >
   tests/api/test_agents_pagination.py covers `?offset=N` and `?offset=0`
   without a limit, both expecting 422. Any future paginated surface needs the
   same pair — the ceiling on `limit` never fires when `limit` is absent.
-example_fix: "commit 81542ab — offset requires limit; `offset is None` in both the route and the fake"
+example_fix: "commit 81542ab — offset requires limit; `offset is None` in both the route and
+  the fake"
 confidence: high
 times_prevented: 0
 created_at: 2026-08-26
 last_verified: 2026-08-26
-superseded_by: null
+superseded_by:
 state: ACTIVE

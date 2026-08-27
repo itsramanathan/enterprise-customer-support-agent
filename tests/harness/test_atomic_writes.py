@@ -105,8 +105,13 @@ def test_write_yaml_atomic_forced_failure_leaves_no_tmp_file_and_original_intact
     """§3: a forced failure inside write_yaml_atomic (here: yaml.safe_dump
     itself raises) must not leave a `.tmp-*` file behind, and the original
     target — pre-populated with known-good content — must be byte-
-    identical to what it was before the attempted write."""
-    import yaml
+    identical to what it was before the attempted write.
+
+    Fix 07: the actual serializer inside write_yaml_atomic is now ruamel's
+    YAML.dump (via dump_roundtrip), not yaml.safe_dump — patch that
+    instead; forcing a failure INSIDE the dump call is the point of this
+    test, not which library does the dumping."""
+    from ruamel.yaml import YAML
 
     target = tmp_path / "out.yaml"
     target.write_text("original: true\n", encoding="utf-8")
@@ -115,7 +120,7 @@ def test_write_yaml_atomic_forced_failure_leaves_no_tmp_file_and_original_intact
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("forced failure")
 
-    monkeypatch.setattr(yaml, "safe_dump", _boom)
+    monkeypatch.setattr(YAML, "dump", _boom)
 
     with pytest.raises(RuntimeError, match="forced failure"):
         write_yaml_atomic(target, {"new": "data"})
@@ -128,14 +133,14 @@ def test_write_yaml_atomic_forced_failure_leaves_no_tmp_file_and_original_intact
 def test_write_yaml_atomic_target_missing_before_write_stays_missing_on_forced_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import yaml
+    from ruamel.yaml import YAML
 
     target = tmp_path / "does_not_exist_yet.yaml"
 
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("forced failure")
 
-    monkeypatch.setattr(yaml, "safe_dump", _boom)
+    monkeypatch.setattr(YAML, "dump", _boom)
 
     with pytest.raises(RuntimeError):
         write_yaml_atomic(target, {"new": "data"})
@@ -190,7 +195,11 @@ def test_reconcile_forced_failure_leaves_task_file_byte_identical(
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("forced failure")
 
-    monkeypatch.setattr("tools.harness._store.yaml.safe_dump", _boom)
+    # Fix 07: reconcile() now writes via dump_roundtrip (ruamel), not
+    # yaml.safe_dump — see the sibling write_yaml_atomic tests above.
+    from ruamel.yaml import YAML
+
+    monkeypatch.setattr(YAML, "dump", _boom)
 
     with pytest.raises(RuntimeError):
         retrieve.reconcile(harness_dir, repo, "TASK-0001", f"{base_sha}..{head_sha}")

@@ -44,11 +44,9 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from tools.harness import _gate_provenance
-from tools.harness._store import load_yaml, write_yaml_atomic
-from tools.harness._yaml import DuplicateKeyError
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
@@ -88,11 +86,6 @@ def _parse_range(range_str: str) -> tuple[str, str]:
     return base, head
 
 
-def _dump_yaml(path: Path, data: Any) -> None:
-    # Fix 06 §2: routed through the shared atomic writer.
-    write_yaml_atomic(path, data)
-
-
 def write_verdict(
     task_id: str,
     verdict: str,
@@ -119,7 +112,12 @@ def write_verdict(
     if not task_path.exists():
         return ReviewResult(False, f"refuse: no task file at {task_path}")
     try:
-        task = load_yaml(task_path)
+        # Fix 07 §2: load_roundtrip (not load_yaml) — review.py owns only
+        # gates.agentic_loop and updated_at; mutating those in place on the
+        # loaded CommentedMap and dumping it back with dump_roundtrip
+        # preserves every comment/blank-line/quote-style on every other
+        # key. Raises the same normalised DuplicateKeyError load_yaml did.
+        task = load_roundtrip(task_path)
     except DuplicateKeyError as exc:
         # Fix 03 §5: a tool must never write into a record it could not
         # load faithfully.
@@ -238,7 +236,7 @@ def write_verdict(
         "ran_at": now,
     }
     task["updated_at"] = now
-    _dump_yaml(task_path, task)
+    dump_roundtrip(task_path, task)
     return ReviewResult(True, f"recorded agentic_loop={verdict} for {task_id} at head_sha={head_sha}")
 
 

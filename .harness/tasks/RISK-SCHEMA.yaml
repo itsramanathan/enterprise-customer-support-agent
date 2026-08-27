@@ -31,22 +31,22 @@
 task: TASK-0000
 
 surfaces:
-  - id: example-surface           # short slug, unique within this file
-    route: "METHOD /api/v1/…"     # or a UI flow name for non-API surfaces
+- id: example-surface             # short slug, unique within this file
+  route: "METHOD /api/v1/…"       # or a UI flow name for non-API surfaces
 
     # --- actors: who is allowed to touch this ---------------------------
     # Explicit role x outcome matrix. MUST include denied roles and
     # non-members, not just allowed roles — a matrix that only lists who
     # succeeds cannot express "editor gets 403", which is the shape of claim
     # this section exists to force.
-    actors:
-      matrix:
-        - role: owner
-          allowed: true
-          expect: 200
-        - role: non-member
-          allowed: false
-          expect: 404   # note when a denial is deliberately indistinguishable
+  actors:
+    matrix:
+    - role: owner
+      allowed: true
+      expect: 200
+    - role: non-member
+      allowed: false
+      expect: 404       # note when a denial is deliberately indistinguishable
                         # from "resource does not exist" (tenancy leak
                         # prevention) vs a plain 403 — state which, in a
                         # trailing comment on the row.
@@ -56,71 +56,72 @@ surfaces:
       # listed verb's actors matrix must be >= this surface's tier for the
       # overlapping state — a lower-privilege path to the same effect is a
       # defect class regardless of which two verbs it happens to be.
-      equivalent_verbs:
-        - verb: "namespace.other_verb"
-          when: "condition under which the effect overlaps"
+    equivalent_verbs:
+    - verb: "namespace.other_verb"
+      when: "condition under which the effect overlaps"
 
     # --- state: what persists, before/after -----------------------------
-    state:
-      persists:
-        - "table.column — what changes"
-      before: "precondition state, plain language"
-      after: "postcondition state, plain language"
+  state:
+    persists:
+    - "table.column — what changes"
+    before: "precondition state, plain language"
+    after: "postcondition state, plain language"
       # Transitions that must be REJECTED (409 or equivalent), not merely
       # untested. A surface with no illegal transitions still declares an
       # empty list explicitly — omission reads as "not considered", not
       # "none exist".
-      illegal_transitions:
-        - "state X -> state Y (why this must be rejected, and how: re-read
-           under lock, version check, etc.)"
+    illegal_transitions:
+    - "state X -> state Y (why this must be rejected, and how: re-read under lock, version
+      check, etc.)"
 
     # --- atomicity: what happens if something fails midway --------------
-    atomicity:
+  atomicity:
       # Named mechanism for every read-then-write on this surface. `none` is
       # a lint error whenever `concurrency.contended` below is non-empty —
       # a contended resource with no atomicity mechanism is exactly the gap
       # this field exists to force into the open.
-      mechanism: "single transaction | row lock | compare-and-set WHERE | idempotency key | none"
-      midway_failure: "what happens on a crash/exception between steps —
-        does it roll back cleanly, leave a partial write, double-apply?"
+    mechanism: "single transaction | row lock | compare-and-set WHERE | idempotency key |
+      none"
+    midway_failure: "what happens on a crash/exception between steps — does it roll back cleanly,
+      leave a partial write, double-apply?"
 
     # --- concurrency: contended resources and interleavings --------------
-    concurrency:
-      contended: []          # resources (rows/tables) more than one verb can
+  concurrency:
+    contended: []            # resources (rows/tables) more than one verb can
                               # lock or mutate concurrently
-      interleavings: []      # verb-pairs that can race on a contended
+    interleavings: []        # verb-pairs that can race on a contended
                               # resource, e.g. "publish || archive"
-      accepted_race: null    # a race intentionally left unresolved, with the
+    accepted_race:           # a race intentionally left unresolved, with the
                               # reasoning recorded here (null if none accepted)
 
     # --- trust: what we trust, and who supplied it ------------------------
-    trust:
-      inputs:
+  trust:
+    inputs:
         # One row per body field / env var / seeded row / cookie this
         # surface reads. `required` distinguishes fields whose ABSENCE must
         # be tested (422/fail-closed), not just whose presence is tested.
-        - field: null          # body field name, or omit and use `env`/`seed`/`cookie`
-          env: null
-          seed: null
-          cookie: null
-          required: true
-          supplied_by: "UI | raw-API-caller | compose-env | seed-script"
-          on_missing: "what happens when this input is absent — must be
-            fail-closed for anything security- or tenancy-relevant"
+    - field:                   # body field name, or omit and use `env`/`seed`/`cookie`
+      env:
+      seed:
+      cookie:
+      required: true
+      supplied_by: "UI | raw-API-caller | compose-env | seed-script"
+      on_missing: "what happens when this input is absent — must be fail-closed for anything
+        security- or tenancy-relevant"
       # Can a raw API call send shapes/values the UI never sends (skip a
       # required UI step, omit a field the UI always fills, target a
       # cross-tenant id the UI never constructs)? If true, lint requires at
       # least one `kind: api` evidence row per such gap — an e2e-only proof
       # does not cover what the UI structurally cannot exercise.
-      below_ui_reachable: false
+    below_ui_reachable: false
 
     # --- evidence: how each claim above is proven, traceably --------------
     # One row per independent claim (do not collapse multiple claims into
     # one coarse "it works" row — each actors-matrix row, each illegal
     # transition, each contended-pair interleaving, each required/below-UI
     # trust gap is its OWN claim with its own proof).
-    evidence:
-      - claim: "plain-language statement of what this proves"
+  evidence:
+  - claim: "plain-language statement of what this proves"
         # Fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md): resolved
         # by tools/harness/_proof_runner.run_proof, which dispatches on the
         # PATH alone (pytest for a .py file; vitest for frontend/*.test.ts(x);
@@ -139,12 +140,12 @@ surfaces:
         # check.py's invariant proof liveness is the one caller that passes
         # require_narrow=False, since an invariant's proof is deliberately a
         # whole universal file.
-        proof: "test node id or command, e.g. tests/api/test_x.py::test_y"
-        kind: "unit | api | interleaving | deploy-check | seed-smoke | e2e | infra"
+    proof: "test node id or command, e.g. tests/api/test_x.py::test_y"
+    kind: "unit | api | interleaving | deploy-check | seed-smoke | e2e | infra"
         # Machine-readable claim disposition — see the semantics block
         # below. Required per claim.
-        disposition: "blocking | accepted-risk | deferred"
-        required_by: "prototype | developer-preview | production"
+    disposition: "blocking | accepted-risk | deferred"
+    required_by: "prototype | developer-preview | production"
         # OPTIONAL. Present only when this claim's proof file was edited more
         # than once during the task, which verify otherwise refuses as a
         # "mutation surface". Declaring it does not make an amendment
@@ -156,17 +157,17 @@ surfaces:
         # watching it fail from STRENGTHENING one after watching it pass for
         # the wrong reason. Both are edits; only one is a defect. See D2 in
         # docs/harness-defects-2026-08-26.md.
-        proof_amended:
-          reason: "what changed, and why the earlier version was too weak (>= 20 chars)"
-          direction: "strengthened   # anything else is refused"
+    proof_amended:
+      reason: "what changed, and why the earlier version was too weak (>= 20 chars)"
+      direction: "strengthened   # anything else is refused"
         # Only present (and required) when disposition: accepted-risk — see
         # the accepted-risk register rule below.
-        accepted_risk:
-          owner: null
-          date: null
-          reason: null
+    accepted_risk:
+      owner:
+      date:
+      reason:
         # Written ONLY by risk.py verify, at gate time. Never hand-set.
-        verified_sha: null
+    verified_sha:
 
     # --- property_framing: HAR-004 — pre-implementation, attributable
     # authorship of this surface's declared shape (its actors/state/
@@ -201,16 +202,16 @@ surfaces:
     # checkable for internal timeline consistency — a timeline violation is
     # mechanical (risk.py verify refuses it), not a matter of someone's
     # memory of who wrote what first.
-    property_framing:
+  property_framing:
       # Free-text identity of whoever wrote this surface's actors/state/
       # atomicity/concurrency/trust declarations. Written at proposal time,
       # by the proposer. Required (non-empty) on a high-risk surface —
       # lint hard error if missing.
-      property_author: null
+    property_author:
       # ISO-8601. When property_author wrote the declarations above.
       # Written at proposal time. Required and must parse — lint hard
       # error if missing or unparseable.
-      authored_at: null
+    authored_at:
       # Present only when property_author is not independent of whoever
       # will implement this surface, or as additional pre-implementation
       # sign-off. Nested (not flattened into authored_at) so a later
@@ -219,9 +220,9 @@ surfaces:
       # and must stay distinguishable. If present, `name` must differ from
       # `property_author` and `approved_at` must be present and not precede
       # `authored_at` — lint hard errors otherwise.
-      independent_approver:
-        name: null
-        approved_at: null
+    independent_approver:
+      name:
+      approved_at:
       # ISO-8601. Written once code for this surface begins — null until
       # then (legitimately absent at proposal/lint time, before any code
       # exists). Required by risk.py verify (gate time, when code must
@@ -234,7 +235,7 @@ surfaces:
       # AFTER implementation_started_at never satisfies this, however
       # ancestral its eventual proof file is — that is the exact defect this
       # field exists to close.
-      implementation_started_at: null
+    implementation_started_at:
 
 # --- Claim disposition semantics (binding on risk.py and check.py) ---------
 # NOTE: this section deliberately never uses the word "maturity" — that word

@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness._proof_runner import Outcome, ReasonCode, _proof_file, proof_kind_for, run_proof
-from tools.harness._store import load_yaml, write_yaml_atomic
-from tools.harness._yaml import DuplicateKeyError
+from tools.harness._store import load_yaml
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
@@ -888,11 +888,6 @@ def _resolve_task(risk: dict[str, Any]) -> dict[str, Any] | None:
     return load_yaml(task_path)
 
 
-def _dump_yaml(path: Path, data: Any) -> None:
-    # Fix 06 §2: routed through the shared atomic writer.
-    write_yaml_atomic(path, data)
-
-
 def _cmd_lint(args: argparse.Namespace) -> int:
     path = _resolve_risk_path(args.target)
     risk = load_yaml(path)
@@ -908,7 +903,13 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 
 def _cmd_verify(args: argparse.Namespace) -> int:
     path = _resolve_risk_path(args.target)
-    risk = load_yaml(path)
+    # Fix 07 §2: load_roundtrip (not load_yaml) — verify_risk mutates
+    # ONLY evidence[*].verified_sha (and, below, updated_at) on the
+    # CommentedMap returned here; dumping it back with dump_roundtrip
+    # preserves every comment/blank-line/quote-style on every other key.
+    # verify_risk itself is type-agnostic (plain dict-style mutation), so
+    # nothing about its logic changes — only what's loaded/dumped around it.
+    risk = load_roundtrip(path)
     task = _resolve_task(risk)
     result = verify_risk(risk, repo_root=REPO_ROOT, task=task)
 
@@ -939,7 +940,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
     if not args.dry_run and result.updated_risk is not None:
         result.updated_risk["updated_at"] = datetime.now(timezone.utc).isoformat()
-        _dump_yaml(path, result.updated_risk)
+        dump_roundtrip(path, result.updated_risk)
 
     return 0 if result.ok else 1
 

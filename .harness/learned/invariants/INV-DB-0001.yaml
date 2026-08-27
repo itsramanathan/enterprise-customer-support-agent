@@ -14,12 +14,29 @@ derived_from:
 proof:
   path: tests/harness/test_migration_immutability.py
   command: python3 -m pytest -q tests/harness/test_migration_immutability.py
+  # Restored 2026-08-27 (fix 07 §5) — present at commit
+  # bca59b9adb8a1f84f172e0fec48730f6520d245b, lost by a later ledger-only write:
+  # Revisions live in migrations/versions/ (this repo does not use the default
+  # alembic/versions/ layout). Four exist today: 0001_enable_pgvector,
+  # 0002_workspaces_and_agents, 0003_identity_tenancy_audit and
+  # 0004_agent_config_versions. The check records a content hash per revision
+  # and fails when a hash changes — which is how EXP-0005 slipped through.
+  #
+  # It now ALSO fails when a revision on disk is missing from the manifest.
+  # That gap was real, not theoretical: 0003 — users, workspace_memberships
+  # and audit_events, the schema the whole tenancy boundary reads — went
+  # unpinned through four parallel slices and three review rounds while 0001,
+  # 0002 and 0004 were pinned. check_revisions returned (mutated, new) and the
+  # test destructured it as `mutated, _new`, discarding the half that reports
+  # unpinned revisions, so the invariant read as enforced while the most
+  # security-critical revision in the repo was editable in place with the
+  # suite green. A hash pin only protects what the pin set covers.
 proof_kind: static
 quantification: universal
 proof_status: passing
 created_at: 2026-08-22
 last_verified: 2026-08-22
-superseded_by: null
+superseded_by:
 state: ACTIVE
 last_verified_sha: b80a7a7688e8c91e9cfe53aaf302f5e40d80b17b
 interpreter: /opt/anaconda3/bin/python3
