@@ -48,6 +48,7 @@ from typing import Any
 
 from tools.harness import _gate_provenance
 from tools.harness._store import load_yaml
+from tools.harness._yaml import DuplicateKeyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
@@ -112,7 +113,12 @@ def write_verdict(
     task_path = TASKS_DIR / f"{task_id}.yaml"
     if not task_path.exists():
         return ReviewResult(False, f"refuse: no task file at {task_path}")
-    task = load_yaml(task_path)
+    try:
+        task = load_yaml(task_path)
+    except DuplicateKeyError as exc:
+        # Fix 03 §5: a tool must never write into a record it could not
+        # load faithfully.
+        return ReviewResult(False, f"refuse: {task_path}:{exc.line}: key {exc.key!r} repeated")
 
     implementer = task.get("agent")
     # `agent` is the task-level single source of truth for who implemented

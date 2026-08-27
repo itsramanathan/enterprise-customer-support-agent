@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness._store import load_yaml
+from tools.harness._yaml import DuplicateKeyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
@@ -1016,7 +1017,13 @@ def main(argv: list[str] | None = None) -> int:
     verify_p.set_defaults(func=_cmd_verify)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except DuplicateKeyError as exc:
+        # Fix 03 §5: a tool must never write into a record it could not
+        # load faithfully.
+        print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

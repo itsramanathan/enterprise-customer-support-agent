@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import yaml
+from tools.harness._yaml import load_strict_file
 
 # tools/harness/_store.py -> tools/harness -> tools -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -19,9 +19,11 @@ DEFAULT_HARNESS_DIR = REPO_ROOT / ".harness"
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
-    """Load one YAML document. Raises if the file is missing or not a mapping."""
-    with path.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
+    """Load one YAML document via the strict loader (fix 03,
+    docs/harness-fixes/03-strict-yaml-loading.md) — raises
+    `tools.harness._yaml.DuplicateKeyError` on a duplicate key at any
+    depth, and `ValueError` if the file is missing or not a mapping."""
+    data = load_strict_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} did not parse to a YAML mapping")
     return data

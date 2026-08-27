@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
+from tools.harness._yaml import DuplicateKeyError, load_strict_file
 
 # Shape defined once in SCHEMA.yaml's "Provenance fields" comment block,
 # identical across all three gates. diff_sha256 is agentic_loop-only (a
@@ -172,8 +172,12 @@ def load_attestation_allowlist(repo_root: Path) -> AttestationAllowlist:
         return AttestationAllowlist(error=f"{ATTESTATION_PATHS_REL} does not exist")
 
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
+        raw = load_strict_file(path)
+    except DuplicateKeyError as exc:
+        return AttestationAllowlist(
+            error=f"{ATTESTATION_PATHS_REL}:{exc.line}: key {exc.key!r} repeated under {exc.parent!r}"
+        )
+    except Exception as exc:
         return AttestationAllowlist(error=f"{ATTESTATION_PATHS_REL} is not valid YAML: {exc}")
 
     if not isinstance(raw, dict):

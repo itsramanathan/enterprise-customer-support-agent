@@ -50,6 +50,7 @@ from typing import Any
 import yaml
 
 from tools.harness._store import DEFAULT_HARNESS_DIR, REPO_ROOT, load_experiences, load_invariants, load_tasks
+from tools.harness._yaml import DuplicateKeyError, load_strict_file
 
 MAX_HITS = 15
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -388,9 +389,13 @@ def _contract_stems(files: list[str]) -> list[str]:
 
 
 def reconcile(harness_dir: Path, repo_root: Path, task_id: str, range_spec: str) -> dict[str, Any]:
+    """Raises `tools.harness._yaml.DuplicateKeyError` (uncaught here, on
+    purpose) if `task_id`'s record can't be loaded faithfully — fix 03 §5:
+    a tool must never write into a record it could not load faithfully.
+    `main()` catches it, prints `refuse: ...`, and exits non-zero WITHOUT
+    reaching the `yaml.safe_dump` write below."""
     task_path = harness_dir / "tasks" / f"{task_id}.yaml"
-    with task_path.open("r", encoding="utf-8") as f:
-        task = yaml.safe_load(f) or {}
+    task = load_strict_file(task_path) or {}
 
     predicted_files = list(task.get("predicted_files", []) or [])
     predicted_contracts = list(task.get("contracts_touched", []) or [])
@@ -479,7 +484,11 @@ def main() -> int:
 
     if getattr(args, "command", None) == "reconcile":
         task_id = args.task_id if args.task_id.startswith("TASK-") else f"TASK-{args.task_id}"
-        block = reconcile(args.harness_dir, args.repo, task_id, args.range)
+        try:
+            block = reconcile(args.harness_dir, args.repo, task_id, args.range)
+        except DuplicateKeyError as exc:
+            print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
+            return 1
         print(f"## Reconciliation for {task_id}")
         print(f"  unpredicted files: {block['unpredicted'] or 'none'}")
         print(f"  unpredicted contracts: {block['unpredicted_contracts'] or 'none'}")

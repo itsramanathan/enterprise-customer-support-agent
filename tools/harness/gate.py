@@ -57,6 +57,7 @@ from typing import Any
 from tools.harness import _gate_provenance
 from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._store import load_yaml
+from tools.harness._yaml import DuplicateKeyError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = REPO_ROOT / ".harness" / "tasks"
@@ -549,7 +550,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    results = run_gates_for_task(args.task_id, dry_run=args.dry_run)
+    try:
+        results = run_gates_for_task(args.task_id, dry_run=args.dry_run)
+    except DuplicateKeyError as exc:
+        # Fix 03 §5: a tool must never write into a record it could not
+        # load faithfully.
+        print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
+        return 1
 
     for gate_name, result in results.items():
         print(f"[{gate_name}] {result.status}")

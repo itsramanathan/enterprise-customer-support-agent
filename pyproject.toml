@@ -22,8 +22,9 @@ dev = [
     "pytest>=8.0",   # test runner
     "httpx>=0.27",   # required by fastapi.testclient.TestClient
     "mypy>=1.10",    # static typecheck
-    "pyyaml>=6.0",   # parses .harness/*.yaml for tools/harness/*
+    "pyyaml>=6.0",   # writers under tools/harness/* still yaml.safe_dump
     "types-pyyaml>=6.0", # stubs for pyyaml, needed once mypy also checks tools/harness
+    "ruamel.yaml>=0.18", # tools/harness/_yaml.py's strict (duplicate-key-rejecting) YAML loader (fix 03)
 ]
 
 [tool.setuptools.packages.find]

@@ -81,6 +81,7 @@ from tools.harness._store import (
     load_tasks,
     load_yaml,
 )
+from tools.harness._yaml import DuplicateKeyError, load_strict_file
 
 PYTEST_COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected")
 PLAYWRIGHT_TOTAL_RE = re.compile(r"Total:\s*(\d+)\s+tests?")
@@ -121,15 +122,6 @@ class Finding:
         return f"[{tag}] {self.check_id} {self.record}: {self.message}"
 
 
-# Matches a top-level key in any spelling YAML accepts: bare, single-quoted or
-# double-quoted, and including hyphens and dots. The quotes are captured
-# separately so `"status":` and `status:` normalise to the same key — they ARE
-# the same key to YAML, so a detector that treated them as different would miss
-# the collision it exists to find. Anchored at column zero, so an indented key
-# (or a colon inside a value) is not a match.
-_TOP_LEVEL_KEY_RE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([A-Za-z_][\w.\-]*))\s*:""")
-
-
 # --- shell / git helpers ----------------------------------------------------
 
 
@@ -152,7 +144,16 @@ def load_sanctioned_exceptions(repo_root: Path) -> dict[tuple[str, str], str]:
     path = repo_root / SANCTIONED_EXCEPTIONS_PATH
     if not path.exists():
         return {}
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = load_strict_file(path) or {}
+    except Exception:
+        # Fix 03 §6: a corrupt sanctioned-exceptions.yaml must not crash
+        # run_all — load_ledger's own recursive walk already reports this
+        # file's record.duplicate_key/record.unparseable finding; treating
+        # it as "no sanctions on record" here is the fail-closed choice
+        # (nothing gets silently pre-forgiven by a file check.py couldn't
+        # even parse).
+        return {}
     entries = raw.get("exceptions") or []
     sanctioned: dict[tuple[str, str], str] = {}
     for entry in entries:
@@ -222,72 +223,80 @@ def apply_sanctioned_exceptions(
     return result
 
 
-def duplicate_top_level_keys(path: Path) -> list[str]:
-    """Top-level keys declared more than once in a YAML record, in order.
-
-    `yaml.safe_load` resolves a duplicate silently by keeping the last one, so
-    a record can display one block to a reader and hand a different one to
-    every tool. Nothing else in this file can see that: by the time the
-    document is a dict, the evidence is gone. So this reads the raw text.
-
-    Deliberately narrow — top-level keys only, matched at column zero. A key
-    repeating under different parents (`status:` under each gate) is ordinary
-    and must not be reported, and a full duplicate-aware YAML parse would be a
-    much larger change than the defect warrants.
-    """
-    seen: dict[str, int] = {}
-    duplicates: list[str] = []
-    in_block_scalar = False
-    block_indent = 0
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        if in_block_scalar:
-            # Inside a `>` or `|` block, indented text is DATA, not structure.
-            if raw_line.strip() and (len(raw_line) - len(raw_line.lstrip())) <= block_indent:
-                in_block_scalar = False
-            else:
-                continue
-        if not raw_line or raw_line[0] in " #-":
-            continue
-        match = _TOP_LEVEL_KEY_RE.match(raw_line)
-        if match is None:
-            continue
-        key = match.group(1) or match.group(2) or match.group(3)
-        value = raw_line.split(":", 1)[1].strip()
-        if value in (">", "|", ">-", "|-", ">+", "|+"):
-            in_block_scalar = True
-            block_indent = 0
-        seen[key] = seen.get(key, 0) + 1
-        if seen[key] == 2:
-            duplicates.append(key)
-    return duplicates
+def _rel(path: Path, harness_dir: Path) -> str:
+    try:
+        return str(path.relative_to(harness_dir.parent))
+    except ValueError:
+        return str(path)
 
 
-def check_duplicate_ledger_keys(harness_dir: Path) -> list[Finding]:
-    """Every ledger record, not just tasks: an experience or invariant with a
-    duplicated key misreports just as silently."""
+def load_ledger(harness_dir: Path) -> tuple[dict[str, Any], list[Finding]]:
+    """Fix 03 §3/§6: loads every `.harness/**/*.yaml` file individually via
+    the strict loader — a `DuplicateKeyError` becomes a blocking
+    `record.duplicate_key` finding, any other YAML parse failure becomes a
+    blocking `record.unparseable` finding, and NEITHER aborts the whole
+    load: one corrupt file does not hide a stale gate (or anything else)
+    recorded in a different, loadable file.
+
+    Returns `(records, findings)`. `records` holds only the SUCCESSFULLY
+    loaded subset, keyed by kind: `schema` (dict, `{}` if SCHEMA.yaml is
+    missing/unloadable — `check_schema_conformance`'s own `discovery.
+    vacuous` guard handles that gracefully), `tasks`/`invariants`/
+    `experiences` (list[dict], sorted by filename, unloadable files simply
+    absent from the list), `kickoff` (dict, `{}` if absent/unloadable).
+
+    `check_strict_yaml` (below) is this function's finding output — not a
+    second pass over the same files."""
     findings: list[Finding] = []
-    directories = [
-        harness_dir / "tasks",
-        harness_dir / "learned" / "invariants",
-        harness_dir / "learned" / "experiences",
-    ]
-    for directory in directories:
-        if not directory.exists():
-            continue
-        for record in sorted(directory.glob("*.yaml")):
-            duplicates = duplicate_top_level_keys(record)
-            if duplicates:
+    loaded: dict[Path, Any] = {}
+
+    if harness_dir.is_dir():
+        for path in sorted(harness_dir.rglob("*.yaml")):
+            rel = _rel(path, harness_dir)
+            try:
+                loaded[path] = load_strict_file(path)
+            except DuplicateKeyError as exc:
                 findings.append(
                     Finding(
                         True,
                         "record.duplicate_key",
-                        record.name,
-                        f"declares {duplicates} more than once at the top level; "
-                        "yaml.safe_load keeps only the last, so the record a reader sees and "
-                        "the record every tool reads are different documents",
+                        rel,
+                        f"{rel}:{exc.line}: key {exc.key!r} repeated under {exc.parent!r}",
                     )
                 )
-    return findings
+            except Exception as exc:  # any other YAML parse failure
+                findings.append(Finding(True, "record.unparseable", rel, f"{rel}: {exc}"))
+
+    def _dict_or_default(path: Path, default: dict[str, Any]) -> dict[str, Any]:
+        value = loaded.get(path, default)
+        return value if isinstance(value, dict) else default
+
+    def _records(directory: Path, pattern: str) -> list[dict[str, Any]]:
+        if not directory.is_dir():
+            return []
+        out: list[dict[str, Any]] = []
+        for path in sorted(directory.glob(pattern)):
+            value = loaded.get(path)
+            if isinstance(value, dict):
+                out.append(value)
+        return out
+
+    records: dict[str, Any] = {
+        "schema": _dict_or_default(harness_dir / "tasks" / "SCHEMA.yaml", {}),
+        "tasks": _records(harness_dir / "tasks", "TASK-[0-9][0-9][0-9][0-9].yaml"),
+        "invariants": _records(harness_dir / "learned" / "invariants", "INV-*.yaml"),
+        "experiences": _records(harness_dir / "learned" / "experiences", "EXP-*.yaml"),
+        "kickoff": _dict_or_default(harness_dir / "kickoff.yaml", {}),
+    }
+    return records, findings
+
+
+def check_strict_yaml(harness_dir: Path) -> list[Finding]:
+    """`load_ledger`'s finding output, exposed as its own check for direct
+    testing (tests/harness/test_check_strict_yaml.py) — `run_all` calls
+    `load_ledger` once and uses this same finding list rather than calling
+    this function separately (no second pass over the same files)."""
+    return load_ledger(harness_dir)[1]
 
 
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
@@ -1346,19 +1355,24 @@ def run_all(
     repo_root: Path = REPO_ROOT,
     doc_pointers: tuple[tuple[str, str], ...] = AUTHORITATIVE_DOC_POINTERS,
 ) -> list[Finding]:
-    schema = load_yaml(harness_dir / "tasks" / "SCHEMA.yaml")
-    tasks = load_tasks(harness_dir)
-    invariants = load_invariants(harness_dir)
-    kickoff_path = harness_dir / "kickoff.yaml"
-    kickoff = load_yaml(kickoff_path) if kickoff_path.exists() else {}
+    # Fix 03 §6: one call, per-file error handling — a corrupt file anywhere
+    # under .harness/ becomes a finding (below) instead of aborting every
+    # other check. Replaces the old load_yaml(SCHEMA.yaml) / load_tasks /
+    # load_invariants / load_yaml(kickoff.yaml) sequence, which raised on
+    # the first bad file before any check ran.
+    ledger, strict_findings = load_ledger(harness_dir)
+    schema = ledger["schema"]
+    tasks = ledger["tasks"]
+    invariants = ledger["invariants"]
+    kickoff = ledger["kickoff"]
     current_head = _current_head_sha(repo_root)
 
     findings: list[Finding] = []
     findings += check_discovery_non_vacuous(tasks, invariants, doc_pointers)
     # Before schema conformance, deliberately: a duplicated key is invisible
-    # to every check downstream of yaml.safe_load, because by then the losing
+    # to every check downstream of a plain load, because by then the losing
     # block has already been discarded.
-    findings += check_duplicate_ledger_keys(harness_dir)
+    findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
