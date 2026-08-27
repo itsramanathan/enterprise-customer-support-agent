@@ -16,21 +16,53 @@ hit this exact class once (a regex guard defeated by keyword reorder,
 replaced by AST) — this is the general rule that incident should have
 produced.
 
-Classification is a heuristic, deliberately conservative in the direction
-that widens what counts as "structural" (a false positive here just means
-an extra behavioural-sibling-or-marker obligation; a false negative would
-let a real grep-only test slip through unflagged, which is the whole
-failure mode this exists to close):
+Classification is a heuristic implementing the dispatched definition
+literally (a name bound from `read_text`/`Path.read`/`re.search`) —
+**not** conservative in the direction of catching every real grep-only
+test. It has a KNOWN, NAMED false-negative class, left as a follow-up
+rather than silently widened past what was dispatched:
+
+  - The **offenders-accumulator pattern** — this repo's dominant guard
+    shape (`offenders: list[str] = []`; a `for` loop over lines/matches of
+    `read_text()` output calling `offenders.append(...)`; then
+    `assert not offenders`) is classified NON-structural. The assert's own
+    test expression (`not offenders`) references `offenders`, a name never
+    directly assigned from a read call — it is built by `.append()` calls
+    inside a loop, which this classifier does not trace as propagation.
+    `test_no_spec_creates_an_agent_outside_the_owning_fixture` (this same
+    file, fix 07/11) is exactly this shape and is a REAL grep-only test
+    (every "offender" comes from scanning e2e spec source for a literal
+    marker) that currently escapes the net entirely. Confirmed by reading
+    its body, not merely inferred.
+  - A compiled `re.Pattern`'s `.search(...)` (e.g. `MARKER.search(line)`,
+    this file's own `CREATION_MARKERS` pattern) is not recognised as a
+    source read either — only a literal `re.search(...)`/`re.match(...)`/
+    `re.fullmatch(...)`/`re.findall(...)` call is.
+
+Both gaps make this classifier UNDER-report structural tests, the
+opposite of the safe-failure direction — a real grep-only test can pass
+this enforcement test today while still proving nothing behavioural.
+Extending the classifier to trace accumulator/loop propagation and
+compiled-pattern calls is real follow-up work, deliberately not done here
+(the dispatched definition is a fixed target, not something to widen
+unilaterally) — flagged in this fix's report as a known limit, not fixed
+silently.
+
+Classifier mechanics that DO work as specified:
 
   - A "source read" is a call to `.read_text(...)` / `.read(...)` (a
-    `Path`/file-object read) or `re.search`/`re.match`/`re.fullmatch`/
-    `re.findall` — the design's `re.search` generalised to the whole regex
-    family the same risk applies to identically.
-  - A name is "source-derived" if it is assigned directly from a source
-    read, OR from an expression that itself references an already
-    source-derived name (propagation through string ops, `in`, slicing —
-    the common shape is `text = path.read_text(); ok = "foo" in text`,
-    where `ok` must count as derived too).
+    `Path`/file-object read) or a literal `re.search`/`re.match`/
+    `re.fullmatch`/`re.findall` call — the design's `re.search`
+    generalised to the whole regex family the same risk applies to
+    identically.
+  - A name is "source-derived" if it is assigned DIRECTLY (an `Assign`/
+    `AnnAssign` target) from a source read, OR from an expression that
+    itself references an already source-derived name (propagation through
+    string ops, `in`, slicing — the common shape is
+    `text = path.read_text(); ok = "foo" in text`, where `ok` must count
+    as derived too). Loop-target assignment and `.append()`/`.add()`
+    mutation are NOT traced as propagation — see the accumulator gap
+    above.
   - A test function is STRUCTURAL when it contains at least one `assert`
     AND every `assert`'s test expression references at least one
     source-derived name. A test with a MIX — some asserts source-derived,
@@ -209,7 +241,9 @@ def _test_files() -> list[Path]:
 
 
 def classify(path: Path) -> dict[str, dict[str, object]]:
-    """Public for reuse (the GREEN report script imports this). Returns
+    """Public for reuse (used ad hoc, via a Python one-liner, to print the
+    full classification table for this fix's implementer report — no
+    standing report script exists in the repo). Returns
     `{func_name: {"structural": bool, "marker": str | None}}`."""
     result: dict[str, dict[str, object]] = {}
     for func in _test_functions(path):

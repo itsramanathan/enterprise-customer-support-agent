@@ -84,7 +84,15 @@ def test_the_owning_fixture_exists_and_registers_disposal() -> None:
     `fullyParallel: true`, so several workers hold agents in the same
     database at once. A teardown that deleted "everything that appeared
     while I ran" would delete another worker's in-flight agent and produce a
-    failure with no relationship to the code under test."""
+    failure with no relationship to the code under test.
+
+    Supporting evidence (fix 12, docs/harness-fixes/12-behaviour-tests.md):
+    the real runtime proof that disposal actually fires — a created agent
+    exists while its owning test runs and is gone once that test has ended
+    — is `e2e/tests/fixture-disposal.spec.ts`'s serial spec, added in fix
+    11. This string check stays as a fast, source-level guard that the
+    MECHANISM (`test.extend`, a real `DELETE`) is present at all; the spec
+    is what actually exercises it end to end."""
     assert FIXTURE_MODULE.exists(), (
         f"{FIXTURE_MODULE.relative_to(REPO_ROOT)} does not exist — there is no fixture to own "
         "agent lifetime, so nothing disposes of what the specs create."
@@ -105,7 +113,16 @@ def test_the_fixture_refuses_to_delete_the_seeded_agents() -> None:
     able to remove the seeded rows. Those two ids are the workspace/tenancy
     fixtures the whole suite is anchored to (helpers.ts SEEDED_AGENT_ID /
     OTHER_AGENT_ID); deleting them turns every later run into a mystery
-    failure and requires a reseed to recover."""
+    failure and requires a reseed to recover.
+
+    Supporting evidence (fix 12): the runtime proof that both this fixture's
+    per-test disposal (fix 07's `disposeOwnedAgents`) and fix 11's global
+    sweep (`sweepRunNamespace`) genuinely exclude these ids at the SQL
+    level, not merely name them in source, is exercised every real e2e run
+    (both filter via `id <> ALL($n)` before executing) — no synthetic test
+    deliberately tries to delete a seeded row and asserts it survives,
+    since doing that against the real seeded rows would itself risk
+    corrupting the fixture the whole suite depends on."""
     assert FIXTURE_MODULE.exists(), f"{FIXTURE_MODULE.relative_to(REPO_ROOT)} does not exist."
     source = FIXTURE_MODULE.read_text(encoding="utf-8")
     for seeded_id in (
@@ -151,7 +168,19 @@ def test_the_default_dsn_tracks_the_compose_port_variable() -> None:
     """`docker-compose.yml` publishes Postgres as `${POSTGRES_PORT:-5432}:5432`.
     A developer who sets POSTGRES_PORT to bring the stack up on a non-default
     port should not additionally have to discover that a second, differently
-    named variable governs whether e2e teardown works."""
+    named variable governs whether e2e teardown works.
+
+    structural-only: the real cross-language runtime proof of this exact
+    property already exists — tests/invariants/test_database_resolver_parity.py
+    regex-parses fixtures.ts's `DEFAULT_DATABASE_URL` template AND calls the
+    Python side's `render_compose_database_url()` with a real POSTGRES_PORT
+    value, then asserts the two agree — a genuine cross-language behavioural
+    check, not a keyword search. It lives in that module (a distinct
+    guarantee: cross-language DSN PARITY, not "is fixtures.ts's own default
+    DSN aware of POSTGRES_PORT") rather than this one, so there is no
+    same-module runtime path to pair this particular assertion with without
+    duplicating that proof here.
+    """
     source = (E2E_ROOT / "fixtures.ts").read_text(encoding="utf-8")
     assert "POSTGRES_PORT" in source, (
         "fixtures.ts's default DSN ignores POSTGRES_PORT, the variable docker-compose.yml "
@@ -184,6 +213,96 @@ def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
         "the host port docker-compose published Postgres on, and the invariant's proof command "
         "fails in any shell that has not exported POSTGRES_PORT by hand."
     )
+    # Kept as SUPPORTING evidence (fix 12,
+    # docs/harness-fixes/12-behaviour-tests.md) — the behavioural sibling
+    # below actually runs Playwright and proves the .env value is
+    # CONSUMED, not merely that the string `"../.env"` is present in the
+    # config source.
+
+
+def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
+    """The behavioural sibling to
+    `test_the_suite_reads_the_same_env_file_docker_compose_does` above —
+    fix 12's own named example of the class this fix closes (a string
+    check proves the loadEnv CALL exists in source, never that its VALUE
+    reaches anything at runtime).
+
+    Builds a shadow `e2e/` directory (every top-level entry symlinked to
+    the real one, so config/fixtures/tests are exactly what ships — only
+    `../.env`, one level up, is a temp file THIS test controls) and runs
+    one real, fast spec through Playwright twice: once with a
+    `POSTGRES_PORT` nothing listens on (`1`; unprivileged localhost
+    connections there fail immediately, not by timeout) and once with the
+    real compose port. `global-setup.ts`'s preflight error message embeds
+    the resolved host:port it tried to reach — a distinguishing value
+    appearing THERE, not just in the .env file, is the "the value was
+    actually consumed" proof; the JSON reporter's own `--list
+    --reporter=json` output (the design doc's original suggestion) does
+    NOT expose `use.baseURL` or any resolved DSN field in this Playwright
+    version (1.62.1) — verified empirically before writing this, not
+    assumed from the design doc.
+
+    The negative leg needs no infra (port 1 never has a listener); the
+    positive leg needs the real compose Postgres reachable — SKIPPED-
+    BLOCKING (not a hard failure) when it isn't, the same convention
+    `tests/api/conftest.py`'s `_skip_blocking` uses, so this stays in the
+    offline-first `tests/invariants/` suite honestly rather than either
+    lying about coverage (`@pytest.mark.skip`) or breaking offline-first
+    with a hard failure. It asserts only on `global-setup.ts`'s own
+    preflight success line — not the whole spec's exit code — so it needs
+    Postgres reachable, not the frontend or a real browser session."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    import pytest
+
+    def _run_one_spec(env_overrides: dict[str, str]) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            shadow_e2e = Path(tmp) / "e2e"
+            shadow_e2e.mkdir()
+            for entry in E2E_ROOT.iterdir():
+                if entry.name in ("playwright-report", "test-results"):
+                    continue  # generated output dirs, not part of the config surface
+                (shadow_e2e / entry.name).symlink_to(entry, target_is_directory=entry.is_dir())
+            (Path(tmp) / ".env").write_text(
+                "\n".join(f"{k}={v}" for k, v in env_overrides.items()) + "\n", encoding="utf-8"
+            )
+            npx = shutil.which("npx") or "npx"
+            proc = subprocess.run(
+                [npx, "playwright", "test", "--grep", "unauthenticated /agents redirects"],
+                cwd=shadow_e2e,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            return proc.returncode, proc.stdout + proc.stderr
+
+    # Negative: a POSTGRES_PORT nothing listens on must produce a preflight
+    # failure NAMING that exact port — proof the temp .env's value flowed
+    # through loadEnv -> fixtures.databaseUrl() -> global-setup.ts, not a
+    # coincidental unrelated failure.
+    wrong_rc, wrong_out = _run_one_spec({"POSTGRES_PORT": "1"})
+    assert wrong_rc != 0, "a POSTGRES_PORT nothing listens on should fail the preflight, not pass"
+    assert "localhost:1/" in wrong_out, (
+        f".env's POSTGRES_PORT=1 was not reflected in the preflight's own error message — "
+        f".env may not actually be reaching playwright.config.ts's loadEnv call. Output tail:\n"
+        f"{wrong_out[-800:]}"
+    )
+
+    # Positive: the real compose port must let the preflight connect —
+    # asserted on global-setup.ts's own success line, not the spec's exit
+    # code, so this only needs Postgres reachable (not frontend/a browser
+    # session actually completing the spec).
+    real_port = os.environ.get("POSTGRES_PORT", "55432")
+    _ok_rc, ok_out = _run_one_spec({"POSTGRES_PORT": real_port})
+    if f"e2e preflight: connected to localhost:{real_port}/" not in ok_out:
+        pytest.skip(
+            f"SKIPPED-BLOCKING: compose Postgres unreachable at localhost:{real_port} — run "
+            "`docker compose up -d --build` and retry; this is not a pass, it is an unproven "
+            f"infra claim. Output tail:\n{ok_out[-800:]}"
+        )
 
 
 # --------------------------------------------------------------------------

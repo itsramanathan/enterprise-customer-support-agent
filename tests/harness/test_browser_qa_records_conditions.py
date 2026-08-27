@@ -137,3 +137,124 @@ def test_this_project_is_database_backed_so_the_rule_applies_here() -> None:
 # docker-compose.yml", "an explicit env var still wins") are now
 # `tests/api/test_config_resolution.py`'s job — they test `Settings`
 # directly rather than a second copy of its logic in this file.
+
+
+# --------------------------------------------------------------------------
+# Fix 12 (docs/harness-fixes/12-behaviour-tests.md) — the downgrade itself,
+# end to end. Everything above tests `observe_conditions` and
+# `_project_is_database_backed` in isolation; nothing until now ran the
+# actual "a browser_qa PASS with unavailable conditions gets written to the
+# ledger as fail" behaviour `_write_results` implements (the comment block
+# right above even narrates the incident it caused once, in fix 08) — that
+# guarantee lived only as a comment and the fix 08 postmortem's prose. This
+# exercises `_write_results` for real against a throwaway git repo + task
+# file, with `run_browser_qa`'s own dependencies (`_run`, `observe_conditions`)
+# stubbed so the test is hermetic (no live Playwright, no live Postgres) and
+# fast.
+# --------------------------------------------------------------------------
+
+import subprocess
+from pathlib import Path
+
+import yaml
+
+
+def _git(args: list[str], cwd: Path) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+def _init_repo(path: Path) -> None:
+    _git(["init", "-q"], path)
+    _git(["config", "user.email", "t@example.com"], path)
+    _git(["config", "user.name", "Test"], path)
+
+
+def _commit_all(path: Path, message: str) -> None:
+    _git(["add", "."], path)
+    _git(["commit", "-q", "-m", message], path)
+
+
+def _write_task(tasks_dir: Path, task_id: str) -> None:
+    task = {
+        "id": task_id,
+        "agent": "implementer-agent",
+        "gates": {
+            "developer_loop": {"status": "pending", "evidence": None, "ran_at": None},
+            "agentic_loop": {"status": "pending", "evidence": None, "ran_at": None},
+            "browser_qa": {"status": "pending", "evidence": None, "ran_at": None},
+        },
+        "updated_at": "1970-01-01T00:00:00Z",
+    }
+    (tasks_dir / f"{task_id}.yaml").write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+
+
+def _setup_repo(tmp_path, monkeypatch):
+    """A minimal throwaway repo with a compose file (so
+    `_project_is_database_backed()` is true, the same rule
+    `test_this_project_is_database_backed_so_the_rule_applies_here` proves
+    is not vacuously narrow) and one pending task."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    (repo / "docker-compose.yml").write_text("services:\n  postgres:\n    image: postgres\n", encoding="utf-8")
+    (repo / "e2e").mkdir()
+    (repo / "e2e" / ".keep").write_text("", encoding="utf-8")
+    tasks_dir = repo / ".harness" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    task_id = "TASK-9999"
+    _write_task(tasks_dir, task_id)
+    _commit_all(repo, "init")
+
+    monkeypatch.setattr(gate_module, "REPO_ROOT", repo)
+    monkeypatch.setattr(gate_module, "TASKS_DIR", tasks_dir)
+    return repo, tasks_dir, task_id
+
+
+def _run_browser_qa_stubbed(monkeypatch, *, playwright_returncode: int, conditions_available: bool) -> None:
+    """Stubs exactly what `run_browser_qa` calls externally — `_run` (the
+    Playwright subprocess) and `observe_conditions` (Postgres) — so
+    `run_browser_qa` itself runs for real and its `GateResult` (status,
+    conditions) is genuine, not hand-built."""
+    monkeypatch.setattr(
+        gate_module, "_run", lambda cmd, cwd, env=None: (playwright_returncode, "ok" if playwright_returncode == 0 else "fail")
+    )
+    reading = (
+        {"available": True, "row_counts": {"agents": 2}, "fingerprint": "x"}
+        if conditions_available
+        else {"available": False, "reason": "could not reach test DSN", "row_counts": {}}
+    )
+    monkeypatch.setattr(gate_module, "observe_conditions", lambda *a, **k: reading)
+
+
+def test_a_browser_qa_pass_with_unavailable_conditions_is_written_to_the_ledger_as_fail(
+    tmp_path, monkeypatch
+) -> None:
+    repo, tasks_dir, task_id = _setup_repo(tmp_path, monkeypatch)
+    _run_browser_qa_stubbed(monkeypatch, playwright_returncode=0, conditions_available=False)
+
+    gate_module.run_gates_for_task(task_id, dry_run=False, tasks_dir=tasks_dir)
+
+    written = yaml.safe_load((tasks_dir / f"{task_id}.yaml").read_text(encoding="utf-8"))
+    browser_qa = written["gates"]["browser_qa"]
+    assert browser_qa["status"] == "fail", (
+        "Playwright passed (returncode 0) but conditions were unavailable — the ledger must "
+        f"record fail, not the raw pass; got {browser_qa['status']!r}"
+    )
+    assert "DOWNGRADED" in browser_qa["evidence"]
+
+
+def test_a_browser_qa_pass_with_available_conditions_is_written_to_the_ledger_as_pass(
+    tmp_path, monkeypatch
+) -> None:
+    """The sibling case, proving the downgrade is conditional, not a
+    blanket override — a real pass with observed conditions must still
+    read as pass."""
+    repo, tasks_dir, task_id = _setup_repo(tmp_path, monkeypatch)
+    _run_browser_qa_stubbed(monkeypatch, playwright_returncode=0, conditions_available=True)
+
+    gate_module.run_gates_for_task(task_id, dry_run=False, tasks_dir=tasks_dir)
+
+    written = yaml.safe_load((tasks_dir / f"{task_id}.yaml").read_text(encoding="utf-8"))
+    browser_qa = written["gates"]["browser_qa"]
+    assert browser_qa["status"] == "pass"
+    assert "DOWNGRADED" not in browser_qa["evidence"]

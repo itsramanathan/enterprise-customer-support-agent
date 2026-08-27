@@ -705,6 +705,52 @@ forcing function, exercised as designed.
 
 ---
 
+## 9d. Structural tests must be paired with behavioural ones (fix 12)
+
+Closes review point #11. A test under `tests/harness/` or
+`tests/invariants/` that proves its guarantee ENTIRELY by searching stored
+source text (`read_text()`/`Path.read()`/a regex search over a repo file,
+with every `assert` referencing only text derived that way) is a
+"structural" test — a keyword reorder, a rename that keeps the string but
+breaks the semantics, or a field that exists but is never consulted at
+runtime all pass it identically. `'"../.env"' in config` (this repo's own
+example) proves the STRING is present, not that Playwright actually reads
+and applies it.
+
+The rule: every structural test must either share its module with a
+non-structural (behavioural) test whose name shares a "subject token"
+with it, or carry a docstring line `structural-only: <why no runtime path
+exists>`. Enforced by
+`tests/harness/test_structural_tests_are_paired.py` — an AST classifier
+over both test directories (see that module's own docstring for the exact
+heuristic and its documented narrowing choices); fails closed on an
+unmarked, unpaired structural test. Structural tests stay as SUPPORTING
+evidence alongside their behavioural sibling — none were deleted.
+
+Six structural tests were found at fix 12's HEAD; the classification table
+(pairing, or the marker + reason) is in this fix's implementer report to
+the team lead — not reproduced here, since this doc is not the ledger of
+record for a single fix's session output. The classifier itself has a
+known, documented false-negative class (the offenders-accumulator guard
+shape this repo's fix 07/11 tests mostly use) — see
+`tests/harness/test_structural_tests_are_paired.py`'s own module
+docstring, which names it and states the extension is deliberately
+deferred, not silently done. Separately, per the review's
+own guarantee → behavioural-test table, one real gap was found and closed
+that the classifier's low pairing bar did not already flag: `_write_
+results`'s "a browser_qa PASS with unavailable conditions is downgraded to
+fail" behaviour (the comment block in
+`tests/harness/test_browser_qa_records_conditions.py` explaining the fix
+08 postmortem) had never actually been exercised end-to-end — only
+described in prose. The other guarantees in the review's table
+(status-transition entailment, dirty/clean tree, proof amendments,
+fixture disposal) already had real behavioural coverage elsewhere in the
+suite (test_check.py, test_gate_fail_closed.py/test_gate_provenance.py,
+fix 10's risk.py tests, fix 11's `e2e/tests/fixture-disposal.spec.ts`
+respectively) — verified present, not re-added.
+
+---
+
 ## 10. Known defects, live
 
 Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
