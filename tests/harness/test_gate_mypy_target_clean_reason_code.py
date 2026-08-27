@@ -139,3 +139,10 @@ def test_a_failing_non_pytest_command_records_a_reason_code_in_the_written_ledge
         f"({result.reason_code!r}) but _write_results wrote "
         f"{dev_loop.get('reason_code')!r} to the ledger — the field is silently dropped."
     )
+    # SCHEMA.yaml scopes reason_code to developer_loop only — browser_qa
+    # must not gain the key at all (run_browser_qa never sets it, so an
+    # always-None key there would be pure schema noise).
+    assert "reason_code" not in written["gates"]["browser_qa"], (
+        "browser_qa gained a reason_code key — SCHEMA.yaml scopes this field to "
+        "developer_loop only."
+    )

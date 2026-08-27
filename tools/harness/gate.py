@@ -86,11 +86,14 @@ _GATE_PY_OWNED_GATES = ("developer_loop", "browser_qa")
 # problem warrants for two lines. A test that fails the moment they diverge
 # again is the right amount of structure: it can't silently drift twice.
 #
-# `-m X` rather than bare `X`: tests/ has no tests/__init__.py, so pytest's
-# prepend import mode roots at tests/, not repo root, and a bare `pytest`
-# invocation cannot import `tools.harness` — verified broken on this repo.
-# `-m` puts the cwd on sys.path first, which is what CI relies on and what
-# the tool-and-args portion here must match.
+# `-m X` rather than bare `X`: `-m` puts the cwd on sys.path first, which
+# is what CI relies on and what the tool-and-args portion here must match.
+# (Fix 15: tests/ now has a tests/__init__.py and pyproject.toml sets
+# `pythonpath = ["."]`, either of which independently fixes the bare-
+# `pytest`-can't-import-`tools.harness` failure this comment used to cite
+# as the reason for `-m` — CI parity is the reason that survives; keeping
+# `-m` here is still correct, just no longer load-bearing for that failure
+# mode.)
 #
 # The interpreter is `sys.executable`, not the string "python3" — HAR-005.
 # `python3` is PATH-resolved: it names a policy ("whichever interpreter the
@@ -575,6 +578,17 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
             "implementer": implementer,
             "ran_at": now,
         }
+        if gate_name == "developer_loop":
+            # Fix 15: SCHEMA.yaml declares reason_code on developer_loop
+            # ONLY (the WORST of run_developer_loop's per-command
+            # ReasonCodes) — it was computed correctly on GateResult but
+            # silently dropped here, so a reader could never tell a runner
+            # crash from a product failure from the written ledger alone.
+            # Scoped to this gate, not written onto browser_qa at all
+            # (run_browser_qa never sets GateResult.reason_code, so writing
+            # an always-None key there would just be schema noise for a
+            # field the schema doesn't put on that block).
+            task["gates"][gate_name]["reason_code"] = result.reason_code
     task["updated_at"] = now
     dump_roundtrip(task_path, task)
 

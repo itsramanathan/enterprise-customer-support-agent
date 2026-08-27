@@ -133,6 +133,7 @@ def test_env_file_resolves_from_repo_root_regardless_of_cwd(monkeypatch, tmp_pat
     if expected_port is None:
         pytest.skip("repo-root .env declares no POSTGRES_PORT")
 
+    assert settings.database_url is not None  # Settings() always resolves one; narrows str | None
     assert f":{expected_port}/" in settings.database_url, (
         f"Settings() from CWD={tmp_path} resolved {settings.database_url!r}, not honoring "
         f"POSTGRES_PORT={expected_port} from {ENV_FILE} — env_file must be absolute, computed "

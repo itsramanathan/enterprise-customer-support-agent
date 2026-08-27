@@ -131,6 +131,7 @@ def test_observe_conditions_never_leaks_the_password_when_reachable() -> None:
     one cannot authenticate — the point is that whatever password DID
     authenticate never appears in the returned conditions."""
     settings = Settings()
+    assert settings.database_url is not None  # Settings() always resolves one; narrows str | None
     real_password = settings.database_url.split("://", 1)[1].split(":", 1)[1].split("@", 1)[0]
     conditions = gate_module.observe_conditions()
     if not real_password:

@@ -55,7 +55,7 @@ def test_run_browser_qa_passes_e2e_run_id_to_the_playwright_subprocess(monkeypat
 
     assert result.status == "pass"
     env = captured.get("env")
-    assert env is not None, "run_browser_qa did not pass an env to the Playwright subprocess"
+    assert isinstance(env, dict), "run_browser_qa did not pass a dict env to the Playwright subprocess"
     assert env.get("E2E_RUN_ID") == "cafef00d", (
         "the Playwright subprocess's E2E_RUN_ID does not match the run id gate.py itself is "
         "using — fixtures.ts would then invent its own, and the namespace would not agree with "
