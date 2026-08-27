@@ -166,6 +166,37 @@ def test_absent_task_id_exits_one_and_names_the_searched_dir(tmp_path: Path) -> 
     assert str(harness_dir / "tasks") in result.stderr
 
 
+def test_reconcile_absent_task_id_exits_one_cleanly_not_a_traceback(tmp_path: Path) -> None:
+    """Fix 06b — deviation 5 from fix 06's report: a documented command form
+    (`reconcile TASK-NNNN --range ...`) must never traceback for a
+    well-shaped but nonexistent task id. Before this fix, `reconcile()`
+    called `load_strict_file` directly and let the uncaught
+    `FileNotFoundError` propagate all the way to the interpreter."""
+    harness_dir = tmp_path / ".harness"
+    (harness_dir / "tasks").mkdir(parents=True)
+    result = _run_cli(
+        "reconcile", "TASK-9999", "--range", "abc..def",
+        "--repo", str(tmp_path), "--harness-dir", str(harness_dir),
+    )
+    assert result.returncode == 1, result.stdout
+    assert "Traceback" not in result.stderr, f"reconcile tracebacked on an absent task:\n{result.stderr}"
+    assert "TASK-9999" in result.stderr
+    assert str(harness_dir / "tasks") in result.stderr
+
+
+def test_reconcile_dry_run_absent_task_id_exits_one_cleanly_not_a_traceback(tmp_path: Path) -> None:
+    harness_dir = tmp_path / ".harness"
+    (harness_dir / "tasks").mkdir(parents=True)
+    result = _run_cli(
+        "reconcile", "TASK-9999", "--range", "abc..def", "--dry-run",
+        "--repo", str(tmp_path), "--harness-dir", str(harness_dir),
+    )
+    assert result.returncode == 1, result.stdout
+    assert "Traceback" not in result.stderr, f"reconcile --dry-run tracebacked on an absent task:\n{result.stderr}"
+    assert "TASK-9999" in result.stderr
+    assert str(harness_dir / "tasks") in result.stderr
+
+
 def test_malformed_task_id_exits_two_and_names_expected_shape(tmp_path: Path) -> None:
     harness_dir = tmp_path / ".harness"
     result = _run_cli("NOTATASK", "--repo", str(tmp_path), "--harness-dir", str(harness_dir))
