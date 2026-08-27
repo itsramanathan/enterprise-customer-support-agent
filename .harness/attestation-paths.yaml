@@ -1,0 +1,14 @@
+# Paths whose commits are ATTESTATION, not implementation: committing them
+# records evidence or learning about the code; it does not change the code.
+# A commit is attestation-only iff EVERY file it touches matches one of
+# these regexes (anchored, full path from repo root). Anything else — one
+# unmatched file in the commit — stales every gate recorded before it.
+# Unclassified = stale. This file is validated by check.py; see forbidden.
+version: 1
+patterns:
+  - '^\.harness/tasks/TASK-\d{4}\.yaml$'          # gate/verdict writes
+  - '^\.harness/learned/experiences/EXP-\d{4}\.yaml$'
+  - '^\.harness/checkpoints\.md$'
+  - '^docs/dreams/[^/]+\.md$'
+  - '^docs/harness-[^/]+\.md$'                    # defects, design, assessments
+  - '^docs/harness-fixes/[^/]+\.md$'

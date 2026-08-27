@@ -28,8 +28,11 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 # Shape defined once in SCHEMA.yaml's "Provenance fields" comment block,
 # identical across all three gates. diff_sha256 is agentic_loop-only (a
@@ -60,6 +63,143 @@ REQUIRED_GATES: tuple[str, ...] = ("developer_loop", "agentic_loop", "browser_qa
 # for the one hole found (SCHEMA.yaml / *.risk.yaml being swept in under
 # the old directory-prefix exemption).
 LEDGER_TASK_RECORD_RE = re.compile(r"^\.harness/tasks/TASK-\d{4}\.yaml$")
+
+# Fix 01 (docs/harness-fixes/01-attestation-freshness.md): the floor above
+# is deliberately narrow, and D6 is the cost — committing a dream doc, an
+# experience record, or an assessment stales every gate in the repo. This
+# is the widening: a declared, repo-local, fail-closed ALLOWLIST of paths
+# that are ATTESTATION (they record evidence/learning about the code) as
+# opposed to IMPLEMENTATION (they change the code). A commit counts as
+# attestation-only iff every file it touches matches the floor OR one of
+# these patterns.
+ATTESTATION_PATHS_REL = Path(".harness") / "attestation-paths.yaml"
+
+# A pattern that could match anything under these prefixes — or any of
+# these exact files — is refused outright and excluded from the effective
+# allowlist (the floor still applies). These are the paths whose commits
+# MUST invalidate old evidence: real code, tests, tooling, and the harness
+# records that define what a verdict even means (SCHEMA.yaml, RISK-SCHEMA,
+# a `*.risk.yaml` claim, the sanctioned-exceptions allowlist, and this
+# allowlist file itself — a pattern permitted to rewrite its own gate
+# would be a self-widening trust surface). Represented as concrete probe
+# paths rather than prefix strings so "forbidden" is defined the same way
+# it's tested: feed each probe to a candidate pattern; any match forbids
+# it.
+FORBIDDEN_PROBE_PATHS: tuple[str, ...] = (
+    "src/x.py",
+    "src/enterprise_support_agent/api/routes/x.py",
+    "tests/x.py",
+    "tests/harness/x.py",
+    "tools/x.py",
+    "tools/harness/x.py",
+    "frontend/src/x.ts",
+    "e2e/x.spec.ts",
+    "migrations/x.py",
+    ".harness/tasks/SCHEMA.yaml",
+    ".harness/tasks/RISK-SCHEMA.yaml",
+    ".harness/tasks/TASK-0001.risk.yaml",
+    ".harness/sanctioned-exceptions.yaml",
+    str(ATTESTATION_PATHS_REL),
+)
+
+
+@dataclass(frozen=True)
+class AttestationAllowlist:
+    """Result of loading `.harness/attestation-paths.yaml`.
+
+    `loadable` is False — and `patterns` empty — for every failure mode the
+    design calls out: file missing, unreadable, not valid YAML, not a
+    mapping, or `version != 1`. Callers must treat `loadable is False` as
+    "use the floor only", never as an error to propagate past freshness
+    (fail closed, not fail loud) — check.py is what surfaces it as a
+    blocking finding.
+
+    `forbidden` lists every declared pattern that was excluded for
+    matching a FORBIDDEN_PROBE_PATHS probe, as (pattern, matched_probe)
+    pairs — present even when `loadable` is True, so check.py can flag a
+    forbidden pattern in an otherwise well-formed file.
+    """
+
+    patterns: tuple[re.Pattern[str], ...] = field(default_factory=tuple)
+    forbidden: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    loadable: bool = False
+    error: str = ""
+
+
+def _pattern_matches_forbidden_probe(compiled: re.Pattern[str]) -> str | None:
+    """The first FORBIDDEN_PROBE_PATHS entry this pattern matches, or None."""
+    for probe in FORBIDDEN_PROBE_PATHS:
+        if compiled.match(probe):
+            return probe
+    return None
+
+
+def load_attestation_allowlist(repo_root: Path) -> AttestationAllowlist:
+    """Load and validate `.harness/attestation-paths.yaml` under `repo_root`.
+
+    Never raises: a missing file, a YAML parse error, a non-mapping
+    document, or `version != 1` all come back as `loadable=False` with an
+    explanatory `error` — the caller (recorded_head_is_fresh_detailed)
+    falls back to the LEDGER_TASK_RECORD_RE floor, and check.py turns
+    `loadable=False` into a blocking `attestation.allowlist_unloadable`
+    finding rather than a crash."""
+    path = repo_root / ATTESTATION_PATHS_REL
+    if not path.exists():
+        return AttestationAllowlist(error=f"{ATTESTATION_PATHS_REL} does not exist")
+
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        return AttestationAllowlist(error=f"{ATTESTATION_PATHS_REL} is not valid YAML: {exc}")
+
+    if not isinstance(raw, dict):
+        return AttestationAllowlist(error=f"{ATTESTATION_PATHS_REL} did not parse to a YAML mapping")
+
+    if raw.get("version") != 1:
+        return AttestationAllowlist(
+            error=f"{ATTESTATION_PATHS_REL} version={raw.get('version')!r} (required: 1)"
+        )
+
+    patterns_raw = raw.get("patterns")
+    if not isinstance(patterns_raw, list):
+        return AttestationAllowlist(error=f"{ATTESTATION_PATHS_REL} `patterns` is missing or not a list")
+
+    accepted: list[re.Pattern[str]] = []
+    forbidden: list[tuple[str, str]] = []
+    for entry in patterns_raw:
+        if not isinstance(entry, str):
+            forbidden.append((str(entry), "<not a string>"))
+            continue
+        try:
+            compiled = re.compile(entry)
+        except re.error as exc:
+            forbidden.append((entry, f"<invalid regex: {exc}>"))
+            continue
+        probe = _pattern_matches_forbidden_probe(compiled)
+        if probe is not None:
+            forbidden.append((entry, probe))
+        else:
+            accepted.append(compiled)
+
+    return AttestationAllowlist(patterns=tuple(accepted), forbidden=tuple(forbidden), loadable=True)
+
+
+@dataclass(frozen=True)
+class FreshnessResult:
+    """Full reasoning behind a freshness verdict, not just the bool.
+
+    `offending` is the (sha, path) of the first non-attestation file found
+    in the first non-attestation commit between `recorded_head` and
+    `current_head` (walked oldest-to-newest, so "first" means chronologically
+    first) — the concrete evidence `gate_is_valid_pass`'s stale message
+    names. `skipped_commits` lists every commit that WAS accepted as
+    attestation-only before the offending one was hit (or every intervening
+    commit, if none was offending)."""
+
+    fresh: bool
+    reason: str
+    skipped_commits: list[str] = field(default_factory=list)
+    offending: tuple[str, str] | None = None
 
 
 def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
@@ -117,36 +257,75 @@ def tree_is_clean(cwd: Path, *, ignore_path: str | None = None) -> bool | None:
     return True
 
 
-def recorded_head_is_fresh(recorded_head: str | None, current_head: str | None, cwd: Path) -> bool:
+def recorded_head_is_fresh_detailed(
+    recorded_head: str | None, current_head: str | None, cwd: Path
+) -> FreshnessResult:
     """A recorded `head_sha` is fresh if it equals current HEAD, or is an
-    ancestor of it reached only through commits matching
-    LEDGER_TASK_RECORD_RE. The ancestor case is what makes an exit-0 (or
-    check.py-clean) state reachable at all: writing a gate's result, or
-    committing a review verdict, is itself a task-ledger-only commit that
-    must not immediately stale out the very thing it just recorded. The
-    moment any intervening commit touches something else — code, tests,
-    tooling, the schema itself, or risk evidence — freshness is refused."""
+    ancestor of it reached only through commits that are ATTESTATION-only:
+    every file each intervening commit touches matches either
+    LEDGER_TASK_RECORD_RE (the unconditional floor) or an accepted pattern
+    from `.harness/attestation-paths.yaml` under `cwd` (fix 01 — see
+    AttestationAllowlist; a missing/malformed/forbidden-pattern allowlist
+    degrades to the floor only, never widens silently).
+
+    The ancestor case is what makes an exit-0 (or check.py-clean) state
+    reachable at all: writing a gate's result, or committing a review
+    verdict, or noting a dream/checkpoint, is itself an attestation-only
+    commit that must not immediately stale out the very thing it just
+    recorded. The moment any intervening commit touches something else —
+    code, tests, tooling, the schema itself, or risk evidence — freshness
+    is refused, and the reason names the first such commit and file."""
     if recorded_head is None or current_head is None:
-        return False
+        return FreshnessResult(False, "recorded head_sha or current HEAD is unknown")
     if recorded_head == current_head:
-        return True
+        return FreshnessResult(True, "recorded head_sha equals current HEAD")
 
     is_ancestor_rc, _ = _run(["git", "merge-base", "--is-ancestor", recorded_head, current_head], cwd)
     if is_ancestor_rc != 0:
-        return False
+        return FreshnessResult(
+            False, f"{recorded_head} is not an ancestor of current HEAD {current_head}"
+        )
 
-    rev_list_rc, rev_list_out = _run(["git", "rev-list", f"{recorded_head}..{current_head}"], cwd)
+    # --reverse: oldest first, so "the first offending commit" below means
+    # chronologically first, not git-log order.
+    rev_list_rc, rev_list_out = _run(
+        ["git", "rev-list", "--reverse", f"{recorded_head}..{current_head}"], cwd
+    )
     if rev_list_rc != 0:
-        return False
+        return FreshnessResult(False, f"could not list commits {recorded_head}..{current_head}")
 
-    for commit in rev_list_out.split():
+    allowlist = load_attestation_allowlist(cwd)
+    commits = [c for c in rev_list_out.split() if c]
+    skipped: list[str] = []
+
+    for commit in commits:
         diff_rc, diff_out = _run(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", commit], cwd)
         if diff_rc != 0:
-            return False
+            return FreshnessResult(
+                False, f"could not read files changed by {commit}", skipped_commits=skipped
+            )
         changed_files = [line for line in diff_out.splitlines() if line]
-        if any(not LEDGER_TASK_RECORD_RE.match(f) for f in changed_files):
-            return False
-    return True
+        for path in changed_files:
+            if LEDGER_TASK_RECORD_RE.match(path):
+                continue
+            if any(pattern.match(path) for pattern in allowlist.patterns):
+                continue
+            return FreshnessResult(
+                False,
+                f"commit {commit} touches {path!r}, which is not attestation-only "
+                "(matches neither the task-ledger floor nor .harness/attestation-paths.yaml)",
+                skipped_commits=skipped,
+                offending=(commit, path),
+            )
+        skipped.append(commit)
+
+    return FreshnessResult(True, "every intervening commit is attestation-only", skipped_commits=skipped)
+
+
+def recorded_head_is_fresh(recorded_head: str | None, current_head: str | None, cwd: Path) -> bool:
+    """Thin bool-returning wrapper over recorded_head_is_fresh_detailed, kept
+    for callers (and tests) that only need the yes/no answer."""
+    return recorded_head_is_fresh_detailed(recorded_head, current_head, cwd).fresh
 
 
 def _diff_sha256_matches(gate: dict[str, Any], cwd: Path) -> tuple[bool, str]:
@@ -189,10 +368,11 @@ def gate_is_valid_pass(
     if missing:
         return False, f"missing provenance field(s): {missing}"
 
-    if not recorded_head_is_fresh(gate.get("head_sha"), current_head, cwd):
+    freshness = recorded_head_is_fresh_detailed(gate.get("head_sha"), current_head, cwd)
+    if not freshness.fresh:
         return False, (
-            f"stale — recorded head_sha={gate.get('head_sha')!r}, current HEAD={current_head!r} "
-            "(not reachable through task-ledger-only commits)"
+            f"stale — recorded head_sha={gate.get('head_sha')!r}, current HEAD={current_head!r}: "
+            f"{freshness.reason}"
         )
 
     if gate.get("tree_clean") is not True:

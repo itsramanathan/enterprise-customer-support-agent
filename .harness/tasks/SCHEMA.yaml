@@ -153,7 +153,10 @@ agent: null
 #                      or the range's start for agentic_loop)
 #   head_sha         - sha the gate ran AT. A `pass` whose head_sha != current
 #                       HEAD is stale and does not satisfy the entailment
-#                       rule — gate.py refuses to count it (M2).
+#                       rule — gate.py refuses to count it (M2) — UNLESS
+#                       current HEAD is reachable from head_sha only through
+#                       attestation-only commits, see
+#                       `.harness/attestation-paths.yaml` (fix 01).
 #   tree_clean       - boolean; true only if `git status --porcelain` was
 #                       empty at ran_at. review.py refuses to write a verdict
 #                       over a dirty tree.

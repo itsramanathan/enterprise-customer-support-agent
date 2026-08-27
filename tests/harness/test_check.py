@@ -1373,6 +1373,9 @@ def test_run_all_is_clean_on_a_fully_consistent_fixture(tmp_path: Path) -> None:
     )
 
     (tmp_path / "PRESENT.md").write_text("x", encoding="utf-8")
+    (harness_dir / "attestation-paths.yaml").write_text(
+        "version: 1\npatterns:\n  - '^docs/dreams/[^/]+\\.md$'\n", encoding="utf-8"
+    )
     findings = check.run_all(
         harness_dir, write=False, repo_root=tmp_path, doc_pointers=(("CLAUDE.md", "PRESENT.md"),)
     )
@@ -1412,6 +1415,9 @@ def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         {"evals": [{"invariant": "INV-TEST-0060", "proves": "x", "location": "tests/test_ok.py", "status": "passing"}]},
     )
     (tmp_path / "IMPLEMENTATION_LOOP.md").write_text("x", encoding="utf-8")
+    (harness_dir / "attestation-paths.yaml").write_text(
+        "version: 1\npatterns:\n  - '^docs/dreams/[^/]+\\.md$'\n", encoding="utf-8"
+    )
     monkeypatch.setattr(
         "sys.argv",
         ["check", "--harness-dir", str(harness_dir), "--repo-root", str(tmp_path)],

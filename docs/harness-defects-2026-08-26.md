@@ -215,6 +215,12 @@ Resolved for now the way the owner directed: re-run TASK-0001/0002's gates at
 the current HEAD rather than adding `SANCTIONED_EXCEPTIONS` entries. Flagged
 because the arithmetic gets worse with every task, not better.
 
+**Resolved by fix 01** (`docs/harness-fixes/01-attestation-freshness.md`): an
+attestation allowlist (`.harness/attestation-paths.yaml`) plus a bounded
+`review.py --range` that can end at a task's `commits[-1]` instead of current
+HEAD, provided every commit since then is attestation-only. Gate staleness no
+longer has a half-life of one commit for the paths on that allowlist.
+
 ---
 
 ## What TASK-0005 did in response

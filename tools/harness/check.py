@@ -63,7 +63,12 @@ from typing import Any
 
 import yaml
 
-from tools.harness._gate_provenance import REQUIRED_GATES, gate_is_valid_pass
+from tools.harness._gate_provenance import (
+    ATTESTATION_PATHS_REL,
+    REQUIRED_GATES,
+    gate_is_valid_pass,
+    load_attestation_allowlist,
+)
 from tools.harness._hermetic_exec import (
     HERMETIC_PYTHON_TOOLS,
     bind_to_interpreter,
@@ -493,6 +498,60 @@ def check_gate_unprovenanced_pass(
                         f"gate claims status: pass but is not a genuine pass: {reason}",
                     )
                 )
+    return findings
+
+
+def check_attestation_allowlist(repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """Fix 01 (docs/harness-fixes/01-attestation-freshness.md): the
+    allowlist that widens gate freshness beyond LEDGER_TASK_RECORD_RE is
+    itself a trust surface — a pattern that could match code, tests, or
+    the harness's own defining records would let an implementation commit
+    look like attestation and quietly keep a stale gate looking fresh. So
+    the allowlist gets checked mechanically, the same way everything else
+    in this file does:
+
+    - Missing, unreadable, malformed, or `version != 1` ->
+      `attestation.allowlist_unloadable`, blocking. Freshness itself
+      degrades to the floor-only behavior in that case (see
+      _gate_provenance.load_attestation_allowlist) — this finding is what
+      makes that degradation VISIBLE rather than a silent narrowing nobody
+      notices.
+    - Any declared pattern that matches one of
+      _gate_provenance.FORBIDDEN_PROBE_PATHS ->
+      `attestation.forbidden_pattern`, blocking, one finding per pattern.
+      `load_attestation_allowlist` already excludes such a pattern from
+      the effective allowlist (freshness never widens because of it); this
+      finding is what makes the exclusion loud instead of a pattern that
+      silently never does anything.
+    """
+    allowlist = load_attestation_allowlist(repo_root)
+    findings: list[Finding] = []
+
+    if not allowlist.loadable:
+        findings.append(
+            Finding(
+                True,
+                "attestation.allowlist_unloadable",
+                str(ATTESTATION_PATHS_REL),
+                f"{allowlist.error} — freshness falls back to the task-ledger floor only "
+                "until this is fixed",
+            )
+        )
+
+    for pattern, probe in allowlist.forbidden:
+        findings.append(
+            Finding(
+                True,
+                "attestation.forbidden_pattern",
+                pattern,
+                f"{ATTESTATION_PATHS_REL} declares {pattern!r}, which matches forbidden probe path "
+                f"{probe!r} — a pattern that could match src/, tests/, tools/, frontend/src/, e2e/, "
+                "migrations/, or the harness's own schema/risk/sanctioned-exceptions/attestation-paths "
+                "files must never be treated as attestation-only. Excluded from the effective "
+                "allowlist; remove or narrow it.",
+            )
+        )
+
     return findings
 
 
@@ -1174,6 +1233,7 @@ def run_all(
     findings += check_schema_conformance(schema, tasks)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
+    findings += check_attestation_allowlist(repo_root=repo_root)
     findings += check_proof_command_hermetic(invariants)
     findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
 

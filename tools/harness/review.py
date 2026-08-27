@@ -172,11 +172,38 @@ def write_verdict(
     current_head = _current_head_sha(cwd)
     if current_head is None:
         return ReviewResult(False, "refuse: could not determine current HEAD")
+
+    # Bounded review range (fix 01, docs/harness-fixes/01-attestation-freshness.md
+    # §2): the range head must be EITHER current HEAD (unchanged rule), OR the
+    # task's `commits[-1]` — the last recorded implementation commit — provided
+    # every commit between it and current HEAD is attestation-only (§1). This is
+    # what stops D6a: an attestation-only commit (a dream doc, a checkpoint, a
+    # later task's ledger record) no longer forces every open task's review
+    # range to keep growing to include it.
     if head_sha != current_head:
-        return ReviewResult(
-            False,
-            f"refuse: range {range_str!r} ends at {head_sha}, but current HEAD is {current_head}",
-        )
+        commits = task.get("commits") or []
+        if not commits:
+            return ReviewResult(
+                False,
+                f"refuse: range {range_str!r} ends at {head_sha}, but current HEAD is {current_head} "
+                f"(record implementation commits on {task_id} first)",
+            )
+        last_impl_ref = commits[-1]
+        last_impl_sha = _rev_parse(str(last_impl_ref), cwd)
+        if last_impl_sha is None or head_sha != last_impl_sha:
+            return ReviewResult(
+                False,
+                f"refuse: range {range_str!r} ends at {head_sha}, but current HEAD is {current_head} "
+                f"(record range head as current HEAD or as {task_id}.commits[-1], "
+                f"which is {last_impl_sha or last_impl_ref!r})",
+            )
+        freshness = _gate_provenance.recorded_head_is_fresh_detailed(last_impl_sha, current_head, cwd)
+        if not freshness.fresh:
+            return ReviewResult(
+                False,
+                f"refuse: range {range_str!r} ends at {head_sha}, which is {task_id}.commits[-1] "
+                f"but is not fresh against current HEAD {current_head}: {freshness.reason}",
+            )
 
     diff_code, diff_output = _run(["git", "diff", f"{base_sha}..{head_sha}"], cwd)
     if diff_code != 0:

@@ -96,13 +96,36 @@ confident false negative.
 
 Every gate records `base_sha`, `head_sha`, `tree_clean`, `command`, `evidence`,
 `evidence_digest`, `ran_at`. A recorded pass stays fresh only while HEAD is
-reachable from it through commits that touch **nothing but**
-`.harness/tasks/TASK-NNNN.yaml` (`_gate_provenance.LEDGER_TASK_RECORD_RE`).
+reachable from it through commits that are **ATTESTATION-only**: every file
+each intervening commit touches matches either the unconditional floor —
+`.harness/tasks/TASK-NNNN.yaml` (`_gate_provenance.LEDGER_TASK_RECORD_RE`) —
+or a pattern declared in `.harness/attestation-paths.yaml` (fix 01,
+`docs/harness-fixes/01-attestation-freshness.md`). Attestation means
+"records evidence or learning about the code" (a gate/verdict write, an
+experience record, a checkpoint, a dream doc, a harness design/defect/fix
+doc) as opposed to implementation (anything that changes the code the
+verdict is actually about).
 
-Consequences, all observed live this session:
+**Unclassified = stale, fail closed.** If the allowlist file is missing,
+unreadable, malformed, or declares `version != 1`, freshness falls back to
+the floor only — `check.py` additionally raises a blocking
+`attestation.allowlist_unloadable` finding so the degradation is visible,
+not silent. A declared pattern is refused outright — excluded from the
+effective allowlist, `check.py` raises `attestation.forbidden_pattern` —
+if it could match anything under `src/`, `tests/`, `tools/`,
+`frontend/src/`, `e2e/`, `migrations/`, or the harness's own defining
+records (`SCHEMA.yaml`, `RISK-SCHEMA.yaml`, any `*.risk.yaml`,
+`sanctioned-exceptions.yaml`, or `attestation-paths.yaml` itself — a
+pattern permitted to rewrite its own gate would be a self-widening trust
+surface). This is what closes D6 without adding a new dependency-impact
+classifier: the allowlist is declared, repo-local, and mechanically
+checked, not inferred.
 
-- Any code commit — or docs, or `.gitignore` — re-stales **every** prior task's
-  gates.
+Consequences, before this fix (still true for anything NOT on the
+allowlist):
+
+- A code commit — or any commit that touches even one unclassified file
+  alongside an attestation path — re-stales **every** prior task's gates.
 - `tree_is_clean` exempts only the task's OWN ledger file, so gating several
   tasks in a row requires committing each before running the next.
 - `developer_loop` runs `test_check.py`, which fails while any gate anywhere is
@@ -112,7 +135,8 @@ Consequences, all observed live this session:
   residue of exactly this.
 
 **Practical rule: finish all code first, then gate, then commit only
-`TASK-NNNN.yaml` files until you are done.**
+`TASK-NNNN.yaml` files (or another attestation-allowlisted path) until you
+are done.**
 
 ---
 
