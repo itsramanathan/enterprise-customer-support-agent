@@ -81,7 +81,7 @@ evals:
     half of the original INV-QA-0001 claim.
 
     '
-  location: e2e/playwright.config.ts
+  location: e2e/tests
   status: passing
 - invariant: INV-SEC-0001
   proves: 'Session tokens are signed and verified; unsigned/tampered tokens are rejected.
@@ -90,4 +90,4 @@ evals:
   location: tests/invariants/test_session_token_path.py
   status: passing
 created_at: 2026-08-22
-last_verified: '2026-08-25'
+last_verified: '2026-08-27'

@@ -56,7 +56,7 @@ from typing import Any
 
 from tools.harness import _gate_provenance
 from tools.harness._hermetic_exec import interpreter_provenance
-from tools.harness._proof_runner import OUTCOME_FOR_REASON, Outcome, ReasonCode
+from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
 from tools.harness._store import load_yaml
 from tools.harness._yaml import DuplicateKeyError
 
@@ -121,7 +121,11 @@ BACKEND_DEV_LOOP_COMMANDS: list[list[str]] = [
 # it here — rather than reimplementing skip detection some other way — is
 # what makes the local gate and CI check the identical signal for "an infra
 # claim went untested", not two independently-written guesses at it.
-SKIPPED_BLOCKING_MARKER = "SKIPPED-BLOCKING"
+#
+# Fix 05b §2: imported from _proof_runner (see its own definition), not
+# redeclared here — two independent copies of the same literal can drift
+# out of sync with no test catching it, which defeats the whole point of
+# a shared marker gate.py and the proof runner must agree on byte-for-byte.
 
 
 @dataclass

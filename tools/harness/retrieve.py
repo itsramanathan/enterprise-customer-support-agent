@@ -23,11 +23,12 @@ match at all:
     where critical invariants are enforced (that's tests/invariants/, M4).
     A critical rule must not vanish just because the new task doesn't
     resemble the incident that produced it.
-  * a record flagged stale (by check.py, or by `proof_status: broken`) is
-    withheld from normal results rather than silently dropped, and named in
-    its own "stale memory withheld" section — the original defect (a dead
-    invariant going unnoticed) must not be reproduced by retrieval quietly
-    doing the same thing in a new form.
+  * a record flagged stale (by check.py, or by any `proof_status` other
+    than "passing"/unset — fix 05b: `broken`, `blocked`, and any future
+    non-passing value alike) is withheld from normal results rather than
+    silently dropped, and named in its own "stale memory withheld" section
+    — the original defect (a dead invariant going unnoticed) must not be
+    reproduced by retrieval quietly doing the same thing in a new form.
 
 Only ACTIVE records are ever returned as similarity hits or as unconditional
 criticals. Non-ACTIVE, non-stale states (e.g. SUPERSEDED — it has a
@@ -84,14 +85,26 @@ def _is_stale(record: dict[str, Any]) -> tuple[bool, str | None]:
     """Read check.py's staleness signals defensively — check.py may not have
     landed yet (it's a concurrent unit), so absence of every signal means
     "nothing flagged", not an error. Three signals are read, all optional:
-    an explicit `stale: true` field, `proof_status: broken`, and
+    an explicit `stale: true` field, a non-passing `proof_status`, and
     `state: STALE` (distinct from the ordinary ACTIVE/SUPERSEDED lifecycle
-    states already handled by the caller)."""
+    states already handled by the caller).
+
+    Fix 05b: `proof_status` withholding is `not in (None, "passing")`, not
+    an equality check against the single literal "broken". Fix 05 gave
+    check.py a second non-passing value (`blocked` — the environment a
+    proof depends on was unavailable, distinct from the proof itself being
+    broken) and kickoff.py already documents a third ("pending", an
+    UNENFORCED marker). An unproven claim is not evidence regardless of
+    WHY it is unproven, so this withholds on every value except the two
+    that mean "verified clean" (`passing`) or "never stamped" (`None`) —
+    a status this enumeration doesn't yet know about defaults to withheld,
+    not served, which is the fail-closed direction to be wrong in."""
     if record.get("stale"):
         reason = record.get("stale_reason") or "flagged stale"
         return True, reason
-    if record.get("proof_status") == "broken":
-        return True, "proof_status: broken"
+    proof_status = record.get("proof_status")
+    if proof_status not in (None, "passing"):
+        return True, f"proof_status: {proof_status}"
     if record.get("state") == "STALE":
         return True, "state: STALE"
     return False, None

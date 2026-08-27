@@ -17,9 +17,21 @@ statement: 'Every browser-level spec declared under e2e/tests/** actually passes
 severity: high
 derived_from:
 - EXP-0002
+# Repointed 2026-08-26 (fix05b, docs/harness-fixes/05-proof-runner-outcomes.md +
+# team-lead dispatch): proof.path used to be the config file, e2e/playwright.config.ts
+# — a marker that existed only for check.py's old command-driven dispatch, which
+# read `path` solely for the existence check and ran the real suite through the
+# separately recorded `command` below. Fix 05 made every consumer route through
+# tools.harness._proof_runner.run_proof, which dispatches PURELY off `path` — handed
+# a config file, Playwright correctly finds zero specs in it and run_proof reports
+# proof_not_collected (proof.broken), even though the real suite was untouched and
+# still green. Repointed to the directory that actually contains the specs; `command`
+# updated to match (kept for provenance/readability — run_proof itself no longer
+# reads it). proof_status/last_verified_sha deliberately left untouched here: the
+# next check.py --write against the live compose stack re-verifies and restamps.
 proof:
-  path: e2e/playwright.config.ts
-  command: cd e2e && npx playwright test
+  path: e2e/tests
+  command: cd e2e && npx playwright test tests
 proof_kind: browser
 quantification: universal
 proof_status: passing
