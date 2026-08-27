@@ -57,7 +57,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -121,6 +121,125 @@ class Finding:
 
 SANCTIONED_EXCEPTIONS_PATH = Path(".harness/sanctioned-exceptions.yaml")
 
+# Fix 09: sanctioned-exceptions.yaml became a version-2 disposition ledger —
+# `exceptions` (bound to a raised finding, unchanged semantics, now also
+# requiring `disposition`) and `limitations` (known limits not bound to any
+# finding). A `version: 1` file, or one with no version at all, is refused
+# outright (`sanctioned.version`, blocking) so the migration is explicit.
+SANCTIONED_EXCEPTIONS_VERSION = 2
+
+_DISPOSITION_KINDS = ("blocking_now", "before_phase", "deferred_until", "accepted", "fixed_by")
+
+
+def _parse_date(value: Any) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _validate_disposition(disposition: Any) -> str | None:
+    """`None` if `disposition` is well-formed for one of the five kinds
+    (docs/harness-fixes/09-limits-ledger.md's vocabulary table), else a
+    human-readable reason it is not. Shared by exceptions-entry validation
+    and limitations validation — one shape, two lists it can appear in."""
+    if not isinstance(disposition, dict):
+        return "disposition is missing or not a mapping"
+    kind = disposition.get("kind")
+    if kind not in _DISPOSITION_KINDS:
+        return f"disposition.kind {kind!r} is not one of {_DISPOSITION_KINDS}"
+    if kind == "before_phase":
+        if not isinstance(disposition.get("phase"), int) or isinstance(disposition.get("phase"), bool):
+            return "before_phase disposition needs an integer phase"
+    elif kind == "deferred_until":
+        if _parse_date(disposition.get("date")) is None:
+            return "deferred_until disposition needs a YYYY-MM-DD date"
+    elif kind == "accepted":
+        if not disposition.get("reason"):
+            return "accepted disposition needs a reason"
+        if _parse_date(disposition.get("review_by")) is None:
+            return "accepted disposition needs a YYYY-MM-DD review_by date"
+    elif kind == "fixed_by":
+        if not disposition.get("fix"):
+            return "fixed_by disposition needs a fix (doc path)"
+    return None
+
+
+def _describe_disposition(disposition: dict[str, Any]) -> str:
+    kind = disposition.get("kind")
+    if kind == "before_phase":
+        return f"before_phase: phase {disposition.get('phase')}"
+    if kind == "deferred_until":
+        return f"deferred_until: {disposition.get('date')}"
+    if kind == "accepted":
+        return f"accepted: review_by {disposition.get('review_by')}"
+    if kind == "fixed_by":
+        return f"fixed_by: {disposition.get('fix')}"
+    return str(kind)
+
+
+def _current_commit_date(repo_root: Path) -> date | None:
+    """`git log -1 --format=%cs HEAD` — the HEAD commit's own committer
+    date, not wall-clock "today". A `deferred_until`/`accepted.review_by`
+    bound compares against history, so re-running check.py against the
+    same commit always gives the same answer, and a bound cannot pass
+    merely because a clock somewhere ticked forward with nothing else
+    changing."""
+    rc, out = _run_shell("git log -1 --format=%cs HEAD", repo_root)
+    if rc != 0:
+        return None
+    return _parse_date(out.strip())
+
+
+def _current_phase(kickoff: dict[str, Any]) -> int | None:
+    """The highest phase id whose status is not `not-started` — the
+    frontier phase this repo is actually working in. `None` if kickoff.yaml
+    declares no started phase at all (an empty/fixture ledger), which
+    `before_phase` treats as "cannot tell, do not block"."""
+    phases = kickoff.get("phases") or []
+    started: list[int] = [
+        p["id"]
+        for p in phases
+        if isinstance(p, dict) and p.get("status") != "not-started" and isinstance(p.get("id"), int)
+    ]
+    return max(started) if started else None
+
+
+def _load_disposition_ledger(repo_root: Path) -> tuple[dict[str, Any], list[Finding]]:
+    """Loads + version-validates `.harness/sanctioned-exceptions.yaml` (fix
+    09 v2). Returns `({}, [])` on any absence/parse failure — `check_strict_
+    yaml` already reports a parse failure elsewhere (fix 03 §6's fail-closed
+    choice, unchanged). Returns `({}, [sanctioned.version finding])` when
+    `version` is not exactly 2: NOTHING in the file is honored (neither
+    `exceptions` nor `limitations`) when the version is wrong, fail-closed,
+    rather than guessing at the shape of an unversioned or v1 file."""
+    path = repo_root / SANCTIONED_EXCEPTIONS_PATH
+    if not path.exists():
+        return {}, []
+    try:
+        raw = load_strict_file(path) or {}
+    except Exception:
+        return {}, []
+    if not isinstance(raw, dict):
+        return {}, []
+    version = raw.get("version")
+    if version != SANCTIONED_EXCEPTIONS_VERSION:
+        return {}, [
+            Finding(
+                True,
+                "sanctioned.version",
+                str(SANCTIONED_EXCEPTIONS_PATH),
+                f"version: {version!r} — must be {SANCTIONED_EXCEPTIONS_VERSION}. Fix 09 migrated "
+                "this file to a disposition ledger (exceptions now require `disposition`; "
+                "`limitations` is new); a version: 1 file, or one with no version at all, is "
+                "refused outright so the migration is explicit, not inferred, and nothing in it "
+                "is honored until it is.",
+            )
+        ]
+    return raw, []
+
 
 def load_sanctioned_exceptions(repo_root: Path) -> dict[tuple[str, str], str]:
     """The allowlist, read from `.harness/sanctioned-exceptions.yaml`.
@@ -131,32 +250,204 @@ def load_sanctioned_exceptions(repo_root: Path) -> dict[tuple[str, str], str]:
     developer_loop gate executes — so a gate's verdict depended on ledger
     state, and one task's finding deadlocked every task's gate.
 
-    Shape: a list of `{check_id, record, owner}`. `owner` is required and must
-    be a real sentence: an exception with no owner is how an allowlist becomes
-    a place findings go to be forgotten.
+    Shape: a list of `{check_id, record, owner, disposition}`. `owner` is
+    required and must be a real sentence: an exception with no owner is how
+    an allowlist becomes a place findings go to be forgotten. Fix 09: also
+    requires a well-formed `disposition` (see `_validate_disposition`) — an
+    entry missing one, or a version != 2 file, is simply not honored here
+    (fail-closed); `check_sanctioned_exceptions_shape` is what makes THAT
+    visible as its own blocking finding, since this function's job is only
+    "what is currently sanctioned," not "what is wrong with the file."
     """
-    path = repo_root / SANCTIONED_EXCEPTIONS_PATH
-    if not path.exists():
-        return {}
-    try:
-        raw = load_strict_file(path) or {}
-    except Exception:
-        # Fix 03 §6: a corrupt sanctioned-exceptions.yaml must not crash
-        # run_all — load_ledger's own recursive walk already reports this
-        # file's record.duplicate_key/record.unparseable finding; treating
-        # it as "no sanctions on record" here is the fail-closed choice
-        # (nothing gets silently pre-forgiven by a file check.py couldn't
-        # even parse).
-        return {}
+    raw, _version_findings = _load_disposition_ledger(repo_root)
     entries = raw.get("exceptions") or []
     sanctioned: dict[tuple[str, str], str] = {}
     for entry in entries:
-        check_id = (entry or {}).get("check_id")
-        record = (entry or {}).get("record")
-        owner = (entry or {}).get("owner")
-        if check_id and record and owner:
+        entry = entry or {}
+        check_id = entry.get("check_id")
+        record = entry.get("record")
+        owner = entry.get("owner")
+        if check_id and record and owner and _validate_disposition(entry.get("disposition")) is None:
             sanctioned[(str(check_id), str(record))] = str(owner)
     return sanctioned
+
+
+def check_sanctioned_exceptions_shape(repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """Fix 09: the version check (delegated to `_load_disposition_ledger`)
+    plus a blocking `sanctioned.malformed` for any `exceptions` entry whose
+    `disposition` is missing or invalid — the counterpart, on the
+    `exceptions` side, of `check_limitations`'s `limitation.malformed`."""
+    raw, findings = _load_disposition_ledger(repo_root)
+    findings = list(findings)
+    for i, entry in enumerate(raw.get("exceptions") or []):
+        entry = entry or {}
+        error = _validate_disposition(entry.get("disposition"))
+        if error:
+            findings.append(
+                Finding(
+                    True,
+                    "sanctioned.malformed",
+                    f"exceptions[{i}] {entry.get('check_id')}/{entry.get('record')}",
+                    error,
+                )
+            )
+    return findings
+
+
+def check_limitations(kickoff: dict[str, Any], repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """Fix 09: `limitations:` — known limits not bound to any raised
+    finding. Every well-formed entry prints a `limitation.open` WARN every
+    run, unconditionally (docs/harness-fixes/09-limits-ledger.md: "they
+    cannot disappear because unrelated gates pass"); a disposition whose
+    bound has passed additionally raises a blocking finding, so a known
+    limit cannot silently outlive its own deadline. A `version` other than
+    2 (via `_load_disposition_ledger`) means NOTHING here is evaluated —
+    only the version finding is returned."""
+    raw, findings = _load_disposition_ledger(repo_root)
+    findings = list(findings)
+    if raw.get("version") != SANCTIONED_EXCEPTIONS_VERSION:
+        return findings
+
+    current_phase = _current_phase(kickoff)
+    commit_date = _current_commit_date(repo_root)
+
+    for i, item in enumerate(raw.get("limitations") or []):
+        item = item or {}
+        lim_id = item.get("id") or f"limitations[{i}]"
+        title = item.get("title")
+        owner = item.get("owner")
+        recorded_at = item.get("recorded_at")
+        disposition = item.get("disposition")
+
+        error: str | None
+        if not title:
+            error = "missing title"
+        elif not owner:
+            error = "missing owner"
+        elif _parse_date(recorded_at) is None:
+            error = "missing/invalid recorded_at (YYYY-MM-DD)"
+        else:
+            error = _validate_disposition(disposition)
+        if error:
+            findings.append(Finding(True, "limitation.malformed", str(lim_id), error))
+            continue
+
+        assert isinstance(disposition, dict)  # _validate_disposition already confirmed this
+        kind = disposition["kind"]
+        findings.append(
+            Finding(False, "limitation.open", str(lim_id), f"{title} ({_describe_disposition(disposition)})")
+        )
+
+        if kind == "blocking_now":
+            findings.append(
+                Finding(True, "limitation.blocking", str(lim_id), f"{title} — owner: {owner}")
+            )
+
+        elif kind == "before_phase":
+            phase = disposition["phase"]
+            if current_phase is not None and current_phase >= phase:
+                findings.append(
+                    Finding(
+                        True,
+                        "limitation.overdue",
+                        str(lim_id),
+                        f"{title} — before_phase {phase} reached (current phase {current_phase}); "
+                        f"owner: {owner}",
+                    )
+                )
+
+        elif kind == "deferred_until":
+            bound = _parse_date(disposition["date"])
+            if commit_date is not None and bound is not None and commit_date >= bound:
+                findings.append(
+                    Finding(
+                        True,
+                        "limitation.overdue",
+                        str(lim_id),
+                        f"{title} — deferred_until {bound.isoformat()} has passed (HEAD commit "
+                        f"date {commit_date.isoformat()}); owner: {owner}",
+                    )
+                )
+
+        elif kind == "accepted":
+            bound = _parse_date(disposition["review_by"])
+            if commit_date is not None and bound is not None and commit_date >= bound:
+                findings.append(
+                    Finding(
+                        True,
+                        "limitation.overdue",
+                        str(lim_id),
+                        f"{title} — review_by {bound.isoformat()} has passed (HEAD commit date "
+                        f"{commit_date.isoformat()}); owner: {owner}, reason: {disposition.get('reason')}",
+                    )
+                )
+
+        elif kind == "fixed_by":
+            regression_check = item.get("regression_check")
+            if regression_check:
+                proof_run = run_proof(str(regression_check), repo_root, require_narrow=True)
+                if proof_run.outcome == Outcome.PASS:
+                    findings.append(
+                        Finding(
+                            True,
+                            "limitation.stale_fixed",
+                            str(lim_id),
+                            f"{title} — regression_check {regression_check!r} passes "
+                            f"({disposition.get('fix')}); the fix has landed, remove this entry. "
+                            f"owner: {owner}",
+                        )
+                    )
+
+    return findings
+
+
+def check_record_id_mismatch(harness_dir: Path) -> list[Finding]:
+    """Fix 09, bundled small check: a ledger record's `id:` must equal its
+    filename stem — tasks, invariants, experiences. Confirmed missing
+    during fix 06b, which made the FILENAME (not the `id:` field) the
+    source of truth for task lookup (`retrieve.py reconcile`, `gate.py`,
+    `review.py` all resolve `tasks_dir / f"{task_id}.yaml"`, never `id:`
+    read back and compared) — an `id:` that silently disagrees with its own
+    filename is invisible drift: every tool that loads the record by path
+    treats it as the filename says, while its own `id:` field says
+    something else.
+
+    Same glob patterns `load_ledger` uses (`TASK-[0-9][0-9][0-9][0-9].yaml`
+    deliberately excludes SCHEMA.yaml/RISK-SCHEMA.yaml/`*.risk.yaml`), so
+    this check and the ledger loader agree on what counts as a record.
+    Files that fail to load are skipped — `check_strict_yaml` already
+    reports that failure; this check has nothing more useful to say about
+    a record it cannot even parse.
+    """
+    findings: list[Finding] = []
+    globs = (
+        (harness_dir / "tasks", "TASK-[0-9][0-9][0-9][0-9].yaml"),
+        (harness_dir / "learned" / "invariants", "INV-*.yaml"),
+        (harness_dir / "learned" / "experiences", "EXP-*.yaml"),
+    )
+    for directory, pattern in globs:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob(pattern)):
+            try:
+                data = load_strict_file(path)
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            record_id = data.get("id")
+            if record_id is not None and str(record_id) != path.stem:
+                findings.append(
+                    Finding(
+                        True,
+                        "record.id_mismatch",
+                        path.stem,
+                        f"id: {record_id!r} does not match filename stem {path.stem!r} — the "
+                        "filename is the source of truth every tool loads this record by (fix "
+                        "06b); a disagreeing id: field is invisible drift.",
+                    )
+                )
+    return findings
 
 
 def apply_sanctioned_exceptions(
@@ -1542,6 +1833,35 @@ def run_all(
     findings += check_stale_memory(invariants, repo_root=repo_root, harness_dir=harness_dir, write=write)
     findings += check_doc_pointers(repo_root=repo_root, pointers=doc_pointers)
     findings += check_kickoff_consistency(kickoff, tasks)
+    findings += check_record_id_mismatch(harness_dir)
+    # Fix 09: check_sanctioned_exceptions_shape's version/malformed-entry
+    # findings are real findings like any other, so they go through
+    # apply_sanctioned_exceptions below too (a sanctioned.malformed finding
+    # could theoretically itself be sanctioned — unlikely, but there is no
+    # reason to special-case it out of the same mechanism). check_
+    # limitations' output is NEVER downgradeable by apply_sanctioned_
+    # exceptions below (its keys are (check_id, record) = ("limitation.*",
+    # LIM-NNNN), never present in the exceptions list, which sanctions
+    # (check_id, record) pairs from OTHER checks) — a known limitation is
+    # already its own disposition; letting it also be silenced via
+    # `exceptions` would be two unrelated forgiveness mechanisms for the
+    # same fact.
+    # Both functions independently call _load_disposition_ledger and both
+    # return its sanctioned.version finding when the file's version is
+    # wrong — deliberately, so each is standalone-complete for its own
+    # unit tests (test_limits_ledger.py calls check_limitations alone and
+    # expects the version finding present). Here, where both run in the
+    # same pass, that would print the identical FAIL line twice; dedupe
+    # rather than special-casing one function to omit it.
+    limits_findings = check_sanctioned_exceptions_shape(repo_root=repo_root) + check_limitations(
+        kickoff, repo_root=repo_root
+    )
+    seen_limits: set[tuple[bool, str, str, str]] = set()
+    for f in limits_findings:
+        key = (f.blocking, f.check_id, f.record, f.message)
+        if key not in seen_limits:
+            seen_limits.add(key)
+            findings.append(f)
 
     # LAST, and by construction: this one judges the other findings, so it
     # needs the complete set. It is the property that used to live in

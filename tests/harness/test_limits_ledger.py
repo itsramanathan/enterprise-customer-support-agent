@@ -442,6 +442,26 @@ limitations:
 # --- real ledger -----------------------------------------------------------------
 
 
+def test_run_all_does_not_double_report_sanctioned_version(tmp_path) -> None:
+    """check_sanctioned_exceptions_shape and check_limitations both call
+    _load_disposition_ledger and both return its sanctioned.version
+    finding when the file's version is wrong (deliberately, so each is
+    standalone-complete for its own unit tests above) — run_all, which
+    calls both in the same pass, must dedupe rather than printing the
+    identical FAIL line twice."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / ".harness" / "sanctioned-exceptions.yaml", "version: 1\nexceptions: []\n")
+    _write(repo / "README.md", "x\n")
+    _commit_all(repo, "base")
+
+    findings = check_module.run_all(repo / ".harness", repo_root=repo)
+
+    version_findings = _findings_by_check_id(findings, "sanctioned.version")
+    assert len(version_findings) == 1, version_findings
+
+
 def test_real_ledger_sanctioned_exceptions_loads_and_every_entry_is_valid() -> None:
     """The actual .harness/sanctioned-exceptions.yaml in THIS repo: must be
     version 2, every exceptions/limitations entry must have a valid

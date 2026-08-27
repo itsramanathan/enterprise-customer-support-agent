@@ -1,5 +1,12 @@
 # Harness defects found during TASK-0005 (Step 0 hardening)
 
+**Historical.** Open items are tracked in
+`.harness/sanctioned-exceptions.yaml`; `check.py` prints them every run
+(fix 09, `docs/harness-fixes/09-limits-ledger.md`). This document's prose
+does not block anything — a defect resolved below with a "Fixed" note is
+resolved; anything genuinely still open lives as a `limitations:` entry
+with a real disposition, not as unmonitored text here.
+
 Found 2026-08-26 while landing TASK-0005 against HEAD `8e864c5..`. Each was
 confirmed by reading the tool's source, not inferred from a failure message.
 Routed here rather than worked around, because every one of them is the kind of

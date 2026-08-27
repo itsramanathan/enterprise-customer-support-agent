@@ -60,7 +60,12 @@ rationale behind each tool named below.
     (`preconditions`, `not_applicable_when`, `expires_when`,
     `last_verified_sha`, `risk_tags`) documented in
     `.harness/learned/README.md` — a record with no expiry condition is a
-    signal the rule is underspecified, not a field to skip.
+    signal the rule is underspecified, not a field to skip. A KNOWN
+    limitation you accepted rather than fixed goes in
+    `.harness/sanctioned-exceptions.yaml`'s `limitations:` list instead
+    (fix 09) — closing one later means setting its `regression_check`,
+    running `check.py`, and removing the entry once it reports
+    `limitation.stale_fixed`, not editing prose in a doc nothing reads.
 
 ## Instrumentation that's easy to miss because it's cross-cutting
 

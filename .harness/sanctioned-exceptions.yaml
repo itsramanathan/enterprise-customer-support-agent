@@ -1,13 +1,238 @@
-# Sanctioned check.py findings. Empty is the correct state.
+# Sanctioned check.py findings AND known limitations — the disposition
+# ledger (fix 09, docs/harness-fixes/09-limits-ledger.md). Closes review
+# point #15. Retires docs/harness-defects-2026-08-26.md as the source of
+# truth for what is still open: prose there does not block anything; every
+# entry here does, once its bound passes, and check.py prints every one of
+# them every run.
 #
-# An entry pre-forgives a specific blocking finding, so each one needs a named
-# owner and dies the moment its finding stops being raised — check.py reports a
-# dead entry as a blocking finding of its own (sanctioned.dead_entry). That is
-# what stops an allowlist becoming the place findings go to be forgotten.
+# Two kinds of entry:
 #
-# Shape:
-#   exceptions:
+#   exceptions:    bound to a currently-raised check.py finding. Dies the
+#                  moment that finding stops being raised — a dead entry is
+#                  itself a blocking finding (sanctioned.dead_entry). Now
+#                  also requires `disposition` (below), same vocabulary as
+#                  limitations.
 #     - check_id: gate.unprovenanced_pass
 #       record: TASK-0001.browser_qa
 #       owner: "who owns this and why it is temporarily acceptable"
+#       disposition:
+#         kind: accepted
+#         reason: "..."
+#         review_by: "2026-12-01"
+#
+#   limitations:   a known limit NOT bound to any raised finding — check.py
+#                  cannot detect the gap mechanically, only a human can
+#                  name it. Prints [WARN] limitation.open every run,
+#                  unconditionally, so it cannot disappear because
+#                  unrelated gates pass.
+#
+# Disposition vocabulary (exactly one `kind` each; see check.py's
+# _validate_disposition for the authoritative shape):
+#   blocking_now      -- blocking every run, no fields.
+#   before_phase       -- {phase: N}. Warns until kickoff.yaml's current
+#                          phase (the highest phase whose status is not
+#                          not-started) reaches N, then blocks.
+#   deferred_until      -- {date: YYYY-MM-DD}. Warns until that date has
+#                          passed, compared against `git log -1 --format=
+#                          %cs HEAD` — deterministic, never wall-clock.
+#   accepted            -- {reason, review_by: YYYY-MM-DD}. Warns; blocks
+#                          after review_by (same commit-date comparison).
+#   fixed_by            -- {fix: <doc path>}, plus a sibling top-level
+#                          `regression_check` (a test node id, or null).
+#                          Warns until regression_check is set AND passes;
+#                          once it passes, the fix has landed and leaving
+#                          the entry in place is now itself the problem —
+#                          blocks (limitation.stale_fixed) until removed.
+#
+# `version: 1` (or no version at all) is refused outright
+# (sanctioned.version, blocking) so this migration is explicit, not
+# inferred — nothing in a wrong-version file is honored.
+
+version: 2
+
 exceptions: []
+
+limitations:
+- id: LIM-provider-stubs
+  title: >-
+    23 discovered (Class -> Port) provider-adapter pairs are unreachable
+    from create_app() and covered by no invariant — INV-PROVIDER-0001
+    pins only the reachable set, exactly {SeededIdentityProvider ->
+    IdentityProvider}, by construction (see that invariant's own
+    `origin`)
+  owner: >-
+    repo-owner — blueprint-era stubs (Slack/email/SMS/voice channel
+    adapters, the agent-runtime harness/planner/intent-classifier
+    stubs, the coordination/economics/knowledge/memory/observability/
+    evaluation/human-collaboration/action-tools stubs) intentionally
+    unwired until the phase that actually needs each one; wiring one
+    up is a visible event (the invariant's floor assertion fails) not
+    a silent absorption into "already covered"
+  disposition:
+    kind: before_phase
+    phase: 3
+  recorded_at: "2026-08-27"
+  identifiers:
+  - "CapabilityRouter -> AgentCoordinator"
+  - "ChannelGateway -> ChannelAdapter"
+  - "ChannelGateway -> InteractionGateway"
+  - "EmailAdapter -> ChannelAdapter"
+  - "GuardrailCascade -> GovernanceGuardrail"
+  - "InMemoryApprovalQueue -> ApprovalQueue"
+  - "InMemoryApprovalQueue -> HandoffGateway"
+  - "InMemoryBudgetGate -> BudgetGate"
+  - "InMemoryKnowledgeEngine -> KnowledgeEngine"
+  - "InMemoryMemoryStateStore -> MemoryStateStore"
+  - "InMemorySemanticCache -> SemanticCache"
+  - "LocalPlatformRuntime -> PlatformRuntime"
+  - "ScriptedAgentHarness -> AgentHarness"
+  - "ShadowHarness -> EvaluationEngine"
+  - "SlackAdapter -> ChannelAdapter"
+  - "SmsAdapter -> ChannelAdapter"
+  - "StdoutTelemetrySink -> TelemetrySink"
+  - "StubIntentClassifier -> IntentClassifier"
+  - "StubPlanner -> Planner"
+  - "StubToolRegistry -> ToolRegistry"
+  - "TwoPhaseToolExecutor -> ToolExecutor"
+  - "VoiceAdapter -> ChannelAdapter"
+  - "WebChatAdapter -> ChannelAdapter"
+
+- id: LIM-e2e-collection-import-failure
+  title: >-
+    one spec file that fails to import zeroes Playwright's whole-suite
+    collection (D4, docs/harness-defects-2026-08-26.md) — a single bad
+    import anywhere under e2e/ reports "0 tests in 0 files" for every
+    spec, not just the broken one
+  owner: >-
+    repo-owner — fix 05 (docs/harness-fixes/05-runner-outcomes.md)
+    delivered the mechanism review point #6 asked for: a distinct
+    `unrelated_suite_import_failed` reason code (vs. `proof_not_
+    collected`) so this failure mode is now REPORTED honestly instead
+    of reading as "the invariant's own proof is broken". The
+    underlying behavior — Playwright zeroing suite-wide collection on
+    one bad import — is inherent to Playwright's own collection model
+    and not something this repo's code can eliminate; mitigated, not
+    closed, and accepted as such
+  disposition:
+    kind: accepted
+    reason: >-
+      structural to the proof runner (Playwright's collection model),
+      already mitigated with an honest, distinguishing reason code
+      (fix 05); no further fix is planned unless Playwright itself
+      changes this behavior
+    review_by: "2027-02-27"
+  recorded_at: "2026-08-27"
+
+- id: LIM-gate-repo-root-hardcoded
+  title: >-
+    gate.py's developer_loop/browser_qa command execution is hardcoded
+    to REPO_ROOT (this checkout) — a fixture harness can relocate the
+    LEDGER (--harness-dir) but never the codebase actually gated
+  owner: >-
+    repo-owner — deliberate since fix 03b's REPO_ROOT introduction:
+    this harness has always been single-repo-scoped, gating THIS
+    checkout is the only case that has ever existed. Revisit only if
+    the harness is extracted as a reusable multi-repo tool, which is
+    not currently planned
+  disposition:
+    kind: accepted
+    reason: "single-repo-scoped by design; no multi-repo use case exists"
+    review_by: "2027-02-27"
+  recorded_at: "2026-08-27"
+
+- id: LIM-bare-command-proof-no-runner
+  title: >-
+    a proof.command that is a bare shell command (e.g. "mypy src", not
+    a pytest/vitest/Playwright file::nodeid) has no runner — run_proof
+    dispatches strictly by the file extension of proof.path, and
+    _run_generic (the old bare-command executor) was removed in fix
+    05's runner-outcome overhaul
+  owner: >-
+    repo-owner — currently latent, not exercised: every ACTIVE
+    invariant in this repo declares a pytest or Playwright proof.path
+    today (verified via .harness/learned/invariants/*.yaml at the time
+    this entry was recorded). Becomes live the moment someone declares
+    an invariant whose only honest proof is a bare tool invocation
+    with no test file backing it
+  disposition:
+    kind: accepted
+    reason: >-
+      no invariant currently needs it; add a dedicated bare-command
+      runner (reinstating a narrower, outcome-coded _run_generic) if
+      and when one does, rather than speculatively rebuilding it now
+    review_by: "2027-02-27"
+  recorded_at: "2026-08-27"
+
+- id: LIM-defect-table-stale
+  title: >-
+    docs/harness-design.md §10's defect table is hand-maintained prose,
+    not derived from this file — a landed fix can close a defect here
+    (or in docs/harness-defects-2026-08-26.md) without that table's row
+    being updated in the same commit, so the two can drift
+  owner: >-
+    repo-owner — mechanical drift, not a design defect; a full pass
+    reconciling every §10 row against this file's current entries is
+    worth doing but is out of fix 09's own scope (which is building
+    the mechanism this table should eventually defer to, not auditing
+    13 fixes' worth of prior doc edits in one sitting)
+  disposition:
+    kind: accepted
+    reason: "doc-hygiene pass, not yet done; do it in one sitting rather than piecemeal"
+    review_by: "2026-12-01"
+  recorded_at: "2026-08-27"
+
+- id: LIM-e2e-interrupted-run-leak
+  title: >-
+    a killed Playwright run never reaches a spec fixture's teardown, so
+    the agents it created stay in the database — seen live in Step 0 (3
+    leaked rows, found by hand; the dev database separately accumulated
+    139 leaked rows before that was pruned)
+  owner: >-
+    repo-owner — e2e/fixtures.ts's per-spec teardown only runs on a
+    completed test; nothing today refuses to start a run, or sweeps
+    stale rows, when a PRIOR run was interrupted before its own teardown
+    could execute
+  disposition:
+    kind: fixed_by
+    fix: "docs/harness-fixes/11-browser-state-ownership.md"
+  regression_check:
+  recorded_at: "2026-08-27"
+
+- id: LIM-risk-two-expects-one-line-undercount
+  title: >-
+    risk.py's count_assertions counts LINES containing assert/expect(,
+    not individual assertions — two expect() calls on one line count as
+    one, so amendment_is_consistent_with_diff's after >= before check can
+    pass while an assertion was silently dropped (and, symmetrically,
+    replacing a specific assertion with an unrelated one, or adding a
+    trivial assert True elsewhere, both read as "equal" or "strengthened")
+  owner: >-
+    repo-owner — the evidence for a proof amendment's declared
+    `direction: strengthened` is currently a line count, not a diff of
+    what is actually asserted; review point #10's diagnosis, D2's
+    remainder
+  disposition:
+    kind: fixed_by
+    fix: "docs/harness-fixes/10-amendment-classifier.md"
+  regression_check:
+  recorded_at: "2026-08-27"
+
+- id: LIM-task-0005-proof-null-claims
+  title: >-
+    TASK-0005.risk.yaml carries 13 blocking claims across two surfaces,
+    every one still `proof: null` — written before the code existed, and
+    never re-attached once risk.py verify could run browser proofs (D1
+    fixed) and the ancestry rule stopped refusing (D2 fixed), because
+    nobody has gone back and done the attachment pass
+  owner: >-
+    repo-owner — TASK-0005 lands as `gated`, not `verified`, specifically
+    because of this; not a regression, the honest status for 13 claims
+    the ledger cannot yet show a proof for. Fix 13 depends on fix 05
+    (landed) and fix 10 (not yet landed) — attaching real proofs to
+    interleaving claims needs the assertion-diff work fix 10 delivers
+    first, so this cannot close before fix 10 does
+  disposition:
+    kind: fixed_by
+    fix: "docs/harness-fixes/13-task-0005-proofs.md"
+  regression_check:
+  recorded_at: "2026-08-27"

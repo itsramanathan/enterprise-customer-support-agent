@@ -583,6 +583,50 @@ other fails this test.
 
 ---
 
+## 9b. Limits ledger (fix 09)
+
+Closes review point #15. `.harness/sanctioned-exceptions.yaml` was, before
+this fix, only an allowlist for a currently-raised `check.py` finding — a
+known limit not bound to any finding (the interrupted-run leak, the 23
+unreachable provider-adapter stubs, TASK-0005's `proof: null` claims) lived
+only in `docs/harness-defects-2026-08-26.md`, prose that no tool ever reads.
+Retires that document as the source of truth for what is still open.
+
+The file is now `version: 2`, with two lists:
+
+- **`exceptions`** — unchanged semantics (bound to a raised finding, dies
+  with it, a dead entry is itself blocking via `sanctioned.dead_entry`) but
+  now also requires a `disposition` (below); an entry missing one is not
+  honored (fail-closed) and is itself a blocking `sanctioned.malformed`
+  finding.
+- **`limitations`** — a known limit not bound to any finding. Every
+  well-formed entry prints `[WARN] limitation.open` every run,
+  unconditionally, so it "cannot disappear because unrelated gates pass."
+
+Disposition vocabulary (exactly one `kind` per entry):
+
+| kind | fields | `check.py` behaviour |
+|---|---|---|
+| `blocking_now` | — | blocking `limitation.blocking` every run |
+| `before_phase` | `phase: N` | warn until `kickoff.yaml`'s current phase (the highest phase whose status is not `not-started`) reaches N, then blocking `limitation.overdue` |
+| `deferred_until` | `date: YYYY-MM-DD` | warn until the date has passed, then blocking `limitation.overdue` |
+| `accepted` | `reason`, `review_by: YYYY-MM-DD` | warn until `review_by` has passed, then blocking `limitation.overdue` |
+| `fixed_by` | `fix: <doc path>`, sibling top-level `regression_check` | warn until `regression_check` is set and its proof passes; once it passes the fix has landed and the entry itself becomes the problem — blocking `limitation.stale_fixed` until removed |
+
+`deferred_until`/`review_by` bounds compare against `git log -1 --format=%cs
+HEAD` — the HEAD commit's own committer date — never wall-clock "today", so
+re-running `check.py` against the same commit always gives the same answer.
+A `version: 1` file, or one with no `version` at all, is refused outright
+(`sanctioned.version`, blocking): nothing in it is honored until the
+migration is explicit.
+
+**Bundled small check: `record.id_mismatch`.** A ledger record's `id:` must
+equal its filename stem (tasks, invariants, experiences) — confirmed
+missing during fix 06b, which made the filename (not `id:`) the source of
+truth every tool loads a record by.
+
+---
+
 ## 10. Known defects, live
 
 Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
