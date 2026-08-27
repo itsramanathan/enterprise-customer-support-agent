@@ -54,6 +54,16 @@ Rules:
 - `regression_check` on a `fixed_by` entry must resolve through fix 05's
   `run_proof(require_narrow=True)`.
 
+### Small checks bundled with this fix
+
+- `record.id_mismatch` (blocking): a ledger record's `id:` must equal its
+  filename stem (tasks, invariants, experiences). Confirmed missing during
+  fix 06b, which made the filename the source of truth for task lookup.
+- Also seed as limitations (from earlier fixes): gate.py execution paths
+  hardcoded to `REPO_ROOT` (fix 03b); bare-command proofs (e.g. `mypy src`)
+  have no runner since `_run_generic` was removed (fix 05); `docs/harness-
+  design.md` §10 defect table needs a pass (D4 closed by fix 05).
+
 ### Seed the ledger honestly
 
 Known seed from fix 02b: `LIM-provider-stubs` — 23 discovered `Class ->
