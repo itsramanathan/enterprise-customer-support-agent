@@ -53,7 +53,7 @@ from tools.harness._store import (
     REPO_ROOT,
     load_experiences,
     load_invariants,
-    load_tasks,
+    load_yaml,
     write_yaml_atomic,
 )
 from tools.harness._yaml import DuplicateKeyError, load_strict_file
@@ -548,7 +548,20 @@ def build_reconcile_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _task_path(harness_dir: Path, task_id: str) -> Path:
+    return harness_dir / "tasks" / f"{task_id}.yaml"
+
+
+def _report_task_not_found(task_id: str, harness_dir: Path) -> int:
+    print(f"no task found with id {task_id} under {harness_dir / 'tasks'}", file=sys.stderr)
+    return 1
+
+
 def run_reconcile(args: argparse.Namespace) -> int:
+    # Fix 06b: the missing-task check is made ONCE, at the dispatch
+    # boundary in main() below, before this function is ever called — see
+    # that check's docstring for why. By the time we're here, args.task_id
+    # is known to name a file that exists.
     try:
         block = reconcile(args.harness_dir, args.repo, args.task_id, args.range, dry_run=args.dry_run)
     except DuplicateKeyError as exc:
@@ -561,12 +574,11 @@ def run_reconcile(args: argparse.Namespace) -> int:
 
 
 def run_retrieve(args: argparse.Namespace) -> int:
+    # Fix 06b: same guarantee as run_reconcile above — args.task_id, when
+    # set, already names a file that exists (checked once at the dispatch
+    # boundary in main()).
     if args.task_id:
-        tasks = load_tasks(args.harness_dir)
-        task = next((t for t in tasks if t.get("id") == args.task_id), None)
-        if task is None:
-            print(f"no task found with id {args.task_id} under {args.harness_dir / 'tasks'}", file=sys.stderr)
-            return 1
+        task = load_yaml(_task_path(args.harness_dir, args.task_id))
         predicted_files = task.get("predicted_files", []) or (args.files or [])
         title = task.get("title", "")
         contracts_touched = task.get("contracts_touched", [])
@@ -594,13 +606,26 @@ def main(argv: list[str] | None = None) -> int:
     the real defect this fix closes only shows up through argparse's own
     process-level exit-code/usage-text behavior — see
     tests/harness/test_retrieve_cli.py, which drives every case via
-    `subprocess.run`, not by calling `main()` directly."""
+    `subprocess.run`, not by calling `main()` directly.
+
+    Fix 06b: every documented command that NAMES a task (`TASK-NNNN`,
+    `TASK-NNNN --diff ...`, `reconcile TASK-NNNN --range ...`, with or
+    without `--dry-run`) shares this ONE existence check, right here at
+    the dispatch boundary, before either `run_reconcile` or `run_retrieve`
+    is called. Before this fix, `reconcile()` had its own path deep inside
+    it (an uncaught `FileNotFoundError` from `load_strict_file` — fix 06's
+    deviation 5) while `run_retrieve` had a second, differently-shaped one
+    (`load_tasks()` + a linear scan for a matching `id`) — two checks that
+    happened to agree today is not the same guarantee as one check that
+    cannot drift from itself."""
     argv = sys.argv[1:] if argv is None else argv
 
     if argv and argv[0] == "reconcile":
         reconcile_parser = build_reconcile_parser()
         args = reconcile_parser.parse_args(argv[1:])
         args.task_id = _validate_task_id(args.task_id, reconcile_parser)
+        if not _task_path(args.harness_dir, args.task_id).exists():
+            return _report_task_not_found(args.task_id, args.harness_dir)
         return run_reconcile(args)
 
     retrieve_parser = build_retrieve_parser()
@@ -609,6 +634,8 @@ def main(argv: list[str] | None = None) -> int:
         args.task_id = _validate_task_id(args.task_id, retrieve_parser)
     if not args.task_id and not args.files:
         retrieve_parser.error("provide a task id or --files")
+    if args.task_id and not _task_path(args.harness_dir, args.task_id).exists():
+        return _report_task_not_found(args.task_id, args.harness_dir)
     return run_retrieve(args)
 
 
