@@ -44,6 +44,44 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_ROOT = REPO_ROOT / "tests"
 
+def calls_run_all_on_the_real_repo(source: str) -> bool:
+    """True if `source` calls `run_all(...)` against the REAL repository.
+
+    Parses rather than greps. The previous version matched text and required
+    `repo_root=` to come first, so swapping the keyword order defeated it —
+    the same shape of weakness as the defect it guards against, which is that
+    a check looked at the wrong layer.
+
+    Fires only when `repo_root` is bound to the module-level `REPO_ROOT`. The
+    many hermetic calls in `tests/harness/test_check.py` pass a throwaway path
+    (`tmp_path`, `repo`), and reporting those would make the guard useless by
+    making it noisy.
+
+    Known limit, stated rather than hidden: a caller who copies REPO_ROOT into
+    another variable first is not detected. Closing that needs dataflow
+    analysis, which is more machinery than this earns — and the copy would have
+    to be deliberate, where the keyword reorder this replaces could happen by
+    accident or by autoformatter.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if name != "run_all":
+            continue
+        for keyword in node.keywords:
+            if keyword.arg == "repo_root" and isinstance(keyword.value, ast.Name):
+                if keyword.value.id == "REPO_ROOT":
+                    return True
+    return False
+
+
 def _module():
     """This module itself, so the detector can be resolved at call time and a
     missing one fails a test rather than erroring collection."""
