@@ -153,6 +153,26 @@ def test_ts_structural_only_change_is_structural_only() -> None:
     assert amendment.per_test["a"].verdict == "structural_only"
 
 
+def test_ts_removed_assertion_surviving_only_as_template_text_is_weakened() -> None:
+    """Adversarial case: the real assertion is deleted, but its exact text
+    survives inside a template literal comment-substitute. Must classify
+    `weakened`, never `structural_only` — the template text must not be
+    read back as a surviving assertion by the classifier any more than by
+    the inventory (see test_assertion_inventory.py's phantom-template
+    test)."""
+    before = 'test("a", () => {\n  expect(x).toEqual(5);\n});\n'
+    after = (
+        'test("a", () => {\n'
+        "  const note = `we used to expect(x).toEqual(5) here but removed it`;\n"
+        "});\n"
+    )
+
+    amendment = _assertions.classify_amendment(before, after, "spec.spec.ts")
+
+    assert amendment.per_test["a"].verdict == "weakened"
+    assert amendment.overall == "weakened"
+
+
 def test_ts_new_test_is_added_scenario() -> None:
     before = 'test("a", () => { expect(x).toEqual(5); });\n'
     after = (

@@ -634,7 +634,16 @@ def test_verify_flags_proof_modified_more_than_once_within_task_as_hard_error(tm
     """A migration-immutability-style defect: the proof itself is a mutation
     surface. If it's edited again within the same task after its introducing
     commit, that's a hard error — the proof could have been weakened to make
-    a broken implementation pass."""
+    a broken implementation pass.
+
+    Fix 10: an UNDECLARED second touch is still a hard error regardless of
+    what changed — this fixture's second commit genuinely removes the
+    assertion (not merely a comment edit; see
+    test_risk_proof_amendment.py's `test_structural_only_amendment_needs_
+    no_declaration` for the comment-only case, which fix 10 deliberately
+    stops requiring a declaration for) — so `classify_amendment` would call
+    this `weakened` too, on top of the pre-existing "undeclared modification
+    is itself a mutation surface" rule this test pins."""
     _init_repo(tmp_path)
 
     proof = _write_passing_test(tmp_path)
@@ -642,9 +651,10 @@ def test_verify_flags_proof_modified_more_than_once_within_task_as_hard_error(tm
     subprocess.run(["git", "commit", "-q", "-m", "RED: add failing test"], cwd=tmp_path, check=True)
     first_commit = _git(tmp_path, "rev-parse", "HEAD")
 
-    # proof file touched again in a later commit within the same task
+    # proof file touched again in a later commit within the same task —
+    # the assertion itself is removed, a genuine weakening.
     (tmp_path / "test_x.py").write_text(
-        "def test_it():\n    assert True  # touched again\n"
+        "def test_it():\n    pass  # quietly weakened: assertion removed\n"
     )
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "quietly weaken the test"], cwd=tmp_path, check=True)

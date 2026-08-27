@@ -148,15 +148,34 @@ surfaces:
     required_by: "prototype | developer-preview | production"
         # OPTIONAL. Present only when this claim's proof file was edited more
         # than once during the task, which verify otherwise refuses as a
-        # "mutation surface". Declaring it does not make an amendment
-        # permitted — it makes it visible and reviewable. Verify still refuses
-        # an undeclared amendment, an empty or trivial `reason`, and a
-        # `direction: weakened`, which is the case the rule exists to stop.
+        # "mutation surface" — UNLESS the amendment classifies as
+        # structural_only (comments/formatting only), which needs no
+        # declaration at all. Declaring it does not make an amendment
+        # permitted — it makes it visible and reviewable.
         #
-        # Exists because counting commits could not tell weakening a test after
+        # Fix 10 (docs/harness-fixes/10-amendment-classifier.md):
+        # tools/harness/_assertions.classify_amendment diffs the proof's
+        # per-test ASSERTION INVENTORY (ast for Python, a brace-depth
+        # tokenizer for TS), not a line count, into five classes:
+        #   strengthened_assertion / narrowed_expectation / added_scenario
+        #     -> accepted when declared `direction: strengthened` (any of
+        #        these three is enough; verify does not distinguish them)
+        #   weakened
+        #     -> REFUSED unconditionally, declared or not — the exact
+        #        assertion before/after and line numbers are in verify's
+        #        error. A declaration cannot rescue a weakening; the claim
+        #        must be re-proposed (new evidence row, proof_amended
+        #        absent, the old row moved to accepted-risk with an owner).
+        #   structural_only
+        #     -> no declaration required at all.
+        #
+        # Exists because counting commits (and, before fix 10, counting
+        # assertion-bearing LINES) could not tell weakening a test after
         # watching it fail from STRENGTHENING one after watching it pass for
-        # the wrong reason. Both are edits; only one is a defect. See D2 in
-        # docs/harness-defects-2026-08-26.md.
+        # the wrong reason — nor a behavioural assertion (checks a VALUE)
+        # silently replaced by a structural one (checks mere presence) at
+        # the same line count. Both are edits; only one is a defect. See D2
+        # in docs/harness-defects-2026-08-26.md.
     proof_amended:
       reason: "what changed, and why the earlier version was too weak (>= 20 chars)"
       direction: "strengthened   # anything else is refused"

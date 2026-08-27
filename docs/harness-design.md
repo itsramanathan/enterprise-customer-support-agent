@@ -154,16 +154,30 @@ Repaired this session:
 - **`kind:` must agree with the proof** (`kind_matches_proof`). Dispatch is by
   extension because a label cannot change what program loads a file; this is
   the other half, so the label cannot describe evidence that never ran.
-- **Amendments are declared, then checked** (`amendment_is_declared` plus
-  `amendment_is_consistent_with_diff`). A proof edited more than once during a
-  task must say so with a reason. The declaration is then checked against what
-  the commits did: a proof that LOST assertions while claiming to be
-  strengthened is refused regardless of the sentence.
+- **Amendments are declared, then checked** (`amendment_is_declared` plus,
+  since fix 10, `classify_amendment` — see below). A proof edited more than
+  once during a task must say so with a reason. The declaration is then
+  checked against what the commits actually did.
 
 The two-layer shape is deliberate. The declaration carries the human reason a
 reviewer needs; the diff check refuses the lazy bad-faith case automatically.
-Neither alone is enough — a declaration can be talked around, and a count
-cannot tell whether an assertion is any good.
+Neither alone is enough — a declaration can be talked around, and (before
+fix 10) a line count could not tell whether an assertion is any good.
+
+**Fix 10 (`docs/harness-fixes/10-amendment-classifier.md`) replaced the diff
+check.** `tools/harness/_assertions.py`'s `inventory()` extracts a per-TEST
+assertion inventory (Python: `ast` — `ast.Assert`, `pytest.raises`,
+`assert_*` helper calls, each attributed to its lexically enclosing
+function; TS: a brace-depth tokenizer over `expect(...)` chains, reusing
+`tests/invariants/_frontend_discovery.py`'s comment/skipped-block
+stripping); `classify_amendment(before, after, path)` diffs two inventories
+per test into `strengthened_assertion` / `narrowed_expectation` / `weakened`
+/ `structural_only` / `added_scenario`. `verify_risk` now accepts a declared
+`direction: strengthened` only when nothing weakened; refuses `weakened`
+unconditionally (declared or not) with the exact assertion before/after and
+line numbers; and — the friction the review named — needs NO declaration at
+all for `structural_only` (a comment/formatting-only second touch).
+`count_assertions`/`amendment_is_consistent_with_diff` are deleted.
 
 **A proof targets one test, not a whole file (fix 05).** `risk.py verify`
 requires a bare path (no `::title`/`::nodeid`) to collect exactly one test;
@@ -176,10 +190,14 @@ narrow — a file covering two claims proved neither specifically. See
 `require_narrow=False`, since an invariant's proof is deliberately a whole
 universal file.
 
-**Known limit:** the count is coarse. It counts `assert` at statement start and
-`expect(` calls, excluding comments and strings. Equality passes, because
-tightening `assert x` into `assert x == 1` strengthens a test without changing
-the count.
+**Known limit (fix 10):** `classify_amendment` is a heuristic over textual
+assertion subjects, not a semantic-equivalence checker — it recognises a
+fixed, small set of "operand unchanged, matcher/operator changed" shapes
+(`assert x` -> `assert x == 1`; `toBeTruthy()` -> `toEqual(v)`; `toContain`
+-> `toEqual`). A genuinely equivalent rewrite phrased in an unrecognised
+shape reports `weakened`, fail-closed, the same posture as the rule it
+replaced. TS parsing is a brace-depth tokenizer, not a real parser — see the
+design doc's own "Non-goals."
 
 ---
 
@@ -634,7 +652,7 @@ Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
 | | Defect | Status |
 |---|---|---|
 | D1 | risk.py ran all proofs through pytest | **fixed** |
-| D2 | mutation-surface rule punished strengthening a test | **fixed**, two layers |
+| D2 | mutation-surface rule punished strengthening a test | **fixed** — declaration (fix 03b) + assertion-inventory classification (fix 10), replacing the line-count layer |
 | D3 | `retrieve.py TASK-NNNN` and `reconcile` do not parse | **fixed** (fix 06) |
 | D4 | one bad import zeroes Playwright's suite-wide collection | open, mitigated by an honest message |
 | D5 | Python side needs `DATABASE_URL` passed by hand | **fixed** (fix 08) |

@@ -198,25 +198,6 @@ limitations:
   regression_check:
   recorded_at: "2026-08-27"
 
-- id: LIM-risk-two-expects-one-line-undercount
-  title: >-
-    risk.py's count_assertions counts LINES containing assert/expect(,
-    not individual assertions — two expect() calls on one line count as
-    one, so amendment_is_consistent_with_diff's after >= before check can
-    pass while an assertion was silently dropped (and, symmetrically,
-    replacing a specific assertion with an unrelated one, or adding a
-    trivial assert True elsewhere, both read as "equal" or "strengthened")
-  owner: >-
-    repo-owner — the evidence for a proof amendment's declared
-    `direction: strengthened` is currently a line count, not a diff of
-    what is actually asserted; review point #10's diagnosis, D2's
-    remainder
-  disposition:
-    kind: fixed_by
-    fix: "docs/harness-fixes/10-amendment-classifier.md"
-  regression_check:
-  recorded_at: "2026-08-27"
-
 - id: LIM-task-0005-proof-null-claims
   title: >-
     TASK-0005.risk.yaml carries 13 blocking claims across two surfaces,

@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.harness._assertions import classify_amendment
 from tools.harness._proof_runner import Outcome, ReasonCode, _proof_file, proof_kind_for, run_proof
 from tools.harness._store import load_yaml
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
@@ -416,107 +417,10 @@ _BROWSER_KINDS = {"e2e", "browser"}
 _VITEST_KINDS = {"unit", "api", "static"}
 
 
-_PY_ASSERT_RE = re.compile(r"^\s*(assert\b|self\.assert[A-Za-z]*\()")
-_TS_ASSERT_RE = re.compile(r"(^|[^\w.])expect\s*\(")
-
-
 def _file_at_commit(path: str, sha: str, repo_root: Path) -> str | None:
     """File content as of a commit, or None if it did not exist there."""
     rc, out = _run(["git", "show", f"{sha}:{path}"], repo_root)
     return out if rc == 0 else None
-
-
-def count_assertions(source: str, path: str) -> int:
-    """Assertion-bearing lines in a proof file.
-
-    Coarse on purpose. It counts lines, not meaning: `assert` at the start of a
-    statement for Python, `expect(` for Playwright. It does not parse, so it
-    cannot tell a strong assertion from a weak one — that judgment stays with
-    the reviewer.
-
-    What it CAN do is refuse the lazy bad-faith case: a proof that lost
-    assertions while its claim says it was strengthened. Comments and string
-    literals are excluded, or the count could be inflated by writing the word
-    in prose, which is exactly the move this exists to make harder.
-    """
-    total = 0
-    is_ts = path.endswith((".ts", ".tsx", ".js", ".mjs"))
-    in_block_comment = False
-    in_docstring = False
-    docstring_delim = ""
-    in_template = False
-
-    for raw in source.splitlines():
-        line = raw.strip()
-
-        # Python triple-quoted strings and TS template literals span lines and
-        # routinely contain the words this counts. Every test file in this
-        # repository has long docstrings, several using "assert" in prose to
-        # describe what they check. Counting those inflates a proof's assertion
-        # count — and inflating the BEFORE side is precisely what would let a
-        # real weakening pass as non-decreasing.
-        if in_docstring:
-            if docstring_delim in line:
-                in_docstring = False
-            continue
-        if in_template:
-            if "`" in line:
-                in_template = False
-            continue
-        if in_block_comment:
-            if "*/" in line:
-                in_block_comment = False
-            continue
-
-        if line.startswith("#") or line.startswith("//"):
-            continue
-        if line.startswith("/*"):
-            in_block_comment = "*/" not in line
-            continue
-
-        if not is_ts:
-            opened = ""
-            for delim in ('"""', "'''"):
-                if line.startswith(delim):
-                    opened = delim
-                    break
-            if opened:
-                # A one-line docstring opens and closes on the same line and is
-                # simply skipped; an unbalanced one opens a multi-line block.
-                if line.count(opened) == 1:
-                    in_docstring = True
-                    docstring_delim = opened
-                continue
-
-        if is_ts and line.count("`") % 2 == 1:
-            # `continue`, not fall through: the regex below can only strip a
-            # COMPLETE backtick pair, so text after an unterminated opening
-            # backtick would stay exposed and be counted. Skipping the opening
-            # line matches how the docstring branch above already behaves, and
-            # keeps the error on the safe side — a missed assertion undercounts,
-            # where a counted one inflates, and inflation is what masks a
-            # weakening.
-            in_template = True
-            continue
-
-        stripped = re.sub(r'("[^"]*"|\'[^\']*\'|`[^`]*`)', "", line)
-        if is_ts:
-            if _TS_ASSERT_RE.search(stripped):
-                total += 1
-        elif _PY_ASSERT_RE.match(stripped):
-            total += 1
-    return total
-
-
-def amendment_is_consistent_with_diff(before: str, after: str, path: str) -> bool:
-    """False when a proof LOST assertions across the task's commits.
-
-    Equality passes deliberately: tightening `assert x` into `assert x == 1`
-    strengthens a test without changing the count, and it is the commonest
-    honest correction. Refusing it would recreate the original defect —
-    punishing authors for improving a weak test — one layer down.
-    """
-    return count_assertions(after, path) >= count_assertions(before, path)
 
 
 def kind_matches_proof(claim: dict[str, Any]) -> bool:
@@ -819,40 +723,66 @@ def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] |
                     )
 
                 # --- hard error: proof modified within the same task -------
+                # Fix 10: classify_amendment (tools/harness/_assertions.py)
+                # replaces the old line-count comparison. Three outcomes:
+                #   structural_only  -> needs no proof_amended at all (the
+                #     old rule demanded a declaration for ANY second touch,
+                #     including a comment edit — friction the review named)
+                #   weakened          -> refused UNCONDITIONALLY, declared or
+                #     not; a declaration cannot rescue a weakening, it can
+                #     only make one visible. The claim must be re-proposed:
+                #     new evidence row, proof_amended absent, the old row
+                #     moved to accepted-risk with an owner.
+                #   anything else (strengthened_assertion /
+                #     narrowed_expectation / added_scenario), or the
+                #     amendment could not be computed at all (content
+                #     unreadable at those shas) -> the pre-existing
+                #     declare-or-fail rule, unchanged.
                 touching = _commits_touching(proof_path, task_commits, repo_root)
-                # Second layer, when an amendment IS declared: check the
-                # declaration against what the commits actually did. The
-                # declaration carries the human reason a reviewer needs; this
-                # refuses the case a plausible sentence cannot rescue — a proof
-                # that LOST assertions while claiming to be strengthened.
-                if len(touching) > 1 and amendment_is_declared(row):
+                if len(touching) > 1:
                     first_content = _file_at_commit(proof_path, touching[0], repo_root)
                     last_content = _file_at_commit(proof_path, touching[-1], repo_root)
-                    if first_content is not None and last_content is not None:
-                        if not amendment_is_consistent_with_diff(
-                            first_content, last_content, proof_path
-                        ):
-                            result.errors.append(
-                                f"surface '{sid}' claim '{claim}': proof '{proof_path}' declares "
-                                f"proof_amended direction 'strengthened', but it LOST assertions "
-                                f"across this task's commits "
-                                f"({count_assertions(first_content, proof_path)} -> "
-                                f"{count_assertions(last_content, proof_path)}). A declaration "
-                                f"cannot make a weakening admissible."
-                            )
-                            result.ok = False
-
-                if len(touching) > 1 and not amendment_is_declared(row):
-                    result.errors.append(
-                        f"surface '{sid}' claim '{claim}': proof '{proof_path}' was modified "
-                        f"in {len(touching)} commits within this task ({[s[:12] for s in touching]}) "
-                        f"— the proof is itself a mutation surface. If the proof was "
-                        f"STRENGTHENED, declare it on the claim: proof_amended: {{reason: "
-                        f"'<what changed and why the earlier version was too weak>', direction: "
-                        f"strengthened}}. An undeclared amendment, an empty reason, or a "
-                        f"declared weakening all still fail."
+                    amendment = (
+                        classify_amendment(first_content, last_content, proof_path)
+                        if first_content is not None and last_content is not None
+                        else None
                     )
-                    result.ok = False
+
+                    if amendment is not None and amendment.overall == "structural_only":
+                        pass  # comments/formatting only — nothing to declare
+
+                    elif amendment is not None and amendment.overall == "weakened":
+                        fw = amendment.first_weakening
+                        where = ""
+                        if fw is not None and fw.before_subject is not None:
+                            where = f" First weakening in test '{fw.test_id}' at line {fw.before_line}: {fw.before_subject!r}"
+                            if fw.after_subject is not None:
+                                where += f" replaced by {fw.after_subject!r} (line {fw.after_line})"
+                            where += "."
+                        elif fw is not None:
+                            where = f" ({fw.detail})."
+                        result.errors.append(
+                            f"surface '{sid}' claim '{claim}': proof '{proof_path}' was modified in "
+                            f"{len(touching)} commits within this task — the proof is itself a "
+                            f"mutation surface, and the amendment classifier found it weakened."
+                            f"{where} A declaration cannot make a weakening "
+                            "admissible — the claim must be re-proposed: a new evidence row, "
+                            "proof_amended absent, and the old row moved to accepted-risk with an "
+                            "owner."
+                        )
+                        result.ok = False
+
+                    elif not amendment_is_declared(row):
+                        result.errors.append(
+                            f"surface '{sid}' claim '{claim}': proof '{proof_path}' was modified "
+                            f"in {len(touching)} commits within this task ({[s[:12] for s in touching]}) "
+                            f"— the proof is itself a mutation surface. If the proof was "
+                            f"STRENGTHENED, declare it on the claim: proof_amended: {{reason: "
+                            f"'<what changed and why the earlier version was too weak>', direction: "
+                            f"strengthened}}. An undeclared amendment, an empty reason, or a "
+                            f"declared weakening all still fail."
+                        )
+                        result.ok = False
 
     result.updated_risk = risk
     return result

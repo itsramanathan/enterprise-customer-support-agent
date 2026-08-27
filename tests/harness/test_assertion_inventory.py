@@ -163,6 +163,48 @@ def test_ts_skipped_block_is_excluded() -> None:
     assert not any("toBe(0)" in a.subject for group in inv.values() for a in group)
 
 
+_TS_PHANTOM_SOURCE = '''\
+test("phantom", async ({ page }) => {
+  const msg = `we used to expect(b).toBe(2) here but that check was removed`;
+  expect(a).toBe(1);
+});
+'''
+
+
+def test_ts_expect_shaped_text_inside_a_template_literal_is_not_a_phantom_assertion() -> None:
+    """Adversarial case the retired test_risk_amendment_second_layer.py
+    pinned against the old line-counting rule: text that merely LOOKS like
+    an assertion, sitting inside a template literal, must never be
+    extracted as a real one — only the genuine `expect(a).toBe(1)` should
+    appear."""
+    inv = _assertions.inventory(_TS_PHANTOM_SOURCE, "spec.spec.ts")
+
+    assert "phantom" in inv
+    subjects = {a.subject for a in inv["phantom"]}
+    assert len(inv["phantom"]) == 1
+    assert any("toBe(1)" in s for s in subjects)
+    assert not any("toBe(2)" in s for s in subjects)
+
+
+_TS_MATCHER_STRING_SOURCE = '''\
+test("draft", async ({ page }) => {
+  expect(page.locator(".status")).toHaveText("draft");
+});
+'''
+
+
+def test_ts_matcher_string_argument_value_is_preserved_not_blanked() -> None:
+    """String-literal blanking must only neutralise TEXT OUTSIDE real
+    assertions (see the phantom-template test above) — a real matcher
+    argument's actual value has to survive so two different values are
+    still distinguishable subjects, not both collapsed to the same blanked
+    placeholder."""
+    inv = _assertions.inventory(_TS_MATCHER_STRING_SOURCE, "spec.spec.ts")
+
+    subjects = {a.subject for a in inv["draft"]}
+    assert any("draft" in s for s in subjects)
+
+
 def test_inventory_dispatches_by_file_extension() -> None:
     py_inv = _assertions.inventory("def test_a():\n    assert True\n", "tests/test_a.py")
     ts_inv = _assertions.inventory('test("a", () => { expect(1).toBe(1); });\n', "spec.spec.ts")
