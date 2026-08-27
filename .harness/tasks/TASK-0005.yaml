@@ -146,16 +146,17 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: 8cf36690a96d2411a4703ff642728024d22eea58
+    head_sha: e2d82b0421f7baa9652a2189173112c69c34c415
     tree_clean: true
-    command: 'review.py TASK-0005 --verdict pass --range 8e864c5..8cf3669 --reviewer '
-    evidence: 'Post-harness-hardening re-review (fixes 01-13): diff 8e864c5..8cf3669 read;
-      RED/GREEN pairs reviewed per fix by team-lead; 804 tests, mypy clean, risk verify 13/13.'
-    evidence_digest: 31fc3e984a1611b8d005e757364eefdc38f43348108bcdfde7364e854f4151ac
-    diff_sha256: 9941674077e78cc36ea9d92b4c1dd17821c75ea28450f597bbd97b0aeed5b488
-    reviewer: ''
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..e2d82b0 --reviewer 
+      reviewer-0005 (sonnet, session d1c5c98a)
+    evidence: 'Post-harness-hardening re-review (fixes 01-14): diff 8e864c5..e2d82b0 read;
+      each fix reviewed RED/GREEN by team-lead; 820 tests, mypy clean, risk verify 13/13.'
+    evidence_digest: 7061db853ea0ccf58860d3511c3b60588387c9cf75367c76516f867e0848e507
+    diff_sha256: ec42573ab0728ff00302ae1db4c616a40549f7d3ffaf885a9a8261ffc9d1ce40
+    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-27T09:42:10.678118+00:00'
+    ran_at: '2026-08-27T09:56:05.722956+00:00'
   browser_qa:
     status: pass
     base_sha: 447699c100baa99336e72cff9e83eb887c3ca648
@@ -236,7 +237,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-27T09:42:10.678118+00:00'
+updated_at: '2026-08-27T09:56:05.722956+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
