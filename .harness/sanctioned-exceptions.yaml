@@ -180,23 +180,3 @@ limitations:
     reason: "doc-hygiene pass, not yet done; do it in one sitting rather than piecemeal"
     review_by: "2026-12-01"
   recorded_at: "2026-08-27"
-
-- id: LIM-task-0005-proof-null-claims
-  title: >-
-    TASK-0005.risk.yaml carries 13 blocking claims across two surfaces,
-    every one still `proof: null` — written before the code existed, and
-    never re-attached once risk.py verify could run browser proofs (D1
-    fixed) and the ancestry rule stopped refusing (D2 fixed), because
-    nobody has gone back and done the attachment pass
-  owner: >-
-    repo-owner — TASK-0005 lands as `gated`, not `verified`, specifically
-    because of this; not a regression, the honest status for 13 claims
-    the ledger cannot yet show a proof for. Fix 13 depends on fix 05
-    (landed) and fix 10 (not yet landed) — attaching real proofs to
-    interleaving claims needs the assertion-diff work fix 10 delivers
-    first, so this cannot close before fix 10 does
-  disposition:
-    kind: fixed_by
-    fix: "docs/harness-fixes/13-task-0005-proofs.md"
-  regression_check:
-  recorded_at: "2026-08-27"

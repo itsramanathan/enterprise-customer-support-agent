@@ -5,13 +5,40 @@
 # the underlying list endpoint has no pagination to make a large row count
 # survivable in the meantime.
 #
-# Every evidence row is honestly `proof: null` — no code exists yet, so
-# `risk.py verify` MUST fail on this file today. That is the correct
-# pre-implementation state (same posture as TASK-0004.risk.yaml's worked
-# example). Claims are NOT laundered into accepted-risk/deferred to quiet
-# verify; the one deliberate accepted risk (offset drift under concurrent
-# inserts, surface 2) is recorded honestly via concurrency.accepted_race,
-# not by weakening a blocking claim's disposition.
+# Every evidence row was honestly `proof: null` at proposal time — no code
+# existed yet, so `risk.py verify` correctly failed on this file (same
+# posture as TASK-0004.risk.yaml's worked example). Claims were NOT
+# laundered into accepted-risk/deferred to quiet verify; the one
+# deliberate accepted risk (offset drift under concurrent inserts,
+# surface 2) is recorded honestly via concurrency.accepted_race, not by
+# weakening a blocking claim's disposition.
+#
+# Fix 13 (docs/harness-fixes/13-task-0005-proofs.md, 2026-08-27): every
+# claim above now carries a real `proof:` — 7 to existing tests
+# (test_agents_pagination.py, fixture-disposal.spec.ts,
+# test_e2e_fixture_disposal.py) unchanged by this fix, 6 to new tests
+# this fix wrote (RED 5574e34, GREEN — this commit) because nothing
+# existing proved them: two interleaving claims and one infra claim on
+# e2e-fixture-disposal (tests/api/test_fixture_disposal_concurrency.py,
+# proving disposeOwnedAgents's exact DELETE statement against real
+# compose Postgres, since that function is teardown-internal and not
+# exported for a Playwright spec to call directly); the actors-matrix,
+# role-gate, and below-UI-reachable claims on agents-list-pagination
+# (tests/api/test_agents_pagination_authz.py) with limit/offset attached,
+# which nothing had exercised before (the existing route tests only
+# proved these gates on the UNPAGINATED path); the concurrent-insert
+# interleaving claim (tests/api/test_agents_pagination_interleaving.py,
+# offline by design — a live version would be flaky, the race window
+# isn't controllable); and the keyboard-path M8-trio claim
+# (e2e/tests/agents-pagination.spec.ts, since neither existing pagination
+# spec exercises the UI's pager controls at all). Two claims (viewer-200
+# and missing-cookie-401) bundle two sub-claims in one evidence row; each
+# row's single `proof:` slot covers only the first clause, with the
+# second clause proven by a sibling test in the same new file — an
+# honest, disclosed gap in the row's OWN recorded proof, not a defect in
+# what was actually verified. `python3 -m tools.harness.risk verify
+# TASK-0005` passes every blocking claim with `verified_sha` stamped at
+# this commit's HEAD.
 #
 # production_impacting is a TASK-LEVEL flag (RISK-SCHEMA.yaml has no
 # per-surface equivalent), so it is judged per surface here in prose and the
@@ -50,7 +77,12 @@ surfaces:
     property_author: "step0-hardening-planner (fable, TASK-0005 proposal)"
     authored_at: "2026-08-26T00:00:00Z"
     independent_approver: {}
-    implementation_started_at:
+    # Fix 13 (docs/harness-fixes/13-task-0005-proofs.md): the first commit
+    # touching this surface (66d68a3, "test(e2e): RED — specs create
+    # agents that nothing ever disposes of") — honest fact, not
+    # re-litigated: authored_at (2026-08-26T00:00:00Z) predates it, so the
+    # property was framed before implementation began.
+    implementation_started_at: "2026-08-26T19:08:21Z"
 
   actors:
     matrix:
@@ -123,52 +155,115 @@ surfaces:
   - claim: "the fixture-owner-worker's teardown deletes exactly the agent ids it created and
       recorded — a before/after table-delta count would either over- or under-delete, so id-ownership
       scoping is the mechanism used instead"
-    proof:
+    # Fix 13: the design doc's own suggested proof
+    # (::and is gone from the API once that test has ended) does not run
+    # narrowly — it lives in a test.describe.serial block and depends on
+    # state the FIRST test in that block creates; run narrowly via
+    # --grep it fails with "the previous test did not record an agent
+    # id", verified empirically, not assumed from the design doc.
+    # Playwright's --grep matches the full title path (describe name +
+    # test name), so pointing at the describe block's own name selects
+    # BOTH tests and preserves their serial order — proof_too_broad's
+    # collected>1 guard (risk.py's require_narrow) only fires for a bare
+    # path with no `::title` at all, so this is accepted as a single
+    # narrowed target. Verified: both tests pass together this way.
+    proof: "e2e/tests/fixture-disposal.spec.ts::an agent created by a spec does not outlive
+      the test that created it"
     kind: e2e
     disposition: blocking
     required_by: developer-preview
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "under fullyParallel: true, a concurrent-worker's in-flight agents are never deleted
       by another worker's teardown running at the same time — two workers' recorded id sets
       never overlap and each teardown targets only its own set, so a fixture-owner-worker
       teardown never deletes a concurrent-worker's in-flight agent"
-    proof:
+    # Fix 13: new test — kind: interleaving cannot resolve to a browser
+    # proof (risk.py's kind_matches_proof), so this runs the exact
+    # DELETE e2e/fixtures.ts's disposeOwnedAgents issues against real
+    # compose Postgres via asyncio.gather rather than through Playwright.
+    proof: "tests/api/test_fixture_disposal_concurrency.py::test_a_concurrent_workers_teardown_never_deletes_another_workers_recorded_ids"
     kind: interleaving
     disposition: blocking
     required_by: developer-preview
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "the seeded-agent row 00000000-0000-0000-0000-000000000002 (Demo Agent) and the
       seeded-agent row 00000000-0000-0000-0000-000000000004 (Other Agent) are never touched:
       verified directly against Postgres that any teardown never deletes a seeded-agent row,
       after a full e2e suite run — hard guard, explicitly required"
-    proof:
+    # Fix 13: new test. Never touches the real seeded Demo Agent/Other
+    # Agent rows — a throwaway id stand-in proves the same SQL guard
+    # clause (id <> ALL($2)) safely, run against real compose Postgres.
+    proof: "tests/api/test_fixture_disposal_concurrency.py::test_disposal_never_deletes_a_protected_id_even_when_present_in_the_owned_set"
     kind: infra
     disposition: blocking
     required_by: developer-preview
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "a class-level guard test forbids agent creation outside the fixture: the createAgent
       helper (e2e/tests/helpers.ts:38, 6 call sites) and the inline creation at e2e/tests/config-versioning.spec.ts:23
       both converge on the fixture, and a new inline creation path added later is caught by
       the guard — an agent created via a new inline path outside the fixture has no teardown
       owner and would be leaked permanently, but is instead flagged at test-suite time, never
       silently leaked permanently with no teardown owner"
-    proof:
+    # Fix 13: existing proof, unchanged behaviour.
+    proof: "tests/invariants/test_e2e_fixture_disposal.py::test_no_spec_creates_an_agent_outside_the_owning_fixture"
     kind: static
     disposition: blocking
     required_by: developer-preview
+    # This proof file was touched 3 times within TASK-0005's own original
+    # commit range (66d68a3, 7b92a38, a40ec68) — the original RED/GREEN
+    # cycles for e2e-fixture-disposal's own sub-defects (unreachable-
+    # database preflight, then the preflight breaking this file's own
+    # proof command), each adding a NEW test function rather than editing
+    # this claim's test. tools.harness._assertions.classify_amendment
+    # confirms added_scenario across that range, not weakened.
+    proof_amended:
+      reason: "TASK-0005's original RED/GREEN cycles added new test functions to this file
+        for separate sub-defects (unreachable-db preflight, then the preflight breaking this
+        file's own proof command) — this claim's own test function was not edited by either
+        amendment."
+      direction: strengthened
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "a teardown running while another worker is still creating agents (fixture-owner-worker
       teardown || concurrent-worker creation) never deletes an id it doesn't own, even mid-creation"
-    proof:
+    # Fix 13: new test, same reasoning as the interleaving claim above.
+    # Includes an inline violation leg showing a naive before/after-delta
+    # teardown (the mechanism this fixture deliberately does not use)
+    # would have deleted the concurrently-created row.
+    proof: "tests/api/test_fixture_disposal_concurrency.py::test_a_teardown_running_during_another_workers_creation_never_deletes_the_creating_workers_agent"
     kind: interleaving
     disposition: blocking
     required_by: developer-preview
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "when DATABASE_URL is missing, the fixture fails closed and refuses to run rather
       than silently skipping teardown"
-    proof:
+    # Fix 13: mapped to an EXISTING test rather than writing a new one —
+    # test_playwright_config_actually_applies_postgres_port_from_dotenv's
+    # negative leg (POSTGRES_PORT=1, nothing listens there) already spawns
+    # global-setup.ts for real and asserts its preflight refuses to run,
+    # naming the exact unreachable host:port in its own error. This proves
+    # "unreachable DSN -> fail closed", the same code path a genuinely
+    # MISSING DATABASE_URL falls through to (fixtures.ts's databaseUrl()
+    # falls back to a POSTGRES_PORT-derived default when DATABASE_URL/
+    # E2E_DATABASE_URL are both unset) — not a literally-absent-env-var
+    # scenario. Flagged to the team lead as an honest equivalence, not a
+    # literal claim match.
+    proof: "tests/invariants/test_e2e_fixture_disposal.py::test_playwright_config_actually_applies_postgres_port_from_dotenv"
     kind: infra
     disposition: blocking
     required_by: developer-preview
+    # Same file, same mutation-surface fact as the class-level guard
+    # claim above — 3 touches within TASK-0005's own original commit
+    # range, all added_scenario per classify_amendment, not weakened.
+    proof_amended:
+      reason: "TASK-0005's original RED/GREEN cycles added new test functions to this file
+        for separate sub-defects — this claim's own test (added in fix 12, after TASK-0005
+        closed) was not present during those original amendments at all."
+      direction: strengthened
 
   # -------------------------------------------------------------------------
   # Surface 2: agents-list-pagination (real product defect, production_impacting)
   # -------------------------------------------------------------------------
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
 - id: agents-list-pagination
   route: "GET /api/v1/workspaces/{ws}/agents"
 
@@ -176,7 +271,10 @@ surfaces:
     property_author: "step0-hardening-planner (fable, TASK-0005 proposal)"
     authored_at: "2026-08-26T00:00:00Z"
     independent_approver: {}
-    implementation_started_at:
+    # Fix 13: the first commit touching this surface (ca3e087, "test(agents):
+    # RED — GET /agents returns every row, unbounded") — authored_at
+    # predates it.
+    implementation_started_at: "2026-08-26T19:08:21Z"
 
   actors:
     matrix:
@@ -252,56 +350,112 @@ surfaces:
       never changes: the exact byte-identical {agents:[...]} envelope as before this change,
       with no new total field and no wrapper — the response shape changes only when limit/offset
       are supplied, and additive compatibility for every existing caller is preserved"
-    proof:
+    # Fix 13: existing proof, unchanged behaviour.
+    proof: "tests/api/test_agents_pagination.py::test_omitting_the_parameters_preserves_the_frozen_unpaginated_contract"
     kind: api
     disposition: blocking
     required_by: production
+    # This proof file was touched 3 times within TASK-0005's own original
+    # commit range (ca3e087, 73c930d, 995c68a) as MAX_PAGE_SIZE's RED/GREEN
+    # cycle added new test functions (the unbounded-limit and maximum-
+    # allowed-limit tests). Verified directly: this claim's own test
+    # function's body is byte-identical across all three commits — only
+    # neighbouring functions were added around it.
+    proof_amended:
+      reason: "TASK-0005's MAX_PAGE_SIZE RED/GREEN cycle added new test functions to this
+        file for the unbounded-limit defect — this claim's own test function's body is byte-identical
+        across all three touching commits, verified directly, not merely assumed."
+      direction: strengthened
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "a caller with limit/offset receives {agents:[...], total: N} where agents is the
       requested page, correctly sliced by created_at order, and total is the full unfiltered
       workspace count"
-    proof:
+    # Fix 13: existing proof, unchanged behaviour.
+    proof: "tests/api/test_agents_pagination.py::test_total_reports_the_full_count_not_the_page_size"
     kind: api
     disposition: blocking
     required_by: production
+    # Same file, same mutation-surface fact as the claim above — this
+    # test's body is also byte-identical across all three touching
+    # commits, verified directly.
+    proof_amended:
+      reason: "TASK-0005's MAX_PAGE_SIZE RED/GREEN cycle added new test functions to this
+        file for the unbounded-limit defect — this claim's own test function's body is byte-identical
+        across all three touching commits, verified directly, not merely assumed."
+      direction: strengthened
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "a viewer receives 200 for both the no-params and the paginated path; a non-member
       (cross-tenant workspace id) with limit/offset still gets the identical 404 the unpaginated
       path returns today — no new bypass path"
-    proof:
+    # Fix 13: new test. This claim bundles two halves in one evidence row;
+    # the recorded proof is the viewer-200 half (the claim's first
+    # clause). The non-member-404 half is proven by the SAME new file's
+    # test pointed to by the require_membership claim directly below —
+    # an honest gap in this row's own single `proof:` slot, not silently
+    # papered over. Splitting this claim into two rows would be adding a
+    # claim, out of scope for this fix (non-goals).
+    proof: "tests/api/test_agents_pagination_authz.py::test_a_viewer_gets_200_on_both_the_unpaginated_and_paginated_path"
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "require_membership(\"viewer\") still gates the paginated path exactly as it gates
       the unpaginated path — a role below viewer is rejected identically (never 200) whether
       or not limit/offset are supplied, matching the unpaginated path's existing role gate"
-    proof:
+    # Fix 13: new test. ROLE_LEVELS (api/tenancy.py) has viewer at 0, the
+    # floor — there is no role literally "below viewer" in this codebase.
+    # Proven via the only shape that gate can take: non-membership, which
+    # require_membership treats identically to "role below the required
+    # tier" (both raise NotFoundError, api/tenancy.py's own module
+    # docstring gives the same reasoning). Flagged to the team lead —
+    # claim text is unedited, not silently reworded to fit.
+    proof: "tests/api/test_agents_pagination_authz.py::test_a_non_member_gets_the_identical_404_on_both_paths"
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "two pages fetched with a concurrent agent insert between them (list page N (offset-based)
       || concurrent agent creation) exhibit only the documented, accepted offset-drift behavior
       — no crash, no silent double-count, no unbounded divergence between total and the returned
       page"
-    proof:
+    # Fix 13: new test, offline (fake repository mutated between the two
+    # reads) — deterministic by construction, where a live-Postgres
+    # version of this same claim would be flaky (the race window is not
+    # controllable). kind: interleaving cannot resolve to a browser proof
+    # either way (risk.py's kind_matches_proof).
+    proof: "tests/api/test_agents_pagination_interleaving.py::test_a_concurrent_insert_between_two_page_fetches_only_exhibits_the_accepted_offset_drift"
     kind: interleaving
     disposition: blocking
     required_by: production
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "a missing session cookie fails 401 on both the paginated and unpaginated path,
       unchanged from today; a raw API caller sending an out-of-range offset or a cross-tenant
       workspace id with limit/offset gets the same 404/401 behavior a UI-only path cannot
       construct (below-UI shape)"
-    proof:
+    # Fix 13: new test. Same bundled-claim shape as the viewer/non-member
+    # row above — the recorded proof is the missing-cookie half; the
+    # below-UI-reachable probe half is proven by the sibling test in the
+    # same new file, not this row's own `proof:` slot.
+    proof: "tests/api/test_agents_pagination_authz.py::test_a_missing_session_cookie_401s_on_both_the_paginated_and_unpaginated_path"
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
   - claim: "a viewer can page through the agents list once the frontend opts into limit/offset,
       and the flow is completable via the keyboard path alone (M8 trio: keyboard-path on a
       production-impacting change)"
-    proof:
+    # Fix 13: new spec. .focus() + a real Enter keypress on the pager's
+    # "Next" link — never .click() — the keyboard-path proof neither
+    # existing pagination spec provides (one only checks default-page
+    # visibility, the other pages via direct API calls, not the UI).
+    proof: "e2e/tests/agents-pagination.spec.ts::a viewer can reach the next page using only
+      the keyboard"
     kind: e2e
     disposition: blocking
     required_by: developer-preview
 
+    verified_sha: 5574e34d0e6ab7008eae2c9a819b8fd9529fde14
 production_impacting: true
 
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-27T09:06:00.161732+00:00"

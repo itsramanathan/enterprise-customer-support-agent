@@ -710,3 +710,34 @@ def test_task_0003_risk_yaml_verify_fails_on_unproven_blocking_claim():
     result = risk.verify_risk(doc, repo_root=REPO_ROOT)
     assert result.ok is False
     assert any("no proof" in e for e in result.errors)
+
+
+# --------------------------------------------------------------------------
+# Fix 13 (docs/harness-fixes/13-task-0005-proofs.md): TASK-0005.risk.yaml's
+# 13 blocking claims all started `proof: null` (LIM-task-0005-proof-null-
+# claims). This is the regression_check that entry's disposition names —
+# once it passes, .harness/sanctioned-exceptions.yaml's stale_fixed
+# mechanism removes the limitation entry, so a FUTURE claim added to this
+# file with no proof attached fails here loudly rather than silently
+# reopening the same gap fix 13 closed.
+# --------------------------------------------------------------------------
+
+
+def test_task_0005_risk_yaml_has_no_blocking_claim_with_a_null_proof():
+    path = REPO_ROOT / ".harness" / "tasks" / "TASK-0005.risk.yaml"
+    with path.open("r", encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh)
+
+    unproven = [
+        (surface.get("id", "<unnamed surface>"), row.get("claim", "<unnamed claim>"))
+        for surface in doc.get("surfaces") or []
+        for row in surface.get("evidence") or []
+        if row.get("disposition") == "blocking" and not row.get("proof")
+    ]
+
+    assert unproven == [], (
+        f"TASK-0005.risk.yaml has {len(unproven)} blocking claim(s) with no proof attached: "
+        f"{unproven} — LIM-task-0005-proof-null-claims closed on the premise that every claim "
+        "in this file has a real proof; a claim added later without one reopens exactly the gap "
+        "fix 13 closed"
+    )
