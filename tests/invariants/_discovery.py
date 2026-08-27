@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -281,10 +282,54 @@ def discover_migrations(repo_root: Path) -> list[Discovered]:
     return out
 
 
+_CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)", re.IGNORECASE)
+
+
+def _resolve_string_expr(expr: ast.expr, constants: dict[str, str]) -> str | None:
+    """Resolves a literal string, a module-level constant reference, `+`
+    concatenation, or an f-string of those — the same shape
+    test_read_then_write_atomicity.py's `_resolve_sql_expr` handles for SQL
+    call-site text, reimplemented minimally here (this module owns
+    discovery; that module owns the atomicity checker's own richer
+    resolution, tied to ITS call-site/table-classification needs)."""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if isinstance(expr, ast.Name):
+        return constants.get(expr.id)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        left = _resolve_string_expr(expr.left, constants)
+        right = _resolve_string_expr(expr.right, constants)
+        if left is None or right is None:
+            return None
+        return left + right
+    if isinstance(expr, ast.JoinedStr):
+        parts: list[str] = []
+        for value in expr.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            elif isinstance(value, ast.FormattedValue):
+                resolved = _resolve_string_expr(value.value, constants)
+                parts.append(resolved or "")
+            else:
+                return None
+        return "".join(parts)
+    return None
+
+
 def discover_persistent_entities(repo_root: Path) -> list[Discovered]:
-    """`op.create_table("<name>", ...)` calls across migrations — AST
-    `ast.Call` with func attr `create_table`, first arg `ast.Constant`. One
-    entry per distinct table name, first occurrence wins."""
+    """Table-creation call sites across migrations, matched TWO ways (fix
+    02b — the original `op.create_table(...)`-only rule was blind to every
+    table in this repo, all of which are created via raw
+    `op.execute("CREATE TABLE ...")` SQL instead):
+
+    - `op.create_table("<name>", ...)` — AST `ast.Call` with func attr
+      `create_table`, first arg `ast.Constant` (kept: a future migration
+      COULD use Alembic's structured helper instead of raw SQL).
+    - `op.execute(<sql>)` whose resolved SQL text (literal, module
+      constant, `+` concatenation, or f-string of those) matches
+      `CREATE TABLE (IF NOT EXISTS )?<name>` (case-insensitive).
+
+    One entry per distinct table name, first occurrence wins."""
     versions_dir = repo_root / "migrations" / "versions"
     if not versions_dir.is_dir():
         return []
@@ -293,17 +338,31 @@ def discover_persistent_entities(repo_root: Path) -> list[Discovered]:
         if f.stem == "__init__":
             continue
         tree = _parse(f)
+        constants = _module_string_constants_for_discovery(tree)
         for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
             if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "create_table"
+                node.func.attr == "create_table"
                 and node.args
                 and isinstance(node.args[0], ast.Constant)
                 and isinstance(node.args[0].value, str)
             ):
                 name = node.args[0].value
                 if name not in seen:
+                    seen[name] = Discovered("persistent_entities", name, str(f.relative_to(repo_root)), node.lineno)
+            elif (
+                node.func.attr == "execute"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "op"
+                and node.args
+            ):
+                sql = _resolve_string_expr(node.args[0], constants)
+                if sql is None:
+                    continue
+                match = _CREATE_TABLE_RE.search(sql)
+                if match and match.group(1) not in seen:
+                    name = match.group(1)
                     seen[name] = Discovered("persistent_entities", name, str(f.relative_to(repo_root)), node.lineno)
     return sorted(seen.values(), key=lambda d: d.identifier)
 
@@ -359,11 +418,35 @@ def discover_status_enums(repo_root: Path) -> list[Discovered]:
 # --- provider_adapters -----------------------------------------------------
 
 
+def _public_method_names(cls: ast.ClassDef) -> set[str]:
+    """Method names declared directly on `cls` (not inherited), excluding
+    dunder/private (`_`-prefixed) — the surface a caller actually invokes
+    through the type, which is what a `Protocol` structurally checks."""
+    return {
+        n.name
+        for n in cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+
 def discover_provider_adapters(repo_root: Path) -> list[Discovered]:
-    """Classes under `src/**/adapters/**` whose bases include a name defined
-    as a `Protocol` class under `src/**/ports/**` (AST over both trees)."""
+    """Classes under `src/**/adapters/**` that satisfy a `Protocol` class
+    defined under `src/**/ports/**` (AST over both trees), matched EITHER
+    way (fix 02b — the original explicit-inheritance-only rule was blind to
+    every adapter in this repo, none of which declares its port as a base
+    class; Python's `Protocol` is structurally typed, and duck-typing is
+    how conformance actually happens here):
+
+    - explicit inheritance: the adapter class names the Protocol as a base
+      (kept as a match path in its own right — a class CAN both subclass a
+      Protocol and duck-type it, and either alone is sufficient evidence)
+    - structural (duck-typed): the adapter class's own public method names
+      (not inherited) are a SUPERSET of the Protocol's non-empty public
+      method names. A Protocol with zero public methods matches nothing
+      structurally (there's no surface to be a superset of) — it can still
+      match via explicit inheritance."""
     src = repo_root / "src"
-    protocol_names: set[str] = set()
+    protocol_methods: dict[str, set[str]] = {}
     for f in _iter_source_files(src):
         if "ports" not in f.parts:
             continue
@@ -373,7 +456,7 @@ def discover_provider_adapters(repo_root: Path) -> list[Discovered]:
                 (isinstance(b, ast.Name) and b.id == "Protocol") or (isinstance(b, ast.Attribute) and b.attr == "Protocol")
                 for b in node.bases
             ):
-                protocol_names.add(node.name)
+                protocol_methods[node.name] = _public_method_names(node)
 
     out: list[Discovered] = []
     for f in _iter_source_files(src):
@@ -385,8 +468,18 @@ def discover_provider_adapters(repo_root: Path) -> list[Discovered]:
                 continue
             base_names = {b.id for b in node.bases if isinstance(b, ast.Name)}
             base_names |= {b.attr for b in node.bases if isinstance(b, ast.Attribute)}
-            for matched in sorted(base_names & protocol_names):
-                out.append(Discovered("provider_adapters", f"{node.name}({matched})", str(f.relative_to(repo_root)), node.lineno))
+            class_methods = _public_method_names(node)
+
+            for port_name in sorted(protocol_methods):
+                port_methods = protocol_methods[port_name]
+                explicit = port_name in base_names
+                structural = bool(port_methods) and port_methods <= class_methods
+                if explicit or structural:
+                    out.append(
+                        Discovered(
+                            "provider_adapters", f"{node.name} -> {port_name}", str(f.relative_to(repo_root)), node.lineno
+                        )
+                    )
     return out
 
 

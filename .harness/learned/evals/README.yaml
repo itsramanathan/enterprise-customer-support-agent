@@ -40,6 +40,15 @@ evals:
     instead of waiting to be found by a production hang.'
   location: tests/invariants/test_read_then_write_atomicity.py
   status: null
+- invariant: INV-DATA-0002
+  proves: 'Every table discovered from a migration''s `CREATE TABLE` statement must either
+    declare a `workspace_id` column (the tenancy convention: a row that is not globally shared
+    belongs to exactly one workspace) or be named in an explicit, stated allowlist of genuinely
+    global tables (`users`, `workspaces` — identity/tenancy roots that predate any workspace-scoped
+    row and cannot be scoped to one). A new table added without either property — a workspace_id
+    column, or a stated reason it is global — fails here rather than silently shipping unscoped.'
+  location: tests/invariants/test_persistent_entities_workspace_scoped.py
+  status: null
 - invariant: INV-DB-0001
   proves: 'An applied Alembic revision''s file has not been edited since it was recorded as
     applied.
@@ -47,6 +56,18 @@ evals:
     '
   location: tests/harness/test_migration_immutability.py
   status: passing
+- invariant: INV-PROVIDER-0001
+  proves: 'Every `provider_adapters` instance reachable from `create_app()` must actually
+    satisfy its port''s Protocol — not just by public-method-name superset (what discovery
+    itself checks to find it) but by parameter-count-compatible signatures for every one of
+    the Protocol''s methods. The reachable set itself is pinned to a known floor: a newly-wired
+    adapter changes that set and fails this invariant until its own conformance is proven,
+    so a new instance cannot be silently absorbed into "already covered." Blueprint-era adapter
+    stubs that satisfy a port structurally but are not wired into `create_app()` are explicitly
+    out of scope of this claim — they become relevant the moment something actually wires
+    one up, at which point the floor assertion fails and coverage must be extended.'
+  location: tests/invariants/test_provider_adapters_reachable_conform.py
+  status: null
 - invariant: INV-QA-0001
   proves: 'Every route rendering persisted data has a Playwright spec under e2e/tests/** that
     actually navigates to it, not just typecheck/lint/build/unit-test coverage. Structural

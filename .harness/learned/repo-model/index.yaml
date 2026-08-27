@@ -119,11 +119,20 @@ discovery_categories:
   migrations:                {present: true}    # 5 revisions under migrations/versions/; covers: INV-DB-0001
   audit_events:              {present: true}    # 6 write_audit_event(...) call sites in repository.py; covers: INV-AUDIT-0001
   authorization_decisions:   {present: true}    # 10 require_membership Depends() sites; covers: INV-AUTHZ-0001
+  # Fix 02b (review of fix 02): both of these were WRONGLY declared absent
+  # — the discovery RULE was blind, not the repo. persistent_entities now
+  # parses `op.execute("CREATE TABLE ...")` (this repo's actual migration
+  # style) in addition to `op.create_table(...)`; provider_adapters now
+  # matches structurally (public-method superset of a ports/** Protocol —
+  # Python's Protocol is duck-typed, and no adapter in this repo declares
+  # its port as an explicit base class) in addition to explicit
+  # inheritance. See docs/harness-design.md's "Discovery categories"
+  # section and the fix-02b report for the full disposition.
+  persistent_entities:        {present: true}    # 6 tables: agents, agent_config_versions, audit_events, users, workspace_memberships, workspaces; covers: INV-DATA-0002
+  provider_adapters:          {present: true}    # 24 (class, port) pairs across 22 classes; covers: INV-PROVIDER-0001 (proves the ONE reachable pair — SeededIdentityProvider -> IdentityProvider; the other 23 are blueprint stubs, unreachable from create_app())
   # Absent at HEAD, confirmed by actually running each discovery rule
   # (not guessed) — flips as later phases land the corresponding code:
-  persistent_entities:       {present: false}   # migrations use raw `op.execute(CREATE TABLE ...)`, never `op.create_table(...)` — see fix-02 report
   status_enums:               {present: false}   # agents.status is a plain str (domain/agents.py); the state-machine seed for TASK-0004
-  provider_adapters:          {present: false}   # adapters/** classes satisfy ports/** Protocols structurally (duck typing), none explicitly subclasses one — see fix-02 report
   background_jobs:            {present: false}   # flips when TASK-0004 lands ingestion_runner.py
   scheduled_work:              {present: false}
   queue_consumers:             {present: false}

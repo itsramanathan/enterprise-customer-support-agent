@@ -1,0 +1,37 @@
+id: INV-DATA-0002
+statement: 'Every table discovered from a migration''s `CREATE TABLE` statement
+  must either declare a `workspace_id` column (the tenancy convention: a row that
+  is not globally shared belongs to exactly one workspace) or be named in an
+  explicit, stated allowlist of genuinely global tables (`users`, `workspaces` —
+  identity/tenancy roots that predate any workspace-scoped row and cannot be
+  scoped to one). A new table added without either property — a workspace_id
+  column, or a stated reason it is global — fails here rather than silently
+  shipping unscoped.
+
+  '
+severity: high
+covers:
+- persistent_entities
+derived_from: []
+origin: 'Fix 02b (review of fix 02, docs/harness-fixes/02-discovery-categories.md
+  §3): persistent_entities was declared present: false because the original
+  discovery rule only matched `op.create_table(...)`, and every migration in this
+  repo creates tables via raw `op.execute("CREATE TABLE ...")` SQL instead. Once
+  discovery learned to parse that shape too, persistent_entities flipped to
+  present: true with 6 discovered tables (agents, agent_config_versions,
+  audit_events, users, workspace_memberships, workspaces) — all reachable in the
+  sense that repository.py reads/writes them directly, so this invariant proves
+  the property directly rather than sanctioning the category.
+
+  '
+proof:
+  path: tests/invariants/test_persistent_entities_workspace_scoped.py
+  command: python3 -m pytest -q tests/invariants/test_persistent_entities_workspace_scoped.py
+proof_kind: static
+quantification: universal
+proof_status: null
+created_at: 2026-08-26
+last_verified: 2026-08-26
+superseded_by: null
+state: ACTIVE
+last_verified_sha: null
