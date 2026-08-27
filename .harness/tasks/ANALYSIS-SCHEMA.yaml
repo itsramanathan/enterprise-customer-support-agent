@@ -1,0 +1,249 @@
+# ANALYSIS-SCHEMA.yaml — per-task analysis-before-change artifact contract
+#
+# One file per task at .harness/tasks/TASK-NNNN.analysis.yaml, sibling to
+# that task's optional `TASK-NNNN.risk.yaml` (RISK-SCHEMA.yaml) — same
+# pattern (separate file, one writer, one reader), not an extension of the
+# task record itself: the task record is written by five tools, an
+# analysis file has one.
+#
+# Design source: docs/harness-fixes/16-analysis-before-change.md. That
+# document is the authority for WHY each field exists and for the two
+# mechanically-enforced rules (first-impl-commit entailment, sites-touched
+# at completion) — this file documents WHAT the shape is, field by field,
+# for `tools/harness/analysis.py`'s `new`/`lint`/`sync` subcommands (U1).
+# The entailment/completeness checks themselves are check.py's job (U2-U5,
+# not this unit) — this file is schema/docs, changes no check.py behavior.
+#
+# --- Applicability: which tasks get a file at all -------------------------
+#
+# A task's `tier` (see below) decides whether an analysis file exists:
+#   exempt    - attestation-only commits (ledger, dreams, docs under
+#               .harness/attestation-paths.yaml). NO analysis file at all —
+#               fix 01 already exempts these commits from every other gate.
+#   cosmetic  - typos, spelling, comments, docstrings, wording in markdown /
+#               UI copy strings; NO BEHAVIOUR CHANGE. NO analysis file — the
+#               mechanical behaviour-preserving check (U9, `_cosmetic.py`)
+#               is the proportional substitute, not this artifact.
+#   light     - a small task: <= 2 files touched, no contract/ADR/migration/
+#               schema touched, kind is not `defect`. Analysis file
+#               REQUIRED, but only the light-tier field subset (see below).
+#   full      - everything else, and unconditionally for `kind: defect`
+#               regardless of size. Analysis file REQUIRED, every field.
+#
+# `analysis.py new` refuses to create a file for `cosmetic`/`exempt` tiers
+# (prints why instead) — see the CLI section at the bottom of this doc.
+#
+# --- Full field reference --------------------------------------------------
+
+id: TASK-0000                    # must equal the owning task's `id`. Written
+                                  # once, at `analysis.py new` time, never
+                                  # edited by hand afterward.
+
+tier: full                       # exempt | cosmetic | light | full — see
+                                  # "Applicability" above. `exempt` and
+                                  # `cosmetic` never appear in an actual
+                                  # analysis FILE (no file exists for them);
+                                  # the value is documented here because
+                                  # tools that read a task's declared tier
+                                  # (e.g. to decide whether to expect a
+                                  # sibling analysis file at all) need the
+                                  # complete vocabulary, not just the two
+                                  # values that imply a file. Declared by the
+                                  # author at `new` time; CHECKED by check.py
+                                  # (a later unit) against the task's actual
+                                  # diff at completion — a `light` task whose
+                                  # commits touch a contract, migration,
+                                  # `SCHEMA.yaml`, or more than 2 files is
+                                  # FAIL `analysis.tier_understated`, and a
+                                  # `kind: defect` task declared at anything
+                                  # other than `full` is the same failure
+                                  # (defects are unconditionally `full`).
+
+kind: feature                    # defect | design_change | feature.
+                                  # `defect` — fixing something that is
+                                  #   wrong. Forces `tier: full` regardless
+                                  #   of size, and additionally requires
+                                  #   `why.reproduction` (see below).
+                                  # `design_change` — changing how something
+                                  #   already-correct works (an ADR
+                                  #   revision, a refactor across the class).
+                                  # `feature` — net-new capability.
+                                  # Declared by the author at `new` time.
+
+# --- why: root cause (defect) or motivation (design_change / feature) -----
+# One prose statement of WHY this change is needed, plus the evidence that
+# grounds the claim — not "what" (that's `class`/`strategy` below) and not
+# "where" (that's `impact` below).
+why:
+  statement: >                   # required, non-empty, non-placeholder on
+                                  # every tier. For `kind: defect`: the root
+                                  # cause, not the symptom — "the retry loop
+                                  # doesn't back off" not "requests time
+                                  # out". For `design_change`/`feature`: the
+                                  # motivating need.
+    ...
+  evidence:                      # list of pointers that ground `statement` —
+                                  # doc paths, EXP-NNNN ids, HD-NNN ids, prior
+                                  # task ids. Required non-empty on `full`
+                                  # tier; optional (may be empty) on `light`.
+  - "docs/..."
+  reproduction:                  # ONLY for `kind: defect`. A RED test nodeid
+                                  # that must exist at the RED sha (fix 05's
+                                  # runner resolves nodeids the same way
+                                  # risk.py's proof resolution does) —
+                                  # proves the defect was reproduced before
+                                  # it was fixed, not merely described.
+                                  # Absent/null on any non-defect kind.
+    null
+
+class: >                         # required, non-empty, non-placeholder on
+                                  # every tier. The GENERAL pattern this
+                                  # change belongs to — not the instance.
+                                  # "every tool that writes a task's status
+                                  # field must route through the same
+                                  # entailment check", not "gate.py's status
+                                  # write was wrong". This is the field
+                                  # `impact.sites` exists to answer
+                                  # completely: every place `class` lives.
+  ...
+
+# --- impact: where the class lives, and what it touches --------------------
+impact:
+  sites:                         # every place the `class` above lives.
+                                  # Non-empty on every tier UNLESS
+                                  # `sole_instance: true` (see below) — an
+                                  # empty list with `sole_instance` unset or
+                                  # false is a lint error (a class was
+                                  # named but nowhere was said to hold it).
+                                  # AUTHORITATIVE over the task record's
+                                  # `predicted_files`: `analysis.py sync`
+                                  # derives `predicted_files` from
+                                  # `[s.path for s in sites if in_scope]` —
+                                  # see the CLI section below.
+  - path: tools/harness/review.py
+    role: primary                # primary | sibling — `primary` is the
+                                  # site the task is actually about;
+                                  # `sibling` is another site the same class
+                                  # touches (same reasoning, same defect
+                                  # shape, different tool).
+    in_scope: true                # this task's commits will touch this
+                                  # site. Required boolean on every row.
+  - path: tools/harness/gate.py
+    role: sibling
+    in_scope: false
+    reason: "phase 3 — recorded as LIM-..."   # REQUIRED whenever
+                                  # `in_scope: false` — an unexplained
+                                  # "not doing this one" is indistinguishable
+                                  # from an oversight. Lint error if absent
+                                  # or empty.
+  contracts: []                  # must be a SUPERSET of the owning task's
+                                  # `contracts_touched` (checked by a later
+                                  # unit, not U1's lint). Empty list is valid
+                                  # shape (a task that touches no contract),
+                                  # never omitted.
+  invariants_affected: []        # INV-NNNN ids fed to retrieve.py so
+                                  # affected (not just critical) invariants
+                                  # print. Empty list is valid shape.
+  adrs: []                       # ADR ids this change is bound by or
+                                  # revises. REQUIRED non-empty on `full`
+                                  # tier (a `full`-tier change with no ADR
+                                  # bearing on it is itself unusual enough
+                                  # to be worth a lint finding — see below);
+                                  # never required on `light`.
+  sole_instance: false           # true ONLY when the author asserts `class`
+                                  # has exactly one site — and true requires
+                                  # a `reason` (see next field). A bare
+                                  # `sole_instance: true` with no reason is a
+                                  # lint error, same shape as
+                                  # `in_scope: false` above.
+  sole_instance_reason: null     # required (non-empty) string whenever
+                                  # `sole_instance: true`; otherwise null.
+
+strategy: >                      # HOW the class is closed, not the
+                                  # instance — e.g. "route every writer
+                                  # through one shared entailment function"
+                                  # not "add an if-check to gate.py".
+                                  # REQUIRED non-empty, non-placeholder on
+                                  # `full` tier. NEVER required on `light`
+                                  # (light tasks may carry it anyway — that
+                                  # is fine, `light` carrying a full-only
+                                  # field is not itself a finding — but its
+                                  # absence on `light` is not a finding
+                                  # either).
+  ...
+
+# --- reviewer_attestation: written by review.py, never by hand -------------
+# Fix 14's identity pattern (`non_blank_id`, reviewer != author). At `new`
+# time this block is always null/empty — `analysis.py lint` treats ANY
+# non-null value here as a hard error (`attestation.hand_written`): a
+# hand-typed attestation is not an attestation, it is the author grading
+# their own analysis. `review.py --attest-analysis` (a later unit, U6) is
+# the only writer.
+reviewer_attestation:
+  reviewer: null
+  head_sha: null
+  agreed: null                   # true | false, once written
+  notes: null
+
+# --- Proportionality: what `light` tier does NOT require -------------------
+# A `light` analysis file (<= 2 files, no contract/ADR/migration/schema
+# touched, kind != defect) needs only:
+#   - why.statement (non-empty, non-placeholder)
+#   - class (non-empty, non-placeholder)
+#   - impact.sites: non-empty, OR sole_instance: true with a reason
+#   - reviewer_attestation, written by review.py (same as every tier)
+# It does NOT require `strategy`, `impact.adrs` non-empty, or
+# `why.evidence` non-empty. Carrying any of those anyway on a `light` file
+# is permitted and not a lint finding either way.
+#
+# `full` tier requires every field above `strategy`/`impact.adrs`
+# included: a `full`-tier file missing `strategy` or with an empty
+# `impact.adrs` is a lint finding.
+#
+# `kind: defect` additionally, regardless of declared tier:
+#   - tier is forced to `full` (any other declared tier is itself a
+#     finding: `defect.tier_not_full`)
+#   - `why.reproduction` is required, non-empty (finding
+#     `defect.missing_reproduction` if absent)
+
+# --- CLI: tools/harness/analysis.py ----------------------------------------
+#
+#   python3 -m tools.harness.analysis new TASK-NNNN [--tier T] [--kind K]
+#     Writes .harness/tasks/TASK-NNNN.analysis.yaml — a skeleton with
+#     `PLACEHOLDER` markers in every prose field, matching the shape above
+#     for the given tier. Refuses (non-zero exit, no file written) if the
+#     file already exists, or if `--tier` is `cosmetic`/`exempt` (prints
+#     why: those tiers carry no analysis file by design — see
+#     "Applicability" above).
+#
+#   python3 -m tools.harness.analysis lint TASK-NNNN
+#     Exits 1 with one line per named finding (exit 0, "clean", if none).
+#     Findings (see docstrings in analysis.py for the authoritative list):
+#       placeholder_field           - a field still contains "PLACEHOLDER"
+#       empty_block                 - a required `>` prose field is empty/
+#                                      whitespace-only
+#       sites_empty                 - impact.sites is empty and
+#                                      sole_instance is not true
+#       sole_instance_without_reason - sole_instance: true with no
+#                                      sole_instance_reason
+#       site_out_of_scope_without_reason - a site has in_scope: false with
+#                                      no reason
+#       full_missing_strategy       - tier: full with an empty/placeholder
+#                                      strategy
+#       full_missing_adrs           - tier: full with impact.adrs empty
+#       defect_tier_not_full        - kind: defect with tier != full
+#       defect_missing_reproduction - kind: defect with no
+#                                      why.reproduction
+#       attestation.hand_written    - reviewer_attestation is non-null at
+#                                      lint time (must be null; review.py
+#                                      is the only writer)
+#
+#   python3 -m tools.harness.analysis sync TASK-NNNN [--dry-run]
+#     Derives `predicted_files` on TASK-NNNN.yaml from
+#     `[s.path for s in impact.sites if in_scope]` and writes it back via
+#     the round-trip writer (comments/ordering preserved on every other
+#     key). Reports the diff (added/removed paths) either way; with
+#     `--dry-run`, reports but does not write.
+
+created_at: "1970-01-01T00:00:00Z"
+updated_at: "1970-01-01T00:00:00Z"
