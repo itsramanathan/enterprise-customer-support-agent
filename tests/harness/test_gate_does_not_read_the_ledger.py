@@ -38,16 +38,18 @@ findings, not against whatever the real ledger happens to hold.
 """
 from __future__ import annotations
 
-import re
+import ast
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_ROOT = REPO_ROOT / "tests"
 
-# A test that calls check.run_all against the real repository. That is the
-# shape that closes the loop: any such call inside pytest makes a gate's
-# verdict depend on ledger state.
-_REAL_REPO_RUN_ALL = re.compile(r"run_all\s*\(\s*repo_root\s*=\s*REPO_ROOT")
+def _module():
+    """This module itself, so the detector can be resolved at call time and a
+    missing one fails a test rather than erroring collection."""
+    import sys
+
+    return sys.modules[__name__]
 
 
 def _test_files() -> list[Path]:
@@ -61,15 +63,45 @@ def test_discovery_finds_test_files() -> None:
     assert len(files) >= 20, f"Only {len(files)} test file(s) discovered; expected the full suite."
 
 
+def test_the_guard_is_not_fooled_by_argument_order() -> None:
+    """The guard that protects the fix had the same class of weakness the fix
+    was about: it matched text, so `run_all(write=False, repo_root=REPO_ROOT)`
+    — the same call with its keywords swapped — slipped straight through.
+    Verified before this test was written:
+
+        run_all(repo_root=REPO_ROOT, write=False)   -> caught
+        run_all(write=False, repo_root=REPO_ROOT)   -> MISSED
+
+    An autoformatter could have reintroduced the deadlock silently. A guard
+    against a structural problem has to read structure, not characters.
+    """
+    detector = getattr(_module(), "calls_run_all_on_the_real_repo", None)
+    assert detector is not None, (
+        "the guard has no AST-based detector, so it still matches text and can be defeated by "
+        "reordering keyword arguments"
+    )
+
+    assert detector("check.run_all(repo_root=REPO_ROOT, write=False)")
+    assert detector("check.run_all(write=False, repo_root=REPO_ROOT)"), (
+        "reordering the keywords defeated the guard — the exact gap this test exists to close"
+    )
+    assert detector("run_all(repo_root=REPO_ROOT)")
+
+    # Must NOT fire on a hermetic call against a throwaway repository, or every
+    # legitimate test in test_check.py would be reported.
+    assert not detector("check.run_all(repo_root=tmp_path, write=False)")
+    assert not detector("check.run_all(repo_root=repo, write=False)")
+    assert not detector("some_other_function(repo_root=REPO_ROOT)")
+
+
 def test_no_pytest_test_runs_check_against_the_real_repository() -> None:
     """The layering rule, enumerated from the filesystem so a new violation is
     caught the day it lands rather than when someone remembers this exists."""
     offenders: list[str] = []
     for path in _test_files():
         source = path.read_text(encoding="utf-8")
-        for number, line in enumerate(source.splitlines(), start=1):
-            if _REAL_REPO_RUN_ALL.search(line):
-                offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}: {line.strip()}")
+        if calls_run_all_on_the_real_repo(source):
+            offenders.append(str(path.relative_to(REPO_ROOT)))
 
     assert not offenders, (
         "these tests run check.py against the REAL ledger from inside pytest, which the "
