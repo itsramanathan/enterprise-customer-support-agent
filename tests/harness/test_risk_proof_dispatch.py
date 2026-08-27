@@ -88,3 +88,58 @@ def test_a_browser_proof_collects_and_passes_rather_than_failing_on_pytest() -> 
         f"a browser proof could not be collected and run by risk.py, so any claim resting on "
         f"one is unprovable through this tool:\n{detail[:800]}"
     )
+
+
+# --- this repo has THREE runners, not two ----------------------------------
+#
+# proof_kind_for's original premise was binary: .ts means browser. But
+# `frontend/src/**/*.test.ts` is Vitest — 7 real files today, carrying real
+# coverage (api-client, agent-status-display, draft-config, workspace,
+# agent-config-diff, safe-redirect, forward-set-cookie).
+#
+# Misclassifying one is not a near-miss. `kind_matches_proof` would demand the
+# claim be labelled `e2e`/`browser`, and `_browser_collects_and_passes` would
+# hand the file to `npx playwright test` from `e2e/`, which cannot find or run
+# a Vitest file at all. A Phase 2 claim citing frontend unit coverage — an
+# ordinary thing to want — would hit a wall with a confusing error.
+#
+# Latent today, because no risk claim references a frontend test file yet. Not
+# hypothetical: the files exist and are tested on every run.
+
+VITEST_PROOF = "frontend/src/lib/api-client.test.ts"
+
+
+def test_the_vitest_files_this_repo_actually_has_exist() -> None:
+    """Anchor to reality: if frontend tests move or vanish, fail loudly rather
+    than let the tests below assert against a path that proves nothing."""
+    matches = sorted((REPO_ROOT / "frontend" / "src").rglob("*.test.ts"))
+    assert matches, "no frontend *.test.ts files found; update this test rather than deleting it"
+    assert (REPO_ROOT / VITEST_PROOF).exists(), f"{VITEST_PROOF} no longer exists"
+
+
+def test_a_frontend_unit_test_is_not_classified_as_a_browser_proof() -> None:
+    dispatcher = _dispatcher()
+    assert dispatcher is not None, "risk.py defines no proof_kind_for"
+
+    assert dispatcher(VITEST_PROOF) == "vitest", (
+        "a Vitest file is being routed to Playwright, which cannot run it"
+    )
+
+
+def test_a_playwright_spec_is_still_a_browser_proof() -> None:
+    """The distinction must be by location, not merely by extension — both are
+    TypeScript."""
+    dispatcher = _dispatcher()
+    assert dispatcher is not None, "risk.py defines no proof_kind_for"
+
+    assert dispatcher(BROWSER_PROOF) == "browser"
+
+
+def test_kind_matching_accepts_a_unit_kind_for_a_vitest_proof() -> None:
+    """A frontend unit test is unit-shaped evidence, not browser-shaped, so the
+    labelling check must agree rather than demanding `e2e`."""
+    checker = getattr(risk_module, "kind_matches_proof", None)
+    assert checker is not None, "risk.py defines no kind_matches_proof"
+
+    assert checker({"kind": "unit", "proof": VITEST_PROOF}) is True
+    assert checker({"kind": "e2e", "proof": VITEST_PROOF}) is False
