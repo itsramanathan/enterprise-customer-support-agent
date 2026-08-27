@@ -141,6 +141,13 @@ reviewer needs; the diff check refuses the lazy bad-faith case automatically.
 Neither alone is enough — a declaration can be talked around, and a count
 cannot tell whether an assertion is any good.
 
+**A proof is a FILE, not a test function.** `risk.py` runs the whole file and
+requires at least one passing test and zero skips. So a claim's proof is only
+as precise as the file is narrow — a file covering two claims proves neither
+specifically. This project's convention is one RED file per finding, which
+keeps it true, but it is a convention rather than a structural guarantee.
+Worth knowing before pointing two claims at one file.
+
 **Known limit:** the count is coarse. It counts `assert` at statement start and
 `expect(` calls, excluding comments and strings. Equality passes, because
 tightening `assert x` into `assert x == 1` strengthens a test without changing
