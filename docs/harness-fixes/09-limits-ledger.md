@@ -56,6 +56,13 @@ Rules:
 
 ### Seed the ledger honestly
 
+Known seed from fix 02b: `LIM-provider-stubs` — 23 discovered `Class ->
+Port` adapter pairs are unreachable from `create_app()` and covered by no
+invariant (INV-PROVIDER-0001 covers only the reachable set and pins it to
+exactly `{SeededIdentityProvider -> IdentityProvider}`). Disposition
+`before_phase: 3`, owner repo-owner, listing the 23 identifiers so wiring
+one is a visible event, not a silent absorption.
+
 Sonnet populates `limitations:` from the current open list — `docs/harness-
 defects-2026-08-26.md` (D4, D7 if not yet landed), the residuals recorded in
 `docs/harness-review-assessment-2026-08-26.md`, and the fix-02 sanctioned
