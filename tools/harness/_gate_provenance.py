@@ -100,6 +100,30 @@ FORBIDDEN_PROBE_PATHS: tuple[str, ...] = (
     ".harness/tasks/TASK-0001.risk.yaml",
     ".harness/sanctioned-exceptions.yaml",
     str(ATTESTATION_PATHS_REL),
+    # Fix 01b (review of fix 01): the probe list above was enumerable-only
+    # — a pattern like `^docs/.*` or `.*\.md$` matched none of it and was
+    # silently accepted. These are the paths that gap would have let
+    # through: frozen specs, learned records retrieval depends on, and
+    # project/build/CI config — none of it attestation, all of it changes
+    # what a gate's evidence is actually about.
+    "docs/specs/x.md",
+    "CLAUDE.md",
+    "README.md",
+    "IMPLEMENTATION_LOOP.md",
+    ".harness/learned/invariants/INV-0001.yaml",
+    ".harness/learned/skills/x.md",
+    ".harness/learned/repo-model/index.yaml",
+    ".harness/kickoff.yaml",
+    "pyproject.toml",
+    "alembic.ini",
+    "docker-compose.yml",
+    "Dockerfile",
+    "frontend/package.json",
+    "frontend/next.config.js",
+    "e2e/playwright.config.ts",
+    "e2e/fixtures.ts",
+    ".env.example",
+    ".github/workflows/ci.yml",
 )
 
 

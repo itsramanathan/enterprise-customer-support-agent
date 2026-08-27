@@ -12,3 +12,11 @@ patterns:
   - '^docs/dreams/[^/]+\.md$'
   - '^docs/harness-[^/]+\.md$'                    # defects, design, assessments
   - '^docs/harness-fixes/[^/]+\.md$'
+# NOT attestation, deliberately not listed above: docs/specs/*.md (frozen
+# capability contracts — a change there changes what a task's evidence is
+# evidence FOR, same reasoning as SCHEMA.yaml) and root-level docs like
+# CLAUDE.md/README.md/IMPLEMENTATION_LOOP.md (operative process docs a
+# gate's commands and conventions actually depend on). A broad pattern
+# like '^docs/.*' or '.*\.md$' would sweep these in too — check.py refuses
+# any such pattern (attestation.forbidden_pattern) via the probe paths in
+# _gate_provenance.FORBIDDEN_PROBE_PATHS.
