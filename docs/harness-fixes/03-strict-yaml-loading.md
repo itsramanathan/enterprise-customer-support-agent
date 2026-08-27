@@ -18,25 +18,30 @@ sanctioned file, is invisible.
 
 ## Design — one loader, duplicate-aware, used everywhere
 
-### 1. `tools/harness/_yaml.py` (new)
+### 1. `tools/harness/_yaml.py` (new) — built on `ruamel.yaml`
+
+Decision: implement on **ruamel.yaml** (`YAML(typ="rt")`,
+`allow_duplicate_keys=False`), not a PyYAML `SafeLoader` subclass. Reasons:
+ruamel already raises `DuplicateKeyError` with line/column at any depth
+(no hand-rolled mapping stack); and fix 07 needs its round-trip loader for
+comment preservation — one library, one module, two entry points. Add
+`ruamel.yaml>=0.18` to `pyproject.toml` (installed locally at 0.18.16,
+undeclared).
 
 ```python
-class DuplicateKeyError(yaml.YAMLError):
-    path: Path | None; key: str; line: int; column: int; parent: str  # dotted
+class DuplicateKeyError(Exception):      # wraps ruamel's, normalised
+    path: Path | None; key: str; line: int; column: int; parent: str  # parent best-effort
 
-class StrictLoader(yaml.SafeLoader):
-    def construct_mapping(self, node, deep=False):
-        # walk node.value pairs; on a repeated key raise DuplicateKeyError
-        # with key_node.start_mark.line + 1, and the dotted parent path
-        # built from the loader's mapping stack.
-
-def load_strict(text: str, *, path: Path | None = None) -> Any
+def load_strict(text: str, *, path: Path | None = None) -> Any   # plain dict/list, for readers
 def load_strict_file(path: Path) -> Any
+def load_roundtrip(path: Path) -> CommentedMap                     # fix 07 uses this
 ```
 
-Use `yaml.compose`-level node inspection (not a post-load dict) — the
-duplicate must be caught on the node tree before the losing value is
-discarded. Non-string keys compared by their constructed value.
+`load_strict` converts ruamel's `CommentedMap`/`CommentedSeq` to plain
+`dict`/`list` so every existing reader keeps its `isinstance(x, dict)`
+assumptions. Timestamps: ruamel parses unquoted ISO dates to `datetime`
+like PyYAML — verify existing readers (`created_at` etc.) still get the
+same types; add a test on one real record.
 
 ### 2. Every loader routes through it
 
