@@ -8,7 +8,7 @@ evals:
     step actually finding what is really there. A route added, removed, or renamed next 
     phase must be reflected in this count, not silently missed.
   location: tests/invariants/test_route_authz.py
-  status:
+  status: passing
 - invariant: INV-AUDIT-0001
   proves: Every mutating workspace-scoped route must write an audit event. The route set
     is discovered from the running app (never named by hand); the action set is 
@@ -17,7 +17,7 @@ evals:
     source call `write_audit_event(...)`). A route that mutates through a repository 
     method with no audit write has no declared action and fails.
   location: tests/invariants/test_mutating_routes_audited.py
-  status:
+  status: passing
 - invariant: INV-AUTHZ-0001
   proves: Every workspace-scoped API route (`{workspace_id}` in its path) must resolve 
     membership through `require_membership(...)` somewhere in its dependency tree before
@@ -27,66 +27,58 @@ evals:
     (tenancy.py's module docstring). The route set and its dependency tree are both 
     discovered from the running app, never named by hand.
   location: tests/invariants/test_route_authz.py
-  status:
+  status: passing
 - invariant: INV-DATA-0001
-  proves: 'Any repository method that reads a row and then writes based on that read must
+  proves: "Any repository method that reads a row and then writes based on that read must
     hold a lock for the span, inside one transaction: a same-table `FOR UPDATE` read must
-    share the EXACT same transaction context as the subsequent write, not merely "a transaction
-    exists somewhere in this method." Repository classes are discovered by AST shape (a method
+    share the EXACT same transaction context as the subsequent write, not merely \"a transaction
+    exists somewhere in this method.\" Repository classes are discovered by AST shape (a method
     body containing a raw `asyncpg.connect(...)` call) across all of `src/`, never named by
-    hand, so a sibling repository module added later is covered without editing this record''s
-    proof. A companion property is also proven: every method''s row-lock acquisition order
+    hand, so a sibling repository module added later is covered without editing this record's
+    proof. A companion property is also proven: every method's row-lock acquisition order
     across the whole discovered set is consistent — a reversed pair anywhere (ABBA) fails
-    instead of waiting to be found by a production hang.'
+    instead of waiting to be found by a production hang."
   location: tests/invariants/test_read_then_write_atomicity.py
-  status:
+  status: passing
 - invariant: INV-DATA-0002
-  proves: 'Every table discovered from a migration''s `CREATE TABLE` statement must either
+  proves: "Every table discovered from a migration's `CREATE TABLE` statement must either
     declare a `workspace_id` column (the tenancy convention: a row that is not globally shared
     belongs to exactly one workspace) or be named in an explicit, stated allowlist of genuinely
     global tables (`users`, `workspaces` — identity/tenancy roots that predate any workspace-scoped
     row and cannot be scoped to one). A new table added without either property — a workspace_id
-    column, or a stated reason it is global — fails here rather than silently shipping unscoped.'
+    column, or a stated reason it is global — fails here rather than silently shipping unscoped."
   location: tests/invariants/test_persistent_entities_workspace_scoped.py
-  status:
+  status: passing
 - invariant: INV-DB-0001
-  proves: 'An applied Alembic revision''s file has not been edited since it was recorded as
-    applied.
-
-    '
+  proves: "An applied Alembic revision's file has not been edited since it was recorded as
+    applied.\n"
   location: tests/harness/test_migration_immutability.py
   status: passing
 - invariant: INV-PROVIDER-0001
-  proves: 'Every `provider_adapters` instance reachable from `create_app()` must actually
-    satisfy its port''s Protocol — not just by public-method-name superset (what discovery
+  proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
+    satisfy its port's Protocol — not just by public-method-name superset (what discovery
     itself checks to find it) but by parameter-count-compatible signatures for every one of
-    the Protocol''s methods. The reachable set itself is pinned to a known floor: a newly-wired
+    the Protocol's methods. The reachable set itself is pinned to a known floor: a newly-wired
     adapter changes that set and fails this invariant until its own conformance is proven,
-    so a new instance cannot be silently absorbed into "already covered." Blueprint-era adapter
-    stubs that satisfy a port structurally but are not wired into `create_app()` are explicitly
-    out of scope of this claim — they become relevant the moment something actually wires
-    one up, at which point the floor assertion fails and coverage must be extended.'
+    so a new instance cannot be silently absorbed into \"already covered.\" Blueprint-era
+    adapter stubs that satisfy a port structurally but are not wired into `create_app()` are
+    explicitly out of scope of this claim — they become relevant the moment something actually
+    wires one up, at which point the floor assertion fails and coverage must be extended."
   location: tests/invariants/test_provider_adapters_reachable_conform.py
-  status:
+  status: passing
 - invariant: INV-QA-0001
-  proves: 'Every route rendering persisted data has a Playwright spec under e2e/tests/** that
+  proves: "Every route rendering persisted data has a Playwright spec under e2e/tests/** that
     actually navigates to it, not just typecheck/lint/build/unit-test coverage. Structural
-    half only — see INV-QA-0002 for whether the declared spec passes.
-
-    '
+    half only — see INV-QA-0002 for whether the declared spec passes.\n"
   location: tests/invariants/test_page_routes_have_browser_coverage.py
   status: passing
 - invariant: INV-QA-0002
-  proves: 'Every e2e/tests/** spec actually passes when run against a real browser. Execution
-    half of the original INV-QA-0001 claim.
-
-    '
+  proves: "Every e2e/tests/** spec actually passes when run against a real browser. Execution
+    half of the original INV-QA-0001 claim.\n"
   location: e2e/tests
   status: passing
 - invariant: INV-SEC-0001
-  proves: 'Session tokens are signed and verified; unsigned/tampered tokens are rejected.
-
-    '
+  proves: "Session tokens are signed and verified; unsigned/tampered tokens are rejected.\n"
   location: tests/invariants/test_session_token_path.py
   status: passing
 created_at: 2026-08-22

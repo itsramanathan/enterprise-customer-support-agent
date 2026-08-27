@@ -22,9 +22,11 @@ proof:
   command: python3 -m pytest -q tests/invariants/test_route_authz.py
 proof_kind: static
 quantification: universal
-proof_status:
+proof_status: passing
 created_at: 2026-08-26
 last_verified: 2026-08-26
 superseded_by:
 state: ACTIVE
-last_verified_sha:
+last_verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

@@ -172,7 +172,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "under fullyParallel: true, a concurrent-worker's in-flight agents are never deleted
       by another worker's teardown running at the same time — two workers' recorded id sets
       never overlap and each teardown targets only its own set, so a fixture-owner-worker
@@ -185,7 +185,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: developer-preview
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "the seeded-agent row 00000000-0000-0000-0000-000000000002 (Demo Agent) and the
       seeded-agent row 00000000-0000-0000-0000-000000000004 (Other Agent) are never touched:
       verified directly against Postgres that any teardown never deletes a seeded-agent row,
@@ -197,7 +197,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: developer-preview
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "a class-level guard test forbids agent creation outside the fixture: the createAgent
       helper (e2e/tests/helpers.ts:38, 6 call sites) and the inline creation at e2e/tests/config-versioning.spec.ts:23
       both converge on the fixture, and a new inline creation path added later is caught by
@@ -222,7 +222,7 @@ surfaces:
         file's own proof command) — this claim's own test function was not edited by either
         amendment."
       direction: strengthened
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "a teardown running while another worker is still creating agents (fixture-owner-worker
       teardown || concurrent-worker creation) never deletes an id it doesn't own, even mid-creation"
     # Fix 13: new test, same reasoning as the interleaving claim above.
@@ -233,7 +233,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: developer-preview
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "when DATABASE_URL is missing, the fixture fails closed and refuses to run rather
       than silently skipping teardown"
     # Fix 13: mapped to an EXISTING test rather than writing a new one —
@@ -263,7 +263,7 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 2: agents-list-pagination (real product defect, production_impacting)
   # -------------------------------------------------------------------------
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
 - id: agents-list-pagination
   route: "GET /api/v1/workspaces/{ws}/agents"
 
@@ -366,7 +366,7 @@ surfaces:
         file for the unbounded-limit defect — this claim's own test function's body is byte-identical
         across all three touching commits, verified directly, not merely assumed."
       direction: strengthened
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "a caller with limit/offset receives {agents:[...], total: N} where agents is the
       requested page, correctly sliced by created_at order, and total is the full unfiltered
       workspace count"
@@ -383,7 +383,7 @@ surfaces:
         file for the unbounded-limit defect — this claim's own test function's body is byte-identical
         across all three touching commits, verified directly, not merely assumed."
       direction: strengthened
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "a viewer receives 200 for both the no-params and the paginated path; a non-member
       (cross-tenant workspace id) with limit/offset still gets the identical 404 the unpaginated
       path returns today — no new bypass path"
@@ -398,7 +398,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "require_membership(\"viewer\") still gates the paginated path exactly as it gates
       the unpaginated path — a role below viewer is rejected identically (never 200) whether
       or not limit/offset are supplied, matching the unpaginated path's existing role gate"
@@ -413,7 +413,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "two pages fetched with a concurrent agent insert between them (list page N (offset-based)
       || concurrent agent creation) exhibit only the documented, accepted offset-drift behavior
       — no crash, no silent double-count, no unbounded divergence between total and the returned
@@ -427,7 +427,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "a missing session cookie fails 401 on both the paginated and unpaginated path,
       unchanged from today; a raw API caller sending an out-of-range offset or a cross-tenant
       workspace id with limit/offset gets the same 404/401 behavior a UI-only path cannot
@@ -440,7 +440,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
   - claim: "a viewer can page through the agents list once the frontend opts into limit/offset,
       and the flow is completable via the keyboard path alone (M8 trio: keyboard-path on a
       production-impacting change)"
@@ -454,8 +454,8 @@ surfaces:
     disposition: blocking
     required_by: developer-preview
 
-    verified_sha: 940c6b2798aafe7b471a5517fd6aa642f7c29034
+    verified_sha: be9e351486de17f9c54053e24a431bf01a3fd46b
 production_impacting: true
 
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-27T09:32:34.984744+00:00"
+updated_at: "2026-08-27T09:40:45.040420+00:00"
