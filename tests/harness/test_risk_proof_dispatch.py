@@ -135,6 +135,22 @@ def test_a_playwright_spec_is_still_a_browser_proof() -> None:
     assert dispatcher(BROWSER_PROOF) == "browser"
 
 
+# --- fix 05: ClaimResult carries outcome/reason/target, not just a bool ------
+
+
+def test_claim_result_carries_outcome_reason_and_target() -> None:
+    """Fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md §5): risk.py's
+    ClaimResult must distinguish PASS/FAIL/BLOCKED/ERROR, not collapse
+    every non-pass into the same bare `passed: False` a runner crash and a
+    genuine assertion failure used to share."""
+    import dataclasses
+
+    field_names = {f.name for f in dataclasses.fields(risk_module.ClaimResult)}
+    assert {"outcome", "reason", "target"} <= field_names, (
+        f"ClaimResult fields are {sorted(field_names)} — missing outcome/reason/target"
+    )
+
+
 def test_kind_matching_accepts_a_unit_kind_for_a_vitest_proof() -> None:
     """A frontend unit test is unit-shaped evidence, not browser-shaped, so the
     labelling check must agree rather than demanding `e2e`."""

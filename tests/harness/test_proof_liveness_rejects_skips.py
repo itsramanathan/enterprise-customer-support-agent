@@ -79,6 +79,25 @@ def test_a_run_reporting_nothing_at_all_is_not_a_pass() -> None:
         assert ran is False, f"{output!r} was treated as a pass"
 
 
+def test_run_proof_reports_proof_skipped_reason_code_for_an_all_skipped_pytest_file(tmp_path) -> None:
+    """Fix 05: the same property, asserted against the new single runner
+    (`run_proof`) rather than the old bool-returning
+    `_pytest_collects_and_passes` — `outcome=FAIL`,
+    `reason=proof_skipped`, not a bare `passed=False`."""
+    from tools.harness._proof_runner import Outcome, ReasonCode, run_proof
+
+    proof = tmp_path / "test_allskipped.py"
+    proof.write_text(
+        "import pytest\n\n\n@pytest.mark.skip(reason='probe')\ndef test_x():\n    assert False\n",
+        encoding="utf-8",
+    )
+
+    result = run_proof(str(proof.relative_to(tmp_path)), tmp_path, require_narrow=False)
+
+    assert result.outcome == Outcome.FAIL
+    assert result.reason == ReasonCode.proof_skipped
+
+
 def test_every_runner_applies_it(tmp_path) -> None:
     """One wrong question asked in three places, so the fix has to land in all
     three. A pytest proof whose only test is skipped must be refused."""

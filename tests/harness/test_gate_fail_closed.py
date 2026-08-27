@@ -322,6 +322,51 @@ def test_developer_loop_passes_when_no_skip_and_all_commands_succeed(tmp_path, m
     assert result.status == "pass"
 
 
+def test_developer_loop_records_infrastructure_unavailable_reason_code_for_skipped_blocking(
+    tmp_path, monkeypatch
+):
+    """Fix 05 §5: `status` stays in the unchanged pass|fail|skipped|pending
+    vocabulary (SKIPPED-BLOCKING still maps to `status: fail`), but
+    `reason_code` is what actually distinguishes an infra-unreachable skip
+    from a real product failure — #14 (`gate.py` folds everything into a
+    single bool today)."""
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+
+    def _stub(cmd: list[str], cwd: Path) -> tuple[int, str]:
+        if "pytest" in cmd:
+            return 0, "10 infra test(s) skipped\nSKIPPED-BLOCKING: compose Postgres unavailable\n"
+        return 0, "ok"
+
+    monkeypatch.setattr(gate, "_run", _stub)
+    result = gate.run_developer_loop(dry_run=False)
+
+    assert result.status == "fail"
+    assert getattr(result, "reason_code", None) == "infrastructure_unavailable", (
+        f"GateResult has no reason_code field, or it's not infrastructure_unavailable — got "
+        f"{getattr(result, 'reason_code', '<missing>')!r}"
+    )
+
+
+def test_developer_loop_records_runner_unavailable_reason_code_for_a_missing_command(
+    tmp_path, monkeypatch
+):
+    """A missing `npm`/`pytest` binary is a harness-execution problem, not
+    a product failure — #14. Must not be indistinguishable from a real
+    test failure in the reason code."""
+    monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
+
+    def _stub(cmd: list[str], cwd: Path) -> tuple[int, str]:
+        return 127, "command not found: npm"
+
+    monkeypatch.setattr(gate, "_run", _stub)
+    result = gate.run_developer_loop(dry_run=False)
+
+    assert result.status == "fail"
+    assert getattr(result, "reason_code", None) == "runner_unavailable", (
+        f"expected reason_code=runner_unavailable, got {getattr(result, 'reason_code', '<missing>')!r}"
+    )
+
+
 def test_gate_records_tree_clean_true_despite_reviews_own_uncommitted_ledger_write(tmp_path, monkeypatch):
     """The sibling of the head_sha ancestry bug, found by running the whole
     mechanism end to end: review.py writes agentic_loop directly into the
