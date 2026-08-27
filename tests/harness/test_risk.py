@@ -455,6 +455,46 @@ def test_verify_blocking_claim_with_failing_proof_is_a_hard_error(tmp_path):
     assert any("did not pass" in e for e in result.errors)
 
 
+# --------------------------------------------------------------------------
+# Fix 13b (docs/harness-fixes/13-task-0005-proofs.md follow-up, from review):
+# verify's hard-error text for a failing proof carried only
+# `f"[{outcome}] {reason}: {run.detail}"` — a generic detail string like
+# "proof did not pass at HEAD" — and dropped `run.output_tail` (the actual
+# runner stdout/stderr, which is where a specific assertion message or a
+# "Test timeout of 90000ms exceeded" line lives) on the floor entirely.
+# The bug this caused in review: a keyboard-path Playwright proof failed
+# under `risk.py verify` but the reviewer's own re-run of the same test in
+# isolation passed — and the reason WHY it failed under verify was
+# unrecoverable, because verify's own error text never captured it and the
+# subsequent re-run (Playwright clears test-results/ per invocation)
+# destroyed the evidence. A reason code with no evidence attached is not
+# diagnosable the next time it happens.
+# --------------------------------------------------------------------------
+
+
+def test_verify_error_text_for_a_failing_proof_includes_the_runner_output_tail(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    path = tmp_path / "test_x.py"
+    # A distinctive assertion message, standing in for "Test timeout of
+    # 90000ms exceeded" or any other runner-specific detail that only
+    # exists in the raw stdout, never in the generic "did not pass"
+    # classification.
+    path.write_text(
+        "def test_it():\n"
+        "    assert False, 'DISTINCTIVE_MARKER_a1b2c3: root cause lives only in stdout'\n"
+    )
+    proof = "test_x.py::test_it"
+    doc = _minimal_risk_with_proof(proof)
+
+    result = risk.verify_risk(doc, repo_root=tmp_path)
+
+    assert result.ok is False
+    assert any("DISTINCTIVE_MARKER_a1b2c3" in e for e in result.errors), (
+        "verify's hard-error text for a failing proof does not include the runner's own output "
+        f"— a reason code with no evidence attached. Errors were: {result.errors}"
+    )
+
+
 def test_verify_blocking_claim_with_missing_proof_file_is_a_hard_error(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     doc = _minimal_risk_with_proof("tests/does_not_exist.py::test_missing")
