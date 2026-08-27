@@ -16,66 +16,66 @@ hit this exact class once (a regex guard defeated by keyword reorder,
 replaced by AST) — this is the general rule that incident should have
 produced.
 
-Classification is a heuristic implementing the dispatched definition
-literally (a name bound from `read_text`/`Path.read`/`re.search`) —
-**not** conservative in the direction of catching every real grep-only
-test. It has a KNOWN, NAMED false-negative class, left as a follow-up
-rather than silently widened past what was dispatched:
+Fix 12b (team-lead dispatch, replacing the classifier below entirely, not
+widening it) redefined the rule after fix 12's own report named two real
+false negatives (the offenders-accumulator pattern and compiled-Pattern
+`.search()` calls). The rule is now coarse and dataflow-free:
 
-  - The **offenders-accumulator pattern** — this repo's dominant guard
-    shape (`offenders: list[str] = []`; a `for` loop over lines/matches of
-    `read_text()` output calling `offenders.append(...)`; then
-    `assert not offenders`) is classified NON-structural. The assert's own
-    test expression (`not offenders`) references `offenders`, a name never
-    directly assigned from a read call — it is built by `.append()` calls
-    inside a loop, which this classifier does not trace as propagation.
-    `test_no_spec_creates_an_agent_outside_the_owning_fixture` (this same
-    file, fix 07/11) is exactly this shape and is a REAL grep-only test
-    (every "offender" comes from scanning e2e spec source for a literal
-    marker) that currently escapes the net entirely. Confirmed by reading
-    its body, not merely inferred.
-  - A compiled `re.Pattern`'s `.search(...)` (e.g. `MARKER.search(line)`,
-    this file's own `CREATION_MARKERS` pattern) is not recognised as a
-    source read either — only a literal `re.search(...)`/`re.match(...)`/
-    `re.fullmatch(...)`/`re.findall(...)` call is.
+  A test function is STRUCTURAL when (a) its body — transitively through
+  helper functions defined in the SAME module — contains a call that reads
+  repo source: `open(...)`, `.read_text(...)`, `.read(...)`, `.rglob(...)`,
+  `.glob(...)`, or a call to `.search`/`.match`/`.fullmatch`/`.findall`/
+  `.finditer` on ANY object (this deliberately covers both a literal
+  `re.search(...)` and a compiled `PATTERN.search(...)`, since only the
+  attribute name is checked, not the receiver); AND (b) it makes NO
+  behavioural call anywhere in that same transitive walk: nothing bound
+  from an `import`/`from ... import` whose module starts with
+  `tools.harness` or `enterprise_support_agent`, no `subprocess.<x>(...)`,
+  and no call literally named `run_proof`/`run_all`/`main`/`TestClient`.
 
-Both gaps make this classifier UNDER-report structural tests, the
-opposite of the safe-failure direction — a real grep-only test can pass
-this enforcement test today while still proving nothing behavioural.
-Extending the classifier to trace accumulator/loop propagation and
-compiled-pattern calls is real follow-up work, deliberately not done here
-(the dispatched definition is a fixed target, not something to widen
-unilaterally) — flagged in this fix's report as a known limit, not fixed
-silently.
+  This closes both gaps fix 12 left open: the offenders-accumulator shape
+  (`test_no_spec_creates_an_agent_outside_the_owning_fixture`, this same
+  file) is now correctly STRUCTURAL — condition (a) no longer requires the
+  read to flow into the assert via traceable assignment, only that the
+  function's body contains a source-read call somewhere and no behavioural
+  call anywhere. Likewise a compiled `re.Pattern`'s `.search(...)` now
+  satisfies (a) because only the attribute name is inspected.
 
-Classifier mechanics that DO work as specified:
+  The flip side is deliberate: this rule is coarser, so a test that reads
+  source for one incidental reason but ALSO calls real behaviour is still
+  correctly NON-structural — condition (b) overrides (a) the moment any
+  behavioural call appears anywhere in the transitive walk, regardless of
+  whether the read and the behavioural call are related.
 
-  - A "source read" is a call to `.read_text(...)` / `.read(...)` (a
-    `Path`/file-object read) or a literal `re.search`/`re.match`/
-    `re.fullmatch`/`re.findall` call — the design's `re.search`
-    generalised to the whole regex family the same risk applies to
-    identically.
-  - A name is "source-derived" if it is assigned DIRECTLY (an `Assign`/
-    `AnnAssign` target) from a source read, OR from an expression that
-    itself references an already source-derived name (propagation through
-    string ops, `in`, slicing — the common shape is
-    `text = path.read_text(); ok = "foo" in text`, where `ok` must count
-    as derived too). Loop-target assignment and `.append()`/`.add()`
-    mutation are NOT traced as propagation — see the accumulator gap
-    above.
-  - A test function is STRUCTURAL when it contains at least one `assert`
-    AND every `assert`'s test expression references at least one
-    source-derived name. A test with a MIX — some asserts source-derived,
-    some not — already exercises something beyond source text, so it is
-    NOT classified structural; that is the property this rule cares about.
+Residual limits of THIS rule, left open honestly rather than claimed as
+covered:
 
-Not attempted: cross-function/cross-module call graphs (a structural test
-that delegates its actual assertions to a helper function elsewhere is not
-traced into); nested function/class defs inside a test body are not
-descended into (no test in this repo does that). Both are documented
-narrowing choices, not oversights — see the design doc's own scope note
-that this is a heuristic classifier, matching fix 10's `_assertions.py`
-posture on the same tradeoff.
+  - `from subprocess import run; run(...)` is not recognised — only the
+    attribute form `subprocess.run(...)` is, because behavioural-call
+    detection for `subprocess` checks the call's base name against the
+    literal string `"subprocess"`, not against names imported out of it.
+  - A chained call whose base resolves through more than one hop of
+    aliasing is only resolved for the first segment; deeper aliasing
+    chains are not followed.
+  - Same-module helper functions that themselves implement a detection
+    algorithm over product code (`check_revisions`, `find_read_then_write_violations`,
+    `session_token_bypass_violations`, and siblings) are never counted as
+    "behavioural" even though they import nothing from
+    `tools.harness`/`enterprise_support_agent` — package-prefix-based
+    detection has no way to know a same-module function IS the thing under
+    test rather than a helper reading source on the test's behalf. This is
+    why the universal-invariant discovery family (`test_e2e_fixture_disposal.py`,
+    `test_session_token_path.py`, `test_read_then_write_atomicity.py`,
+    `test_persistent_entities_workspace_scoped.py`,
+    `test_migration_immutability.py`) is marked `structural-only:` rather
+    than exempted by the classifier itself — fix 12's own non-goal already
+    scoped rewriting invariant discovery (AST over PRODUCT code) out of
+    this fix.
+
+Not attempted, same as fix 12: nested function/class defs inside a test
+body are not descended into (no test in this repo does that) — a
+documented narrowing choice matching fix 10's `_assertions.py` posture on
+the same tradeoff, not an oversight.
 """
 from __future__ import annotations
 
@@ -85,8 +85,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_DIRS = (REPO_ROOT / "tests" / "harness", REPO_ROOT / "tests" / "invariants")
 
-_READ_METHOD_NAMES = {"read_text", "read"}
-_REGEX_FUNC_NAMES = {"search", "match", "fullmatch", "findall"}
+_REGEX_FUNC_NAMES = {"search", "match", "fullmatch", "findall", "finditer"}
 
 # Common English/test-name filler excluded from "subject token" matching —
 # without this, nearly every test name would spuriously "share a subject"
@@ -144,74 +143,103 @@ _STOPWORDS = {
 }
 
 
-def _is_source_read_call(node: ast.expr) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
+# Fix 12b (docs/harness-fixes/12-behaviour-tests.md's follow-up) —
+# team-lead's replacement definition, closing the accumulator-pattern and
+# compiled-Pattern gaps fix 12's dataflow-tracing classifier left open (see
+# module docstring above for the concrete example and rationale). NO
+# dataflow tracing: a test function is STRUCTURAL when (a) ANYWHERE in its
+# body, or transitively in a same-module helper function it calls, there is
+# at least one call that reads a repo file, AND (b) NOWHERE in its body (or
+# those same helpers) is there a call to anything behavioural. "Reads
+# source, calls no behaviour" — deliberately coarser than fix 12's
+# straight-line propagation, and deliberately not trying to prove the
+# ASSERT itself consumes the read value; a test built this way (this
+# repo's own dominant shape) reads source somewhere and asserts something
+# derived from it somewhere, without needing to trace exactly how.
+_BEHAVIOURAL_IMPORT_PREFIXES = ("tools.harness", "enterprise_support_agent")
+_BEHAVIOURAL_LITERAL_CALL_NAMES = {"run_proof", "run_all", "main", "TestClient"}
+
+
+class _ModuleFacts:
+    """One-time, module-level facts `_reads_source_transitively` and
+    `_calls_behaviour_transitively` both need: every top-level function
+    (for "transitively through helpers defined in the same module") and
+    every name imported from a behavioural package (so `gate.run_browser_qa
+    (...)` and `run_browser_qa(...)` both resolve, whichever import style
+    the file used)."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.functions: dict[str, ast.FunctionDef] = {
+            n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)
+        }
+        self.behavioural_names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_BEHAVIOURAL_IMPORT_PREFIXES):
+                self.behavioural_names.update(alias.asname or alias.name for alias in node.names)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith(_BEHAVIOURAL_IMPORT_PREFIXES):
+                        self.behavioural_names.add(alias.asname or alias.name.split(".")[0])
+
+
+def _is_source_read_call(call: ast.Call) -> bool:
+    func = call.func
+    if isinstance(func, ast.Name) and func.id == "open":
+        return True
     if isinstance(func, ast.Attribute):
-        if func.attr in _READ_METHOD_NAMES:
+        attr = func.attr
+        if attr.startswith("read_") or attr in ("read", "rglob", "glob"):
             return True
-        if func.attr in _REGEX_FUNC_NAMES and isinstance(func.value, ast.Name) and func.value.id == "re":
+        if attr in _REGEX_FUNC_NAMES:
+            # Any object's .search/.match/.fullmatch/.findall — a compiled
+            # `Pattern` (`MARKER.search(line)`) counts exactly like a
+            # literal `re.search(...)` call now; dataflow tracing is not
+            # attempted to confirm the SUBJECT was itself source-derived
+            # (the coarser rule this whole definition adopts).
             return True
     return False
 
 
-def _assigned_names(target: ast.expr) -> list[str]:
-    if isinstance(target, ast.Name):
-        return [target.id]
-    if isinstance(target, (ast.Tuple, ast.List)):
-        names: list[str] = []
-        for elt in target.elts:
-            names.extend(_assigned_names(elt))
-        return names
-    return []
+def _is_behavioural_call(call: ast.Call, facts: _ModuleFacts) -> bool:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id in facts.behavioural_names or func.id in _BEHAVIOURAL_LITERAL_CALL_NAMES
+    if isinstance(func, ast.Attribute):
+        if func.attr in _BEHAVIOURAL_LITERAL_CALL_NAMES:
+            return True
+        base = func.value
+        if isinstance(base, ast.Name) and (base.id in facts.behavioural_names or base.id == "subprocess"):
+            return True
+    return False
 
 
-def _names_in(node: ast.AST) -> set[str]:
-    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+def _analyze_function(
+    func: ast.FunctionDef, facts: _ModuleFacts, _seen: frozenset[str] = frozenset()
+) -> tuple[bool, bool]:
+    """Returns (reads_source, calls_behaviour) for `func`, transitively
+    through any same-module helper function it calls (`_seen` guards
+    against infinite recursion on a helper cycle — not a shape any test in
+    this repo has, but cheap to guard against)."""
+    if func.name in _seen:
+        return False, False
+    seen = _seen | {func.name}
 
+    reads_source = False
+    calls_behaviour = False
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Call):
+            continue
+        if _is_source_read_call(node):
+            reads_source = True
+        if _is_behavioural_call(node, facts):
+            calls_behaviour = True
+        callee_name = node.func.id if isinstance(node.func, ast.Name) else None
+        if callee_name and callee_name != func.name and callee_name in facts.functions:
+            helper_reads, helper_calls = _analyze_function(facts.functions[callee_name], facts, seen)
+            reads_source = reads_source or helper_reads
+            calls_behaviour = calls_behaviour or helper_calls
 
-def _classify_function(func: ast.FunctionDef) -> tuple[bool, bool]:
-    """Returns (saw_assert, every_assert_source_derived) for one test
-    function, walking its body in source order (statement lists only —
-    Python doesn't reorder statements; descends into if/with/for/try
-    bodies, since real tests here use `with pytest.raises(...):` and
-    similar)."""
-    source_derived: set[str] = set()
-    saw_assert = False
-    every_source_derived = True
-
-    def walk(stmts: list[ast.stmt]) -> None:
-        nonlocal saw_assert, every_source_derived
-        for stmt in stmts:
-            if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
-                derived = _is_source_read_call(stmt.value) or bool(_names_in(stmt.value) & source_derived)
-                if derived:
-                    if isinstance(stmt, ast.Assign):
-                        for target in stmt.targets:
-                            source_derived.update(_assigned_names(target))
-                    elif isinstance(stmt.target, ast.Name):
-                        source_derived.add(stmt.target.id)
-            elif isinstance(stmt, ast.Assert):
-                saw_assert = True
-                if not (_names_in(stmt.test) & source_derived):
-                    every_source_derived = False
-            elif isinstance(stmt, ast.With):
-                walk(stmt.body)
-            elif isinstance(stmt, ast.If):
-                walk(stmt.body)
-                walk(stmt.orelse)
-            elif isinstance(stmt, ast.For):
-                walk(stmt.body)
-            elif isinstance(stmt, ast.Try):
-                walk(stmt.body)
-                for handler in stmt.handlers:
-                    walk(handler.body)
-                walk(stmt.orelse)
-                walk(stmt.finalbody)
-
-    walk(func.body)
-    return saw_assert, every_source_derived
+    return reads_source, calls_behaviour
 
 
 def _structural_only_reason(func: ast.FunctionDef) -> str | None:
@@ -244,16 +272,32 @@ def classify(path: Path) -> dict[str, dict[str, object]]:
     """Public for reuse (used ad hoc, via a Python one-liner, to print the
     full classification table for this fix's implementer report — no
     standing report script exists in the repo). Returns
-    `{func_name: {"structural": bool, "marker": str | None}}`."""
+    `{func_name: {"structural": bool, "marker": str | None}}`.
+
+    `_ModuleFacts` is built from the WHOLE module (every top-level
+    function, not just `test_*` ones) so a `test_*` function's call to a
+    same-module helper — `_run_one_spec`, `_spec_files`, etc. — is traced
+    into for both halves of the rule."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    facts = _ModuleFacts(tree)
     result: dict[str, dict[str, object]] = {}
     for func in _test_functions(path):
-        saw_assert, every_source_derived = _classify_function(func)
-        structural = saw_assert and every_source_derived
+        reads_source, calls_behaviour = _analyze_function(func, facts)
+        structural = reads_source and not calls_behaviour
         result[func.name] = {"structural": structural, "marker": _structural_only_reason(func)}
     return result
 
 
 def test_every_structural_test_is_paired_or_marked() -> None:
+    """structural-only: this whole module is meta — a tool that reads OTHER
+    test files' source and calls its own same-module `classify()` helper
+    (never anything imported from `tools.harness.*`/
+    `enterprise_support_agent.*`), so every test in it satisfies "reads
+    source, calls no behaviour" by construction. There is no non-structural
+    sibling this module CAN have without importing product code it has no
+    reason to depend on. Every test below carries the same marker for the
+    same reason, not repeated per-function beyond a one-line pointer back
+    here. (fix 12b)"""
     violations: list[str] = []
 
     for path in _test_files():
@@ -269,9 +313,9 @@ def test_every_structural_test_is_paired_or_marked() -> None:
             has_sibling = any(subject & other_tokens for other_tokens in non_structural_tokens.values())
             if not has_sibling:
                 violations.append(
-                    f"{path.relative_to(REPO_ROOT)}::{name} — structural (every assert reads only from "
-                    "source text) with no behavioural sibling in this module sharing a subject token, "
-                    "and no `structural-only: <reason>` docstring line"
+                    f"{path.relative_to(REPO_ROOT)}::{name} — structural (reads repo source somewhere "
+                    "and calls no behaviour anywhere in its body) with no behavioural sibling in this "
+                    "module sharing a subject token, and no `structural-only: <reason>` docstring line"
                 )
 
     assert not violations, (
@@ -284,7 +328,12 @@ def test_discovery_finds_test_files_and_functions() -> None:
     """Assert the enumeration is non-empty BEFORE the guard above concludes
     "no violations" — a guard whose discovery silently returns nothing
     passes vacuously (same discipline as
-    tests/invariants/test_e2e_fixture_disposal.py's own discovery check)."""
+    tests/invariants/test_e2e_fixture_disposal.py's own discovery check).
+
+    structural-only: see
+    test_every_structural_test_is_paired_or_marked's docstring above — this
+    whole module is meta and cannot have a non-structural sibling without
+    importing product code it has no reason to depend on."""
     files = _test_files()
     assert files, f"no test_*.py files discovered under {TEST_DIRS}"
     total_functions = sum(len(_test_functions(path)) for path in files)
@@ -311,7 +360,10 @@ def test_classifier_recognizes_this_repos_own_accumulator_pattern_example() -> N
     test — every "offender" comes from scanning e2e spec source
     (`spec.read_text(...)`) for a literal UI-affordance marker via a
     compiled `Pattern.search(...)` call — that escaped detection entirely
-    under the old classifier."""
+    under the old classifier.
+
+    structural-only: see
+    test_every_structural_test_is_paired_or_marked's docstring above."""
     path = REPO_ROOT / "tests" / "invariants" / "test_e2e_fixture_disposal.py"
     classification = classify(path)
     assert classification["test_no_spec_creates_an_agent_outside_the_owning_fixture"]["structural"] is True, (
@@ -324,7 +376,10 @@ def test_classifier_recognizes_the_accumulator_pattern_in_isolation(tmp_path: Pa
     """Isolates the accumulator-pattern gap from the compiled-pattern gap
     (the real-repo example above exercises both at once) — a synthetic,
     minimal case with a LITERAL `re.search` call, so only the accumulator
-    propagation is under test here."""
+    propagation is under test here.
+
+    structural-only: see
+    test_every_structural_test_is_paired_or_marked's docstring above."""
     source = (
         "import re\n\n"
         "def test_structural_via_accumulator() -> None:\n"
@@ -344,7 +399,10 @@ def test_classifier_recognizes_a_compiled_patterns_search_call_in_isolation(tmp_
     """Isolates the compiled-`Pattern.search()` gap from the accumulator
     gap — a synthetic, minimal case with straight-line dataflow (no loop,
     no accumulator), so only the compiled-pattern recognition is under
-    test here."""
+    test here.
+
+    structural-only: see
+    test_every_structural_test_is_paired_or_marked's docstring above."""
     source = (
         "import re\n\n"
         '_MARKER = re.compile(r"TODO")\n\n'
@@ -365,7 +423,10 @@ def test_classifier_still_recognizes_a_behavioural_call_as_non_structural(tmp_pa
     `run_all`/`main(` call) must NOT classify as structural, even though it
     also reads a repo file. Guards against the accumulator/compiled-
     pattern widening accidentally over-firing on tests that already
-    exercise real behaviour."""
+    exercise real behaviour.
+
+    structural-only: see
+    test_every_structural_test_is_paired_or_marked's docstring above."""
     source = (
         "from tools.harness import gate\n\n"
         "def test_reads_source_and_calls_behaviour() -> None:\n"

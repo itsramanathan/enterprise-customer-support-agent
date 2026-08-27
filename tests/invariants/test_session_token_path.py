@@ -223,6 +223,11 @@ def session_token_bypass_violations(paths: list[Path]) -> list[Violation]:
 
 
 def test_no_module_bypasses_the_session_helpers_at_head() -> None:
+    """structural-only: universal-invariant AST discovery over product code
+    (`iter_source_modules`/`session_token_bypass_violations`) — fix 12's
+    own non-goal explicitly scopes this class out ("`_discovery.py` is AST
+    over PRODUCT code, which is the correct tool for a universal
+    invariant — not in scope"). (fix 12b)"""
     paths = iter_source_modules()
     assert len(paths) >= 80, f"expected ~81 source modules under src/enterprise_support_agent, found {len(paths)}"
 
@@ -244,7 +249,12 @@ def test_a_hand_decoded_cookie_is_detected_red(tmp_path: Path) -> None:
     """RED case, in a throwaway module tree written to a temp directory —
     never `src/`. A module that reads the session cookie and decodes it by
     hand (skipping verify_session entirely) is exactly the INV-SEC-0001
-    violation this check exists to catch."""
+    violation this check exists to catch.
+
+    structural-only: a genuine unit test of
+    `session_token_bypass_violations`'s own detection algorithm against a
+    controlled synthetic fixture — same reasoning as
+    test_no_module_bypasses_the_session_helpers_at_head above."""
     fixture_root = tmp_path / "fixture_pkg"
     fixture_root.mkdir()
     (fixture_root / "raw_decode.py").write_text(

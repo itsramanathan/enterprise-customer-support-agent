@@ -39,6 +39,14 @@ def _defines_function(path: Path, name: str) -> bool:
 
 
 def test_gate_py_defines_no_compose_database_url() -> None:
+    """structural-only: an AST absence check — proving a dead function was
+    actually deleted has no runtime counterpart, only a source check. The
+    real behavioural proof that DSN resolution now goes through `Settings`
+    lives in tests/api/test_config_resolution.py (precedence tests) and
+    tests/invariants/test_database_resolver_parity.py (cross-language
+    parity) — different modules, since this file's own guarantee is
+    narrowly "the old resolver is gone," not "the new one works." (fix 12b)
+    """
     assert not _defines_function(TOOLS_HARNESS / "gate.py", "_compose_database_url"), (
         "gate.py still defines _compose_database_url — the database-endpoint resolver must live "
         "exactly once, in enterprise_support_agent.api.config.Settings (fix 08)"
@@ -46,6 +54,8 @@ def test_gate_py_defines_no_compose_database_url() -> None:
 
 
 def test_gate_py_defines_no_env_file_value() -> None:
+    """structural-only: same reason as
+    test_gate_py_defines_no_compose_database_url above."""
     assert not _defines_function(TOOLS_HARNESS / "gate.py", "_env_file_value"), (
         "gate.py still defines _env_file_value — .env resolution belongs to Settings' env_file "
         "config, not a second hand-rolled reader (fix 08)"
@@ -53,6 +63,8 @@ def test_gate_py_defines_no_env_file_value() -> None:
 
 
 def test_gate_py_imports_settings_rather_than_resolving_its_own_dsn() -> None:
+    """structural-only: an AST import-presence check, the positive
+    counterpart to the two absence checks above — same reasoning."""
     tree = ast.parse((TOOLS_HARNESS / "gate.py").read_text(encoding="utf-8"))
     imported_names = {
         alias.asname or alias.name

@@ -65,11 +65,20 @@ def _iter_create_table_sql() -> list[tuple[str, str, str]]:
 
 
 def test_discovery_of_create_table_statements_is_non_vacuous() -> None:
+    """structural-only: universal-invariant discovery over migration SQL —
+    fix 12's own non-goal explicitly scopes this out ("Rewriting invariant
+    discovery — `_discovery.py` is AST over PRODUCT code, which is the
+    correct tool for a universal invariant — not in scope"). Tenancy
+    scoping is a schema-shape property; there is no runtime call whose
+    behaviour would prove a CREATE TABLE statement includes
+    `workspace_id`. (fix 12b)"""
     tables = _iter_create_table_sql()
     assert tables, "found zero CREATE TABLE statements under migrations/versions/ — discovery is broken"
 
 
 def test_every_discovered_table_is_workspace_scoped_or_explicitly_global() -> None:
+    """structural-only: same reason as
+    test_discovery_of_create_table_statements_is_non_vacuous above."""
     tables = _iter_create_table_sql()
     violations = []
     for name, sql, path in tables:
@@ -88,7 +97,10 @@ def test_every_discovered_table_is_workspace_scoped_or_explicitly_global() -> No
 def test_global_tables_allowlist_names_only_tables_that_are_actually_global() -> None:
     """The inverse check: GLOBAL_TABLES must not silently accumulate a
     table that DOES have workspace_id (which would exempt it from scoping
-    it actually needs)."""
+    it actually needs).
+
+    structural-only: same reason as
+    test_discovery_of_create_table_statements_is_non_vacuous above."""
     tables = {name: sql for name, sql, _path in _iter_create_table_sql()}
     for name in GLOBAL_TABLES:
         if name in tables:

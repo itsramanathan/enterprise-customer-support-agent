@@ -71,7 +71,23 @@ def check_revisions(versions_dir: Path, manifest: dict[str, str]) -> tuple[list[
 
 
 def test_every_revision_on_disk_is_pinned_in_the_manifest():
-    """A revision missing from MANIFEST is invisible to the immutability
+    """structural-only: this module's own docstring states the design —
+    INV-DB-0001 "runs fully offline... compares files under migrations/
+    versions/ against a manifest of sha256 hashes recorded here, never
+    against a live database" — deliberately, since a live-database check
+    cannot catch an already-applied revision edited in place (see this
+    module's header). There is no runtime path to exercise: the guarantee
+    IS a static-artifact comparison, by design. The two `tmp_path` tests
+    below in this same module (test_new_revision_not_in_manifest_is_
+    forward_progress_not_a_failure, test_editing_a_recorded_revision_is_
+    detected_as_mutated) are the closest thing to a behavioural sibling
+    this guarantee can have — genuine unit tests of `check_revisions`'s
+    own detection algorithm against controlled synthetic input — but they
+    ALSO classify structural under this rule (same read-then-assert shape,
+    no product-code import to call), so they cannot serve as an automatic
+    pairing partner; each carries its own marker below instead. (fix 12b)
+
+    A revision missing from MANIFEST is invisible to the immutability
     check: `check_revisions` sorts it into `new`, and the mutation test
     discards that half of the tuple, so an unpinned revision can be edited
     in place with the whole suite green.
@@ -95,6 +111,8 @@ def test_every_revision_on_disk_is_pinned_in_the_manifest():
 
 
 def test_no_applied_revision_has_been_edited_since_recorded():
+    """structural-only: same reason as
+    test_every_revision_on_disk_is_pinned_in_the_manifest above."""
     mutated, _new = check_revisions(VERSIONS_DIR, MANIFEST)
     assert mutated == [], (
         f"revision(s) {mutated} no longer match the hash recorded in MANIFEST — "
@@ -104,6 +122,14 @@ def test_no_applied_revision_has_been_edited_since_recorded():
 
 
 def test_new_revision_not_in_manifest_is_forward_progress_not_a_failure(tmp_path):
+    """structural-only: a genuine unit test of `check_revisions`'s own
+    detection algorithm against controlled synthetic files — as close to
+    "behavioural" as this offline-by-design guarantee gets — but
+    `check_revisions` is a same-module helper, not an import from
+    `tools.harness.*`/`enterprise_support_agent.*`, so it does not satisfy
+    the rule's behavioural-call half. See
+    test_every_revision_on_disk_is_pinned_in_the_manifest's docstring
+    above for the fuller reasoning. (fix 12b)"""
     versions_dir = tmp_path / "versions"
     versions_dir.mkdir()
     (versions_dir / "0001_first.py").write_text('revision: str = "0001"\n', encoding="utf-8")
@@ -117,6 +143,9 @@ def test_new_revision_not_in_manifest_is_forward_progress_not_a_failure(tmp_path
 
 
 def test_editing_a_recorded_revision_is_detected_as_mutated(tmp_path):
+    """structural-only: same reason as
+    test_new_revision_not_in_manifest_is_forward_progress_not_a_failure
+    above."""
     versions_dir = tmp_path / "versions"
     versions_dir.mkdir()
     revision_path = versions_dir / "0001_first.py"

@@ -39,6 +39,10 @@ def _find_marker_assignments(tree: ast.Module) -> list[ast.Assign]:
 
 
 def test_skipped_blocking_marker_is_assigned_exactly_once_under_tools_harness() -> None:
+    """structural-only: "a constant is assigned exactly once across a
+    package" is a property of source text — no runtime call can distinguish
+    one definition from an accidental second one; only counting the
+    assignments proves it. (fix 12b)"""
     assignments: list[str] = []
     for path in sorted(TOOLS_HARNESS.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -56,7 +60,11 @@ def test_the_one_definition_lives_in_proof_runner() -> None:
     """Anchor WHERE the single definition must live, not just that there is
     one — _proof_runner.py is the shared module every consumer (risk.py
     verify, check.py proof liveness, gate.py developer_loop) already routes
-    through post-fix-05, so it is the natural single source."""
+    through post-fix-05, so it is the natural single source.
+
+    structural-only: same reason as
+    test_skipped_blocking_marker_is_assigned_exactly_once_under_tools_harness
+    above."""
     tree = ast.parse((TOOLS_HARNESS / "_proof_runner.py").read_text(encoding="utf-8"))
     assert _find_marker_assignments(tree), (
         "tools/harness/_proof_runner.py does not define SKIPPED_BLOCKING_MARKER"
@@ -64,6 +72,8 @@ def test_the_one_definition_lives_in_proof_runner() -> None:
 
 
 def test_gate_py_imports_the_marker_rather_than_redeclaring_it() -> None:
+    """structural-only: an AST import-presence check — same reasoning as
+    the two tests above."""
     tree = ast.parse((TOOLS_HARNESS / "gate.py").read_text(encoding="utf-8"))
     imports_it = any(
         isinstance(node, ast.ImportFrom)

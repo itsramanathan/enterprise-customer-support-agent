@@ -58,6 +58,13 @@ def _tool_and_args(cmd: list[str]) -> list[str]:
 
 
 def test_ci_pytest_command_matches_gate_py():
+    """structural-only: this compares two STATIC ARTIFACTS (a Python list
+    constant, `gate.BACKEND_DEV_LOOP_COMMANDS`, against the CI workflow
+    YAML's parsed `run:` steps) — neither command is ever executed here.
+    There is no runtime behaviour to pair with: the guarantee itself IS
+    that the two configs agree in source, which is what a config-parity
+    check inherently proves. (fix 12b, docs/harness-fixes/12-behaviour-
+    tests.md's follow-up)"""
     ci_command = _step_run_commands("Run tests")
     assert ci_command[0] in ("python3", "python")
     assert _tool_and_args(ci_command) == ["-m", "pytest", "-q"]
@@ -71,6 +78,9 @@ def test_ci_pytest_command_matches_gate_py():
 
 
 def test_ci_mypy_command_matches_gate_py():
+    """structural-only: same reason as test_ci_pytest_command_matches_gate_py
+    above — a config-parity check between two static artifacts, neither
+    executed."""
     ci_command = _step_run_commands("Run type check")
 
     matching = [
@@ -87,7 +97,10 @@ def test_ci_mypy_command_matches_gate_py():
 def test_gate_py_does_not_check_a_narrower_scope_than_ci():
     """Belt-and-suspenders on the exact regression: CI's mypy scope must be
     a subset of (here, equal to) what gate.py runs, so a developer can never
-    see local green on something CI's wider scope would reject."""
+    see local green on something CI's wider scope would reject.
+
+    structural-only: same reason as the two tests above — a set-containment
+    check between two static command-string configs, neither executed."""
     ci_mypy = set(_tool_and_args(_step_run_commands("Run type check")))
     gate_mypy_commands = [cmd for cmd in gate.BACKEND_DEV_LOOP_COMMANDS if "mypy" in cmd]
     assert gate_mypy_commands, "gate.py's BACKEND_DEV_LOOP_COMMANDS has no mypy invocation at all"

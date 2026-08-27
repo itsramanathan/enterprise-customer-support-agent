@@ -728,14 +728,30 @@ unmarked, unpaired structural test. Structural tests stay as SUPPORTING
 evidence alongside their behavioural sibling — none were deleted.
 
 Six structural tests were found at fix 12's HEAD; the classification table
-(pairing, or the marker + reason) is in this fix's implementer report to
+(pairing, or the marker + reason) is in that fix's implementer report to
 the team lead — not reproduced here, since this doc is not the ledger of
-record for a single fix's session output. The classifier itself has a
-known, documented false-negative class (the offenders-accumulator guard
-shape this repo's fix 07/11 tests mostly use) — see
-`tests/harness/test_structural_tests_are_paired.py`'s own module
-docstring, which names it and states the extension is deliberately
-deferred, not silently done. Separately, per the review's
+record for a single fix's session output.
+
+**Fix 12b** replaced the classifier's rule entirely after fix 12's report
+named two real false negatives it left open: the offenders-accumulator
+guard shape (this repo's dominant grep-test pattern, from fix 07/11) and
+compiled-`Pattern.search()` calls. The new rule (team lead's exact
+dispatch): a test is structural when its body — transitively through
+same-module helpers — reads repo source somewhere (`open`/`read_text`/
+`read`/`rglob`/`glob`, or `.search`/`.match`/`.fullmatch`/`.findall`/
+`.finditer` on any receiver, covering both literal `re.search` and a
+compiled pattern) AND calls no behaviour anywhere (nothing imported from
+`tools.harness.*`/`enterprise_support_agent.*`, no `subprocess.<x>`, no
+`run_proof`/`run_all`/`main`/`TestClient`). Re-running the widened
+classifier over both directories surfaced 43 additional structural tests
+that had escaped fix 12's narrower dataflow rule; all 43 were marked
+`structural-only: <reason>` (no sibling existed for them and none was
+manufactured to satisfy the checker) — the full delta table is in fix
+12b's implementer report. The new rule's own residual limits (subscripted
+`from subprocess import run`, deep aliasing chains, same-module detection
+helpers like `check_revisions` not counting as behavioural) are documented
+in `tests/harness/test_structural_tests_are_paired.py`'s module docstring,
+not silently assumed away. Separately, per the review's
 own guarantee → behavioural-test table, one real gap was found and closed
 that the classifier's low pairing bar did not already flag: `_write_
 results`'s "a browser_qa PASS with unavailable conditions is downgraded to

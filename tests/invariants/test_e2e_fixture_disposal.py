@@ -50,7 +50,26 @@ def _spec_files() -> list[Path]:
 def test_discovery_finds_browser_specs() -> None:
     """Assert the enumeration is non-empty BEFORE any test below concludes
     "no violations". A guard whose discovery silently returns nothing passes
-    vacuously and is indistinguishable from a real pass in a summary."""
+    vacuously and is indistinguishable from a real pass in a summary.
+
+    structural-only: this module's own guarantees are almost entirely
+    about the SHAPE of TypeScript source (does a spec import a seed
+    constant, does fixtures.ts build names with a RUN_ID prefix, does
+    global-teardown.ts's DELETE exclude protected ids) — Python cannot
+    "call" TypeScript as behaviour without actually running Playwright,
+    which the real e2e suite already does at runtime
+    (e2e/tests/fixture-disposal.spec.ts, e2e/tests/seed-dependence.spec.ts
+    — both landed in fix 11, both exercise the exact guarantees this
+    module checks statically: disposal actually fires, the run namespace
+    actually prefixes real agent names, requiresSeed actually throws on a
+    real mismatch, the sweep actually recovers a real leaked row).
+    test_playwright_config_actually_applies_postgres_port_from_dotenv
+    below (fix 12) IS a Python-side test that spawns a real Playwright
+    run via `subprocess` and is correctly NOT classified structural — the
+    tests marked structural-only in this module are the ones a real
+    Playwright invocation is not a proportionate way to prove (e.g. "is
+    the ID literally present as a substring", "is a keyword absent from
+    source"). (fix 12b)"""
     specs = _spec_files()
     assert specs, f"No browser specs discovered under {SPEC_ROOT} — the guard below would pass vacuously."
     assert len(specs) >= 5, f"Only {len(specs)} spec(s) discovered under {SPEC_ROOT}; expected the full suite."
@@ -58,7 +77,10 @@ def test_discovery_finds_browser_specs() -> None:
 
 def test_no_spec_creates_an_agent_outside_the_owning_fixture() -> None:
     """The class-level fix. Any file that can create an agent must also be a
-    file that disposes of one; `fixtures.ts` is the only such file."""
+    file that disposes of one; `fixtures.ts` is the only such file.
+
+    structural-only: see test_discovery_finds_browser_specs's docstring
+    above."""
     offenders: list[str] = []
     for spec in _spec_files() + [SPEC_ROOT / "helpers.ts"]:
         if not spec.exists():
@@ -92,7 +114,10 @@ def test_the_owning_fixture_exists_and_registers_disposal() -> None:
     — is `e2e/tests/fixture-disposal.spec.ts`'s serial spec, added in fix
     11. This string check stays as a fast, source-level guard that the
     MECHANISM (`test.extend`, a real `DELETE`) is present at all; the spec
-    is what actually exercises it end to end."""
+    is what actually exercises it end to end.
+
+    structural-only: same reason, fix 12b — no Python-side behavioural call
+    exists for a TypeScript-source presence check."""
     assert FIXTURE_MODULE.exists(), (
         f"{FIXTURE_MODULE.relative_to(REPO_ROOT)} does not exist — there is no fixture to own "
         "agent lifetime, so nothing disposes of what the specs create."
@@ -122,7 +147,9 @@ def test_the_fixture_refuses_to_delete_the_seeded_agents() -> None:
     (both filter via `id <> ALL($n)` before executing) — no synthetic test
     deliberately tries to delete a seeded row and asserts it survives,
     since doing that against the real seeded rows would itself risk
-    corrupting the fixture the whole suite depends on."""
+    corrupting the fixture the whole suite depends on.
+
+    structural-only: same reason, fix 12b."""
     assert FIXTURE_MODULE.exists(), f"{FIXTURE_MODULE.relative_to(REPO_ROOT)} does not exist."
     source = FIXTURE_MODULE.read_text(encoding="utf-8")
     for seeded_id in (
@@ -146,6 +173,15 @@ def test_a_preflight_refuses_to_run_the_suite_without_a_reachable_database() -> 
     leak-then-complain into refuse-to-start. Verified against the real
     failure mode: running with no DSN configured leaked one agent per test
     and only then reported the error.
+
+    structural-only: a genuine behavioural sibling for this exact
+    guarantee already lives in this same module —
+    `test_playwright_config_actually_applies_postgres_port_from_dotenv`'s
+    negative leg actually triggers `global-setup.ts`'s preflight against
+    an unreachable DSN and asserts the real refusal — but its name shares
+    no "subject token" with this one under the coarse token heuristic, so
+    it is named here explicitly rather than relying on that heuristic to
+    find it. (fix 12b)
     """
     config = (E2E_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
     assert "globalSetup" in config, (
@@ -201,6 +237,12 @@ def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
     exactly this. Loading that same file here means one file configures both
     the stack and the suite that talks to it, and the bare proof command
     works again.
+
+    structural-only: a genuine behavioural sibling for this exact
+    guarantee already lives in this same module —
+    `test_playwright_config_actually_applies_postgres_port_from_dotenv`
+    (added in fix 12) — but the two names share no "subject token" under
+    the coarse token heuristic (fix 12b), so it is named here explicitly.
     """
     config = (E2E_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
 
@@ -325,7 +367,12 @@ def test_every_spec_that_imports_a_seed_constant_declares_requires_seed() -> Non
     requiresSeed: [...] })` fails somewhere inside the test body with an
     unrelated-looking error the moment the seed drifts (renamed, archived,
     deleted) — or worse, passes vacuously. Declaring the dependence moves
-    the failure to the fixture, with a message naming the seed."""
+    the failure to the fixture, with a message naming the seed.
+
+    structural-only: see test_discovery_finds_browser_specs's docstring
+    above — the real runtime proof that a declared requiresSeed mismatch
+    actually throws is
+    e2e/tests/seed-dependence.spec.ts's own dedicated tests (fix 11)."""
     offenders: list[str] = []
     for spec in _spec_files():
         source = spec.read_text(encoding="utf-8")
@@ -346,7 +393,11 @@ def test_the_fixture_names_agents_within_a_run_namespace() -> None:
     `e2e-${RUN_ID}-<local>` — a per-run namespace lets teardown scope its
     DELETE to exactly the rows THIS run created, never another concurrent
     run's in-flight agent (see the fullyParallel note already in
-    fixtures.ts)."""
+    fixtures.ts).
+
+    structural-only: see test_discovery_finds_browser_specs's docstring
+    above — e2e/tests/seed-dependence.spec.ts's namespace test creates a
+    real agent and asserts its actual name starts with `e2e-<runId>-`."""
     assert FIXTURE_MODULE.exists(), f"{FIXTURE_MODULE.relative_to(REPO_ROOT)} does not exist."
     source = FIXTURE_MODULE.read_text(encoding="utf-8")
     assert "RUN_ID" in source, (
@@ -364,7 +415,11 @@ def test_no_spec_hardcodes_a_run_namespaced_literal_name() -> None:
     """Specs must go through `agents.name(local)` / `agents.create(local)` for
     the run-namespace prefix — a spec that hand-writes an `e2e-...-` literal
     would bypass the single source of truth for what "this run's agents"
-    means, defeating the sweep."""
+    means, defeating the sweep.
+
+    structural-only: a source-hygiene guard with no runtime counterpart —
+    there is no "correct" behaviour to observe for the ABSENCE of a
+    hand-written literal, only its absence in source."""
     offenders: list[str] = []
     for spec in _spec_files():
         source = spec.read_text(encoding="utf-8")
@@ -381,7 +436,11 @@ def test_no_spec_hardcodes_a_run_namespaced_literal_name() -> None:
 def test_global_teardown_exists_and_is_wired() -> None:
     """A killed run never reaches a spec's own teardown; only a process-level
     globalTeardown, wired into playwright.config.ts, can sweep what that run
-    leaked the next time anything runs Playwright in this repo."""
+    leaked the next time anything runs Playwright in this repo.
+
+    structural-only: see test_discovery_finds_browser_specs's docstring
+    above — e2e/tests/seed-dependence.spec.ts's sweep test actually calls
+    `sweepRunNamespace` and asserts a real leaked row is recovered."""
     config = (E2E_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
     assert "globalTeardown" in config, (
         "playwright.config.ts declares no globalTeardown — an interrupted run's leaked agents "
@@ -396,7 +455,10 @@ def test_global_teardown_scopes_its_sweep_to_this_run_and_excludes_protected_ids
     """The sweep must delete `agents WHERE name LIKE 'e2e-${RUN_ID}-%'` (this
     run's namespace only — never a blanket `e2e-%`, which would delete a
     concurrent run's in-flight agents) and must exclude the protected seeded
-    ids the same way fixtures.ts's own per-test disposal does."""
+    ids the same way fixtures.ts's own per-test disposal does.
+
+    structural-only: same reason as
+    test_global_teardown_exists_and_is_wired above."""
     teardown = E2E_ROOT / "global-teardown.ts"
     assert teardown.exists(), f"{teardown.relative_to(REPO_ROOT)} does not exist."
     source = teardown.read_text(encoding="utf-8")

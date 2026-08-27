@@ -648,6 +648,15 @@ class FixtureRepository:
 
 
 def test_unguarded_read_then_write_is_detected_red(tmp_path) -> None:
+    """structural-only: a genuine unit test of this invariant's own
+    detection algorithm (`iter_repository_classes`/
+    `find_read_then_write_violations`, same-module helpers) against a
+    controlled synthetic fixture — as close to "behavioural" as a static-
+    analysis invariant's OWN correctness can get, but those helpers are
+    not imports from `tools.harness.*`/`enterprise_support_agent.*`, so
+    they do not satisfy the rule's behavioural-call half. Every `_red`
+    synthetic-fixture test below in this module carries the same marker
+    for the same reason. (fix 12b)"""
     module_dir = tmp_path / "fixture_pkg"
     module_dir.mkdir()
     (module_dir / "repo.py").write_text(_UNGUARDED_READ_THEN_WRITE, encoding="utf-8")
@@ -672,7 +681,10 @@ def test_unguarded_read_then_write_is_detected_red(tmp_path) -> None:
 def test_read_locked_outside_the_writes_transaction_is_still_a_violation_red() -> None:
     """E2, isolated: the FOR UPDATE read exists, the transaction() exists,
     and the old (span-blind) check called that "locked". The read and the
-    write don't share a transaction span, so it isn't."""
+    write don't share a transaction span, so it isn't.
+
+    structural-only: see
+    test_unguarded_read_then_write_is_detected_red's docstring above."""
     tree = ast.parse(_UNGUARDED_READ_THEN_WRITE)
     constants = _module_string_constants(tree)
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FixtureRepository")
@@ -689,6 +701,8 @@ def test_read_locked_outside_the_writes_transaction_is_still_a_violation_red() -
 
 
 def test_abba_lock_ordering_is_detected_red(tmp_path) -> None:
+    """structural-only: see
+    test_unguarded_read_then_write_is_detected_red's docstring above."""
     module_dir = tmp_path / "fixture_pkg2"
     module_dir.mkdir()
     (module_dir / "repo.py").write_text(_ABBA_LOCK_ORDER, encoding="utf-8")
@@ -706,7 +720,10 @@ def test_abba_lock_ordering_is_detected_red(tmp_path) -> None:
 def test_abba_lock_ordering_via_update_only_is_detected_red(tmp_path) -> None:
     """Two methods that lock two tables purely by UPDATEing them, with no
     FOR UPDATE read at all — invisible to a checker that only tracks
-    explicit FOR UPDATE locks."""
+    explicit FOR UPDATE locks.
+
+    structural-only: see
+    test_unguarded_read_then_write_is_detected_red's docstring above."""
     module_dir = tmp_path / "fixture_pkg3"
     module_dir.mkdir()
     (module_dir / "repo.py").write_text(_ABBA_LOCK_ORDER_VIA_UPDATE_ONLY, encoding="utf-8")
@@ -722,6 +739,8 @@ def test_abba_lock_ordering_via_update_only_is_detected_red(tmp_path) -> None:
 
 
 def test_unresolvable_sql_call_is_reported_loudly_red(tmp_path) -> None:
+    """structural-only: see
+    test_unguarded_read_then_write_is_detected_red's docstring above."""
     module_dir = tmp_path / "fixture_pkg4"
     module_dir.mkdir()
     (module_dir / "repo.py").write_text(_UNRESOLVABLE_SQL_CALL, encoding="utf-8")

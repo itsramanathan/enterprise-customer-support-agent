@@ -27,6 +27,14 @@ def _load_declaration() -> dict[str, dict[str, object]]:
 
 @pytest.mark.parametrize("category", sorted(CANONICAL_CATEGORIES))
 def test_declaration_matches_discovery_at_head(category: str) -> None:
+    """structural-only: compares a hand-maintained YAML declaration against
+    LIVE discovery functions run over the repo (`CANONICAL_CATEGORIES[...]
+    (REPO_ROOT)`) — the discovery functions themselves are the check's
+    subject, not a product-code entry point to call as "behaviour"; there
+    is no `tools.harness.*`/`enterprise_support_agent.*` import for this
+    guarantee to exercise. Enumerate-from-reality (this file's own
+    pattern) already IS the closest thing to a runtime proof this class of
+    guarantee can have. (fix 12b)"""
     declaration = _load_declaration()
     assert category in declaration, (
         f"{category!r} has no entry in .harness/learned/repo-model/index.yaml's "
@@ -47,6 +55,10 @@ def test_declaration_matches_discovery_at_head(category: str) -> None:
 
 
 def test_declaration_has_no_extra_or_missing_categories() -> None:
+    """structural-only: set comparison between the declared category keys
+    (YAML) and the canonical registered ones (a same-module dict) — a
+    source/config-shape check, same reasoning as
+    test_declaration_matches_discovery_at_head above."""
     declaration = _load_declaration()
     declared_keys = set(declaration)
     canonical_keys = set(CANONICAL_CATEGORIES)

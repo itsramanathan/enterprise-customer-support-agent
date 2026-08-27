@@ -95,7 +95,14 @@ def _test_files() -> list[Path]:
 
 
 def test_discovery_finds_test_files() -> None:
-    """Non-empty before concluding no violations."""
+    """Non-empty before concluding no violations.
+
+    structural-only: the guarantee this proves — "the glob enumeration
+    used by the guard above actually found files" — is itself a property
+    of source-file discovery, not of any runtime behaviour; there is
+    nothing to execute to prove a `glob()` call returned a non-empty list
+    other than calling it, which is what this test already does. (fix 12b)
+    """
     files = _test_files()
     assert files, f"No test files discovered under {TESTS_ROOT}"
     assert len(files) >= 20, f"Only {len(files)} test file(s) discovered; expected the full suite."
