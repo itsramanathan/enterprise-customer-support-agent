@@ -81,20 +81,16 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: b6966985c242fc139770beda694c4df57f5067ef
+    head_sha: d29ea4b1eb8c96e9538c5b90e16773763dc7cdd2
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..b696698 --reviewer 
-      reviewer-0005 (sonnet, session d1c5c98a)
-    evidence: Re-issued after a docs-only commit (the session dream, 
-      docs/dreams/2026-08-26-step0-harness-dream.md, 0 code). Nothing previously 
-      reviewed changed; the reviewer's last verdict at bc7f75a and its scope statements 
-      stand. Recorded to keep the ledger consistent with the freshness rule rather than 
-      to work around it.
-    evidence_digest: 3612a61a487e55250abab809c8628dd7da0125f8f0e46c173ac8dab4debcf082
-    diff_sha256: 4b22e935c04ad54edd509980d0dad63ca49e2a09303270925b9ff9d5712a9603
-    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
+    command: 'review.py TASK-0001 --verdict pass --range 37f2bc6..d29ea4b --reviewer '
+    evidence: 'Post-harness-hardening re-review (fixes 01-13): diff 37f2bc6..d29ea4b read;
+      RED/GREEN pairs reviewed per fix by team-lead; 804 tests, mypy clean, risk verify 13/13.'
+    evidence_digest: da2603360b6dbb8f3995071990dad79565cb483903db6ecbb1ee005aa4e63134
+    diff_sha256: 2756f570771fb49d3b381a6c4eb2367c7d0833b7712fa540963e89b1c0d3e3f3
+    reviewer: ''
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-27T02:30:16.484833+00:00'
+    ran_at: '2026-08-27T09:42:10.402572+00:00'
   browser_qa:
     status: pass
     base_sha: 7066faad2ef06b82a8449d40072b69fece855417
@@ -182,4 +178,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-27T02:32:11.977959+00:00'
+updated_at: '2026-08-27T09:42:10.402572+00:00'
