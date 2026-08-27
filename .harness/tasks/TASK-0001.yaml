@@ -87,17 +87,18 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: 2fb479cb3bf6d99bf822b5030bc9ebde277418ba
+    head_sha: 5582fab23ff1fc1439b2979c943cb8f6368c7342
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..2fb479c --reviewer 
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..5582fab --reviewer 
       reviewer-0005 (sonnet, session d1c5c98a)
-    evidence: 'Post-harness-hardening re-review (fixes 01-14): diff 37f2bc6..2fb479c read;
-      each fix reviewed RED/GREEN by team-lead; 820 tests, mypy clean, risk verify 13/13.'
-    evidence_digest: e729c1738f3469991ffc6991d646483617958a3d25b3c35d95bbb202558fe4c9
-    diff_sha256: 9493897043c55fd8a9f7be3f7cd34ab0bec49ed0f9b794c5c1d20faedb9358c5
+    evidence: 'Post-harness-hardening re-review (fixes 01-15): diff 37f2bc6..5582fab read;
+      each fix reviewed RED/GREEN by team-lead; 822 tests, mypy (gate target) clean, risk
+      verify 13/13.'
+    evidence_digest: e3ed3a46774e047d188d3be28a80207a5cb2ade9c5e00b74bf6ace33360b3789
+    diff_sha256: dff96eb49271496519c435deefd8136ceded2835c2b01d72d19cac5b0d256d9d
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-27T09:56:05.453528+00:00'
+    ran_at: '2026-08-27T10:17:47.758930+00:00'
   browser_qa:
     status: pass
     base_sha: 5a63c8ebbefc05018b93f96f09f84078bd03f56f
@@ -199,4 +200,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-27T09:59:05.784474+00:00'
+updated_at: '2026-08-27T10:17:47.758930+00:00'
