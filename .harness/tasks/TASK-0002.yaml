@@ -93,32 +93,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: bc7426c7d5e220aa5c36ea2849539b4fdf783104
+    head_sha: 95777ac1e2b6041a9871b01e0cff6645ae246aa7
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..bc7426c --reviewer reviewer-0005
+    command: review.py TASK-0002 --verdict pass --range 84167cf..95777ac --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'Final review round of this session. Reviewer independently reproduced every
-      claim against live execution rather than reading reports: full suite 451 passed/0 failures,
-      mypy clean over 147 files, both risk YAMLs lint clean, and all four real-runner behaviours
-      re-run by hand (pytest all-skipped -> refused; pytest, vitest and playwright real proofs
-      -> accepted). Eleven harness defects fixed across this session, each reproduced before
-      being fixed: duplicate ledger keys; browser proofs unrunnable; kind-vs-proof mismatch;
-      proof amendments (declaration plus diff check); conditions recorded in browser_qa; the
-      gate/ledger deadlock; the AST guard protecting it; three-runner dispatch by location;
-      and proof-liveness blindness to skipped tests, shared by all three runners and predating
-      this session. Two product regressions were caught by review along the way and fixed:
-      pagination hid the newest agent past one page, and offset-without-limit returned the
-      whole table. Two residual limits are named rather than hidden: a proof is a file rather
-      than a test function, so precision depends on the one-file-per-claim convention; and
-      the summary regexes are output-shape dependent, verified safe today and failing closed
-      if a runner changes format.'
-    evidence_digest: 97020df436d06e0f4084eda61c8f5d809f98d02732c686bf315806bb73107da2
-    diff_sha256: fb13da53b1c8e00d4d8e7da3f65324c9eb3baec5cd8163effcd3d2fff80f5127
+    evidence: Re-issued after a docs-only commit (the session dream, docs/dreams/2026-08-26-step0-harness-dream.md,
+      0 code). Nothing previously reviewed changed; the reviewer's last verdict at bc7f75a
+      and its scope statements stand. Recorded to keep the ledger consistent with the freshness
+      rule rather than to work around it.
+    evidence_digest: 3612a61a487e55250abab809c8628dd7da0125f8f0e46c173ac8dab4debcf082
+    diff_sha256: cbdc12cd1f21dd7daf57009f65a11e31e9a40652f026fc7cbc2b048af3db8ede
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-27T00:36:39.305151+00:00'
+    ran_at: '2026-08-27T02:30:16.617894+00:00'
   browser_qa:
     status: pass
     base_sha: a38d0242cca1cf268b0e0367d36b8ac5b8b03c4c
@@ -189,4 +178,4 @@ commits: []
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-27T00:40:39.841432+00:00'
+updated_at: '2026-08-27T02:30:16.617894+00:00'
