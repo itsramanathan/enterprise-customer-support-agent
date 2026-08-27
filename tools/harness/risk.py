@@ -613,6 +613,47 @@ def _collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
     return _pytest_collects_and_passes(proof, repo_root)
 
 
+_PASSED_COUNT_RE = re.compile(r"(\d+)\s+passed", re.IGNORECASE)
+_SKIPPED_COUNT_RE = re.compile(r"(\d+)\s+skipped", re.IGNORECASE)
+
+
+def proof_output_shows_a_test_ran(output: str) -> tuple[bool, str]:
+    """Did this proof actually execute at least one test, and skip none?
+
+    The question every runner has to answer, asked once here rather than three
+    times differently. All three variants previously asked only "did the
+    command fail?", and a skip is not a failure — so a proof file whose only
+    test was skipped came back as passing evidence in the ledger,
+    indistinguishable from evidence that genuinely ran.
+
+    Strict on skips, matching gate.py's SKIPPED_BLOCKING_MARKER stance: a proof
+    that is partly unexecuted is partly unproven, and the claim resting on it
+    cannot say which part. This project's CLAUDE.md forbids skips outside that
+    one deliberate pattern anyway — but a checker that assumes the policy is
+    obeyed has stopped checking.
+
+    Fails closed on an unrecognised summary. Silence is not evidence: a runner
+    whose output shape changes should refuse rather than be assumed fine.
+    """
+    skipped = _SKIPPED_COUNT_RE.search(output or "")
+    if skipped and int(skipped.group(1)) > 0:
+        return False, (
+            f"proof reports {skipped.group(1)} skipped test(s) — an unexecuted test is not "
+            "evidence, and a partly-skipped proof cannot say which part of its claim held"
+        )
+
+    passed = _PASSED_COUNT_RE.search(output or "")
+    if not passed:
+        return False, (
+            "proof output reports no passing tests; a run that executed nothing cannot support "
+            "a claim (output tail: " + " ".join((output or "").split()[-12:]) + ")"
+        )
+    if int(passed.group(1)) < 1:
+        return False, "proof reports 0 passing tests"
+
+    return True, f"{passed.group(1)} passing test(s)"
+
+
 def _pytest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
     rc, out = _run([sys.executable, "-m", "pytest", "--collect-only", "-q", proof], repo_root)
     if rc != 0 or "no tests ran" in out.lower() or "0 collected" in out.lower():
@@ -620,6 +661,9 @@ def _pytest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]
     rc, out = _run([sys.executable, "-m", "pytest", "-q", proof], repo_root)
     if rc != 0:
         return False, f"proof did not pass at HEAD:\n{out}"
+    ran, reason = proof_output_shows_a_test_ran(out)
+    if not ran:
+        return False, f"{reason}\n{out}"
     return True, out
 
 
@@ -646,8 +690,9 @@ def _vitest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]
     rc, out = _run(["npx", "vitest", "run", relative], frontend_root)
     if rc != 0:
         return False, f"vitest proof did not pass at HEAD:\n{out}"
-    if "No test files found" in out or " 0 passed" in out:
-        return False, f"vitest proof {relative!r} matched no tests:\n{out}"
+    ran, reason = proof_output_shows_a_test_ran(out)
+    if not ran:
+        return False, f"vitest proof {relative!r}: {reason}\n{out}"
     return True, out
 
 
@@ -683,6 +728,9 @@ def _browser_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str
     rc, out = _run(["npx", "playwright", "test", relative], e2e_root)
     if rc != 0:
         return False, f"browser proof did not pass at HEAD:\n{out}"
+    ran, reason = proof_output_shows_a_test_ran(out)
+    if not ran:
+        return False, f"{reason}\n{out}"
     return True, out
 
 
