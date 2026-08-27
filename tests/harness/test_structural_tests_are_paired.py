@@ -289,3 +289,92 @@ def test_discovery_finds_test_files_and_functions() -> None:
     assert files, f"no test_*.py files discovered under {TEST_DIRS}"
     total_functions = sum(len(_test_functions(path)) for path in files)
     assert total_functions > 50, f"only {total_functions} test function(s) discovered — enumeration looks broken"
+
+
+# --------------------------------------------------------------------------
+# Fix 12b (docs/harness-fixes/12-behaviour-tests.md's follow-up) — the fix
+# 12 classifier's own documented false-negative class, now closed. The
+# original classifier only traced STRAIGHT-LINE dataflow
+# (`text = path.read_text(); assert "x" in text`); it never recognised
+# this repo's DOMINANT guard shape — an accumulator built across a loop
+# over source-read output, then asserted empty — as structural at all,
+# and only a LITERAL `re.search(...)` call counted as a source read, never
+# a compiled `Pattern.search(...)` call. Both gaps are named, with a real
+# example, in this module's own docstring before this fix landed.
+# --------------------------------------------------------------------------
+
+
+def test_classifier_recognizes_this_repos_own_accumulator_pattern_example() -> None:
+    """The concrete example team-lead named:
+    `test_no_spec_creates_an_agent_outside_the_owning_fixture`
+    (tests/invariants/test_e2e_fixture_disposal.py) is a genuine grep-only
+    test — every "offender" comes from scanning e2e spec source
+    (`spec.read_text(...)`) for a literal UI-affordance marker via a
+    compiled `Pattern.search(...)` call — that escaped detection entirely
+    under the old classifier."""
+    path = REPO_ROOT / "tests" / "invariants" / "test_e2e_fixture_disposal.py"
+    classification = classify(path)
+    assert classification["test_no_spec_creates_an_agent_outside_the_owning_fixture"]["structural"] is True, (
+        "the offenders-accumulator pattern (loop over read_text() output, .append(), "
+        "assert not offenders) must classify as structural — it currently does not"
+    )
+
+
+def test_classifier_recognizes_the_accumulator_pattern_in_isolation(tmp_path: Path) -> None:
+    """Isolates the accumulator-pattern gap from the compiled-pattern gap
+    (the real-repo example above exercises both at once) — a synthetic,
+    minimal case with a LITERAL `re.search` call, so only the accumulator
+    propagation is under test here."""
+    source = (
+        "import re\n\n"
+        "def test_structural_via_accumulator() -> None:\n"
+        "    offenders = []\n"
+        "    for line in open(__file__).read().splitlines():\n"
+        '        if re.search("TODO", line):\n'
+        "            offenders.append(line)\n"
+        "    assert not offenders\n"
+    )
+    path = tmp_path / "test_synthetic_accumulator.py"
+    path.write_text(source, encoding="utf-8")
+    classification = classify(path)
+    assert classification["test_structural_via_accumulator"]["structural"] is True
+
+
+def test_classifier_recognizes_a_compiled_patterns_search_call_in_isolation(tmp_path: Path) -> None:
+    """Isolates the compiled-`Pattern.search()` gap from the accumulator
+    gap — a synthetic, minimal case with straight-line dataflow (no loop,
+    no accumulator), so only the compiled-pattern recognition is under
+    test here."""
+    source = (
+        "import re\n\n"
+        '_MARKER = re.compile(r"TODO")\n\n'
+        "def test_structural_via_compiled_pattern() -> None:\n"
+        "    text = open(__file__).read()\n"
+        "    assert _MARKER.search(text)\n"
+    )
+    path = tmp_path / "test_synthetic_compiled_pattern.py"
+    path.write_text(source, encoding="utf-8")
+    classification = classify(path)
+    assert classification["test_structural_via_compiled_pattern"]["structural"] is True
+
+
+def test_classifier_still_recognizes_a_behavioural_call_as_non_structural(tmp_path: Path) -> None:
+    """The other half of fix 12b's definition — a test that reads source
+    AND calls something behavioural (imported from `tools.harness.*` or
+    `enterprise_support_agent.*`, `subprocess`, or a literal `run_proof`/
+    `run_all`/`main(` call) must NOT classify as structural, even though it
+    also reads a repo file. Guards against the accumulator/compiled-
+    pattern widening accidentally over-firing on tests that already
+    exercise real behaviour."""
+    source = (
+        "from tools.harness import gate\n\n"
+        "def test_reads_source_and_calls_behaviour() -> None:\n"
+        "    source = open(__file__).read()\n"
+        "    assert 'gate' in source\n"
+        "    result = gate.run_browser_qa(dry_run=True)\n"
+        "    assert result.status == 'pending'\n"
+    )
+    path = tmp_path / "test_synthetic_behavioural.py"
+    path.write_text(source, encoding="utf-8")
+    classification = classify(path)
+    assert classification["test_reads_source_and_calls_behaviour"]["structural"] is False
