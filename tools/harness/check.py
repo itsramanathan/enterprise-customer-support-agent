@@ -128,6 +128,95 @@ _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([A-Za-z_][\w.\-]*))\
 # --- shell / git helpers ----------------------------------------------------
 
 
+SANCTIONED_EXCEPTIONS_PATH = Path(".harness/sanctioned-exceptions.yaml")
+
+
+def load_sanctioned_exceptions(repo_root: Path) -> dict[tuple[str, str], str]:
+    """The allowlist, read from `.harness/sanctioned-exceptions.yaml`.
+
+    In a file rather than in source because check.py now OWNS this property.
+    It used to live in `tests/harness/test_check.py` as a Python dict, which
+    put a ledger-reading global assertion inside the pytest suite that the
+    developer_loop gate executes — so a gate's verdict depended on ledger
+    state, and one task's finding deadlocked every task's gate.
+
+    Shape: a list of `{check_id, record, owner}`. `owner` is required and must
+    be a real sentence: an exception with no owner is how an allowlist becomes
+    a place findings go to be forgotten.
+    """
+    path = repo_root / SANCTIONED_EXCEPTIONS_PATH
+    if not path.exists():
+        return {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    entries = raw.get("exceptions") or []
+    sanctioned: dict[tuple[str, str], str] = {}
+    for entry in entries:
+        check_id = (entry or {}).get("check_id")
+        record = (entry or {}).get("record")
+        owner = (entry or {}).get("owner")
+        if check_id and record and owner:
+            sanctioned[(str(check_id), str(record))] = str(owner)
+    return sanctioned
+
+
+def apply_sanctioned_exceptions(
+    findings: list[Finding], sanctioned: dict[tuple[str, str], str]
+) -> list[Finding]:
+    """Downgrade sanctioned findings; report dead entries as blocking.
+
+    What an allowlist is FOR: letting a known, owned, temporarily-acceptable
+    finding stop failing the build without making it invisible. So a sanctioned
+    finding is not removed — it is downgraded to non-blocking and its owner is
+    named in the message, where it stays legible.
+
+    There is no "unsanctioned finding" report, deliberately. check.py already
+    exits non-zero on any blocking finding, so a second finding saying "that
+    finding was not sanctioned" would be pure duplication. The old pytest copy
+    needed that phrasing only because it was asserting from OUTSIDE check.py's
+    exit code; inside, the exit code is the assertion.
+
+    The dead-entry half is the one that carries real weight: an entry whose
+    finding is no longer raised is stale and FAILS. A warning there is exactly
+    how an allowlist starts accumulating — a repaired entry sitting forever,
+    looking like due diligence, quietly pre-forgiving that finding's next
+    recurrence.
+
+    Takes findings as an argument rather than computing them, which is what
+    lets it be tested against synthetic input instead of the real ledger — the
+    property that keeps the dependency acyclic.
+    """
+    seen = {(f.check_id, f.record) for f in findings if f.blocking}
+    result: list[Finding] = []
+
+    for finding in findings:
+        key = (finding.check_id, finding.record)
+        if finding.blocking and key in sanctioned:
+            result.append(
+                Finding(
+                    False,
+                    finding.check_id,
+                    finding.record,
+                    f"{finding.message} [SANCTIONED — owner: {sanctioned[key]}]",
+                )
+            )
+        else:
+            result.append(finding)
+
+    for key in sorted(set(sanctioned) - seen):
+        result.append(
+            Finding(
+                True,
+                "sanctioned.dead_entry",
+                f"{key[0]} {key[1]}",
+                f"{SANCTIONED_EXCEPTIONS_PATH} sanctions a finding that is no longer raised "
+                f"(owner: {sanctioned[key]}). A repaired exception left in place pre-forgives "
+                "that finding's next recurrence — remove it.",
+            )
+        )
+
+    return result
+
+
 def duplicate_top_level_keys(path: Path) -> list[str]:
     """Top-level keys declared more than once in a YAML record, in order.
 
@@ -1106,6 +1195,12 @@ def run_all(
     findings += check_stale_memory(invariants, repo_root=repo_root, harness_dir=harness_dir, write=write)
     findings += check_doc_pointers(repo_root=repo_root, pointers=doc_pointers)
     findings += check_kickoff_consistency(kickoff, tasks)
+
+    # LAST, and by construction: this one judges the other findings, so it
+    # needs the complete set. It is the property that used to live in
+    # tests/harness/test_check.py and put a ledger-reading assertion inside
+    # the pytest suite the developer_loop gate runs.
+    findings = apply_sanctioned_exceptions(findings, load_sanctioned_exceptions(repo_root))
 
     if write:
         # Re-read once more: check_stale_memory may have just cleared or

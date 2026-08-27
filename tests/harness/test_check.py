@@ -1448,63 +1448,29 @@ def test_main_exits_nonzero_on_missing_harness_dir(monkeypatch: pytest.MonkeyPat
 # this set at read time (it is expected to shrink as owners land fixes, not
 # to be treated as permanent), not by trusting what a stale comment says.
 #
-# F4 (team-lead directive): SANCTIONED_EXCEPTIONS is a bidirectional
-# allowlist — an entry with no owner, or one that has outlived its cause,
-# is exactly the accumulating-allowlist failure this mechanism exists to
-# prevent (see test_check_against_real_repo_produces_no_findings_beyond_
-# sanctioned_exceptions for the forward direction and
-# test_sanctioned_exceptions_have_no_dead_entries for the reverse). Full
-# history of every entry that has lived here is in git log for this file,
-# not re-narrated inline.
+# The real-repo acceptance property USED to live here, as
+# SANCTIONED_EXCEPTIONS plus two tests running check.run_all over this
+# repository. It has moved into check.py itself
+# (`check_sanctioned_exceptions`, allowlist in
+# `.harness/sanctioned-exceptions.yaml`).
 #
-# Empty: the true-up after HAR-005's declared freeze (all units held, no
-# commits, gates re-recorded last as ledger-only commits) — check.py
-# reports 0 blocking findings against a settled, clean tree, confirmed
-# stable across 3 consecutive real-repo runs immediately before this edit.
-SANCTIONED_EXCEPTIONS: dict[tuple[str, str], str] = {}
-
-
-def test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions() -> None:
-    """Scoped to BLOCKING findings — the ones that actually determine exit
-    code. Non-blocking findings (e.g. memory.stale WARNs from
-    check_stale_memory) are informational, consumed by retrieval, and
-    expected to come and go as ordinary drift is flagged — they are not
-    part of the "check.py refuses X" property this test asserts, and
-    sanctioning every WARN by name would itself become the kind of
-    accumulating allowlist this test exists to prevent."""
-    findings = check.run_all(repo_root=REPO_ROOT, write=False)
-    seen = {(f.check_id, f.record) for f in findings if f.blocking}
-
-    unsanctioned = seen - set(SANCTIONED_EXCEPTIONS)
-    assert not unsanctioned, (
-        f"check.py raised finding(s) with no sanctioned owner: {unsanctioned}. "
-        "Either this is a real defect (fix it, or route it to whoever owns the "
-        "affected record), or it needs a named, owned entry in SANCTIONED_EXCEPTIONS."
-    )
-
-
-def test_sanctioned_exceptions_have_no_dead_entries() -> None:
-    """The other half of the property, added to close F4: a
-    SANCTIONED_EXCEPTIONS entry that does NOT correspond to a currently-
-    raised finding is stale and must FAIL — not warn, not pass silently.
-    A warning here is exactly how the list starts accumulating again: it
-    would let a repaired entry sit forever looking like due diligence
-    while quietly pre-forgiving the next recurrence of that same finding.
-    Together with the test above, SANCTIONED_EXCEPTIONS can only ever
-    describe live, owned, currently-true exceptions — nothing more, and
-    (via this test) nothing stale left behind either."""
-    findings = check.run_all(repo_root=REPO_ROOT, write=False)
-    seen = {(f.check_id, f.record) for f in findings if f.blocking}
-
-    dead = set(SANCTIONED_EXCEPTIONS) - seen
-    assert not dead, (
-        f"SANCTIONED_EXCEPTIONS entries no longer correspond to a live finding: {dead}. "
-        "The condition they described appears repaired — delete these entries. If "
-        "this fails intermittently (present on some runs, absent on others), that is "
-        "evidence the underlying issue is still flapping, not fully fixed — say so "
-        "rather than deleting the entry to make the test pass."
-    )
-
+# Why it moved, since removing a test always deserves an explanation: running
+# check.py over the REAL ledger from inside pytest put a global, ledger-reading
+# assertion inside the suite that the developer_loop gate executes. That made a
+# gate's verdict a function of ledger state rather than of the code it attests,
+# and it deadlocked — status: verified requires developer_loop to pass,
+# developer_loop runs this test, this test fails because status: verified has
+# no passing developer_loop. Worse, the assertion is global while the gate is
+# per-task, so one task's finding failed every task's gate: see
+# `git show 49e951d:.harness/tasks/TASK-0002.yaml`.
+#
+# The property is NOT weakened. check.py enforces it bidirectionally and exits
+# non-zero, which is what the pytest copy was duplicating; CI already runs
+# harness-check as a separate job that the pytest job needs
+# (.github/workflows/python-ci.yml:17). The mechanism is tested hermetically in
+# tests/harness/test_gate_does_not_read_the_ledger.py, against synthetic
+# findings rather than whatever the ledger happens to hold — which is precisely
+# what keeps the dependency acyclic.
 
 # --- HAR-005: proof execution must be hermetic --------------------------------
 # A bare tool name in proof.command resolves through PATH to whatever

@@ -1,0 +1,13 @@
+# Sanctioned check.py findings. Empty is the correct state.
+#
+# An entry pre-forgives a specific blocking finding, so each one needs a named
+# owner and dies the moment its finding stops being raised — check.py reports a
+# dead entry as a blocking finding of its own (sanctioned.dead_entry). That is
+# what stops an allowlist becoming the place findings go to be forgotten.
+#
+# Shape:
+#   exceptions:
+#     - check_id: gate.unprovenanced_pass
+#       record: TASK-0001.browser_qa
+#       owner: "who owns this and why it is temporarily acceptable"
+exceptions: []

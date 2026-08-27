@@ -83,11 +83,10 @@ def test_check_owns_the_sanctioned_exception_property() -> None:
     pytest, or this change would be a deletion wearing a refactor's clothes."""
     from tools.harness import check as check_module
 
-    enforcer = getattr(check_module, "check_sanctioned_exceptions", None)
+    enforcer = getattr(check_module, "apply_sanctioned_exceptions", None)
     assert enforcer is not None, (
-        "check.py defines no check_sanctioned_exceptions, so the 'no unsanctioned findings, no "
-        "dead entries' property is enforced NOWHERE — removing it from pytest without this is "
-        "a deletion, not a move."
+        "check.py defines no apply_sanctioned_exceptions, so the allowlist property is enforced "
+        "NOWHERE — removing it from pytest without this is a deletion, not a move."
     )
 
 
@@ -98,16 +97,26 @@ def test_the_property_is_enforced_bidirectionally_against_synthetic_findings() -
     allowlist accumulating into pre-forgiveness."""
     from tools.harness import check as check_module
 
-    enforcer = getattr(check_module, "check_sanctioned_exceptions", None)
-    assert enforcer is not None, "check.py defines no check_sanctioned_exceptions"
+    enforcer = getattr(check_module, "apply_sanctioned_exceptions", None)
+    assert enforcer is not None, "check.py defines no apply_sanctioned_exceptions"
 
     finding = check_module.Finding(True, "some.check", "TASK-9999.gate", "detail")
 
-    unsanctioned = enforcer(findings=[finding], sanctioned={})
-    assert unsanctioned, "an unsanctioned blocking finding was not reported"
+    # Unsanctioned: still blocking. check.py's own exit code is the assertion —
+    # a second finding saying "that one was not sanctioned" would duplicate it.
+    untouched = enforcer(findings=[finding], sanctioned={})
+    assert [f.blocking for f in untouched] == [True]
 
-    clean = enforcer(findings=[finding], sanctioned={("some.check", "TASK-9999.gate"): "owner"})
-    assert not clean, "a properly sanctioned finding should not be reported"
+    # Sanctioned: downgraded, not hidden, and the owner stays legible.
+    downgraded = enforcer(
+        findings=[finding], sanctioned={("some.check", "TASK-9999.gate"): "an owner and a reason"}
+    )
+    assert [f.blocking for f in downgraded] == [False]
+    assert "SANCTIONED" in downgraded[0].message
+    assert "an owner and a reason" in downgraded[0].message
 
+    # Dead entry: blocking. This is the half that stops an allowlist becoming
+    # a place findings go to be forgotten.
     dead = enforcer(findings=[], sanctioned={("gone.check", "TASK-1111.gate"): "owner"})
-    assert dead, "a sanctioned entry with no corresponding live finding must fail, not linger"
+    assert [f.check_id for f in dead] == ["sanctioned.dead_entry"]
+    assert dead[0].blocking is True
