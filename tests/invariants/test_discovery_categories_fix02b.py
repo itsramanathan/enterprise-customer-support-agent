@@ -1,0 +1,160 @@
+"""Fix 02b (review of fix 02) — two discovery rules were blind, and the gap
+was the RULE, not the repo:
+
+`provider_adapters` only matched explicit class inheritance
+(`class FooAdapter(FooPort):`), but Python's `Protocol` is structurally
+typed — every adapter in this repo actually satisfies its port by public
+method superset, never by declaring the base class. `persistent_entities`
+only matched `op.create_table(...)`, but every migration in this repo
+creates tables via raw `op.execute("CREATE TABLE ...")` SQL. Both
+categories were declared `present: false` — the exact vacuous-discovery
+failure fix 02 exists to close.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from tests.invariants._discovery import discover_persistent_entities, discover_provider_adapters
+
+
+def _write(root: Path, rel: str, content: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+# --- provider_adapters: duck-typing ------------------------------------------
+
+
+def test_duck_typed_adapter_with_no_explicit_base_is_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/ports/foo.py",
+        "from typing import Protocol\n\n"
+        "class FooPort(Protocol):\n"
+        "    def do(self) -> None: ...\n"
+        "    def undo(self) -> None: ...\n",
+    )
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/adapters/foo.py",
+        "class FooAdapter:\n" "    def do(self) -> None:\n" "        pass\n\n" "    def undo(self) -> None:\n" "        pass\n",
+    )
+    discovered = discover_provider_adapters(tmp_path)
+    assert any(d.identifier == "FooAdapter -> FooPort" for d in discovered)
+
+
+def test_explicit_inheritance_still_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/ports/foo.py",
+        "from typing import Protocol\n\nclass FooPort(Protocol):\n    def do(self) -> None: ...\n",
+    )
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/adapters/foo.py",
+        "from enterprise_support_agent.ports.foo import FooPort\n\nclass FooAdapter(FooPort):\n    pass\n",
+    )
+    discovered = discover_provider_adapters(tmp_path)
+    assert any(d.identifier == "FooAdapter -> FooPort" for d in discovered)
+
+
+def test_duck_typed_class_missing_one_port_method_is_not_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/ports/foo.py",
+        "from typing import Protocol\n\n"
+        "class FooPort(Protocol):\n"
+        "    def do(self) -> None: ...\n"
+        "    def undo(self) -> None: ...\n",
+    )
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/adapters/foo.py",
+        "class PartialFooAdapter:\n    def do(self) -> None:\n        pass\n",
+    )
+    discovered = discover_provider_adapters(tmp_path)
+    assert not any(d.identifier == "PartialFooAdapter -> FooPort" for d in discovered)
+
+
+def test_provider_adapters_discovery_is_non_vacuous_against_the_real_repo() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    discovered = discover_provider_adapters(repo_root)
+    assert discovered, "duck-typed adapters exist in this repo but discover_provider_adapters found none"
+
+
+def test_provider_adapters_finds_seeded_identity_provider() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    discovered = discover_provider_adapters(repo_root)
+    identifiers = {d.identifier for d in discovered}
+    assert "SeededIdentityProvider -> IdentityProvider" in identifiers
+
+
+# --- persistent_entities: raw CREATE TABLE -----------------------------------
+
+
+def test_op_execute_create_table_plain_is_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "migrations/versions/0001_x.py",
+        "from alembic import op\n\ndef upgrade():\n    op.execute('CREATE TABLE widgets (id int)')\n",
+    )
+    discovered = discover_persistent_entities(tmp_path)
+    assert any(d.identifier == "widgets" for d in discovered)
+
+
+def test_op_execute_create_table_if_not_exists_is_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "migrations/versions/0001_x.py",
+        "from alembic import op\n\ndef upgrade():\n    op.execute('CREATE TABLE IF NOT EXISTS widgets (id int)')\n",
+    )
+    discovered = discover_persistent_entities(tmp_path)
+    assert any(d.identifier == "widgets" for d in discovered)
+
+
+def test_op_execute_create_table_concatenated_string_is_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "migrations/versions/0001_x.py",
+        "from alembic import op\n\n"
+        "def upgrade():\n"
+        "    op.execute(\n"
+        "        'CREATE TABLE '\n"
+        "        'IF NOT EXISTS widgets (id int)'\n"
+        "    )\n",
+    )
+    discovered = discover_persistent_entities(tmp_path)
+    assert any(d.identifier == "widgets" for d in discovered)
+
+
+def test_op_create_table_call_still_discovered(tmp_path: Path) -> None:
+    """Regression: the original `op.create_table(...)` rule must keep
+    working alongside the new `op.execute(...)` rule."""
+    _write(
+        tmp_path,
+        "migrations/versions/0001_x.py",
+        "from alembic import op\n\ndef upgrade():\n    op.create_table('widgets')\n",
+    )
+    discovered = discover_persistent_entities(tmp_path)
+    assert any(d.identifier == "widgets" for d in discovered)
+
+
+def test_persistent_entities_discovery_is_non_vacuous_against_the_real_repo() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    discovered = discover_persistent_entities(repo_root)
+    assert discovered, "migrations create tables via raw SQL but discover_persistent_entities found none"
+
+
+def test_persistent_entities_finds_all_six_real_tables() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    discovered = discover_persistent_entities(repo_root)
+    identifiers = {d.identifier for d in discovered}
+    assert identifiers == {
+        "agents",
+        "agent_config_versions",
+        "audit_events",
+        "users",
+        "workspace_memberships",
+        "workspaces",
+    }
