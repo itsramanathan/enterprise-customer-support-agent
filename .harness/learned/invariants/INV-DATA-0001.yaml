@@ -1,0 +1,36 @@
+id: INV-DATA-0001
+statement: 'Any repository method that reads a row and then writes based on that read
+  must hold a lock for the span, inside one transaction: a same-table `FOR UPDATE`
+  read must share the EXACT same transaction context as the subsequent write, not
+  merely "a transaction exists somewhere in this method." Repository classes are
+  discovered by AST shape (a method body containing a raw `asyncpg.connect(...)`
+  call) across all of `src/`, never named by hand, so a sibling repository module
+  added later is covered without editing this record''s proof. A companion property
+  is also proven: every method''s row-lock acquisition order across the whole
+  discovered set is consistent — a reversed pair anywhere (ABBA) fails instead of
+  waiting to be found by a production hang.
+
+  '
+severity: critical
+covers:
+- repository_classes
+derived_from: []
+origin: 'Fix 02 §3 names this exact test as an existing universal proof lacking an
+  INV record ("test_read_then_write_atomicity.py -> repository_classes"). It is
+  directly motivated by two real production bugs described in the test module''s
+  own docstring (publish_draft_config read-on-one-connection/write-on-another races,
+  both found in "agentic_loop review round 3, FIX A") — no EXP-*.yaml record exists
+  for that incident, hence derived_from: [] rather than fabricating one.
+
+  '
+proof:
+  path: tests/invariants/test_read_then_write_atomicity.py
+  command: python3 -m pytest -q tests/invariants/test_read_then_write_atomicity.py
+proof_kind: static
+quantification: universal
+proof_status: null
+created_at: 2026-08-26
+last_verified: 2026-08-26
+superseded_by: null
+state: ACTIVE
+last_verified_sha: null

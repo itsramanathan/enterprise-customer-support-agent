@@ -62,6 +62,19 @@ rationale behind each tool named below.
 
 ## Instrumentation that's easy to miss because it's cross-cutting
 
+- If your task introduces a new component shape — a background job, a
+  scheduled task, a queue consumer, a state-machine enum, a provenance
+  flow, or anything else in `tests/invariants/_discovery.py`'s
+  `CANONICAL_CATEGORIES` registry — flip that category's `present` to
+  `true` in `.harness/learned/repo-model/index.yaml`'s
+  `discovery_categories` block and add or extend a covering invariant
+  (`covers: [<category>]`) BEFORE this task's gates run. `check.py` fails
+  closed if you don't: `discovery.uncovered_category` for a present
+  category nobody proves anything about, and
+  `test_discovery_matches_declaration.py` fails on its own the moment your
+  code lands, independent of whether you remembered to update the
+  declaration. See `docs/harness-design.md`'s "Discovery categories"
+  section (fix 02).
 - Every mutating route writes exactly one audit event in the same
   transaction as the mutation (`adapters/governance/audit.py`); enforced
   universally by `tests/invariants/test_mutating_routes_audited.py` (I6),

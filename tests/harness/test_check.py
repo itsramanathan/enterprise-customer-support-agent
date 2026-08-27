@@ -31,6 +31,17 @@ from tools.harness import check, kickoff
 from tools.harness._store import REPO_ROOT
 
 
+from tests.invariants._discovery import CANONICAL_CATEGORIES
+
+# Fix 02: every "clean" fixture needs a full discovery_categories block or
+# check_discovery_declaration reports discovery.category_undeclared for
+# every missing key. All-absent is the simplest clean declaration for a
+# fixture that doesn't otherwise care about discovery.
+_ALL_CATEGORIES_ABSENT_DECLARATION = {
+    "discovery_categories": {category: {"present": False} for category in CANONICAL_CATEGORIES}
+}
+
+
 def _write_yaml(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -1376,6 +1387,7 @@ def test_run_all_is_clean_on_a_fully_consistent_fixture(tmp_path: Path) -> None:
     (harness_dir / "attestation-paths.yaml").write_text(
         "version: 1\npatterns:\n  - '^docs/dreams/[^/]+\\.md$'\n", encoding="utf-8"
     )
+    _write_yaml(harness_dir / "learned" / "repo-model" / "index.yaml", _ALL_CATEGORIES_ABSENT_DECLARATION)
     findings = check.run_all(
         harness_dir, write=False, repo_root=tmp_path, doc_pointers=(("CLAUDE.md", "PRESENT.md"),)
     )
@@ -1418,6 +1430,7 @@ def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     (harness_dir / "attestation-paths.yaml").write_text(
         "version: 1\npatterns:\n  - '^docs/dreams/[^/]+\\.md$'\n", encoding="utf-8"
     )
+    _write_yaml(harness_dir / "learned" / "repo-model" / "index.yaml", _ALL_CATEGORIES_ABSENT_DECLARATION)
     monkeypatch.setattr(
         "sys.argv",
         ["check", "--harness-dir", str(harness_dir), "--repo-root", str(tmp_path)],

@@ -224,6 +224,79 @@ assuming the existing seven will stretch.
 violations.** A guard that silently finds nothing to check passes vacuously and
 reads identical to a real pass.
 
+### Discovery categories (fix 02)
+
+"The enumeration basis is the limit," above, was closed rather than merely
+stated: `tests/invariants/_discovery.py`'s `CANONICAL_CATEGORIES` registry is
+the single place that owns EVERY component-shape discovery rule this repo
+recognizes, keyed by category name, each a `Callable[[Path], list[Discovered]]`
+(`Discovered = (category, identifier, path, line)`):
+
+| category | discovery rule |
+|---|---|
+| `api_routes` | `iter_api_routes(create_app())` — the real app, not a synthetic tree |
+| `page_routes` | `iter_page_routes` over `frontend/src/app/**/page.tsx` |
+| `repository_classes` | AST: a class with a method body containing `asyncpg.connect(...)` |
+| `migrations` | `migrations/versions/*.py`, excluding `__init__` |
+| `persistent_entities` | AST `op.create_table("<name>", ...)` calls across migrations, one entry per distinct table |
+| `audit_events` | AST call sites of `write_audit_event` anywhere under `src/` |
+| `authorization_decisions` | every `Depends(<name>)` in a route's dependant tree whose callable name starts with `require_` |
+| `status_enums` | classes under `src/` with `Enum` in bases, excluding `api/config.py` |
+| `provider_adapters` | classes under `src/**/adapters/**` whose bases name a `Protocol` class defined under `src/**/ports/**` |
+| `background_jobs` | (a) `*_runner.py`/`*_worker.py` modules; (b) `asyncio.create_task(`, `BackgroundTasks`, `@celery`/`@task` call sites |
+| `scheduled_work` | imports of `apscheduler`/`schedule`/`croniter`, or a `*_scheduler.py` module |
+| `queue_consumers` | imports of `aio_pika`/`kafka`, or `redis.asyncio` + a `.consume(`/`.xread(` call site, or a `*_consumer.py` module |
+| `cross_service_calls` | `httpx`/`aiohttp` client construction sites under `src/` |
+| `idempotency_boundaries` | identifier-seeded: functions/params named with `idempotency`, or an `Idempotency-Key` header string |
+| `provenance_flows` | identifier-seeded: classes/functions named with `provenance` under `src/` |
+
+**Identifier-seeded rules are labelled as such** (`idempotency_boundaries`,
+`provenance_flows`, and the decorator half of `background_jobs`): they find
+vocabulary, not behaviour, and exist as a slot for a future task to fill —
+strengthen to a structural rule when the first real instance lands.
+
+**The two-way declaration rule.** `.harness/learned/repo-model/index.yaml`'s
+`discovery_categories` block must carry exactly the keys in
+`CANONICAL_CATEGORIES`, no extras, each with a `present: true`/`false`
+determined by ACTUALLY RUNNING the discovery at HEAD, never guessed.
+`check.py`'s `check_discovery_declaration` is fail-closed both ways: a
+missing key is `discovery.category_undeclared`, an extra/typo'd key is
+`discovery.category_unknown`. A new universal test,
+`test_discovery_matches_declaration.py`, is parametrised over every category
+and asserts `present: true ⇒ discovery non-empty` / `present: false ⇒
+discovery empty` — so the moment code with a declared-absent shape lands
+(e.g. `background_jobs` when a `*_runner.py` module is added), that
+category's test fails until the declaration is flipped.
+
+**The coverage rule.** Flipping a declaration is not enough on its own:
+`check.py`'s `check_discovery_coverage` requires every `present: true`
+category to be named in some ACTIVE invariant's `covers: [...]` list
+(`discovery.uncovered_category` otherwise), refuses a `covers` entry naming
+something outside `CANONICAL_CATEGORIES` (`discovery.category_unknown`, the
+same defect as an unknown declaration key), and refuses a `covers` entry
+naming a category that IS canonical but declared `present: false`
+(`discovery.covers_absent_category` — a proof over an empty set proves
+nothing). Flip the declaration and add/extend a covering invariant in the
+SAME commit — see `IMPLEMENTATION_LOOP.md`.
+
+**Disposition, not a dependency-impact classifier.** A category found
+present at HEAD is either (a) reachable from `create_app()` — computed by
+AST-walking `api/main.py`'s import graph, not asserted — in which case a
+covering invariant is written directly, or (b) blueprint-era code the app
+doesn't wire up yet, in which case `.harness/sanctioned-exceptions.yaml`
+gets one owned, category-scoped entry naming the discovered identifiers it
+covers, due when the code is actually wired. At HEAD every `present: true`
+category (`api_routes`, `page_routes`, `repository_classes`, `migrations`,
+`audit_events`, `authorization_decisions`) fell into case (a); no sanctioned
+exception was needed. One finding worth recording: `provider_adapters`
+(classes under `adapters/**` explicitly subclassing a `ports/**` `Protocol`)
+discovered as EMPTY even though many blueprint-era adapter stubs exist —
+they satisfy their Protocol structurally (Python's duck-typed `Protocol`),
+never through explicit class inheritance, so the AST rule as specified finds
+nothing to sanction. The rule was implemented exactly as designed rather
+than loosened to a duck-typing-aware check; this is the kind of gap the
+design's "do not guess, run it" instruction exists to surface.
+
 ---
 
 ## 9. Running it

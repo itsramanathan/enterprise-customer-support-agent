@@ -99,5 +99,37 @@ component_to_files:
     files:
       - frontend/src/app/globals.css
 
+# Fix 02 (docs/harness-fixes/02-discovery-categories.md): every key in
+# tests/invariants/_discovery.py's CANONICAL_CATEGORIES must appear here,
+# exactly once, no extras — check.py's check_discovery_declaration is
+# fail-closed in both directions (discovery.category_undeclared /
+# discovery.category_unknown). `present` is what discovery ACTUALLY found
+# at HEAD when this block was written (2026-08-26), not a prediction — see
+# docs/harness-defects-2026-08-26's fix-02 report for the full per-category
+# discovery output and the reachable-from-`create_app()` set. Every
+# `present: true` category below has an ACTIVE invariant listing it in
+# `covers` (check.py's check_discovery_coverage enforces this); flip a
+# `present: false` to `true` the moment a task lands code with that shape,
+# and add/extend a covering invariant in the SAME commit — see
+# IMPLEMENTATION_LOOP.md.
+discovery_categories:
+  api_routes:               {present: true}    # 17 APIRoutes; covers: INV-API-0001
+  page_routes:               {present: true}    # 33 page.tsx files; covers: INV-QA-0001
+  repository_classes:        {present: true}    # AsyncpgWorkspaceAgentRepository, PostgresReadinessCheck; covers: INV-DATA-0001
+  migrations:                {present: true}    # 5 revisions under migrations/versions/; covers: INV-DB-0001
+  audit_events:              {present: true}    # 6 write_audit_event(...) call sites in repository.py; covers: INV-AUDIT-0001
+  authorization_decisions:   {present: true}    # 10 require_membership Depends() sites; covers: INV-AUTHZ-0001
+  # Absent at HEAD, confirmed by actually running each discovery rule
+  # (not guessed) — flips as later phases land the corresponding code:
+  persistent_entities:       {present: false}   # migrations use raw `op.execute(CREATE TABLE ...)`, never `op.create_table(...)` — see fix-02 report
+  status_enums:               {present: false}   # agents.status is a plain str (domain/agents.py); the state-machine seed for TASK-0004
+  provider_adapters:          {present: false}   # adapters/** classes satisfy ports/** Protocols structurally (duck typing), none explicitly subclasses one — see fix-02 report
+  background_jobs:            {present: false}   # flips when TASK-0004 lands ingestion_runner.py
+  scheduled_work:              {present: false}
+  queue_consumers:             {present: false}
+  cross_service_calls:         {present: false}
+  idempotency_boundaries:       {present: false}   # identifier-seeded; flips when TASK-0004's 2PC idempotency work lands
+  provenance_flows:             {present: false}   # identifier-seeded; flips when TASK-0004's provenance-producing flows land
+
 created_at: 2026-08-22
 last_verified: 2026-08-25

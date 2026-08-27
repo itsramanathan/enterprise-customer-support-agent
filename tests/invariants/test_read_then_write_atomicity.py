@@ -107,6 +107,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ._discovery import iter_repository_classes
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src" / "enterprise_support_agent"
 
@@ -237,42 +239,6 @@ def _classify(sql: str) -> tuple[str, str | None]:
 # ---------------------------------------------------------------------------
 # Discovery — classes with the repository shape, found by AST, never named.
 # ---------------------------------------------------------------------------
-
-
-def _is_repository_class(cls: ast.ClassDef) -> bool:
-    """A class has "repository shape" if some method's body opens a raw
-    asyncpg connection (`asyncpg.connect(...)`) — the one detail every
-    method in this file's target family shares, and the reason `create_agent`,
-    `rename_agent`, etc. all repeat the same `connection = await
-    asyncpg.connect(...) / try / finally: await connection.close()`
-    scaffold instead of pooling (see repository.py's module docstring)."""
-    for node in ast.walk(cls):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "connect"
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "asyncpg"
-        ):
-            return True
-    return False
-
-
-def iter_repository_classes(root: Path) -> list[tuple[str, ast.ClassDef, dict[str, str]]]:
-    """Every (module-relative-path, ClassDef, module-string-constants) with
-    repository shape under `root`, sorted for determinism. Walks the whole
-    tree rather than naming `repository.py` — a sibling module with the
-    same shape is picked up without an edit here."""
-    found: list[tuple[str, ast.ClassDef, dict[str, str]]] = []
-    for path in sorted(root.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        constants = _module_string_constants(tree)
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef) and _is_repository_class(node):
-                found.append((str(path.relative_to(root)), node, constants))
-    return found
 
 
 def _is_transaction_context(expr: ast.expr) -> bool:

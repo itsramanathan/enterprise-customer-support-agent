@@ -1,4 +1,45 @@
 evals:
+- invariant: INV-API-0001
+  proves: The API route set FastAPI actually registers, discovered from the running app via
+    `iter_api_routes(create_app())` and never named by hand, must not silently drop to zero
+    or drift unnoticed — every other route-level invariant in this suite (authorization, audit
+    completeness, workspace-enumeration indistinguishability) reasons "for every registered
+    route" and is only as trustworthy as this discovery step actually finding what is really
+    there. A route added, removed, or renamed next phase must be reflected in this count,
+    not silently missed.
+  location: tests/invariants/test_route_authz.py
+  status: null
+- invariant: INV-AUDIT-0001
+  proves: Every mutating workspace-scoped route must write an audit event. The route set is
+    discovered from the running app (never named by hand); the action set is discovered by
+    AST-walking the concrete repository methods each route actually calls, one hop deep (route
+    handler -> `repository.<method>(...)` -> does that method's own source call `write_audit_event(...)`).
+    A route that mutates through a repository method with no audit write has no declared action
+    and fails.
+  location: tests/invariants/test_mutating_routes_audited.py
+  status: null
+- invariant: INV-AUTHZ-0001
+  proves: Every workspace-scoped API route (`{workspace_id}` in its path) must resolve membership
+    through `require_membership(...)` somewhere in its dependency tree before its handler
+    runs. A route added next phase that forgets this dependency lets any authenticated user
+    — not just a member of that workspace — read or mutate it by guessing/enumerating a UUID;
+    `workspace_id` in a path is a claim, never a fact (tenancy.py's module docstring). The
+    route set and its dependency tree are both discovered from the running app, never named
+    by hand.
+  location: tests/invariants/test_route_authz.py
+  status: null
+- invariant: INV-DATA-0001
+  proves: 'Any repository method that reads a row and then writes based on that read must
+    hold a lock for the span, inside one transaction: a same-table `FOR UPDATE` read must
+    share the EXACT same transaction context as the subsequent write, not merely "a transaction
+    exists somewhere in this method." Repository classes are discovered by AST shape (a method
+    body containing a raw `asyncpg.connect(...)` call) across all of `src/`, never named by
+    hand, so a sibling repository module added later is covered without editing this record''s
+    proof. A companion property is also proven: every method''s row-lock acquisition order
+    across the whole discovered set is consistent — a reversed pair anywhere (ABBA) fails
+    instead of waiting to be found by a production hang.'
+  location: tests/invariants/test_read_then_write_atomicity.py
+  status: null
 - invariant: INV-DB-0001
   proves: 'An applied Alembic revision''s file has not been edited since it was recorded as
     applied.

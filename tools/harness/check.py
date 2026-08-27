@@ -1079,6 +1079,135 @@ def check_stale_memory(
     return findings
 
 
+# --- discovery categories (fix 02, docs/harness-fixes/02-discovery-categories.md) -----
+
+
+def _canonical_categories() -> dict[str, Any]:
+    """CANONICAL_CATEGORIES lives in tests/invariants/_discovery.py (fix 02
+    §1) — the discovery registry check.py validates the declaration and
+    coverage of, never reimplements. Imported lazily (function-local, not
+    module-level) so a syntax error or missing dependency in the test tree
+    surfaces as a clear finding from the caller, not an import crash at
+    `tools.harness.check` module load."""
+    from tests.invariants._discovery import CANONICAL_CATEGORIES
+
+    return CANONICAL_CATEGORIES
+
+
+def check_discovery_declaration(harness_dir: Path, repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """Fix 02 §2: every key in CANONICAL_CATEGORIES must appear, exactly
+    once, in `.harness/learned/repo-model/index.yaml`'s `discovery_categories`
+    block. A category with no declaration is invisible to
+    check_discovery_coverage below — `discovery.category_undeclared` closes
+    that hole. A declared key outside CANONICAL_CATEGORIES is either a typo
+    or a category nobody implemented discovery for — `discovery.category_
+    unknown` catches both, the same failure mode as an invariant's `covers`
+    naming something that doesn't exist (see check_discovery_coverage)."""
+    categories = _canonical_categories()
+    index_path = harness_dir / "learned" / "repo-model" / "index.yaml"
+    if not index_path.exists():
+        return [
+            Finding(
+                True,
+                "discovery.category_undeclared",
+                "discovery_categories",
+                f"{index_path} does not exist — no discovery_categories declaration at all",
+            )
+        ]
+
+    data = load_yaml(index_path)
+    declared = data.get("discovery_categories") or {}
+    findings: list[Finding] = []
+
+    for category in categories:
+        if category not in declared:
+            findings.append(
+                Finding(
+                    True,
+                    "discovery.category_undeclared",
+                    category,
+                    "missing from discovery_categories in .harness/learned/repo-model/index.yaml",
+                )
+            )
+    for category in declared:
+        if category not in categories:
+            findings.append(
+                Finding(
+                    True,
+                    "discovery.category_unknown",
+                    category,
+                    "declared in discovery_categories but is not a key in "
+                    "tests.invariants._discovery.CANONICAL_CATEGORIES",
+                )
+            )
+    return findings
+
+
+def check_discovery_coverage(
+    invariants: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 02 §3: every `present: true` category needs an ACTIVE invariant
+    naming it in `covers`, or the category's universal claim is unenforced
+    — `discovery.uncovered_category`. An invariant's `covers` naming a
+    category outside CANONICAL_CATEGORIES is the coverage-side twin of
+    check_discovery_declaration's unknown-key finding — same id,
+    `discovery.category_unknown`, because it's the same defect: something
+    that isn't a real category. `covers` naming a category that IS real but
+    declared `present: false` is `discovery.covers_absent_category` — a
+    proof over an empty set proves nothing.
+
+    Silent no-op if the declaration itself is missing/broken —
+    check_discovery_declaration already reports that; this function isn't
+    the one that should also flag it."""
+    categories = _canonical_categories()
+    index_path = harness_dir / "learned" / "repo-model" / "index.yaml"
+    if not index_path.exists():
+        return []
+
+    data = load_yaml(index_path)
+    declared = data.get("discovery_categories") or {}
+    findings: list[Finding] = []
+    covered: set[str] = set()
+
+    for inv in invariants:
+        if inv.get("state") != "ACTIVE":
+            continue
+        iid = inv.get("id", "?")
+        for category in inv.get("covers") or []:
+            if category not in categories:
+                findings.append(
+                    Finding(True, "discovery.category_unknown", f"{iid}.covers", f"names unknown category {category!r}")
+                )
+                continue
+            entry = declared.get(category) or {}
+            if entry.get("present") is not True:
+                findings.append(
+                    Finding(
+                        True,
+                        "discovery.covers_absent_category",
+                        f"{iid}.covers",
+                        f"covers {category!r}, but discovery_categories.{category}.present is not true "
+                        "— a proof over an empty set proves nothing",
+                    )
+                )
+                continue
+            covered.add(category)
+
+    for category, entry in declared.items():
+        if category not in categories:
+            continue  # already reported by check_discovery_declaration
+        if (entry or {}).get("present") is True and category not in covered:
+            findings.append(
+                Finding(
+                    True,
+                    "discovery.uncovered_category",
+                    category,
+                    "present: true with no ACTIVE invariant listing it in covers",
+                )
+            )
+    return findings
+
+
 # --- non-vacuity of discovery ------------------------------------------------
 
 
@@ -1234,6 +1363,8 @@ def run_all(
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)
+    findings += check_discovery_declaration(harness_dir, repo_root=repo_root)
+    findings += check_discovery_coverage(invariants, harness_dir, repo_root=repo_root)
     findings += check_proof_command_hermetic(invariants)
     findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
 

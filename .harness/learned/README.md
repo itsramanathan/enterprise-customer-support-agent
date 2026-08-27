@@ -251,6 +251,39 @@ the claim as stated. A `per-instance` proof is not wrong to have; leaving
 its scope unrecorded next to universal-sounding prose is what generated the
 defect.
 
+### `covers`
+**What:** an optional list of discovery-category names (from
+`tests/invariants/_discovery.py`'s `CANONICAL_CATEGORIES` registry — see
+`docs/harness-design.md`'s "Discovery categories" section, fix 02) that this
+invariant's proof establishes a universal property over. Every entry must
+be a real category name and must currently be declared
+`present: true` in `.harness/learned/repo-model/index.yaml`'s
+`discovery_categories` block — a `covers` entry naming something outside
+`CANONICAL_CATEGORIES` or a category declared `present: false` is a
+blocking finding (`discovery.category_unknown` /
+`discovery.covers_absent_category`), the second case because a proof over
+an empty set proves nothing.
+**Who writes it:** whoever authors/promotes the invariant, by reading which
+category(ies) its proof's discovery step actually ranges over — same
+discipline as `quantification` above, not read off the `statement` prose.
+**When:** authoring/promotion time. INV-DB-0001's and INV-QA-0001's `covers`
+were backfilled when fix 02 landed (migrations, page_routes respectively);
+four new invariants (INV-API-0001, INV-AUTHZ-0001, INV-AUDIT-0001,
+INV-DATA-0001) were created specifically because their category had no
+prior INV record at all. INV-SEC-0001 carries no `covers` — its statement
+doesn't correspond to any category in the registry.
+**What refuses without it:** nothing directly on the invariant itself
+(`covers` stays optional — most invariants don't correspond to a discovery
+category). What it enables is the other direction: every `present: true`
+discovery category needs AT LEAST ONE ACTIVE invariant listing it in
+`covers`, or `check.py`'s `check_discovery_coverage` reports
+`discovery.uncovered_category`. This is what makes "a new component shape
+ships with zero universal coverage and nothing complains" (the defect fix
+02 closes) mechanically impossible: a category can't go from
+`present: false` to `present: true` (required the moment its code lands —
+see `test_discovery_matches_declaration.py`) without also gaining a
+covering invariant, or the ledger reports a blocking finding.
+
 ## Skills (`skills/*.md`)
 
 Skills are markdown, not YAML, but carry the same applicability obligation.

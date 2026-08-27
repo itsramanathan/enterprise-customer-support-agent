@@ -1,0 +1,31 @@
+id: INV-AUTHZ-0001
+statement: 'Every workspace-scoped API route (`{workspace_id}` in its path) must resolve
+  membership through `require_membership(...)` somewhere in its dependency tree before
+  its handler runs. A route added next phase that forgets this dependency lets any
+  authenticated user — not just a member of that workspace — read or mutate it by
+  guessing/enumerating a UUID; `workspace_id` in a path is a claim, never a fact
+  (tenancy.py''s module docstring). The route set and its dependency tree are both
+  discovered from the running app, never named by hand.
+
+  '
+severity: critical
+covers:
+- authorization_decisions
+derived_from: []
+origin: 'Fix 02 §3 names this exact test as an existing universal proof lacking an
+  INV record ("test_route_authz.py -> authorization_decisions"). No existing EXP
+  directly motivated it; the property was established by I1 in the original
+  harness-redesign plan, not by a later-discovered incident.
+
+  '
+proof:
+  path: tests/invariants/test_route_authz.py
+  command: python3 -m pytest -q tests/invariants/test_route_authz.py
+proof_kind: static
+quantification: universal
+proof_status: null
+created_at: 2026-08-26
+last_verified: 2026-08-26
+superseded_by: null
+state: ACTIVE
+last_verified_sha: null

@@ -11,6 +11,8 @@ statement: 'Any route that renders persisted data must have DECLARED browser-lev
 
   '
 severity: high
+covers:
+- page_routes
 derived_from:
 - EXP-0002
 proof:
