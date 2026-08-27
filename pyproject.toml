@@ -47,3 +47,29 @@ ignore_missing_imports = true
 # here makes both invocations behave identically instead of leaving the difference to
 # be rediscovered.
 pythonpath = ["."]
+
+# Fix 13b: a stray `pytest-of-<user>/` directory at the repo root (pytest's
+# own basetemp fallback, or an uncleaned `mktemp -d`) breaks COLLECTION for
+# the whole repo the moment a leftover fixture file inside it has a broken
+# import — recurred twice in one session (fix12b's and fix13's own
+# tmp_path-based tests). Setting `norecursedirs` REPLACES pytest's built-in
+# default entirely rather than adding to it — the full default list is
+# repeated here verbatim (*.egg/.*/_darcs/build/CVS/dist/node_modules/
+# venv/{arch}) so this doesn't accidentally start walking node_modules.
+# `tmp*` also excludes the repo's own `tmp/` (typescript-era archive,
+# step0-evidence) from collection — desirable (nothing under there is a
+# real test), stated here since it changes what pytest can ever discover
+# there, not merely a side effect.
+norecursedirs = [
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+    "pytest-of-*",
+    "tmp*",
+]

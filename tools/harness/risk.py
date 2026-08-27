@@ -693,7 +693,22 @@ def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] |
             passed = run.outcome == Outcome.PASS
             detail = f"[{run.outcome.value}] {run.reason.value}: {run.detail}"
             if not passed and disposition == "blocking":
-                result.errors.append(f"surface '{sid}' claim '{claim}': {detail}")
+                # Fix 13b: `detail` alone is a generic label ("proof did
+                # not pass at HEAD") that says nothing about WHY — the
+                # specific assertion, or a runner-internal timeout, lives
+                # only in the raw stdout/stderr the runner captured
+                # (run.output_tail). Without it, a hard error here is a
+                # reason code with no evidence attached: a real failure
+                # investigated once became undiagnosable because the
+                # follow-up re-run overwrote the only other place that
+                # evidence lived (Playwright's test-results/, cleared per
+                # invocation).
+                error_text = f"surface '{sid}' claim '{claim}': {detail}"
+                if run.output_tail:
+                    error_text += f"\n    runner output tail:\n" + "\n".join(
+                        f"    | {line}" for line in run.output_tail.splitlines()
+                    )
+                result.errors.append(error_text)
                 result.ok = False
             result.claims.append(
                 ClaimResult(

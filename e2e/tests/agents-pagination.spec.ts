@@ -104,19 +104,43 @@ test("a viewer can reach the next page using only the keyboard", async ({
     return (await response.json()).total as number;
   };
 
-  // Seed past one page so the "Next" control is enabled, not the disabled
-  // inert span page.tsx renders when there is nothing to page to.
+  // Fix 13b (docs/harness-fixes/13-task-0005-proofs.md follow-up): this
+  // test runs against the SHARED demo workspace (WORKSPACE_ID), the same
+  // one every other e2e spec in this suite reads/writes — the exact
+  // shared-mutable-resource shape "paging through the list reaches every
+  // agent" above already accepts drift for. A `total()` read here can be
+  // stale by the time the page actually loads if something else in the
+  // suite concurrently creates/disposes agents in that same workspace.
+  // review flagged a real divergence between this spec passing in
+  // isolation and failing under `risk.py verify` in the same session;
+  // root cause was NOT confirmed (verify's own error text dropped the
+  // runner output that would have shown it, and a follow-up re-run
+  // destroyed the original failure's artifacts — both now fixed
+  // separately in fix13b). This is a FRAGILITY REDUCTION against the
+  // most plausible mechanism (a `total()` read invalidated by concurrent
+  // activity in the shared workspace), not a confirmed fix for a
+  // diagnosed cause: seed past the boundary with a safety margin, and
+  // re-check once if the Next control isn't there yet — mirroring the
+  // bounded-retry pattern "paging through the list" already uses for the
+  // identical shared-workspace-drift risk.
+  const SAFETY_MARGIN = 3;
   let count = await total();
-  while (count <= PAGE_SIZE) {
+  while (count <= PAGE_SIZE + SAFETY_MARGIN) {
     await agents.create("QA keyboard-pagination seed");
     count += 1;
   }
   expect(count, "precondition: the workspace must exceed one page").toBeGreaterThan(PAGE_SIZE);
 
-  await page.goto("/agents?page=1");
-
   const nextLink = page.getByRole("link", { name: "Next" });
-  await expect(nextLink, "the Next control must be a focusable link, not the disabled span").toBeVisible();
+  let attempt = 0;
+  for (; attempt < 2; attempt += 1) {
+    await page.goto("/agents?page=1");
+    if (await nextLink.isVisible().catch(() => false)) break;
+  }
+  await expect(
+    nextLink,
+    "the Next control must be a focusable link, not the disabled span, even after a retry",
+  ).toBeVisible();
 
   // Keyboard path: focus the control the way Tab would land on it, then
   // activate it with Enter — never a click. `.focus()` is the DOM
