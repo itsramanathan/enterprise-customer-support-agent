@@ -300,6 +300,162 @@ def test_refuses_when_task_agent_is_unset(tmp_path, monkeypatch):
     assert written["gates"]["agentic_loop"]["status"] == "pending"
 
 
+ATTESTATION_ALLOWLIST = """\
+version: 1
+patterns:
+  - '^\\.harness/tasks/TASK-\\d{4}\\.yaml$'
+  - '^docs/dreams/[^/]+\\.md$'
+"""
+
+
+def _write_file(repo: Path, rel_path: str, content: str = "x\n") -> None:
+    path = repo / rel_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _write_task_with_commits(tasks_dir: Path, task_id: str, agent: str | None, commits: list[str]) -> Path:
+    task_path = tasks_dir / f"{task_id}.yaml"
+    task = {
+        "id": task_id,
+        "agent": agent,
+        "gates": {
+            "developer_loop": {"status": "pending", "evidence": None, "ran_at": None},
+            "agentic_loop": {"status": "pending", "evidence": None, "ran_at": None},
+            "browser_qa": {"status": "pending", "evidence": None, "ran_at": None},
+        },
+        "commits": commits,
+        "updated_at": "1970-01-01T00:00:00Z",
+    }
+    task_path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    return task_path
+
+
+def _setup_bounded_range(tmp_path, monkeypatch, *, record_commit: bool, dream_only: bool):
+    """Builds: C0 (base) -> allowlist commit -> C1 (feature.py, "implementation")
+    -> task record commit (commits=[C1] if record_commit else []) -> C2 (either
+    docs/dreams/x.md only, or docs/dreams/x.md + src/x.py).
+
+    Returns (repo, task_path, task_id, base_sha, c1_sha, c2_sha)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(["init", "-q"], repo)
+    _git(["config", "user.email", "t@example.com"], repo)
+    _git(["config", "user.name", "Test"], repo)
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    _git(["add", "."], repo)
+    _git(["commit", "-q", "-m", "base"], repo)
+    base_sha = _head_sha(repo)
+
+    _write_file(repo, ".harness/attestation-paths.yaml", ATTESTATION_ALLOWLIST)
+    _git(["add", "."], repo)
+    _git(["commit", "-q", "-m", "add attestation allowlist"], repo)
+
+    _write_file(repo, "feature.py", "x = 1\n")
+    _git(["add", "."], repo)
+    _git(["commit", "-q", "-m", "implement feature"], repo)
+    c1_sha = _head_sha(repo)
+
+    tasks_dir = repo / ".harness" / "tasks"
+    tasks_dir.mkdir(parents=True)
+    task_id = "TASK-9999"
+    commits = [c1_sha] if record_commit else []
+    task_path = _write_task_with_commits(tasks_dir, task_id, "implementer-agent", commits)
+    _git(["add", "."], repo)
+    _git(["commit", "-q", "-m", "add task file"], repo)
+
+    _write_file(repo, "docs/dreams/x.md")
+    if not dream_only:
+        _write_file(repo, "src/x.py")
+    _git(["add", "."], repo)
+    _git(["commit", "-q", "-m", "post-implementation commit"], repo)
+    c2_sha = _head_sha(repo)
+
+    monkeypatch.setattr(review, "REPO_ROOT", repo)
+    monkeypatch.setattr(review, "TASKS_DIR", tasks_dir)
+    return repo, task_path, task_id, base_sha, c1_sha, c2_sha
+
+
+def test_review_range_bound_to_commits_last_is_accepted_when_fresh(tmp_path, monkeypatch):
+    """11: commits: [C1], HEAD = C2 (attestation-only commit on top) ->
+    --range C0..C1 is accepted; the written head_sha is C1, not C2."""
+    repo, task_path, task_id, base_sha, c1_sha, c2_sha = _setup_bounded_range(
+        tmp_path, monkeypatch, record_commit=True, dream_only=True
+    )
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{base_sha}..{c1_sha}",
+        reviewer="reviewer-agent",
+        evidence="lgtm",
+    )
+
+    assert result.ok is True, result.message
+    written = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert written["gates"]["agentic_loop"]["head_sha"] == c1_sha
+
+
+def test_review_range_bound_to_commits_last_is_refused_when_not_fresh(tmp_path, monkeypatch):
+    """12: same, but the commit after commits[-1] touches src/ too -> refused."""
+    repo, task_path, task_id, base_sha, c1_sha, c2_sha = _setup_bounded_range(
+        tmp_path, monkeypatch, record_commit=True, dream_only=False
+    )
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{base_sha}..{c1_sha}",
+        reviewer="reviewer-agent",
+        evidence="lgtm",
+    )
+
+    assert result.ok is False
+    assert "not fresh" in result.message, result.message
+    written = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert written["gates"]["agentic_loop"]["status"] == "pending"
+
+
+def test_review_range_refused_when_commits_is_empty(tmp_path, monkeypatch):
+    """13: commits: [], --range C0..C1 with HEAD = C2 -> refused, message says
+    to record implementation commits on the task first."""
+    repo, task_path, task_id, base_sha, c1_sha, c2_sha = _setup_bounded_range(
+        tmp_path, monkeypatch, record_commit=False, dream_only=True
+    )
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{base_sha}..{c1_sha}",
+        reviewer="reviewer-agent",
+        evidence="lgtm",
+    )
+
+    assert result.ok is False
+    assert "record" in result.message and "commits" in result.message
+
+
+def test_review_range_refused_when_head_is_neither_anchor(tmp_path, monkeypatch):
+    """14: --range C0..Cx where Cx is neither current HEAD nor commits[-1]
+    -> refused."""
+    repo, task_path, task_id, base_sha, c1_sha, c2_sha = _setup_bounded_range(
+        tmp_path, monkeypatch, record_commit=True, dream_only=True
+    )
+
+    result = review.write_verdict(
+        task_id=task_id,
+        verdict="pass",
+        range_str=f"{base_sha}..{base_sha}",
+        reviewer="reviewer-agent",
+        evidence="lgtm",
+    )
+
+    assert result.ok is False
+    assert "commits[-1]" in result.message, result.message
+    written = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert written["gates"]["agentic_loop"]["status"] == "pending"
+
+
 def test_end_to_end_review_output_is_accepted_by_gate_is_valid_pass(tmp_path, monkeypatch):
     """The seam that broke in production: two components tested in
     isolation (review.py asserts the fields it writes; provenance tests
