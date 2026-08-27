@@ -1,5 +1,5 @@
 import { Client } from "pg";
-import { databaseUrl } from "./fixtures";
+import { databaseFingerprint, databaseUrl } from "./fixtures";
 
 // Refuse to start rather than leak.
 //
@@ -15,6 +15,7 @@ import { databaseUrl } from "./fixtures";
 // leak-then-complain into refuse-to-start.
 export default async function globalSetup(): Promise<void> {
   const dsn = databaseUrl();
+  const fingerprint = databaseFingerprint();
   const client = new Client({ connectionString: dsn });
   try {
     await client.connect();
@@ -23,9 +24,13 @@ export default async function globalSetup(): Promise<void> {
     // connection and knows nothing about this schema. Touch the table
     // teardown actually deletes from.
     await client.query("SELECT 1 FROM agents LIMIT 1");
+    // fix 08: log the fingerprint, never the DSN (it carries a password) —
+    // enough for a developer to confirm which database the suite is about
+    // to run against.
+    console.log(`e2e preflight: connected to ${fingerprint}`);
   } catch (err) {
     throw new Error(
-      `e2e preflight: cannot reach the agents table at ${dsn}.\n\n` +
+      `e2e preflight: cannot reach the agents table at ${fingerprint}.\n\n` +
         "Every spec in this suite creates agents and deletes them again on teardown; without a " +
         "working connection the run would leak a row per test and only report the failure " +
         "afterwards, so it is refused up front.\n\n" +

@@ -516,8 +516,70 @@ python3 -m tools.harness.retrieve reconcile TASK-NNNN --range BASE..HEAD
 
 `POSTGRES_PORT` lives in the repo-root `.env`, which is what `docker-compose.yml`
 interpolates and what `e2e/playwright.config.ts` loads. One value configures
-the stack and everything that talks to it. The Python side still reads
-`DATABASE_URL` only — an open gap, see §10.
+the stack and everything that talks to it — the Python side resolves through
+it too now (fix 08, §9a).
+
+---
+
+## 9a. Configuration resolution (fix 08)
+
+Before this fix there were three independent database-endpoint resolvers —
+`api/config.py`'s `Settings` (a literal default DSN, wrong port unless
+`DATABASE_URL` was exported), `tools/harness/gate.py`'s
+`_compose_database_url` (read `POSTGRES_PORT` correctly), and
+`e2e/fixtures.ts`'s `databaseUrl()` (also correct) — and `tests/api/
+conftest.py`'s infra fixtures inherited `Settings`'s wrong one, so a clean
+checkout with a non-default `POSTGRES_PORT` in `.env` needed `DATABASE_URL`
+exported by hand before `pytest tests/api` could reach the compose Postgres
+at all.
+
+`Settings` is now the one place precedence lives; every other consumer reads
+through it (or, for the TypeScript side, a copy pinned equal to it by test —
+see below). Highest precedence first:
+
+1. **explicit constructor argument** — `Settings(database_url=...)`
+2. **process environment** — `DATABASE_URL`, `POSTGRES_PORT`
+3. **repo-root `.env`** — resolved from `api/config.py`'s own `__file__`
+   (`REPO_ROOT = Path(__file__).resolve().parents[3]`), not the process's
+   CWD, so `pytest` run from any directory sees the same file
+   `docker-compose.yml` interpolates and `e2e/playwright.config.ts` loads
+4. **compose defaults** — `COMPOSE_POSTGRES_DEFAULTS` (the literal
+   user/password/db `docker-compose.yml`'s postgres service declares) with
+   `POSTGRES_PORT` substituted into the published host port
+
+Levels 2-4 are pydantic-settings' own source ordering (init > env > dotenv >
+default); a `model_validator(mode="after")` supplies level 4 only when
+`database_url` is still unset after all three.
+
+**`gate.py`** deletes `_compose_database_url`/`_env_file_value` entirely and
+imports `Settings`; `observe_conditions()`'s `database_url` parameter IS
+precedence level 1 (an explicit override), and absent that it constructs a
+bare `Settings()` for levels 2-4. **`tests/api/conftest.py`**'s
+`infra_settings` fixture is unchanged in shape — it resolves correctly now
+because `Settings` does.
+
+**Fingerprint, never the DSN.** `Settings.database_fingerprint` is
+`host:port/dbname` plus the first 8 hex characters of `sha256(database_url)`
+— enough to tell two endpoints apart in a log or a committed ledger record
+without ever writing a password into either. `observe_conditions()` records
+it in the conditions dict it returns; `conftest.py`'s SKIPPED-BLOCKING
+message prints it instead of `settings.database_url!r`.
+`tests/harness/test_gate_uses_settings.py` asserts both, plus that no string
+`observe_conditions()` or that SKIPPED-BLOCKING message produces ever
+contains a real password.
+
+**e2e parity.** `e2e/fixtures.ts` cannot import a Python module, so it keeps
+its own `DEFAULT_DATABASE_URL` template — but
+`tests/invariants/test_database_resolver_parity.py` parses that template out
+of the TypeScript source with a regex and asserts it renders identically to
+`render_compose_database_url()` (the one function that turns
+`COMPOSE_POSTGRES_DEFAULTS` into a DSN) for the same port. The two copies
+cannot drift silently; a change to one side that is not mirrored on the
+other fails this test.
+
+`e2e/fixtures.ts` also gains `databaseFingerprint()` (same algorithm:
+`host:port/pathname` plus `sha256(dsn)`'s first 8 hex characters), logged by
+`e2e/global-setup.ts`'s preflight instead of the raw DSN.
 
 ---
 
@@ -531,7 +593,7 @@ Full detail in `docs/harness-defects-2026-08-26.md`. Status after this session:
 | D2 | mutation-surface rule punished strengthening a test | **fixed**, two layers |
 | D3 | `retrieve.py TASK-NNNN` and `reconcile` do not parse | **fixed** (fix 06) |
 | D4 | one bad import zeroes Playwright's suite-wide collection | open, mitigated by an honest message |
-| D5 | Python side needs `DATABASE_URL` passed by hand | half-fixed — `gate.py`'s conditions probe now reads `.env`; `pytest`'s infra tests still do not |
+| D5 | Python side needs `DATABASE_URL` passed by hand | **fixed** (fix 08) |
 | D6 | gate freshness has a half-life of one commit | open, by design |
 | D6a | re-stamping a stale gate means re-reviewing everything since | open |
 | D7 | `risk.py verify` strips YAML comments | **fixed** (fix 07) |

@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 import re
 import shutil
 import subprocess
@@ -54,6 +53,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from enterprise_support_agent.api.config import Settings
 from tools.harness import _gate_provenance
 from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
@@ -330,8 +330,20 @@ def observe_conditions(database_url: str | None = None) -> dict[str, Any]:
     never come back as an empty reading: a silent zero makes "nothing leaked"
     and "nothing was measured" identical in the ledger, which is the ambiguity
     this was written to remove.
+
+    Fix 08: the DSN itself is resolved through `Settings`, the one place
+    precedence (constructor arg -> env -> repo-root .env -> compose defaults)
+    lives — `database_url` here IS that constructor-arg override (level 1);
+    absent that, `Settings()` resolves levels 2-4 on its own. No second
+    `POSTGRES_PORT`/`.env` reader exists in this file any more.
     """
-    dsn = database_url or os.environ.get("DATABASE_URL") or _compose_database_url()
+    settings = Settings(database_url=database_url) if database_url else Settings()
+    # database_url is Optional only so Settings' own fallback validator can
+    # fill it (see config.py's _fill_database_url); by construction time it
+    # is always a str.
+    assert settings.database_url is not None, "Settings().database_url unset after validation"
+    dsn: str = settings.database_url
+    fingerprint = settings.database_fingerprint
 
     try:
         import asyncio
@@ -363,54 +375,10 @@ def observe_conditions(database_url: str | None = None) -> dict[str, Any]:
             "available": False,
             "reason": f"could not read row counts from {_redact(dsn)}: {exc.__class__.__name__}: {exc}",
             "row_counts": {},
+            "fingerprint": fingerprint,
         }
 
-    return {"available": True, "dsn": _redact(dsn), "row_counts": counts}
-
-
-def _env_file_value(key: str) -> str | None:
-    """Read one key from the repo-root `.env` — the file docker-compose.yml
-    interpolates and e2e/playwright.config.ts loads.
-
-    A tiny reader rather than a dependency: this runs inside the gate, and a
-    gate that cannot start because a parsing library is missing is a worse
-    failure than the one being fixed. Handles `KEY=value`, optional quotes,
-    comments and blank lines; anything more exotic belongs in a real .env
-    library and does not appear in this repo's file.
-    """
-    env_file = REPO_ROOT / ".env"
-    if not env_file.exists():
-        return None
-    try:
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            name, _, value = line.partition("=")
-            if name.strip() == key:
-                return value.strip().strip("\"'") or None
-    except OSError:
-        return None
-    return None
-
-
-def _compose_database_url() -> str:
-    """The compose Postgres, with the published host port resolved the same way
-    everything else in this repo resolves it.
-
-    Order: an explicitly exported POSTGRES_PORT wins (someone pointing at a
-    different database for one run must not be silently redirected), then the
-    repo-root `.env`, then the compose-file default.
-
-    Reading `.env` matters more than it looks. Without it, a developer who has
-    never exported POSTGRES_PORT gets no observable conditions, and
-    `_write_results` downgrades a browser_qa run that genuinely passed to
-    `fail` — the conditions gate producing a false failure in the code added to
-    make conditions trustworthy. That is D5 recreated, and this is the same fix
-    playwright.config.ts already carries.
-    """
-    port = os.environ.get("POSTGRES_PORT") or _env_file_value("POSTGRES_PORT") or "5432"
-    return f"postgresql://support_agent:support_agent_dev_only@localhost:{port}/support_agent"
+    return {"available": True, "dsn": _redact(dsn), "row_counts": counts, "fingerprint": fingerprint}
 
 
 def _redact(dsn: str) -> str:

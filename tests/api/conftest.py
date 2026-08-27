@@ -53,8 +53,11 @@ def infra_settings() -> Settings:
 
 
 def _skip_blocking(request: pytest.FixtureRequest, settings: Settings, exc: BaseException) -> None:
+    # database_fingerprint, not database_url: this message is printed to the
+    # terminal and can end up in CI logs / evidence — never the DSN, which
+    # carries a password (fix 08 §5, redaction).
     message = (
-        f"SKIPPED-BLOCKING: compose Postgres unavailable at {settings.database_url!r} "
+        f"SKIPPED-BLOCKING: compose Postgres unavailable at {settings.database_fingerprint} "
         f"({exc.__class__.__name__}: {exc}). Run `docker compose up -d --build` and retry — "
         "this is not a pass, it is an unproven infra claim."
     )

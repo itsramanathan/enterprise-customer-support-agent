@@ -2,11 +2,35 @@
 `.harness/product_build_memory.md` §6). Every value the process needs comes
 through `Settings`; nothing reads `os.environ` anywhere else in `api/`.
 
+`Settings` is also the ONE place that resolves the database endpoint (fix 08,
+closing the remainder of D5 and review point #4). `tools/harness/gate.py`,
+`tests/api/conftest.py`, and everything else that used to guess at a DSN now
+import `Settings` and read `.database_url`/`.database_fingerprint` instead of
+maintaining a second resolver. Precedence, highest first:
+
+  1. explicit constructor argument (`Settings(database_url=...)`)
+  2. process environment (`DATABASE_URL`, `POSTGRES_PORT`)
+  3. repo-root `.env` (resolved from this file's location via `__file__`, so
+     it is found the same way regardless of the process's CWD — `pytest` run
+     from a subdirectory sees the same file `docker-compose.yml` and
+     `e2e/playwright.config.ts` do)
+  4. compose defaults (`COMPOSE_POSTGRES_DEFAULTS`) with `POSTGRES_PORT`
+     substituted into the published host port
+
+`e2e/fixtures.ts` keeps its own TypeScript copy of the compose defaults (a
+second language can't import this module), but
+`tests/invariants/test_database_resolver_parity.py` parses the TS default DSN
+template and asserts it renders identically to `COMPOSE_POSTGRES_DEFAULTS`
+here, so the two copies cannot drift silently.
+
 Env vars:
   ENVIRONMENT             development | test | staging | production (default: development)
-  DATABASE_URL            Plain PostgreSQL DSN, e.g. postgresql://user:pass@host:5432/db
-                           (default matches docker-compose.yml's postgres service:
-                           postgresql://support_agent:support_agent_dev_only@localhost:5432/support_agent)
+  DATABASE_URL            Plain PostgreSQL DSN, e.g. postgresql://user:pass@host:5432/db.
+                           Unset: filled from COMPOSE_POSTGRES_DEFAULTS with POSTGRES_PORT applied
+                           (see precedence above).
+  POSTGRES_PORT           Host port docker-compose.yml publishes postgres on (default: 5432).
+                           Only consulted when DATABASE_URL is unset at every higher precedence
+                           level — an explicit DATABASE_URL is never rewritten to use this port.
   REDIS_URL               Redis DSN, e.g. redis://host:6379/0 (default: redis://localhost:6379/0)
   CORS_ALLOWED_ORIGINS    Comma-separated origins (default: http://localhost:3000,http://localhost:5173)
   SESSION_SECRET          HMAC-SHA256 signing secret for `ecsa_session` (spec §1), minimum 32
@@ -26,12 +50,45 @@ call site.
 """
 from __future__ import annotations
 
+import hashlib
 from enum import Enum
 from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Request
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# api/config.py -> api/ -> enterprise_support_agent/ -> src/ -> repo root.
+# Absolute, computed from this file's own location rather than the process's
+# CWD, so `pytest` (or anything else) run from any directory resolves the
+# same repo-root `.env` docker-compose.yml and e2e/playwright.config.ts read.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = REPO_ROOT / ".env"
+
+# The literal user/password/db docker-compose.yml's postgres service
+# declares. One constant: gate.py and this module both render a DSN from it
+# rather than each holding their own copy of the same string.  e2e/fixtures.ts
+# necessarily keeps its own TypeScript copy (a different language cannot
+# import this module) — see the module docstring and
+# tests/invariants/test_database_resolver_parity.py, which pins the two to
+# agree.
+COMPOSE_POSTGRES_DEFAULTS: dict[str, str] = {
+    "user": "support_agent",
+    "password": "support_agent_dev_only",
+    "host": "localhost",
+    "db": "support_agent",
+}
+
+
+def render_compose_database_url(port: int) -> str:
+    """The compose Postgres DSN for a given published host port. The only
+    place `COMPOSE_POSTGRES_DEFAULTS` is turned into a connection string —
+    `Settings`'s fallback and the e2e-parity test both call this rather than
+    building the f-string a second time."""
+    d = COMPOSE_POSTGRES_DEFAULTS
+    return f"postgresql://{d['user']}:{d['password']}@{d['host']}:{port}/{d['db']}"
 
 
 class Environment(str, Enum):
@@ -42,10 +99,18 @@ class Environment(str, Enum):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(ENV_FILE), extra="ignore")
 
     environment: Environment = Environment.development
-    database_url: str = "postgresql://support_agent:support_agent_dev_only@localhost:5432/support_agent"
+    # Host port docker-compose.yml publishes postgres on. Only consulted by
+    # the database_url fallback below when DATABASE_URL is unset at every
+    # higher-precedence level.
+    postgres_port: int = 5432
+    # Unset by default; filled by _fill_database_url below from
+    # COMPOSE_POSTGRES_DEFAULTS + postgres_port. An explicit constructor
+    # argument or DATABASE_URL (env or .env) short-circuits the fallback —
+    # see the module docstring's precedence order.
+    database_url: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     cors_allowed_origins_raw: str = Field(
         default="http://localhost:3000,http://localhost:5173",
@@ -59,9 +124,40 @@ class Settings(BaseSettings):
     # keyword in tests, since extra="ignore" swallows the mismatch silently.
     default_agent_model_id: str | None = None
 
+    @model_validator(mode="after")
+    def _fill_database_url(self) -> "Settings":
+        """Precedence level 4: only reached when DATABASE_URL was unset at
+        every level pydantic-settings already resolved for us (constructor
+        kwarg, process env, repo-root .env) — those all set database_url
+        directly, and pydantic-settings's own source ordering (init > env >
+        dotenv > default) means this validator only ever sees None when none
+        of them provided a value."""
+        if not self.database_url:
+            self.database_url = render_compose_database_url(self.postgres_port)
+        return self
+
     @property
     def cors_allowed_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allowed_origins_raw.split(",") if origin.strip()]
+
+    @property
+    def database_fingerprint(self) -> str:
+        """`host:port/dbname` plus the first 8 hex characters of
+        sha256(database_url) — enough to tell two endpoints apart in
+        evidence/logs without ever writing a password (or the rest of the
+        DSN) into a committed ledger record."""
+        # database_url is Optional only so pydantic-settings can leave it
+        # unset for _fill_database_url to fill (levels 2-4 of the precedence
+        # order); by the time any Settings instance is constructed, that
+        # validator has already run and guaranteed a str. Asserted, not
+        # silently narrowed, so a future refactor that skips the validator
+        # fails loudly here instead of producing a fingerprint of "None".
+        database_url = self.database_url
+        assert database_url is not None, "database_url unset after _fill_database_url ran"
+        parts = urlsplit(database_url)
+        location = f"{parts.hostname}:{parts.port}{parts.path}"
+        digest = hashlib.sha256(database_url.encode("utf-8")).hexdigest()[:8]
+        return f"{location}#{digest}"
 
 
 @lru_cache

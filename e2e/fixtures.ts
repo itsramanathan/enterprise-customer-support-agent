@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { test, expect, request, type Page } from "@playwright/test";
 import { Client } from "pg";
 
@@ -28,6 +29,18 @@ const DEFAULT_DATABASE_URL = `postgresql://support_agent:support_agent_dev_only@
 
 export function databaseUrl(): string {
   return process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
+}
+
+// Same algorithm as Settings.database_fingerprint (fix 08,
+// src/enterprise_support_agent/api/config.py): host:port/dbname plus the
+// first 8 hex characters of sha256(dsn) — never the DSN itself, which
+// carries a password and must not land in a log or a committed evidence
+// block. Used by global-setup.ts's preflight log line.
+export function databaseFingerprint(): string {
+  const dsn = databaseUrl();
+  const url = new URL(dsn);
+  const digest = createHash("sha256").update(dsn).digest("hex").slice(0, 8);
+  return `${url.hostname}:${url.port}${url.pathname}#${digest}`;
 }
 
 // Creates a fresh agent via the real UI (POST /workspaces/{id}/agents under the hood) and
