@@ -445,25 +445,34 @@ def _dump_yaml(path: Path, data: Any) -> None:
         yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True, width=88)
 
 
-def run_gates_for_task(task_id: str, dry_run: bool = False) -> dict[str, GateResult]:
+def run_gates_for_task(
+    task_id: str, dry_run: bool = False, *, tasks_dir: Path | None = None
+) -> dict[str, GateResult]:
+    """`tasks_dir` overrides the module-level `TASKS_DIR` (default: this
+    repo's `.harness/tasks`) — needed so `main()`'s `--harness-dir` can
+    point the task-record LOAD/WRITE at a temp harness for testing. The
+    dev/agentic/browser-qa gates themselves still run against THIS repo's
+    actual code (REPO_ROOT) regardless — a fixture harness relocates the
+    LEDGER, not the codebase being gated."""
     results = {
         "developer_loop": run_developer_loop(dry_run),
         "agentic_loop": run_agentic_loop(dry_run),
         "browser_qa": run_browser_qa(dry_run),
     }
     if not dry_run:
-        _write_results(task_id, results)
+        _write_results(task_id, results, tasks_dir=tasks_dir)
     return results
 
 
-def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
+def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: Path | None = None) -> None:
     """Write gate.py-owned gates (developer_loop, browser_qa) with full
     provenance. agentic_loop is deliberately NEVER written here — review.py
     is its sole sanctioned writer (SCHEMA.yaml, M2). Whatever is already on
     disk for agentic_loop (a real verdict, or still `pending`) is left
     untouched, so gate.py can never clobber a review that already ran, and
     can never manufacture one that didn't."""
-    task_path = TASKS_DIR / f"{task_id}.yaml"
+    tasks_dir = tasks_dir or TASKS_DIR
+    task_path = tasks_dir / f"{task_id}.yaml"
     if not task_path.exists():
         raise FileNotFoundError(f"no task file at {task_path}")
     task = load_yaml(task_path)
@@ -475,7 +484,15 @@ def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
     # change, including a tracked file a test command actually modified,
     # still does. See _gate_provenance.tree_is_clean's docstring — this is
     # the fix for the tree_clean sibling of the head_sha ancestry bug.
-    ledger_relpath = str((TASKS_DIR / f"{task_id}.yaml").relative_to(REPO_ROOT))
+    try:
+        ledger_relpath = str(task_path.relative_to(REPO_ROOT))
+    except ValueError:
+        # tasks_dir points outside REPO_ROOT (a fixture harness in a temp
+        # dir) — tree_is_clean's ignore_path only makes sense relative to
+        # the repo git status is read against, so there's nothing to
+        # ignore-exempt in that case; the tree_clean check below still
+        # runs, just without that one exemption.
+        ledger_relpath = None
     tree_clean = _gate_provenance.tree_is_clean(REPO_ROOT, ignore_path=ledger_relpath)
     implementer = task.get("agent")
     for gate_name in _GATE_PY_OWNED_GATES:
@@ -519,7 +536,7 @@ def _write_results(task_id: str, results: dict[str, GateResult]) -> None:
     _dump_yaml(task_path, task)
 
 
-def _required_gates_pass_fresh(task_id: str) -> tuple[bool, str]:
+def _required_gates_pass_fresh(task_id: str, *, tasks_dir: Path | None = None) -> tuple[bool, str]:
     """Fail-closed evaluation of a task's recorded gates against the ledger
     on disk (post-write). Every one of the three required gates must be a
     GENUINE pass per `_gate_provenance.gate_is_valid_pass` — the single
@@ -528,7 +545,8 @@ def _required_gates_pass_fresh(task_id: str) -> tuple[bool, str]:
     provenance field, a stale head_sha, or (for agentic_loop) a
     self-reviewed or diff_sha256-mismatched verdict all fail this check.
     Returns (ok, human-readable reason)."""
-    task_path = TASKS_DIR / f"{task_id}.yaml"
+    tasks_dir = tasks_dir or TASKS_DIR
+    task_path = tasks_dir / f"{task_id}.yaml"
     task = load_yaml(task_path)
     current_head = _gate_provenance.current_head_sha(REPO_ROOT)
     reasons: list[str] = []
@@ -548,10 +566,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print what would run without running it or writing the task file",
     )
+    parser.add_argument(
+        "--harness-dir",
+        type=Path,
+        default=None,
+        help="Path to a .harness directory (default: this repo's .harness). "
+        "Exists so tests can point the task-record load/write at a fixture "
+        "tree; the gates themselves still run against this repo's own code.",
+    )
     args = parser.parse_args(argv)
+    tasks_dir = (args.harness_dir / "tasks") if args.harness_dir else None
 
     try:
-        results = run_gates_for_task(args.task_id, dry_run=args.dry_run)
+        results = run_gates_for_task(args.task_id, dry_run=args.dry_run, tasks_dir=tasks_dir)
     except DuplicateKeyError as exc:
         # Fix 03 §5: a tool must never write into a record it could not
         # load faithfully.
@@ -566,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    ok, reason = _required_gates_pass_fresh(args.task_id)
+    ok, reason = _required_gates_pass_fresh(args.task_id, tasks_dir=tasks_dir)
     if not ok:
         print(f"GATE FAILED (fail-closed): {reason}")
         return 1

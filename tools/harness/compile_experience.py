@@ -110,8 +110,13 @@ def _has_failed_gate(task: dict[str, Any]) -> bool:
     return any((gate or {}).get("status") == "fail" for gate in gates.values())
 
 
-def compile_experience(task_id: str) -> Path | None:
-    task_path = TASKS_DIR / f"{task_id}.yaml"
+def compile_experience(task_id: str, *, tasks_dir: Path | None = None) -> Path | None:
+    """`tasks_dir` overrides the module-level `TASKS_DIR` (default: this
+    repo's `.harness/tasks`) — needed so `main()`'s `--harness-dir` can
+    point this at a temp harness for testing, without every OTHER caller
+    (or the module-level default) needing to change."""
+    tasks_dir = tasks_dir or TASKS_DIR
+    task_path = tasks_dir / f"{task_id}.yaml"
     if not task_path.exists():
         raise FileNotFoundError(f"no task file at {task_path}")
     task = load_yaml(task_path)
@@ -163,9 +168,17 @@ def compile_experience(task_id: str) -> Path | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task_id", help="e.g. TASK-0001")
+    parser.add_argument(
+        "--harness-dir",
+        type=Path,
+        default=None,
+        help="Path to a .harness directory (default: this repo's .harness). "
+        "Exists so tests can point this at a fixture tree.",
+    )
     args = parser.parse_args(argv)
+    tasks_dir = (args.harness_dir / "tasks") if args.harness_dir else None
     try:
-        compile_experience(args.task_id)
+        compile_experience(args.task_id, tasks_dir=tasks_dir)
     except DuplicateKeyError as exc:
         # Fix 03 §5: a tool must never write into a record it could not
         # load faithfully — including a new candidate derived FROM one.

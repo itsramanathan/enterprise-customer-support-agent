@@ -102,15 +102,22 @@ def write_verdict(
     reviewer: str,
     evidence: str | None = None,
     cwd: Path | None = None,
+    tasks_dir: Path | None = None,
 ) -> ReviewResult:
     """Validate and, only if every check passes, write `gates.agentic_loop`
-    for `task_id`. Never writes anything on a refusal path."""
+    for `task_id`. Never writes anything on a refusal path.
+
+    `tasks_dir` overrides the module-level `TASKS_DIR` (default: this
+    repo's `.harness/tasks`) — needed so `main()`'s `--repo-root` can point
+    this at a temp harness for testing, without every OTHER caller (or the
+    module-level default) needing to change."""
     cwd = cwd or REPO_ROOT
+    tasks_dir = tasks_dir or TASKS_DIR
 
     if verdict not in VALID_VERDICTS:
         return ReviewResult(False, f"refuse: verdict must be one of {VALID_VERDICTS}, got {verdict!r}")
 
-    task_path = TASKS_DIR / f"{task_id}.yaml"
+    task_path = tasks_dir / f"{task_id}.yaml"
     if not task_path.exists():
         return ReviewResult(False, f"refuse: no task file at {task_path}")
     try:
@@ -244,15 +251,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--range", required=True, dest="range_str", help="BASE..HEAD")
     parser.add_argument("--reviewer", required=True, help="reviewer id; must differ from the task's `agent`")
     parser.add_argument("--evidence", default=None, help="reviewer's written verdict text")
+    parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=None,
+        help="Repo root whose .harness/tasks the task record lives under (default: this repo). "
+        "Exists so tests can point this at a fixture tree.",
+    )
     args = parser.parse_args(argv)
 
+    tasks_dir = (args.repo_root / ".harness" / "tasks") if args.repo_root else None
     result = write_verdict(
         task_id=args.task_id,
         verdict=args.verdict,
         range_str=args.range_str,
         reviewer=args.reviewer,
         evidence=args.evidence,
+        cwd=args.repo_root,
+        tasks_dir=tasks_dir,
     )
+    # Every OTHER message here already went to stdout (existing convention);
+    # a refusal specifically also goes to stderr, since fix 03 §5's contract
+    # ("refuse: ..., write nothing") is meant to be checkable the same way
+    # for every tool under tools/harness/, not just the ones that already
+    # used stderr.
+    if not result.ok:
+        print(result.message, file=sys.stderr)
     print(result.message)
     return 0 if result.ok else 1
 

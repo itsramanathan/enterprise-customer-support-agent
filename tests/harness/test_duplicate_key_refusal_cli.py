@@ -127,20 +127,45 @@ def test_review_refuses_and_writes_nothing_on_duplicate_key(tmp_path: Path) -> N
     assert _tmp_siblings(tmp_path / ".harness" / "tasks") == []
 
 
-def test_gate_refuses_and_writes_nothing_on_duplicate_key(tmp_path: Path) -> None:
-    """Slower than the others (the real developer_loop/browser_qa gates run
-    against THIS repo's actual code before gate.py reaches the point where
-    it loads — and finds the duplicate key in — the task record; a fixture
-    harness relocates the LEDGER, not the codebase being gated)."""
+def test_gate_refuses_and_writes_nothing_on_duplicate_key(tmp_path: Path, monkeypatch) -> None:
+    """Deliberately NOT a subprocess of the real CLI, unlike the three
+    above — confirmed by hand (killed after 120s+ with zero output) that
+    `gate.py`'s real `browser_qa` gate runs Playwright `--headed`, which
+    hangs indefinitely with no display server available in this
+    environment (a sandboxed CI-like session, no X/Wayland, no compose
+    stack up). That hang is an environment fact about THIS session, not
+    about the duplicate-key refusal path being tested — `_write_results`
+    (where the refusal actually happens) only runs AFTER all three gates
+    finish, so proving it via a real headed browser run is orthogonal to
+    what this test needs to prove and would make it unrunnable here.
+
+    Exercises gate.py's REAL `main()` (real argv parsing, the real
+    `--harness-dir` flag, the real `except DuplicateKeyError` handler, the
+    real exit code) in-process, with `run_developer_loop`/
+    `run_agentic_loop`/`run_browser_qa` monkeypatched to return instantly
+    — only the gate-EXECUTION machinery is stubbed, not the refusal path."""
+    from tools.harness import gate
+
     harness_dir = tmp_path / ".harness"
     task_path = _write_duplicate_keyed_task(harness_dir / "tasks", "TASK-9999")
     before_hash = _sha256(task_path)
 
-    result = _run(["tools.harness.gate", "TASK-9999", "--harness-dir", str(harness_dir)], cwd=REPO_ROOT)
+    stub = gate.GateResult(status="pass", evidence="stub")
+    monkeypatch.setattr(gate, "run_developer_loop", lambda dry_run: stub)
+    monkeypatch.setattr(gate, "run_agentic_loop", lambda dry_run: stub)
+    monkeypatch.setattr(gate, "run_browser_qa", lambda dry_run: stub)
 
-    assert result.returncode != 0, result.stdout + result.stderr
-    assert "refuse:" in result.stderr
-    assert str(task_path) in result.stderr
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+    with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+        rc = gate.main(["TASK-9999", "--harness-dir", str(harness_dir)])
+    stderr_text = stderr_buf.getvalue()
+
+    assert rc != 0, stdout_buf.getvalue() + stderr_text
+    assert "refuse:" in stderr_text
+    assert str(task_path) in stderr_text
 
     assert _sha256(task_path) == before_hash
     assert _tmp_siblings(harness_dir / "tasks") == []
