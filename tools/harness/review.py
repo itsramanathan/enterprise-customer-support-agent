@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tools.harness import _gate_provenance
+from tools.harness._cli_ids import non_blank_id
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -107,6 +108,19 @@ def write_verdict(
 
     if verdict not in VALID_VERDICTS:
         return ReviewResult(False, f"refuse: verdict must be one of {VALID_VERDICTS}, got {verdict!r}")
+
+    # Fix 14: defense in depth. main()'s argparse `type=non_blank_id`
+    # already refuses an empty/whitespace --reviewer at the CLI boundary
+    # — this check exists because write_verdict is called IN-PROCESS by
+    # tests and other callers that never go through argparse at all. The
+    # bug this closes: an empty reviewer used to sail straight through to
+    # `task.setdefault("gates", {})["agentic_loop"]["reviewer"] = reviewer`
+    # below, writing `reviewer: ''` into the ledger. Stripped here (not
+    # just rejected) so the self-review comparison right below compares
+    # the same normalised form review.main()'s CLI path would.
+    if not reviewer or not reviewer.strip():
+        return ReviewResult(False, f"refuse: --reviewer must be a non-empty, non-whitespace id, got {reviewer!r}")
+    reviewer = reviewer.strip()
 
     task_path = tasks_dir / f"{task_id}.yaml"
     if not task_path.exists():
@@ -245,7 +259,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("task_id", help="e.g. TASK-0001")
     parser.add_argument("--verdict", required=True, choices=list(VALID_VERDICTS))
     parser.add_argument("--range", required=True, dest="range_str", help="BASE..HEAD")
-    parser.add_argument("--reviewer", required=True, help="reviewer id; must differ from the task's `agent`")
+    parser.add_argument(
+        "--reviewer",
+        required=True,
+        type=non_blank_id,
+        help="reviewer id; must differ from the task's `agent`",
+    )
     parser.add_argument("--evidence", default=None, help="reviewer's written verdict text")
     parser.add_argument(
         "--repo-root",

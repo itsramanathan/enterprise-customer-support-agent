@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness._assertions import classify_amendment
+from tools.harness._cli_ids import non_blank_id
 from tools.harness._proof_runner import Outcome, ReasonCode, _proof_file, proof_kind_for, run_proof
 from tools.harness._store import load_yaml
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
@@ -895,11 +896,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     lint_p = sub.add_parser("lint", help="check a risk yaml is internally consistent")
-    lint_p.add_argument("target", help="TASK-NNNN or a path to a *.risk.yaml file")
+    lint_p.add_argument("target", type=non_blank_id, help="TASK-NNNN or a path to a *.risk.yaml file")
     lint_p.set_defaults(func=_cmd_lint)
 
     verify_p = sub.add_parser("verify", help="check every evidence row's proof actually passes at HEAD")
-    verify_p.add_argument("target", help="TASK-NNNN or a path to a *.risk.yaml file")
+    verify_p.add_argument("target", type=non_blank_id, help="TASK-NNNN or a path to a *.risk.yaml file")
     verify_p.add_argument("--dry-run", action="store_true", help="don't write verified_sha back to the file")
     verify_p.set_defaults(func=_cmd_verify)
 

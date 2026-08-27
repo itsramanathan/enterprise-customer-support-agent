@@ -57,6 +57,7 @@ from typing import Any
 
 from enterprise_support_agent.api.config import Settings
 from tools.harness import _gate_provenance
+from tools.harness._cli_ids import non_blank_id
 from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
 from tools.harness._store import load_yaml
@@ -602,7 +603,7 @@ def _required_gates_pass_fresh(task_id: str, *, tasks_dir: Path | None = None) -
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task_id", help="e.g. TASK-0001")
+    parser.add_argument("task_id", type=non_blank_id, help="e.g. TASK-0001")
     parser.add_argument(
         "--dry-run",
         action="store_true",

@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.harness._cli_ids import non_blank_id, non_blank_range
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
@@ -533,7 +534,7 @@ def build_retrieve_parser() -> argparse.ArgumentParser:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("task_id", nargs="?", help="Task id, e.g. TASK-0002")
+    parser.add_argument("task_id", nargs="?", type=non_blank_id, help="Task id, e.g. TASK-0002")
     parser.add_argument("--files", nargs="+", default=None, help="Explicit file paths instead of a task id")
     parser.add_argument("--diff", metavar="BASE..HEAD", default=None, help="retrieve against actual git diff")
     parser.add_argument("--repo", type=Path, default=REPO_ROOT)
@@ -546,8 +547,8 @@ def build_reconcile_parser() -> argparse.ArgumentParser:
         prog="retrieve reconcile",
         description="Reconcile predicted_files against actually-changed files at completion.",
     )
-    parser.add_argument("task_id")
-    parser.add_argument("--range", required=True, help="BASE..HEAD")
+    parser.add_argument("task_id", type=non_blank_id)
+    parser.add_argument("--range", required=True, type=non_blank_range, help="BASE..HEAD")
     parser.add_argument("--repo", type=Path, default=REPO_ROOT)
     parser.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR)
     parser.add_argument(
