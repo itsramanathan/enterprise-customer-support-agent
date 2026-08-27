@@ -55,8 +55,6 @@ _IMPORT_RE = re.compile(r"""from\s+["']([^"']+)["']""")
 _API_CLIENT_CALL_RE = re.compile(r"\bapiClient\.\w+\(")
 _LOCAL_EXTENSIONS = (".tsx", ".ts")
 _GOTO_CALL_RE = re.compile(r"\bpage\.goto\s*\(([^)]*)\)")
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
 _SKIP_BLOCK_START_RE = re.compile(r"\b(?:test|describe|it)\.(?:skip|fixme)\s*\(")
 
 
@@ -171,13 +169,52 @@ def page_renders_persisted_data(source_file: Path, src_root: Path) -> bool:
 
 def _strip_comments(text: str) -> str:
     """Removes `/* ... */` and `// ...` comments, so a `page.goto(...)` call
-    only present as commented-out code can't satisfy coverage. Safe as a
-    plain regex here (not comment-aware of string contents) because no e2e
-    spec's string/template literals contain `//` — verified: no
-    `http://`/`https://` literal anywhere in `e2e/tests/**`."""
-    text = _BLOCK_COMMENT_RE.sub("", text)
-    text = _LINE_COMMENT_RE.sub("", text)
-    return text
+    only present as commented-out code can't satisfy coverage.
+
+    String/template-literal aware: a `//` or `/* ... */` sequence sitting
+    inside a `'...'`/`"..."`/`` `...` `` literal is left untouched. The old
+    version was a plain regex pair and claimed that was safe because "no
+    e2e spec's string/template literals contain `//`" — false at HEAD:
+    `e2e/tests/agents-pagination.spec.ts` and
+    `e2e/tests/fixture-disposal.spec.ts` both contain
+    `?? "http://localhost:8000"`. The naive `_LINE_COMMENT_RE` matched
+    `//localhost:8000"` as a line comment and stripped it, leaving an
+    UNTERMINATED string literal — everything after it in the file then
+    read as "inside a string" to any downstream consumer that tracks quote
+    state (found via `tools.harness._assertions`'s TS tokenizer, which
+    depends on this function: both real spec files produced an empty
+    assertion inventory even though each has real `test(...)`/`expect(...)`
+    blocks). See tests/harness/test_frontend_discovery_string_safety.py."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c in ("'", '"', "`"):
+            quote = c
+            j = i + 1
+            while j < n:
+                if text[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if text[j] == quote:
+                    j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if text[i : i + 2] == "/*":
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if text[i : i + 2] == "//":
+            nl = text.find("\n", i)
+            i = n if nl == -1 else nl  # stop at (not past) the newline, same as the old regex
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def _strip_skipped_blocks(text: str) -> str:
