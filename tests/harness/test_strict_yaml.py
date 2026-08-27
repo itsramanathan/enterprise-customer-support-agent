@@ -162,6 +162,38 @@ def test_load_strict_preserves_datetime_typed_fields_on_a_real_record() -> None:
     assert strict_result["last_verified"] == pyyaml_result["last_verified"]
 
 
+def test_load_strict_does_not_misparse_a_git_sha_as_a_float() -> None:
+    """Found live in TASK-0001.yaml: `86e3462` and `10e2974` are real short
+    shas that also happen to match `<digits>e<digits>` — ruamel's built-in
+    float resolver (both YAML 1.1 and 1.2) accepts that shape with no
+    decimal point required, unlike PyYAML's SafeLoader (verified: PyYAML
+    keeps both as `str`). Silently becoming `float('inf')` (the exponent
+    overflows) would corrupt every reader of a `commits:` entry with this
+    shape and no error anywhere."""
+    text = "commits:\n  - 37f2bc6\n  - 86e3462\n  - 10e2974\n  - 672f65d\n"
+    result = load_strict(text)
+    assert result["commits"] == ["37f2bc6", "86e3462", "10e2974", "672f65d"]
+    assert all(isinstance(c, str) for c in result["commits"])
+
+
+def test_load_strict_still_parses_genuine_floats_and_infinity() -> None:
+    """The fix for the sha-misparsed-as-float bug above must not go too far
+    the other way — a real float (with a decimal point) or an explicit
+    `.inf`/`.nan` literal must still parse as one, exactly like PyYAML."""
+    text = "a: 3.14\nb: .inf\nc: -.inf\nd: .nan\ne: 1e10\n"
+    result = load_strict(text)
+    pyyaml_result = pyyaml.safe_load(text)
+    assert result["a"] == pyyaml_result["a"] == 3.14
+    assert result["b"] == float("inf")
+    assert result["c"] == float("-inf")
+    import math
+
+    assert math.isnan(result["d"])
+    # "1e10" has no decimal point — PyYAML keeps it as the string "1e10",
+    # not the float 10000000000.0; load_strict must match that exactly.
+    assert result["e"] == pyyaml_result["e"] == "1e10"
+
+
 def test_load_strict_returns_plain_dict_and_list_not_ruamel_types() -> None:
     """Every existing reader assumes `isinstance(x, dict)`/plain-dict
     semantics (and pyyaml.safe_dump, still used by review.py/gate.py's

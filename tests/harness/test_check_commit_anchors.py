@@ -77,19 +77,48 @@ def test_commits_empty_no_disposition_no_retro_is_blocking(tmp_path: Path) -> No
     assert any(f.check_id == "commits.empty" and f.blocking for f in findings)
 
 
-def test_retro_normalized_empty_commits_is_warn_retro_unanchored(tmp_path: Path) -> None:
+def test_retro_normalized_does_not_exempt_commits_empty(tmp_path: Path) -> None:
+    """`retro_normalized` exempts the declared-file-set-empty condition
+    (TASK-0001's actual case, tested below), NOT `commits.empty` itself —
+    only `commits_disposition` does that. A retro_normalized task with a
+    genuinely empty commits list and no disposition is still a real
+    defect (TASK-0002's actual case: retro_normalized, non-empty
+    predicted_files, but commits: [])."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)
     _write(repo, "README.md")
     _commit_all(repo, "base")
 
-    task = _base_task(commits=[], retro_normalized={"from": "complete"}, predicted_files=[])
+    task = _base_task(
+        commits=[], retro_normalized={"from": "complete"}, predicted_files=["src/a.py"]
+    )
+    findings = check.check_commit_anchors([task], _head_sha(repo), repo_root=repo)
+    assert any(f.check_id == "commits.empty" and f.blocking for f in findings)
+    assert not any(f.check_id == "commits.retro_unanchored" for f in findings)
+
+
+def test_retro_normalized_with_commits_but_no_declared_files_is_warn_retro_unanchored(
+    tmp_path: Path,
+) -> None:
+    """TASK-0001's actual shape: commits present and otherwise clean, but
+    `predicted_files: []` and no reconciliation block — retro_normalized
+    downgrades what would otherwise be `commits.files_undeclared` to a
+    warn-level `commits.retro_unanchored`."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo, "README.md")
+    _commit_all(repo, "base")
+    _write(repo, "src/a.py")
+    c1 = _commit_all(repo, "feat a")
+
+    task = _base_task(commits=[c1], retro_normalized={"from": "complete"}, predicted_files=[])
     findings = check.check_commit_anchors([task], _head_sha(repo), repo_root=repo)
     matches = [f for f in findings if f.check_id == "commits.retro_unanchored"]
     assert len(matches) == 1
     assert matches[0].blocking is False
-    assert not any(f.check_id == "commits.empty" for f in findings)
+    assert not any(f.check_id == "commits.files_undeclared" for f in findings)
 
 
 def test_commits_disposition_suppresses_only_commits_empty(tmp_path: Path) -> None:

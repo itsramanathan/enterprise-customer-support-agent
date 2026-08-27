@@ -175,6 +175,30 @@ gates:
       body validation)'
     ran_at: '2026-08-27T02:34:06.071538+00:00'
 commits: []
+# Fix 04 (docs/harness-fixes/04-commit-anchors.md §Repair): mechanical
+# recovery attempted via
+#   git log --reverse --format=%H --grep 'TASK-0002' dev
+# intersected with commits whose diff touches any of predicted_files
+# above. Found 76 commits mentioning "TASK-0002" in dev's history, all
+# harness ledger bookkeeping (gate re-runs, review verdicts, chore
+# records) — zero touched any of the 14 declared predicted_files. This
+# task's real implementation commits (e.g. api/repository.py,
+# adapters/governance/audit.py — c1feb00, 1df0a04, 7a8450d, 804adaa,
+# ff9c0fc, bf597a4, 81542ab and others) exist in dev's history but never
+# mention TASK-0002 in their subject line, so the grep-based search
+# cannot distinguish them from unrelated work without guessing shas,
+# which this recovery step explicitly forbids. Recorded as
+# commits_disposition rather than a guessed commits list.
+commits_disposition:
+  kind: migrated
+  reason: >
+    Implementation commit history for this task was never recorded at
+    commit time (no TASK-0002 reference in any implementation commit's
+    subject line). The mechanical recovery search above found only
+    ledger-bookkeeping commits, not implementation commits — nothing
+    usable without guessing, which is not permitted.
+  owner: repo-owner
+  recorded_at: "2026-08-26"
 pr: null
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'

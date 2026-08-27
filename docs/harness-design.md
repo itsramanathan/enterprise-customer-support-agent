@@ -196,6 +196,35 @@ where most of the task's time went.
 subparser declares `task_id`, then the top-level parser declares it again with
 `nargs="?"` and clobbers it to `None`. Call `reconcile()` directly until fixed.
 
+### Commit anchors (fix 04)
+
+`commits:` on a `verified`/`complete` task used to be unchecked, even though
+`risk.py`'s ancestry rule and fix 01's `review.py --range` bound-to-`commits[-1]`
+rule both depend on `commits[0]`/`commits[-1]` being real. `check.py`'s
+`check_commit_anchors` closes that — applies only to `verified`/`complete`
+tasks, every condition blocking unless noted:
+
+| condition | code | blocking? |
+|---|---|---|
+| `commits` empty, no valid `commits_disposition` | `commits.empty` | yes |
+| an entry doesn't resolve (`git cat-file -e <sha>^{commit}`) | `commits.unresolvable` | yes |
+| an entry is not an ancestor of current HEAD | `commits.unreachable` | yes |
+| entries not in topological order | `commits.unordered` | yes |
+| an entry is attestation-only under fix 01's rule (no non-attestation file touched) | `commits.metadata_only` | yes |
+| `git diff commits[0]^..commits[-1]` shares zero paths with the declared file set (`reconciliation.actual_files`, else `predicted_files`) — only when that set is non-empty | `commits.range_disjoint` | yes |
+| declared file set is empty on a task that is NOT `retro_normalized` | `commits.files_undeclared` | yes |
+| declared file set is empty on a `retro_normalized` task | `commits.retro_unanchored` | **no** — visible every run |
+| `commits_disposition` present but malformed, or present alongside non-empty `commits` | `commits.disposition_invalid` | yes |
+| `commits` empty, valid `commits_disposition` present | `commits.migrated` | **no** — visible every run |
+
+`retro_normalized` exempts ONLY the declared-file-set-empty condition
+(`commits.files_undeclared`/`range_disjoint` → `commits.retro_unanchored`) —
+it does NOT exempt `commits.empty`; only `commits_disposition` does that.
+TASK-0002 is both `retro_normalized` and has a non-empty `predicted_files`,
+so its literally-empty `commits: []` still needed a real disposition (see
+`docs/harness-fixes/04-commit-anchors.md`'s repair report for the recovery
+search and its result).
+
 ---
 
 ## 8. Universal invariants

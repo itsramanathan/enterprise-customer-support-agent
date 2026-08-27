@@ -65,6 +65,7 @@ import yaml
 
 from tools.harness._gate_provenance import (
     ATTESTATION_PATHS_REL,
+    LEDGER_TASK_RECORD_RE,
     REQUIRED_GATES,
     gate_is_valid_pass,
     load_attestation_allowlist,
@@ -297,6 +298,219 @@ def check_strict_yaml(harness_dir: Path) -> list[Finding]:
     `load_ledger` once and uses this same finding list rather than calling
     this function separately (no second pass over the same files)."""
     return load_ledger(harness_dir)[1]
+
+
+def _resolve_commit(entry: Any, repo_root: Path) -> str | None:
+    """Resolves `entry` (a full or short sha, optionally with a trailing
+    `# comment` some task records carry — see retrieve.py's
+    `_diff_files`/compile_experience.py's `_has_correction` for the same
+    convention) to a full sha, verified via `git cat-file -e <sha>^{commit}`
+    per fix 04's design. `None` if it doesn't resolve to a real commit."""
+    token = str(entry).split()[0]
+    rc, _ = _run_shell(f"git cat-file -e {token}^{{commit}}", repo_root)
+    if rc != 0:
+        return None
+    rc, out = _run_shell(f"git rev-parse {token}", repo_root)
+    if rc != 0:
+        return None
+    return out.strip()
+
+
+def _is_ancestor(older: str, newer: str, repo_root: Path) -> bool:
+    rc, _ = _run_shell(f"git merge-base --is-ancestor {older} {newer}", repo_root)
+    return rc == 0
+
+
+def _commit_touches_only_attestation_paths(sha: str, repo_root: Path, allowlist_patterns: tuple) -> bool:
+    """True iff EVERY file this single commit touches matches the fix 01
+    floor (`LEDGER_TASK_RECORD_RE`) or the attestation allowlist — the
+    per-commit form of fix 01's range check, applied to one `commits:`
+    entry rather than a span. An empty diff (no files at all — e.g. an
+    empty commit) is not treated as attestation-only; there's nothing to
+    classify as evidence, so it's not evidence."""
+    rc, out = _run_shell(f"git diff-tree --no-commit-id --name-only -r {sha}", repo_root)
+    if rc != 0:
+        return False
+    files = [line for line in out.splitlines() if line]
+    if not files:
+        return False
+    for path in files:
+        if LEDGER_TASK_RECORD_RE.match(path):
+            continue
+        if any(pattern.match(path) for pattern in allowlist_patterns):
+            continue
+        return False
+    return True
+
+
+def _validate_commits_disposition(disposition: Any) -> tuple[bool, str]:
+    if not isinstance(disposition, dict):
+        return False, "commits_disposition is not a mapping"
+    if disposition.get("kind") != "migrated":
+        return False, f"commits_disposition.kind={disposition.get('kind')!r} — only 'migrated' is defined"
+    for field in ("reason", "owner", "recorded_at"):
+        value = disposition.get(field)
+        if not value or not isinstance(value, str):
+            return False, f"commits_disposition.{field} is missing or empty"
+    return True, ""
+
+
+def _declared_file_set(task: dict[str, Any]) -> set[str]:
+    """`reconciliation.actual_files` if present and non-empty, else
+    `predicted_files` if present and non-empty, else empty — per fix 04's
+    `(or, if absent, predicted_files)` rule."""
+    actual = ((task.get("reconciliation") or {}).get("actual_files")) or []
+    if actual:
+        return set(actual)
+    return set(task.get("predicted_files") or [])
+
+
+def check_commit_anchors(
+    tasks: list[dict[str, Any]], current_head: str | None, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 04 (docs/harness-fixes/04-commit-anchors.md): `commits:` on a
+    `verified`/`complete` task is load-bearing — `risk.py`'s ancestry rule
+    and fix 01's `review.py --range` bound-to-`commits[-1]` rule both
+    depend on it being real — but nothing validated it. Every condition
+    below is blocking UNLESS noted otherwise; `gated`/`proposed`/
+    `in-progress`/`abandoned` tasks are not checked at all."""
+    findings: list[Finding] = []
+    allowlist = load_attestation_allowlist(repo_root)
+
+    for task in tasks:
+        status = task.get("status")
+        if status not in ("verified", "complete"):
+            continue
+        tid = task.get("id", "?")
+        commits = task.get("commits") or []
+        disposition = task.get("commits_disposition")
+
+        if disposition is not None:
+            if commits:
+                findings.append(
+                    Finding(
+                        True,
+                        "commits.disposition_invalid",
+                        tid,
+                        "commits_disposition is present but the task also has a non-empty "
+                        "commits list — disposition exempts commits.empty only, on a task "
+                        "that genuinely has none",
+                    )
+                )
+                continue
+            ok, reason = _validate_commits_disposition(disposition)
+            if not ok:
+                findings.append(Finding(True, "commits.disposition_invalid", tid, reason))
+            else:
+                findings.append(
+                    Finding(
+                        False,
+                        "commits.migrated",
+                        tid,
+                        f"commits recorded via commits_disposition (kind={disposition.get('kind')!r}, "
+                        f"owner={disposition.get('owner')!r}): {disposition.get('reason')}",
+                    )
+                )
+            continue
+
+        if not commits:
+            # NOTE: `retro_normalized` does NOT exempt commits.empty — only
+            # `commits_disposition` does (the table's own wording: "commits
+            # empty and no valid commits_disposition"). retro_normalized
+            # exempts the DECLARED-FILE-SET-empty condition instead (see
+            # below) — a retro_normalized task can still have a genuinely
+            # missing commits history and that is a real defect.
+            findings.append(
+                Finding(
+                    True,
+                    "commits.empty",
+                    tid,
+                    f"status={status!r} but commits is empty and no commits_disposition is recorded",
+                )
+            )
+            continue
+
+        resolved: list[str] = []
+        clean = True
+        for entry in commits:
+            full = _resolve_commit(entry, repo_root)
+            if full is None:
+                findings.append(
+                    Finding(True, "commits.unresolvable", tid, f"{entry!r} does not resolve to a real commit")
+                )
+                clean = False
+                continue
+            resolved.append(full)
+            if current_head is None or not _is_ancestor(full, current_head, repo_root):
+                findings.append(
+                    Finding(True, "commits.unreachable", tid, f"{full} is not an ancestor of current HEAD")
+                )
+                clean = False
+            if _commit_touches_only_attestation_paths(full, repo_root, allowlist.patterns):
+                findings.append(
+                    Finding(
+                        True,
+                        "commits.metadata_only",
+                        tid,
+                        f"{full} touches no non-attestation file (fix 01's rule) — not a real "
+                        "implementation commit",
+                    )
+                )
+                clean = False
+
+        for i in range(len(resolved) - 1):
+            earlier, later = resolved[i], resolved[i + 1]
+            if earlier == later or not _is_ancestor(earlier, later, repo_root):
+                findings.append(
+                    Finding(
+                        True,
+                        "commits.unordered",
+                        tid,
+                        f"commits[{i}]={earlier} is not an ancestor of commits[{i + 1}]={later} "
+                        "— entries must be in topological order",
+                    )
+                )
+                clean = False
+
+        if not clean or not resolved:
+            continue
+
+        declared = _declared_file_set(task)
+        if declared:
+            rc, out = _run_shell(f"git diff {resolved[0]}^..{resolved[-1]} --name-only", repo_root)
+            diff_files = set(out.splitlines()) if rc == 0 else set()
+            if not (diff_files & declared):
+                findings.append(
+                    Finding(
+                        True,
+                        "commits.range_disjoint",
+                        tid,
+                        f"git diff {resolved[0][:12]}^..{resolved[-1][:12]} shares zero paths with "
+                        "the task's declared file set",
+                    )
+                )
+        elif task.get("retro_normalized"):
+            findings.append(
+                Finding(
+                    False,
+                    "commits.retro_unanchored",
+                    tid,
+                    "retro_normalized with commits present but no declared file set "
+                    "(reconciliation.actual_files / predicted_files) to compare the range against",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    True,
+                    "commits.files_undeclared",
+                    tid,
+                    "no reconciliation.actual_files and no predicted_files declared, and the "
+                    "task is not retro_normalized",
+                )
+            )
+
+    return findings
 
 
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
@@ -1374,6 +1588,7 @@ def run_all(
     # block has already been discarded.
     findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
+    findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)

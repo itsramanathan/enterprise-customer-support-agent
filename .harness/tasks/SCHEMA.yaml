@@ -239,7 +239,36 @@ gates:
 # Git commit shas that implement this task, in order. Appended by the agent
 # as commits land; finalized at complete. The first entry here is what M5's
 # risk-YAML ancestry rule checks `risk`'s introducing commit against.
+#
+# Fix 04 (docs/harness-fixes/04-commit-anchors.md): for a task at status
+# verified/complete, check.py's `check_commit_anchors` requires every
+# entry to resolve to a real commit, be reachable from current HEAD, be in
+# topological order, and NOT be attestation-only under fix 01's rule (a
+# ledger-only/dream-doc commit is not an implementation commit). The
+# range `commits[0]^..commits[-1]` must also overlap the task's declared
+# file set (`reconciliation.actual_files`, or `predicted_files` if that's
+# absent) — unless the task is `retro_normalized` with no declared set,
+# which downgrades that one condition to a non-blocking `commits.
+# retro_unanchored` finding, printed every run. Short shas are accepted;
+# the check resolves and compares full shas.
 commits: []
+
+# Optional. Exempts ONLY `commits.empty` (an otherwise-blocking finding
+# for a verified/complete task with an empty `commits` list) — `retro_
+# normalized` does NOT exempt commits.empty, only the declared-file-set
+# condition above. Present but malformed, or present alongside a
+# non-empty `commits` list, is itself blocking (`commits.disposition_
+# invalid`). check.py always prints a non-blocking `commits.migrated`
+# finding for a task using this, every run — it cannot go quiet just
+# because other gates pass. `kind: migrated` is the only defined value.
+# Shape:
+#   commits_disposition:
+#     kind: migrated
+#     reason: "<why history is not recorded — what the mechanical
+#       recovery search found and why it was insufficient>"
+#     owner: repo-owner
+#     recorded_at: "2026-08-26"
+# Omit entirely (do not write null) for a task with a real commits list.
 
 # URL of the pull request for this task, or null if not opened / not used.
 # Written by the agent when the PR is opened.

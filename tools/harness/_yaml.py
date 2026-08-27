@@ -132,9 +132,42 @@ def _to_plain(value: Any) -> Any:
     return value
 
 
+# ruamel's built-in float resolver (both YAML 1.1 and 1.2) accepts a bare
+# `<digits>e<digits>` scalar as a float with NO decimal point required —
+# unlike PyYAML's SafeLoader, whose float regex requires a literal `.` in
+# every alternative. That divergence is not cosmetic: a git sha like
+# `86e3462` or `10e2974` (both real TASK-0001.yaml commit entries, found
+# live) is silently misparsed as `float('inf')` (86 * 10**3462 overflows),
+# not the string `"86e3462"` — corrupting every reader of that field
+# (`commits:` entries feed check.py's fix 04 anchor validation, risk.py's
+# ancestry rule, and review.py/gate.py's writers) with no error anywhere.
+# PyYAML gets this right (verified: `yaml.safe_load` keeps both as `str`),
+# so the fix is to make ruamel match PyYAML's stricter regex, not to widen
+# anything — this is a type-preservation bug fix, not a behavior choice.
+_STRICT_FLOAT_RE = re.compile(
+    r"""^(?:
+     [-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+]?[0-9]+)?
+    |\.[0-9_]+(?:[eE][-+][0-9]+)?
+    |[-+]?\.(?:inf|Inf|INF)
+    |\.(?:nan|NaN|NAN))$""",
+    re.X,
+)
+
+
 def _make_yaml() -> YAML:
     y = YAML(typ="rt")
     y.allow_duplicate_keys = False
+    # Force the (version, first-char) implicit-resolver table to populate
+    # now (it's normally built lazily, on first parse), then replace every
+    # float entry's regex with the stricter one above. Only the float
+    # entries change — bool/int/timestamp/merge/null resolvers for this
+    # version are left exactly as ruamel defines them.
+    resolver = y.resolver
+    resolvers_by_first_char = resolver.versioned_resolver
+    for first_char, entries in resolvers_by_first_char.items():
+        resolvers_by_first_char[first_char] = [
+            (tag, _STRICT_FLOAT_RE if tag == "tag:yaml.org,2002:float" else regex) for tag, regex in entries
+        ]
     return y
 
 
