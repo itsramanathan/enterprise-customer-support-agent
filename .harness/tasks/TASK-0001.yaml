@@ -1,7 +1,7 @@
 id: TASK-0001
 phase: 0
 title: Product shell and engineering runway
-status: gated
+status: verified
 retro_normalized:
   from: complete
   by: U12

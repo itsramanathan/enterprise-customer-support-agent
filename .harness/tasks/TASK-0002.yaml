@@ -1,7 +1,7 @@
 id: TASK-0002
 phase: 1
 title: Workspace, users, agents, and safe configuration
-status: gated
+status: verified
 retro_normalized:
   from: done
   by: U7
