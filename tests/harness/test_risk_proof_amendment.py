@@ -27,6 +27,7 @@ judge it. Undeclared amendments still fail.
 """
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from tools.harness import risk as risk_module
@@ -96,3 +97,131 @@ def test_an_amendment_claiming_to_weaken_is_refused() -> None:
     }
 
     assert checker(claim) is False
+
+
+# --------------------------------------------------------------------------
+# Fix 10: verify_risk end-to-end, using classify_amendment instead of the
+# assertion-count rule (count_assertions/amendment_is_consistent_with_diff,
+# deleted).
+# --------------------------------------------------------------------------
+
+
+def _git(cwd: Path, *args: str) -> str:
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+    return proc.stdout.strip()
+
+
+def _init_repo(cwd: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
+    subprocess.run(["git", "config", "user.email", "a@b.c"], cwd=cwd, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=cwd, check=True)
+
+
+def _commit_all(cwd: Path, message: str) -> str:
+    subprocess.run(["git", "add", "-A"], cwd=cwd, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", message], cwd=cwd, check=True)
+    return _git(cwd, "rev-parse", "HEAD")
+
+
+def _low_risk_doc(proof: str, **claim_overrides: object) -> dict:
+    """No denial row, no illegal transition, no contended resource, no
+    required/below-UI trust input, production_impacting: False — the same
+    "genuinely low-risk, no property_framing needed" shape
+    test_risk.py's own `_low_risk_surface` uses, so these end-to-end tests
+    exercise ONLY the amendment-classification path, not the unrelated
+    HAR-004 property-framing gate."""
+    return {
+        "task": "TASK-9999",
+        "production_impacting": False,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "surfaces": [
+            {
+                "id": "list-things",
+                "route": "GET /api/v1/things",
+                "actors": {
+                    "matrix": [{"role": "member", "allowed": True, "expect": 200}],
+                    "equivalent_verbs": [],
+                },
+                "state": {"persists": [], "before": "n/a", "after": "n/a", "illegal_transitions": []},
+                "atomicity": {"mechanism": "none", "midway_failure": "read-only, nothing to roll back"},
+                "concurrency": {"contended": [], "interleavings": [], "accepted_race": None},
+                "trust": {"inputs": [], "below_ui_reachable": False},
+                "evidence": [
+                    {
+                        "claim": "member can list things",
+                        "proof": proof,
+                        "kind": "api",
+                        "disposition": "blocking",
+                        "required_by": "production",
+                        "verified_sha": None,
+                        **claim_overrides,
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def test_structural_only_amendment_needs_no_declaration(tmp_path) -> None:
+    """A proof touched twice within the task, but the second touch changed
+    only a comment — classify_amendment sees structural_only, and verify
+    must not demand a proof_amended declaration for it (today it always
+    does, for ANY second touch — the friction the review names)."""
+    _init_repo(tmp_path)
+
+    (tmp_path / "test_x.py").write_text(
+        "def test_it():\n"
+        "    # about to check the thing\n"
+        "    assert True\n"
+    )
+    first_commit = _commit_all(tmp_path, "RED: add failing test")
+
+    (tmp_path / "test_x.py").write_text(
+        "def test_it():\n"
+        "    # confirms the thing is true\n"
+        "    assert True\n"
+    )
+    second_commit = _commit_all(tmp_path, "reword the comment, no behaviour change")
+
+    doc = _low_risk_doc("test_x.py::test_it")
+    task = {"commits": [first_commit, second_commit]}
+    result = risk_module.verify_risk(doc, repo_root=tmp_path, task=task)
+
+    assert result.ok is True
+    assert not any("mutation surface" in e for e in result.errors)
+
+
+def test_weakened_amendment_is_refused_with_line_numbers_even_when_declared(tmp_path) -> None:
+    """A declaration cannot rescue a genuine weakening — classify_amendment
+    says so, with the removed assertion's subject and line number, and
+    verify must surface both in the error rather than the old generic
+    'was modified in N commits' message."""
+    _init_repo(tmp_path)
+
+    (tmp_path / "test_x.py").write_text(
+        "def test_it():\n"
+        "    assert resp.json()['total'] == 3\n"
+    )
+    first_commit = _commit_all(tmp_path, "RED: add failing test")
+
+    (tmp_path / "test_x.py").write_text(
+        "def test_it():\n"
+        "    assert resp.status_code\n"
+    )
+    second_commit = _commit_all(tmp_path, "loosen the check")
+
+    doc = _low_risk_doc(
+        "test_x.py::test_it",
+        proof_amended={
+            "reason": "simplified the check to avoid a flaky JSON parse in CI, still meaningful",
+            "direction": "strengthened",
+        },
+    )
+    task = {"commits": [first_commit, second_commit]}
+    result = risk_module.verify_risk(doc, repo_root=tmp_path, task=task)
+
+    assert result.ok is False
+    assert any("weakened" in e for e in result.errors)
+    assert any("total" in e for e in result.errors)
+    assert any(":2" in e or "line 2" in e for e in result.errors)
