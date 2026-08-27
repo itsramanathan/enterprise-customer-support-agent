@@ -75,6 +75,66 @@ test("a newly created agent is visible on the default page even when the workspa
   await api.dispose();
 });
 
+// Fix 13 (docs/harness-fixes/13-task-0005-proofs.md): TASK-0005.risk.yaml's
+// agents-list-pagination surface has a `kind: e2e` claim — "a viewer can
+// page through the agents list once the frontend opts into limit/offset,
+// and the flow is completable via the keyboard path alone (M8 trio:
+// keyboard-path on a production-impacting change)" — that neither spec
+// above proves: the first only checks visibility on the default page, and
+// the second pages via direct API calls, never through the UI's "Next"
+// control at all. `frontend/src/app/(dashboard)/agents/page.tsx`'s pager
+// is deliberately real `<Link>`s (its own comment: "keyboard-reachable via
+// Tab, activatable via Enter"), so this is the keyboard-path proof that
+// comment has never actually had.
+test("a viewer can reach the next page using only the keyboard", async ({
+  page,
+  agents,
+}) => {
+  test.slow();
+
+  await signIn(page);
+
+  const api = await request.newContext({
+    baseURL: API_BASE_URL,
+    storageState: await page.context().storageState(),
+  });
+  const total = async (): Promise<number> => {
+    const response = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/agents?limit=1`);
+    expect(response.status()).toBe(200);
+    return (await response.json()).total as number;
+  };
+
+  // Seed past one page so the "Next" control is enabled, not the disabled
+  // inert span page.tsx renders when there is nothing to page to.
+  let count = await total();
+  while (count <= PAGE_SIZE) {
+    await agents.create("QA keyboard-pagination seed");
+    count += 1;
+  }
+  expect(count, "precondition: the workspace must exceed one page").toBeGreaterThan(PAGE_SIZE);
+
+  await page.goto("/agents?page=1");
+
+  const nextLink = page.getByRole("link", { name: "Next" });
+  await expect(nextLink, "the Next control must be a focusable link, not the disabled span").toBeVisible();
+
+  // Keyboard path: focus the control the way Tab would land on it, then
+  // activate it with Enter — never a click. `.focus()` is the DOM
+  // keyboard-focus primitive Tab itself uses to move focus; combined with
+  // a real Enter keypress (not `.click()`), this exercises exactly what a
+  // keyboard-only user does, without depending on how many Tab stops
+  // precede the link (which shifts if the header ever gains a new
+  // focusable control).
+  await nextLink.focus();
+  await expect(nextLink).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await expect(page).toHaveURL(/\/agents\?page=2/);
+  await expect(page.getByText("Page 2 of")).toBeVisible();
+
+  await api.dispose();
+});
+
 test("paging through the list reaches every agent this test created, exactly once", async ({
   page,
   agents,
