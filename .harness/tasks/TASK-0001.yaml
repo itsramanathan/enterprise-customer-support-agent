@@ -75,31 +75,30 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: 45d741f281f1d55689153f11e5f9e66dac6262b8
+    head_sha: d2230df16e5ee665e0953373b84f4286e4892a2e
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..45d741f --reviewer reviewer-0005
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..d2230df --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'Fourth review round of this session''s harness repairs, re-issued at HEAD because
-      prior verdicts went stale when repair commits landed (D6a) — not because anything previously
-      approved changed. Reviewer verified by RUNNING each new function against adversarial
-      input in a clean shell, not by reading: 277 harness tests, mypy clean on tools/harness,
-      and the conditions probe re-checked cold with neither POSTGRES_PORT nor DATABASE_URL
-      exported (available: True, agents: 2). Two regressions introduced by the repairs were
-      caught and fixed during the chain: _compose_database_url recreated D5 and would have
-      downgraded genuine browser_qa passes to fail, and count_assertions inflated counts on
-      docstrings, then on template-literal opening lines. Reviewer flagged one process defect:
-      commit cf51b04 mixed a GREEN with a RED, against this project''s own non-negotiable
-      rule; recorded rather than re-sequenced. Open by decision: two expect() calls on one
-      line undercount (fails safe), and an escaped quote inside a key name is unmatched. For
-      TASK-0001 and TASK-0002 the range is anchored at HEAD only because review.py cannot
-      express a narrower one; the reviewer''s own scope statements from earlier rounds — delta
-      isolation against predicted_files rather than a line-by-line re-read — remain the honest
-      description of what was examined.'
-    evidence_digest: 98c2bbc4f257ec4c4e981681a0dffff3c97e44896cd410859add1fca9f443d5d
-    diff_sha256: ada4c3d8b5c0599685327ec177bff43ee512cf4b869f31cbfa76862140056c75
+    evidence: 'Final review round of this session. Reviewer independently reproduced every
+      claim against live execution rather than reading reports: full suite 451 passed/0 failures,
+      mypy clean over 147 files, both risk YAMLs lint clean, and all four real-runner behaviours
+      re-run by hand (pytest all-skipped -> refused; pytest, vitest and playwright real proofs
+      -> accepted). Eleven harness defects fixed across this session, each reproduced before
+      being fixed: duplicate ledger keys; browser proofs unrunnable; kind-vs-proof mismatch;
+      proof amendments (declaration plus diff check); conditions recorded in browser_qa; the
+      gate/ledger deadlock; the AST guard protecting it; three-runner dispatch by location;
+      and proof-liveness blindness to skipped tests, shared by all three runners and predating
+      this session. Two product regressions were caught by review along the way and fixed:
+      pagination hid the newest agent past one page, and offset-without-limit returned the
+      whole table. Two residual limits are named rather than hidden: a proof is a file rather
+      than a test function, so precision depends on the one-file-per-claim convention; and
+      the summary regexes are output-shape dependent, verified safe today and failing closed
+      if a runner changes format.'
+    evidence_digest: 97020df436d06e0f4084eda61c8f5d809f98d02732c686bf315806bb73107da2
+    diff_sha256: 12e3f2118d7e55156b9e90f1f104fb6c26509257dda040fa43abae8e873133f0
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-26T23:36:44.944796+00:00'
+    ran_at: '2026-08-27T00:36:39.137568+00:00'
   browser_qa:
     status: pass
     base_sha: ac996b1a1509dd5fb8ef3f2a5754b9907f7bcf71
@@ -185,4 +184,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-27T00:13:41.846922+00:00'
+updated_at: '2026-08-27T00:36:39.137568+00:00'
