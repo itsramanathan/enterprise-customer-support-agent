@@ -149,13 +149,25 @@ an environmental reason with no on-disk record of the correct value.
 
 Half-fixed in TASK-0005: `e2e/playwright.config.ts` now loads the repo-root
 `.env`, and `.env.example` documents `POSTGRES_PORT`, so the browser side is
-self-configuring. **The Python side still reads `DATABASE_URL` only**, so
-`pytest` and `gate.py` still need it supplied by hand. Deliberately left alone —
-it touches shared test infrastructure beyond TASK-0005's scope, and belongs in
-a task of its own rather than riding along in this one.
+self-configuring. The Python side, at the time this was written, still read
+`DATABASE_URL` only, so `pytest` and `gate.py` needed it supplied by hand —
+deliberately left alone then, since it touched shared test infrastructure
+beyond TASK-0005's scope and belonged in a task of its own rather than riding
+along in this one.
 
 For the record, with `DATABASE_URL` pointed at the real database the infra
 tests do pass: 371 passed, 0 skipped.
+
+**Fixed (fix 08, `docs/harness-fixes/08-config-resolver.md`):** that task
+of its own. `Settings` (`api/config.py`) is now the one place the endpoint
+is resolved — constructor argument, then process environment, then the
+same repo-root `.env` the browser side already read, then compose
+defaults — and `gate.py`/`tests/api/conftest.py` resolve through it rather
+than each carrying their own copy. With the compose stack up, no
+`DATABASE_URL` exported, and `.env` carrying `POSTGRES_PORT=55432`:
+`pytest tests/api -q` → 124 passed, 0 skipped (previously 10
+SKIPPED-BLOCKING in this exact scenario). See `docs/harness-design.md`
+§9a for the full precedence order.
 
 ---
 
