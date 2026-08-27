@@ -85,27 +85,30 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: fa48534ed762d85d42734eadbe7a4f1ddd285a1c
+    head_sha: 066df5809af7c9eed8737c9e701f18cc7fa2e108
     tree_clean: true
-    command: review.py TASK-0005 --verdict pass --range 8e864c5..fa48534 --reviewer reviewer-0005
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..066df58 --reviewer reviewer-0005
       (sonnet, session d1c5c98a)
-    evidence: 'Fourth review round of this session''s harness repairs, re-issued at HEAD because
-      prior verdicts went stale when repair commits landed (D6a) — not because anything previously
-      approved changed. Reviewer verified by RUNNING each new function against adversarial
-      input in a clean shell, not by reading: 277 harness tests, mypy clean on tools/harness,
-      and the conditions probe re-checked cold with neither POSTGRES_PORT nor DATABASE_URL
-      exported (available: True, agents: 2). Two regressions introduced by the repairs were
-      caught and fixed during the chain: _compose_database_url recreated D5 and would have
-      downgraded genuine browser_qa passes to fail, and count_assertions inflated counts on
-      docstrings, then on template-literal opening lines. Reviewer flagged one process defect:
-      commit cf51b04 mixed a GREEN with a RED, against this project''s own non-negotiable
-      rule; recorded rather than re-sequenced. Open by decision: two expect() calls on one
-      line undercount (fails safe), and an escaped quote inside a key name is unmatched.'
-    evidence_digest: a35a0ebd35d5c2393a1ae5ebe0b01511b834022838adc0cc81df2ee047c17706
-    diff_sha256: 2300fcb539e599ad01d3a9ba56da960b0551cf9ab70984a7ea4b4917233c62ac
+    evidence: 'Final review round of this session. Reviewer independently reproduced every
+      claim against live execution rather than reading reports: full suite 451 passed/0 failures,
+      mypy clean over 147 files, both risk YAMLs lint clean, and all four real-runner behaviours
+      re-run by hand (pytest all-skipped -> refused; pytest, vitest and playwright real proofs
+      -> accepted). Eleven harness defects fixed across this session, each reproduced before
+      being fixed: duplicate ledger keys; browser proofs unrunnable; kind-vs-proof mismatch;
+      proof amendments (declaration plus diff check); conditions recorded in browser_qa; the
+      gate/ledger deadlock; the AST guard protecting it; three-runner dispatch by location;
+      and proof-liveness blindness to skipped tests, shared by all three runners and predating
+      this session. Two product regressions were caught by review along the way and fixed:
+      pagination hid the newest agent past one page, and offset-without-limit returned the
+      whole table. Two residual limits are named rather than hidden: a proof is a file rather
+      than a test function, so precision depends on the one-file-per-claim convention; and
+      the summary regexes are output-shape dependent, verified safe today and failing closed
+      if a runner changes format.'
+    evidence_digest: 97020df436d06e0f4084eda61c8f5d809f98d02732c686bf315806bb73107da2
+    diff_sha256: fc6e7c3f7fcf93db52a4efe3c5370c124c5d87e814a878ce17cd57b55e632b3a
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-26T23:36:28.252898+00:00'
+    ran_at: '2026-08-27T00:36:38.987042+00:00'
   browser_qa:
     status: pass
     base_sha: bc08269a64e0c6d91bee14d775163ca39bb0c0e7
@@ -186,7 +189,7 @@ commits:
 pr: null
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-27T00:17:23.699981+00:00'
+updated_at: '2026-08-27T00:36:38.987042+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
