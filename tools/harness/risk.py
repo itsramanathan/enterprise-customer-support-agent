@@ -398,7 +398,19 @@ def proof_kind_for(proof: str) -> str:
     can load it.
     """
     path = _proof_file(proof)
+
+    # Location, not extension. A Playwright spec and a Vitest file are both
+    # TypeScript; only where they live says which program can run them. The
+    # first version of this dispatched on extension alone and routed the 7
+    # frontend unit tests to Playwright, which cannot execute them.
+    if path.startswith("e2e/"):
+        return "browser"
+    if path.startswith("frontend/") and path.endswith((".test.ts", ".test.tsx")):
+        return "vitest"
     if path.endswith((".ts", ".tsx", ".js", ".mjs")):
+        # TypeScript outside both known homes. Treated as browser because e2e/
+        # is where this repo's non-Vitest TypeScript tests live, and guessing
+        # pytest would be strictly worse — pytest cannot load any of them.
         return "browser"
     return "pytest"
 
@@ -409,6 +421,12 @@ def proof_kind_for(proof: str) -> str:
 # a claim rejected over which of two names for one idea it used would be a
 # tax on nothing.
 _BROWSER_KINDS = {"e2e", "browser"}
+
+# A frontend unit test is unit-shaped evidence: it runs against mocked fetch,
+# no browser, no database. Labelling one `e2e` would describe a journey that
+# never happened, so the kinds that may carry a Vitest proof are the same ones
+# a pytest proof may carry.
+_VITEST_KINDS = {"unit", "api", "static"}
 
 
 _PY_ASSERT_RE = re.compile(r"^\s*(assert\b|self\.assert[A-Za-z]*\()")
@@ -537,8 +555,10 @@ def kind_matches_proof(claim: dict[str, Any]) -> bool:
     if not declared:
         return True  # absent kind is a separate schema concern, not a mismatch
 
-    is_browser_proof = proof_kind_for(proof) == "browser"
-    return (declared in _BROWSER_KINDS) == is_browser_proof
+    runner = proof_kind_for(proof)
+    if runner == "vitest":
+        return declared in _VITEST_KINDS
+    return (declared in _BROWSER_KINDS) == (runner == "browser")
 
 
 def amendment_is_declared(claim: dict[str, Any]) -> bool:
@@ -585,8 +605,11 @@ def _collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
     tests/harness/test_risk_proof_dispatch.py, and D1 in
     docs/harness-defects-2026-08-26.md).
     """
-    if proof_kind_for(proof) == "browser":
+    runner = proof_kind_for(proof)
+    if runner == "browser":
         return _browser_collects_and_passes(proof, repo_root)
+    if runner == "vitest":
+        return _vitest_collects_and_passes(proof, repo_root)
     return _pytest_collects_and_passes(proof, repo_root)
 
 
@@ -597,6 +620,34 @@ def _pytest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]
     rc, out = _run([sys.executable, "-m", "pytest", "-q", proof], repo_root)
     if rc != 0:
         return False, f"proof did not pass at HEAD:\n{out}"
+    return True, out
+
+
+def _vitest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
+    """Frontend unit tests, run from `frontend/` where the config and
+    node_modules live.
+
+    Classifying a proof as vitest without being able to RUN one would be worse
+    than the misclassification it replaces: the claim would look attachable and
+    then fail at verify time with an error about Playwright.
+
+    Vitest has no separate collect step, so the collect-and-run property is
+    expressed as: the run must report at least one passing test. A run that
+    matched no files exits 1 with "No test files found", which is caught here
+    rather than read as a pass.
+    """
+    frontend_root = repo_root / "frontend"
+    if not frontend_root.exists():
+        return False, f"vitest proof {proof!r} but no frontend/ directory exists at {frontend_root}"
+
+    path = _proof_file(proof)
+    relative = path[len("frontend/"):] if path.startswith("frontend/") else path
+
+    rc, out = _run(["npx", "vitest", "run", relative], frontend_root)
+    if rc != 0:
+        return False, f"vitest proof did not pass at HEAD:\n{out}"
+    if "No test files found" in out or " 0 passed" in out:
+        return False, f"vitest proof {relative!r} matched no tests:\n{out}"
     return True, out
 
 
