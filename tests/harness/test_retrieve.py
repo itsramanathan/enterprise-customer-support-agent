@@ -271,6 +271,43 @@ def test_broken_proof_status_invariant_withheld_even_if_critical(tmp_path: Path)
     assert "INV-BROKEN-0001" in withheld_ids
 
 
+def test_blocked_proof_status_invariant_withheld_even_if_critical(tmp_path: Path) -> None:
+    """Fix 05b: check.py (fix 05) can now stamp `proof_status: blocked` —
+    the environment a proof depends on was unavailable, not that the proof
+    itself is broken. Either way, an unproven claim is not evidence, so
+    retrieval must withhold it exactly like `broken` — the original bug
+    this whole withholding mechanism exists to prevent (a dead invariant
+    surfacing unnoticed) does not care WHY the proof went unproven."""
+    harness_dir = tmp_path / ".harness"
+    _make_invariant(
+        harness_dir,
+        "INV-BLOCKED-0001",
+        derived_from=[],
+        state="ACTIVE",
+        severity="critical",
+        proof_status="blocked",
+    )
+
+    result = retrieve.retrieve(harness_dir, predicted_files=[], title="", contracts_touched=[])
+
+    assert result.critical == []
+    withheld_ids = {w.id for w in result.withheld}
+    assert "INV-BLOCKED-0001" in withheld_ids
+
+
+def test_pending_proof_status_invariant_withheld() -> None:
+    """Fix 05b: the withholding rule is `proof_status not in (None,
+    "passing")`, not an enumerated list of known-bad values — any status a
+    future stamp introduces (kickoff.py already documents `pending` as an
+    UNENFORCED marker) reads as unproven until it names itself `passing`,
+    not the other way around."""
+    from tools.harness.retrieve import _is_stale
+
+    stale, reason = _is_stale({"proof_status": "pending"})
+    assert stale is True
+    assert reason is not None
+
+
 def test_diff_mode_surfaces_unpredicted_touched_file(tmp_path: Path) -> None:
     """Retrieval against the actual diff must catch a record matched only by
     a file that was touched but never predicted — the exact D8 gap: Phase 1
