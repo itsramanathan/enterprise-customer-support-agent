@@ -121,6 +121,24 @@ surfaces:
     # trust gap is its OWN claim with its own proof).
     evidence:
       - claim: "plain-language statement of what this proves"
+        # Fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md): resolved
+        # by tools/harness/_proof_runner.run_proof, which dispatches on the
+        # PATH alone (pytest for a .py file; vitest for frontend/*.test.ts(x);
+        # playwright/browser for e2e/*.ts or any other .ts/.tsx/.js/.mjs).
+        # Accepted forms:
+        #   "tests/api/test_x.py::test_y"                    (pytest nodeid)
+        #   "frontend/src/lib/api-client.test.ts::renders"    (vitest, ::title)
+        #   "e2e/tests/fixture-disposal.spec.ts::creates an agent"  (browser,
+        #                                                       ::title)
+        #   "tests/api/test_x.py"                             (bare path)
+        # Narrowness rule: verify (this file's consumer) uses
+        # require_narrow=True — a bare path (no `::`) is accepted only if it
+        # collects EXACTLY ONE test; a file collecting more than one is
+        # `proof_too_broad` (FAIL) and must be narrowed with `::title` (or
+        # `::nodeid` for pytest) to the specific test that proves this claim.
+        # check.py's invariant proof liveness is the one caller that passes
+        # require_narrow=False, since an invariant's proof is deliberately a
+        # whole universal file.
         proof: "test node id or command, e.g. tests/api/test_x.py::test_y"
         kind: "unit | api | interleaving | deploy-check | seed-smoke | e2e | infra"
         # Machine-readable claim disposition — see the semantics block

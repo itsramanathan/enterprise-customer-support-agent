@@ -70,6 +70,11 @@ def test_a_browser_proof_collects_and_passes_rather_than_failing_on_pytest() -> 
     Requires the compose stack to be up, like every other browser proof in this
     repository. It must SKIP LOUDLY rather than silently pass when the stack is
     down — an unproven claim is not a passing one.
+
+    Fix 05 §4: `_collects_and_passes` now defaults to `require_narrow=True`
+    (risk.py verify's real rule), and `fixture-disposal.spec.ts` collects
+    TWO tests — so this targets one specific title via `::`, the same
+    `path::title` form `run_proof` expects, rather than the whole file.
     """
     import pytest
 
@@ -82,7 +87,8 @@ def test_a_browser_proof_collects_and_passes_rather_than_failing_on_pytest() -> 
             "This is not a pass."
         )
 
-    passed, detail = _collects_and_passes(BROWSER_PROOF, REPO_ROOT)
+    narrowed_proof = f"{BROWSER_PROOF}::creates an agent, which exists while its owning test runs"
+    passed, detail = _collects_and_passes(narrowed_proof, REPO_ROOT)
 
     assert passed, (
         f"a browser proof could not be collected and run by risk.py, so any claim resting on "

@@ -165,17 +165,101 @@ reviewer needs; the diff check refuses the lazy bad-faith case automatically.
 Neither alone is enough — a declaration can be talked around, and a count
 cannot tell whether an assertion is any good.
 
-**A proof is a FILE, not a test function.** `risk.py` runs the whole file and
-requires at least one passing test and zero skips. So a claim's proof is only
-as precise as the file is narrow — a file covering two claims proves neither
-specifically. This project's convention is one RED file per finding, which
-keeps it true, but it is a convention rather than a structural guarantee.
-Worth knowing before pointing two claims at one file.
+**A proof targets one test, not a whole file (fix 05).** `risk.py verify`
+requires a bare path (no `::title`/`::nodeid`) to collect exactly one test;
+a file collecting more is `proof_too_broad` (FAIL) until narrowed. Before
+fix 05, `risk.py` ran the whole file and required at least one passing test
+and zero skips, so a claim's proof was only as precise as the file was
+narrow — a file covering two claims proved neither specifically. See
+§6a below for the full outcome model this narrowness rule is part of.
+`check.py`'s invariant proof liveness is the one exception: it passes
+`require_narrow=False`, since an invariant's proof is deliberately a whole
+universal file.
 
 **Known limit:** the count is coarse. It counts `assert` at statement start and
 `expect(` calls, excluding comments and strings. Equality passes, because
 tightening `assert x` into `assert x == 1` strengthens a test without changing
 the count.
+
+---
+
+## 6a. Proof outcomes (fix 05)
+
+Before fix 05, `risk.py` verify, `check.py` proof liveness, and `gate.py`
+developer_loop each had their own hand-rolled collect-and-run logic per
+runner, each one only distinguishing "passed" from "failed" — a runner
+crash, a broken import, a missing docker service, and a genuine assertion
+failure all collapsed into the same bare `False`. `tools/harness/
+_proof_runner.py` is the one place that logic now lives:
+`run_proof(proof, repo_root, *, require_narrow)` dispatches by the proof
+path's location to pytest, vitest (`frontend/**/*.test.ts(x)`), or
+Playwright (`e2e/**/*.ts` and any other `.ts`/`.tsx`/`.js`/`.mjs`), and
+returns a `ProofRun` carrying one `Outcome` and one `ReasonCode`.
+
+**The two enums.**
+
+```
+Outcome:    PASS | FAIL | BLOCKED | ERROR
+ReasonCode: proof_passed, proof_failed, proof_skipped, proof_not_collected,
+            proof_import_failed, unrelated_suite_import_failed,
+            proof_too_broad, runner_unavailable, runner_error,
+            infrastructure_unavailable, proof_file_missing
+```
+
+The mapping (`OUTCOME_FOR_REASON`) is fixed, not per-call:
+
+| Outcome | Reason codes |
+|---|---|
+| PASS | `proof_passed` |
+| FAIL | `proof_failed`, `proof_skipped`, `proof_too_broad` |
+| BLOCKED | `infrastructure_unavailable`, `unrelated_suite_import_failed` |
+| ERROR | `runner_unavailable`, `runner_error`, `proof_import_failed`, `proof_not_collected`, `proof_file_missing` |
+
+The BLOCKED/FAIL split is the point of the redesign: a collection failure
+that names the proof's OWN file is `proof_import_failed` (ERROR — the proof
+itself is broken); one that names a DIFFERENT file — a neighbour that
+failed to import while the whole suite was being collected — is
+`unrelated_suite_import_failed` (BLOCKED — this proof is not what's
+broken). Pytest is exempt from that distinction: it isolates collection
+per target file already, so a pytest collection failure is always
+`proof_import_failed`, never the "unrelated" variant. `infrastructure_
+unavailable` is the same idea applied to environment rather than a sibling
+file (a missing compose Postgres service, an unreachable runner) — the
+proof did not run at all, and that is not the same claim as "the proof ran
+and failed."
+
+**Narrowness (`require_narrow`).** With `require_narrow=True` (risk.py
+verify's default): a proof without a `::nodeid`/`::title` is accepted only
+if its file collects exactly one test; otherwise `proof_too_broad` (FAIL),
+with the collected count and the first three test ids in `detail` so the
+author can pick one. `check.py` proof liveness passes
+`require_narrow=False` — an invariant's proof is a whole universal file by
+design, not a single claim.
+
+**Targeting per runner:** pytest uses `path.py::test_name`; vitest uses
+`-t <escaped title>`; Playwright uses `--grep <escaped title>`. Titles are
+regex-escaped before being handed to `-t`/`--grep` so a title containing
+regex metacharacters targets literally, not as a pattern.
+
+**Consumers.** All three route through `run_proof` now:
+- `risk.py` verify: `ClaimResult` carries `outcome`, `reason`, `target`
+  fields (not just a bare `passed: bool`); `verified_sha` is written only
+  on `PASS`.
+- `check.py` proof liveness: `proof_status` stamps `passing` on PASS,
+  `broken` on FAIL/ERROR, and `blocked` on BLOCKED (with a sibling
+  `proof_reason: <code>` field) — `blocked` is a new, distinct value from
+  `broken`, and produces its own blocking finding `proof.blocked` rather
+  than being folded into `proof.broken`. This replaces the earlier
+  proof_kind-based NOT-REPRODUCIBLE heuristic (browser/infra run-failures
+  read as `proof.not_reproducible`) with an outcome-based one driven by
+  the ReasonCode the runner actually reported.
+- `gate.py` developer_loop: each command in the loop gets a per-command
+  reason code; the gate block's own `reason_code` is the worst of its
+  commands' (`ERROR > BLOCKED > FAIL > PASS`, via `OUTCOME_FOR_REASON`).
+  `status` stays the existing `pending|pass|fail|skipped` vocabulary
+  (SCHEMA.yaml unchanged) — BLOCKED and ERROR both map to `status: fail`
+  for entailment purposes; `reason_code` is what tells them apart. See
+  SCHEMA.yaml's `vocabularies.gate_status` note.
 
 ---
 

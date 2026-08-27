@@ -56,6 +56,7 @@ from typing import Any
 
 from tools.harness import _gate_provenance
 from tools.harness._hermetic_exec import interpreter_provenance
+from tools.harness._proof_runner import OUTCOME_FOR_REASON, Outcome, ReasonCode
 from tools.harness._store import load_yaml
 from tools.harness._yaml import DuplicateKeyError
 
@@ -132,6 +133,16 @@ class GateResult:
     # empty for gates where it means nothing. A gate that records only "the
     # suite passed" cannot show what it passed AGAINST — see observe_conditions.
     conditions: dict[str, Any] = field(default_factory=dict)
+    # Fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md §5): SCHEMA.yaml's
+    # `status` vocabulary is unchanged (pass|fail|skipped|pending) — BLOCKED
+    # and ERROR both still map to `status: fail` for entailment purposes.
+    # `reason_code` is what actually distinguishes a runner crash
+    # (`runner_unavailable`/`runner_error`) or an infra-unreachable skip
+    # (`infrastructure_unavailable`) from a genuine product failure
+    # (`proof_failed`) — the worst (by ERROR > BLOCKED > FAIL > PASS) of the
+    # per-command reason codes below. `None` only for `agentic_loop`/
+    # `browser_qa` paths that don't run through this per-command loop.
+    reason_code: str | None = None
 
 
 def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
@@ -179,6 +190,7 @@ def run_developer_loop(dry_run: bool) -> GateResult:
     evidence_parts: list[str] = []
     all_passed = True
     skipped_blocking = False
+    command_reason_codes: list[str] = []
     for cmd in commands:
         cwd = frontend_dir if cmd[0] == "npm" else REPO_ROOT
         returncode, output = _run(cmd, cwd)
@@ -186,6 +198,17 @@ def run_developer_loop(dry_run: bool) -> GateResult:
         all_passed = all_passed and passed
         if SKIPPED_BLOCKING_MARKER in output:
             skipped_blocking = True
+        # Fix 05: per-command reason code (#14 — a runner crash and a
+        # product failure used to both surface as `fail` with no way to
+        # tell them apart).
+        if SKIPPED_BLOCKING_MARKER in output:
+            command_reason_codes.append(ReasonCode.infrastructure_unavailable.value)
+        elif returncode == 127:
+            command_reason_codes.append(ReasonCode.runner_unavailable.value)
+        elif returncode != 0:
+            command_reason_codes.append(ReasonCode.proof_failed.value)
+        else:
+            command_reason_codes.append(ReasonCode.proof_passed.value)
         evidence_parts.append(
             f"$ {' '.join(cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
             f"exit={returncode}\n{_truncate(output)}"
@@ -224,7 +247,21 @@ def run_developer_loop(dry_run: bool) -> GateResult:
         status=status,
         evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * len(commands)),
         command=command_desc,
+        reason_code=_worst_reason_code(command_reason_codes),
     )
+
+
+# Fix 05: ERROR > BLOCKED > FAIL > PASS, matching _proof_runner.Outcome's
+# own ordering — the worst outcome across a gate's commands is what the
+# gate block's own reason_code reports.
+_OUTCOME_SEVERITY = {Outcome.ERROR: 3, Outcome.BLOCKED: 2, Outcome.FAIL: 1, Outcome.PASS: 0}
+
+
+def _worst_reason_code(reason_codes: list[str]) -> str | None:
+    if not reason_codes:
+        return None
+    worst = max(reason_codes, key=lambda code: _OUTCOME_SEVERITY[OUTCOME_FOR_REASON[ReasonCode(code)]])
+    return worst
 
 
 def run_agentic_loop(dry_run: bool) -> GateResult:

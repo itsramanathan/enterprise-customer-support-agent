@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.harness._proof_runner import Outcome, ReasonCode, _proof_file, proof_kind_for, run_proof
 from tools.harness._store import load_yaml
 from tools.harness._yaml import DuplicateKeyError
 
@@ -362,6 +363,16 @@ class ClaimResult:
     proof: str | None
     passed: bool
     detail: str
+    # Fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md §5): the
+    # structured outcome `run_proof` returned, not just the `passed` bool
+    # above (kept for backward compatibility with existing callers) — a
+    # BLOCKED/ERROR proof and a genuine FAIL both set `passed=False`, but
+    # `outcome`/`reason` are what tell an infra-unreachable claim apart
+    # from an actually-false one. `None` for claims that never reached a
+    # proof run at all (no proof, accepted-risk, missing file).
+    outcome: Outcome | None = None
+    reason: ReasonCode | None = None
+    target: str | None = None
 
 
 @dataclass
@@ -382,38 +393,13 @@ def _run(cmd: list[str], cwd: Path) -> tuple[int, str]:
     return proc.returncode, proc.stdout + proc.stderr
 
 
-def _proof_file(proof: str) -> str:
-    """A proof is `path::nodeid` or a bare path; return just the path part."""
-    return proof.split("::", 1)[0]
-
-
-def proof_kind_for(proof: str) -> str:
-    """Which runner can execute this proof — decided by the file, not by the
-    claim's declared `kind:`.
-
-    The claim's `kind` says what SORT of evidence it is (api, browser, infra,
-    static, interleaving); this says what program can run the file. They are
-    related but not the same, and conflating them is how a claim ends up
-    labelled `browser` while its proof is a pytest module, or vice versa. The
-    file extension is the only thing that decides whether pytest or Playwright
-    can load it.
-    """
-    path = _proof_file(proof)
-
-    # Location, not extension. A Playwright spec and a Vitest file are both
-    # TypeScript; only where they live says which program can run them. The
-    # first version of this dispatched on extension alone and routed the 7
-    # frontend unit tests to Playwright, which cannot execute them.
-    if path.startswith("e2e/"):
-        return "browser"
-    if path.startswith("frontend/") and path.endswith((".test.ts", ".test.tsx")):
-        return "vitest"
-    if path.endswith((".ts", ".tsx", ".js", ".mjs")):
-        # TypeScript outside both known homes. Treated as browser because e2e/
-        # is where this repo's non-Vitest TypeScript tests live, and guessing
-        # pytest would be strictly worse — pytest cannot load any of them.
-        return "browser"
-    return "pytest"
+# `_proof_file`/`proof_kind_for` moved to `tools.harness._proof_runner`
+# (fix 05, docs/harness-fixes/05-proof-runner-outcomes.md §1) — that module
+# now owns "which runner can execute this proof" (both risk.py and
+# check.py's proof liveness need the same answer). Imported above; kept
+# accessible as `risk.proof_kind_for` for existing callers/tests via that
+# import (Python doesn't need an explicit re-export statement for a name
+# already bound at module scope).
 
 
 # Evidence kinds whose proof must be a browser spec. RISK-SCHEMA.yaml's
@@ -597,21 +583,14 @@ def amendment_is_declared(claim: dict[str, Any]) -> bool:
 
 
 def _collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
-    """Collect, then run — the two-step shape matters and is preserved for both
-    runners. A proof that no longer collects has stopped being a proof even if
-    nothing reports a failure, which is the whole point of proof liveness.
-
-    Until this dispatched on the runner, every proof went through pytest, so a
-    Playwright spec could never be attached to a claim at all (see
-    tests/harness/test_risk_proof_dispatch.py, and D1 in
-    docs/harness-defects-2026-08-26.md).
-    """
-    runner = proof_kind_for(proof)
-    if runner == "browser":
-        return _browser_collects_and_passes(proof, repo_root)
-    if runner == "vitest":
-        return _vitest_collects_and_passes(proof, repo_root)
-    return _pytest_collects_and_passes(proof, repo_root)
+    """Thin bool-returning shim over `run_proof` (fix 05), kept so the
+    existing per-runner helpers below and callers that only need a bool
+    keep working unchanged. `verify_risk` itself calls `run_proof`
+    directly — see below — to get the structured outcome/reason `_cmd_
+    verify`'s output and `ClaimResult` need."""
+    result = run_proof(proof, repo_root, require_narrow=True)
+    detail = result.detail if not result.output_tail else f"{result.detail}\n{result.output_tail}"
+    return result.outcome == Outcome.PASS, detail
 
 
 _PASSED_COUNT_RE = re.compile(r"(\d+)\s+passed", re.IGNORECASE)
@@ -655,84 +634,28 @@ def proof_output_shows_a_test_ran(output: str) -> tuple[bool, str]:
     return True, f"{passed.group(1)} passing test(s)"
 
 
+# The three per-runner functions below are fix 05's real implementation
+# now — `tools.harness._proof_runner.run_proof`'s `_run_pytest`/
+# `_run_vitest`/`_run_browser`. Kept here ONLY as thin bool-returning
+# shims (same signature as before fix 05) so `tests/harness/test_proof_
+# liveness_rejects_skips.py::test_every_runner_applies_it` and any other
+# direct caller keep working unchanged; new code should call `run_proof`
+# directly for the structured outcome/reason.
+
+
 def _pytest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
-    rc, out = _run([sys.executable, "-m", "pytest", "--collect-only", "-q", proof], repo_root)
-    if rc != 0 or "no tests ran" in out.lower() or "0 collected" in out.lower():
-        return False, f"collection failed:\n{out}"
-    rc, out = _run([sys.executable, "-m", "pytest", "-q", proof], repo_root)
-    if rc != 0:
-        return False, f"proof did not pass at HEAD:\n{out}"
-    ran, reason = proof_output_shows_a_test_ran(out)
-    if not ran:
-        return False, f"{reason}\n{out}"
-    return True, out
+    result = run_proof(proof, repo_root, require_narrow=True)
+    return result.outcome == Outcome.PASS, f"{result.detail}\n{result.output_tail}"
 
 
 def _vitest_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
-    """Frontend unit tests, run from `frontend/` where the config and
-    node_modules live.
-
-    Classifying a proof as vitest without being able to RUN one would be worse
-    than the misclassification it replaces: the claim would look attachable and
-    then fail at verify time with an error about Playwright.
-
-    Vitest has no separate collect step, so the collect-and-run property is
-    expressed as: the run must report at least one passing test. A run that
-    matched no files exits 1 with "No test files found", which is caught here
-    rather than read as a pass.
-    """
-    frontend_root = repo_root / "frontend"
-    if not frontend_root.exists():
-        return False, f"vitest proof {proof!r} but no frontend/ directory exists at {frontend_root}"
-
-    path = _proof_file(proof)
-    relative = path[len("frontend/"):] if path.startswith("frontend/") else path
-
-    rc, out = _run(["npx", "vitest", "run", relative], frontend_root)
-    if rc != 0:
-        return False, f"vitest proof did not pass at HEAD:\n{out}"
-    ran, reason = proof_output_shows_a_test_ran(out)
-    if not ran:
-        return False, f"vitest proof {relative!r}: {reason}\n{out}"
-    return True, out
+    result = run_proof(proof, repo_root, require_narrow=True)
+    return result.outcome == Outcome.PASS, f"{result.detail}\n{result.output_tail}"
 
 
 def _browser_collects_and_passes(proof: str, repo_root: Path) -> tuple[bool, str]:
-    """Playwright equivalent, run from `e2e/` because that is where the config
-    and node_modules live.
-
-    Two traps this has to handle, both learned the hard way in TASK-0005:
-
-    1. `npx playwright test --list` reports `Total: 0 tests in 0 files` for the
-       WHOLE suite when ANY spec fails to import — so a zero-collection result
-       says nothing about THIS proof specifically. The message therefore names
-       the possibility rather than blaming the proof.
-    2. Paths are given relative to the repository root (`e2e/tests/x.spec.ts`)
-       but Playwright resolves them relative to `e2e/`, so the prefix is
-       stripped before handing the path over.
-    """
-    e2e_root = repo_root / "e2e"
-    if not e2e_root.exists():
-        return False, f"browser proof {proof!r} but no e2e/ directory exists at {e2e_root}"
-
-    path = _proof_file(proof)
-    relative = path[len("e2e/"):] if path.startswith("e2e/") else path
-
-    rc, out = _run(["npx", "playwright", "test", "--list", relative], e2e_root)
-    if rc != 0 or "0 tests" in out.lower():
-        return False, (
-            f"collection failed for browser proof {relative!r}:\n{out}\n"
-            "(note: Playwright reports 0 tests for the entire suite when any one spec fails to "
-            "import, so this may be another file's broken import rather than this proof)"
-        )
-
-    rc, out = _run(["npx", "playwright", "test", relative], e2e_root)
-    if rc != 0:
-        return False, f"browser proof did not pass at HEAD:\n{out}"
-    ran, reason = proof_output_shows_a_test_ran(out)
-    if not ran:
-        return False, f"{reason}\n{out}"
-    return True, out
+    result = run_proof(proof, repo_root, require_narrow=True)
+    return result.outcome == Outcome.PASS, f"{result.detail}\n{result.output_tail}"
 
 
 def _current_head_sha(repo_root: Path) -> str | None:
@@ -858,11 +781,25 @@ def verify_risk(risk: dict[str, Any], *, repo_root: Path, task: dict[str, Any] |
                 result.claims.append(ClaimResult(sid, claim, disposition, proof, passed=False, detail=msg))
                 continue
 
-            passed, detail = _collects_and_passes(proof, repo_root)
+            # Fix 05: run_proof directly — require_narrow=True (the default)
+            # is risk.py verify's rule per docs/harness-fixes/05-proof-
+            # runner-outcomes.md §4: a whole-file proof over a multi-test
+            # file is proof_too_broad, not a pass.
+            run = run_proof(proof, repo_root)
+            passed = run.outcome == Outcome.PASS
+            detail = f"[{run.outcome.value}] {run.reason.value}: {run.detail}"
             if not passed and disposition == "blocking":
                 result.errors.append(f"surface '{sid}' claim '{claim}': {detail}")
                 result.ok = False
-            result.claims.append(ClaimResult(sid, claim, disposition, proof, passed=passed, detail=detail))
+            result.claims.append(
+                ClaimResult(
+                    sid, claim, disposition, proof, passed=passed, detail=detail,
+                    outcome=run.outcome, reason=run.reason, target=run.target,
+                )
+            )
+            # verified_sha written ONLY on a genuine PASS (fix 05 §5) — a
+            # BLOCKED (infra unreachable) or ERROR (runner crashed) run
+            # must never be recorded as if the claim had been checked.
             if passed and head_sha:
                 row["verified_sha"] = head_sha
 
@@ -978,7 +915,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     result = verify_risk(risk, repo_root=REPO_ROOT, task=task)
 
     for claim in result.claims:
-        mark = "PASS" if claim.passed else ("SKIP" if claim.disposition != "blocking" else "FAIL")
+        if claim.outcome is not None and claim.reason is not None:
+            # Fix 05 §5: the structured outcome, not a collapsed PASS/SKIP/
+            # FAIL — a BLOCKED (infra unreachable) claim reads differently
+            # from a genuine FAIL even though both are "not passed."
+            mark = f"{claim.outcome.value} {claim.reason.value}"
+        else:
+            mark = "pass" if claim.passed else ("skip" if claim.disposition != "blocking" else "fail")
         print(f"[{mark}] {claim.surface_id} :: {claim.claim} ({claim.disposition})")
 
     if result.accepted_risk_register:

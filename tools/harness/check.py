@@ -75,6 +75,7 @@ from tools.harness._hermetic_exec import (
     bind_to_interpreter,
     interpreter_provenance,
 )
+from tools.harness._proof_runner import Outcome, run_proof
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
@@ -83,13 +84,6 @@ from tools.harness._store import (
     load_yaml,
 )
 from tools.harness._yaml import DuplicateKeyError, load_strict_file
-
-PYTEST_COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected")
-PLAYWRIGHT_TOTAL_RE = re.compile(r"Total:\s*(\d+)\s+tests?")
-# Both pytest ("1 passed, 1 skipped in 0.00s") and Playwright ("1 skipped
-# (1.2s)") report a skip count in their run summary with exit 0 — a skip is
-# not a pass, it's the test declining to verify anything at all.
-SKIPPED_RE = re.compile(r"(\d+)\s+skipped")
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -798,100 +792,19 @@ def _infra_available(repo_root: Path) -> bool:
     return rc == 0 and "postgres" in out
 
 
-# Failure mode a collect+run dispatcher can report, distinct from whether it
-# succeeded: "collect_zero" is a structural property of the command itself
-# (reproducible, not state-dependent) and always classifies as proof.broken.
-# "run_failed" is what actually running the proof produced — for a
-# browser/infra proof_kind that ran against live, externally-mutable state,
-# THIS is the failure mode check_proof_liveness reclassifies as
-# proof.not_reproducible rather than proof.broken (see team-lead's
-# NOT-REPRODUCIBLE/ENVIRONMENT-DEPENDENT directive).
-FailureMode = str  # "" | "collect_zero" | "run_failed" | "skipped"
-
-# Fourth element: interpreter provenance (HAR-005) when the command was
-# bound to sys.executable before running — None for _collect_and_run_
-# playwright, which never involves a Python interpreter, or when no known
-# Python tool was found in the command.
-DispatchResult = tuple[bool, str, FailureMode, "dict[str, str] | None"]
-
-
-def _collect_and_run_pytest(command: str, cwd: Path) -> DispatchResult:
-    # HAR-005: bind pytest to sys.executable BEFORE collecting or running —
-    # a bare `pytest` (or `python3 -m pytest`) resolves through PATH to
-    # whatever interpreter is first in the CALLING shell, which may not be
-    # the one `pip install -e '.[dev]'` put the dev dependencies into. The
-    # exact reproduction: a test importing mypy at runtime passed under
-    # anaconda's pytest and failed under a framework-build pytest, both
-    # invoked identically via this same recorded command. Only
-    # sys.executable — the interpreter THIS process runs under — is
-    # genuinely bound; see tools/harness/_hermetic_exec.py (shared with
-    # gate.py's dev-loop commands).
-    bound_command, hermetic = bind_to_interpreter(command)
-    interpreter = interpreter_provenance() if hermetic else None
-
-    # Insert --collect-only only — NOT another -q. proof.command already
-    # carries whatever verbosity flags it wants (typically -q); doubling -q
-    # flips pytest into an even-quieter summary format ("path: N") that
-    # doesn't match PYTEST_COLLECTED_RE at all, misreporting 0 collected.
-    collect_cmd = re.sub(r"\bpytest\b", "pytest --collect-only", bound_command, count=1)
-    rc, out = _run_shell(collect_cmd, cwd)
-    match = PYTEST_COLLECTED_RE.search(out)
-    collected = int(match.group(1)) if match else 0
-    if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {collect_cmd}\nexit={rc}\n{out}", "collect_zero", interpreter
-    run_rc, run_out = _run_shell(bound_command, cwd)
-    if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {bound_command}\nexit={run_rc}\n{run_out}", "run_failed", interpreter
-    skip_match = SKIPPED_RE.search(run_out)
-    if skip_match and int(skip_match.group(1)) > 0:
-        return (
-            False,
-            f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
-            f"a pass, it verified nothing\n$ {bound_command}\nexit={run_rc}\n{run_out}",
-            "skipped",
-            interpreter,
-        )
-    return True, run_out, "", interpreter
-
-
-def _collect_and_run_playwright(command: str, cwd: Path) -> DispatchResult:
-    if "npx playwright test" in command:
-        list_cmd = command.replace("npx playwright test", "npx playwright test --list", 1)
-    else:
-        list_cmd = command + " --list"
-    rc, out = _run_shell(list_cmd, cwd)
-    match = PLAYWRIGHT_TOTAL_RE.search(out)
-    collected = int(match.group(1)) if match else 0
-    if collected < 1:
-        return False, f"proof.command collects 0 tests\n$ {list_cmd}\nexit={rc}\n{out}", "collect_zero", None
-    run_rc, run_out = _run_shell(command, cwd)
-    if run_rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {command}\nexit={run_rc}\n{run_out}", "run_failed", None
-    skip_match = SKIPPED_RE.search(run_out)
-    if skip_match and int(skip_match.group(1)) > 0:
-        return (
-            False,
-            f"proof.command reports {skip_match.group(1)} skipped test(s) — a skip is not "
-            f"a pass, it verified nothing\n$ {command}\nexit={run_rc}\n{run_out}",
-            "skipped",
-            None,
-        )
-    return True, run_out, "", None
-
-
-def _run_generic(command: str, cwd: Path) -> DispatchResult:
-    """No well-defined "collect" step for this command shape (e.g. an npm/
-    vitest invocation) — fall back to running it and requiring a clean
-    exit. Collection-count enforcement for these shapes is left to a future
-    unit rather than guessed at here. Still binds to sys.executable (HAR-005)
-    if the command happens to invoke a known Python tool directly (e.g. a
-    proof.command of bare `mypy src`)."""
-    bound_command, hermetic = bind_to_interpreter(command)
-    interpreter = interpreter_provenance() if hermetic else None
-    rc, out = _run_shell(bound_command, cwd)
-    if rc != 0:
-        return False, f"proof.command fails at HEAD\n$ {bound_command}\nexit={rc}\n{out}", "run_failed", interpreter
-    return True, out, "", interpreter
+# The three per-runner collect+run dispatchers that used to live here
+# (_collect_and_run_pytest, _collect_and_run_playwright, _run_generic) are
+# gone as of fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md §5):
+# check_proof_liveness now calls tools.harness._proof_runner.run_proof
+# directly, the same runner-agnostic entry point risk.py verify uses. The
+# old proof_kind-based NOT-REPRODUCIBLE heuristic (browser/infra run_failed
+# → proof.not_reproducible, everything else → proof.broken) is replaced by
+# an outcome-based one: run_proof's ReasonCode already distinguishes "the
+# environment this proof depends on is unavailable" (BLOCKED —
+# infrastructure_unavailable / unrelated_suite_import_failed) from "this
+# proof ran and genuinely failed" (FAIL) or "this proof could not even be
+# collected/run" (ERROR) — see run_proof's docstring and OUTCOME_FOR_REASON
+# for the authoritative mapping. See check_proof_liveness below.
 
 
 def _invariant_path(harness_dir: Path, invariant_id: str) -> Path:
@@ -959,48 +872,55 @@ def check_proof_liveness(
         # underlying test passed, failed, or had every assertion replaced
         # with `pass` (the adversarial-review experiment that caught this).
         # `proof_kind` now affects ONLY environment gating (infra
-        # availability) and message classification (not_reproducible for
-        # browser/infra); which dispatcher runs is decided purely by the
-        # command's own shape below, and every branch that reaches this
+        # availability, above) and the passing-restamp caution policy
+        # below; which runner executes is decided by run_proof purely from
+        # the proof's PATH (fix 05), and every branch that reaches this
         # point WILL execute something — see the executed_count assertion
         # after this loop, which exists specifically so a future branch
         # that reintroduces a silent skip fails loudly instead of quietly.
-        if proof_kind == "browser":
-            ok, detail, failure_mode, interpreter = _collect_and_run_playwright(command, repo_root)
-        elif re.search(r"\bpytest\b", command):
-            ok, detail, failure_mode, interpreter = _collect_and_run_pytest(command, repo_root)
-        else:
-            ok, detail, failure_mode, interpreter = _run_generic(command, repo_root)
+        # require_narrow=False: an invariant's proof is a whole universal
+        # file by design (fix 05 §4), unlike risk.py verify's per-claim
+        # narrowness requirement.
+        run = run_proof(path, repo_root, require_narrow=False)
         executed_count += 1
+        # HAR-005: run_proof always binds a pytest run to sys.executable
+        # internally (see _proof_runner._run_pytest) — vitest/browser
+        # proofs involve no Python interpreter at all, so interpreter
+        # provenance is only meaningful, and only stamped, for pytest.
+        interpreter = interpreter_provenance() if run.runner == "pytest" else None
 
-        if not ok:
-            # A collect_zero or skipped failure is a structural property of
-            # the command itself — reproducible, not state-dependent — and
-            # is always proof.broken (a skip is the test declining to
-            # verify anything at all; it must never read as a pass just
-            # because pytest/playwright exit 0 on an all-skipped run). Only
-            # a run_failed proof whose proof_kind depends on external
-            # mutable state (browser: shared DB/UI state; infra: shared
-            # Postgres data) is classified separately: the proof ran, but
-            # what it observed is a STATE, not a REVISION, and that state
-            # can flip with no code change at all (see INV-QA-0001: the
-            # exact defect the migration-immutability invariant was written
-            # for, recurring one level up — evidence that describes a
-            # fixture rather than a commit). Conflating "this proof is
-            # dead" with "this proof's fixture drifted" would bury the
-            # first inside the noise of the second.
-            if proof_kind in ("browser", "infra") and failure_mode == "run_failed":
-                check_id = "proof.not_reproducible"
-            else:
-                check_id = "proof.broken"
-            findings.append(Finding(True, check_id, iid, detail))
+        if run.outcome == Outcome.BLOCKED:
+            # BLOCKED is the fix 05 replacement for the old proof_kind-based
+            # NOT-REPRODUCIBLE heuristic: run_proof's ReasonCode already
+            # says the environment this proof depends on is unavailable
+            # (infrastructure_unavailable) or that a NEIGHBOUR file failed
+            # to import (unrelated_suite_import_failed) — not that the
+            # proof itself is broken. Distinct, blocking finding so it
+            # can't be silently conflated with proof.broken (see
+            # INV-QA-0001: the exact defect the migration-immutability
+            # invariant was written for, recurring one level up — evidence
+            # that describes a fixture/environment, not a commit).
+            findings.append(
+                Finding(True, "proof.blocked", iid, f"[{run.reason.value}] {run.detail}")
+            )
             if write:
-                # proof_status stays in the existing passing|broken|pending
-                # vocabulary (SCHEMA.yaml doesn't define a separate
-                # not_reproducible state, and retrieve.py's staleness
-                # contract keys off proof_status == "broken" — see U4's
-                # note) even though the finding above reports the sharper
-                # NOT-REPRODUCIBLE classification for a human to read.
+                _stamp_invariant(
+                    harness_dir,
+                    iid,
+                    proof_status="blocked",
+                    proof_reason=run.reason.value,
+                    **(interpreter or {}),
+                )
+        elif run.outcome != Outcome.PASS:
+            # FAIL (genuine assertion failure, an all-skipped run, or too
+            # broad to trust) and ERROR (couldn't even be collected/run) are
+            # both proof.broken — a skip is the test declining to verify
+            # anything at all; it must never read as a pass just because
+            # the runner exits 0 on an all-skipped run.
+            findings.append(
+                Finding(True, "proof.broken", iid, f"[{run.reason.value}] {run.detail}")
+            )
+            if write:
                 # `interpreter`/`python_version` are stamped alongside
                 # proof_status regardless of pass/fail here (HAR-005 item
                 # 2): evidence that a proof failed under a specific
@@ -1031,8 +951,8 @@ def check_proof_liveness(
             # `interpreter`/`python_version` (HAR-005 item 2) record what
             # actually ran this proof, alongside last_verified_sha — the
             # execution-environment analogue of base_sha/tree_clean. Only
-            # present when the command was actually bound (a Python tool
-            # was found); a playwright-only command has no interpreter to
+            # present when a pytest run was actually bound (run.runner ==
+            # "pytest"); a vitest/browser-only proof has no interpreter to
             # report and stamps nothing extra.
             if proof_kind in ("browser", "infra"):
                 _stamp_invariant(harness_dir, iid, last_verified_sha=current_head, **(interpreter or {}))

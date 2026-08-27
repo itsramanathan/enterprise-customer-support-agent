@@ -47,6 +47,21 @@ vocabularies:
     - pass
     - fail
     - skipped
+  # reason_code (fix 05, docs/harness-fixes/05-proof-runner-outcomes.md §5)
+  # — NOT part of `status` above; a separate, optional field on the
+  # developer_loop gate block only, set by gate.py's run_developer_loop.
+  # `status` stays exactly the four-value vocabulary above (BLOCKED and
+  # ERROR both map to status: fail for entailment purposes); reason_code is
+  # what tells apart WHY a non-pass command failed, drawn from
+  # tools/harness/_proof_runner.py's ReasonCode enum:
+  #   proof_passed, proof_failed, proof_skipped, proof_not_collected,
+  #   proof_import_failed, unrelated_suite_import_failed, proof_too_broad,
+  #   runner_unavailable, runner_error, infrastructure_unavailable,
+  #   proof_file_missing
+  # Per-command reason codes are computed in the developer-loop command
+  # loop; the gate block's own reason_code is the WORST of its commands' by
+  # ERROR > BLOCKED > FAIL > PASS (each ReasonCode's outcome via
+  # OUTCOME_FOR_REASON). null when every command in the loop passed.
 
 # Lifecycle state. Written by whichever step just ran — see per-value notes in
 # `vocabularies.status` above for meaning. Writer per value:
@@ -212,6 +227,7 @@ gates:
     reviewer: null
     implementer: null
     ran_at: null
+    reason_code: null  # fix 05 — see vocabularies.gate_status note above; optional, developer_loop only
   agentic_loop:
     status: pending
     base_sha: null

@@ -434,18 +434,25 @@ def test_proof_liveness_flags_dead_path(tmp_path: Path) -> None:
 
 
 def test_proof_liveness_flags_zero_collected_tests(tmp_path: Path) -> None:
+    """Fix 05: run_proof dispatches purely on the proof's PATH, not on the
+    recorded `command` string — a `-k` filter in `command` (the old way
+    this test forced 0 collected) is no longer consulted at all. Force zero
+    collection the only way that still works post-fix-05: the file itself
+    has no `test_*` functions."""
     test_file = tmp_path / "tests" / "test_empty.py"
     test_file.parent.mkdir(parents=True)
-    test_file.write_text("def test_never_matches(): pass\n", encoding="utf-8")
-    inv = _active_invariant(
-        "INV-TEST-0002", "tests/test_empty.py", "pytest -q tests/test_empty.py -k nomatchxyz"
-    )
+    test_file.write_text("def helper_not_a_test(): pass\n", encoding="utf-8")
+    inv = _active_invariant("INV-TEST-0002", "tests/test_empty.py", "pytest -q tests/test_empty.py")
 
     findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
 
     assert len(findings) == 1
     assert findings[0].check_id == "proof.broken"
-    assert "collects 0 tests" in findings[0].message
+    # pytest --collect-only exits nonzero (rc=5, "no tests collected") on a
+    # file with zero test functions, which run_proof treats as this file's
+    # own import/collection problem, not merely "collected 0" — see
+    # _proof_runner._run_pytest's rc!=0-and-collected==0 branch.
+    assert "proof_import_failed" in findings[0].message
 
 
 def test_proof_liveness_flags_a_failing_proof(tmp_path: Path) -> None:
@@ -458,7 +465,7 @@ def test_proof_liveness_flags_a_failing_proof(tmp_path: Path) -> None:
 
     assert len(findings) == 1
     assert findings[0].check_id == "proof.broken"
-    assert "fails at HEAD" in findings[0].message
+    assert "proof_failed" in findings[0].message
 
 
 def test_proof_liveness_classifies_a_failing_pytest_proof_as_broken_not_not_reproducible(
@@ -478,44 +485,81 @@ def test_proof_liveness_classifies_a_failing_pytest_proof_as_broken_not_not_repr
     assert findings[0].check_id == "proof.broken"
 
 
-def test_proof_liveness_classifies_a_failing_browser_proof_as_not_reproducible(tmp_path: Path) -> None:
-    """A browser-kind proof's RUN failure depends on external mutable state
-    (a shared DB fixture, a UI's live data) — see team-lead's NOT-
-    REPRODUCIBLE directive, and the real INV-QA-0001 case it's modeled on."""
-    stub = tmp_path / "stub_playwright.py"
-    stub.write_text(
-        "import sys\n"
-        "if '--list' in sys.argv:\n"
-        "    print('Total: 1 tests in 1 files')\n"
-        "else:\n"
-        "    sys.exit(1)\n",
-        encoding="utf-8",
-    )
+def test_proof_liveness_classifies_an_infrastructure_unavailable_browser_proof_as_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 05 (docs/harness-fixes/05-proof-runner-outcomes.md §5) replaces
+    the old proof_kind-based NOT-REPRODUCIBLE heuristic with an
+    outcome-based one: run_proof no longer takes a `command` to swap in a
+    stub for (it dispatches purely on the proof's path and builds its own
+    npx playwright invocation — see _proof_runner._run_browser), so this
+    test monkeypatches run_proof itself to return the canned
+    infrastructure_unavailable BLOCKED outcome the real INV-QA-0001 case
+    (a shared DB fixture / live UI state that can go down independently of
+    the proof's own correctness) is modeled on."""
+    from tools.harness._proof_runner import Outcome, ProofRun, ReasonCode
+
     proof_file = tmp_path / "spec.ts"
     proof_file.write_text("// fixture\n", encoding="utf-8")
-    inv = _active_invariant("INV-TEST-0007b", "spec.ts", f"python3 {stub} --run", proof_kind="browser")
+    inv = _active_invariant("INV-TEST-0007b", "spec.ts", "npx playwright test spec.ts", proof_kind="browser")
+
+    monkeypatch.setattr(
+        check,
+        "run_proof",
+        lambda *a, **kw: ProofRun(
+            outcome=Outcome.BLOCKED,
+            reason=ReasonCode.infrastructure_unavailable,
+            runner="browser",
+            target="spec.ts",
+            collected=1,
+            passed=None,
+            skipped=None,
+            output_tail="",
+            detail="SKIPPED-BLOCKING: an infra claim went unproven, not a product failure",
+        ),
+    )
 
     findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
 
     assert len(findings) == 1
-    assert findings[0].check_id == "proof.not_reproducible"
+    assert findings[0].check_id == "proof.blocked"
 
 
-def test_proof_liveness_classifies_a_zero_collected_browser_proof_as_broken(tmp_path: Path) -> None:
-    """Collecting zero tests is a structural property of the command
-    itself, not a state-dependent failure — stays `proof.broken` even for
-    a browser-kind proof."""
-    stub = tmp_path / "stub_playwright_empty.py"
-    stub.write_text("print('Total: 0 tests in 0 files')\n", encoding="utf-8")
+def test_proof_liveness_classifies_a_zero_collected_browser_proof_as_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Collecting zero tests is a structural property of the proof itself
+    (ERROR/proof_not_collected), not environment-dependent (BLOCKED) —
+    stays `proof.broken` even for a browser-kind proof. See the comment on
+    the sibling BLOCKED test above for why this monkeypatches run_proof
+    rather than swapping in a stub command."""
+    from tools.harness._proof_runner import Outcome, ProofRun, ReasonCode
+
     proof_file = tmp_path / "spec.ts"
     proof_file.write_text("// fixture\n", encoding="utf-8")
-    inv = _active_invariant("INV-TEST-0007c", "spec.ts", f"python3 {stub} --run", proof_kind="browser")
+    inv = _active_invariant("INV-TEST-0007c", "spec.ts", "npx playwright test spec.ts", proof_kind="browser")
+
+    monkeypatch.setattr(
+        check,
+        "run_proof",
+        lambda *a, **kw: ProofRun(
+            outcome=Outcome.ERROR,
+            reason=ReasonCode.proof_not_collected,
+            runner="browser",
+            target="spec.ts",
+            collected=0,
+            passed=None,
+            skipped=None,
+            output_tail="",
+            detail="target collected 0 tests",
+        ),
+    )
 
     findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
 
     assert len(findings) == 1
     assert findings[0].check_id == "proof.broken"
-    assert "collects 0 tests" in findings[0].message
+    assert "proof_not_collected" in findings[0].message
 
 
 def test_proof_liveness_passes_for_a_real_passing_proof(tmp_path: Path) -> None:
@@ -652,25 +696,36 @@ def test_proof_liveness_reports_skipped_blocking_for_unavailable_infra(
     assert "SKIPPED-BLOCKING" in findings[0].message
 
 
-def test_proof_liveness_dispatches_browser_proof_kind_via_a_stub(tmp_path: Path) -> None:
-    """Exercises the playwright collect+run dispatch path without needing a
-    real playwright install: a tiny stub script emulates `--list`'s "Total:
-    N tests" output and a normal run's exit code — INV-QA-0001's real
-    dispatch (a genuine `npx playwright test`) is exercised by the
-    real-repo test below."""
-    stub = tmp_path / "stub_playwright.py"
-    stub.write_text(
-        "import sys\n"
-        "if '--list' in sys.argv:\n"
-        "    print('Total: 1 tests in 1 files')\n"
-        "else:\n"
-        "    print('1 passed')\n",
-        encoding="utf-8",
-    )
+def test_proof_liveness_dispatches_browser_proof_kind_via_a_stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercises the browser-proof-passes path through check_proof_liveness.
+
+    Fix 05: run_proof no longer reads `command` at all — it always builds a
+    real `npx playwright` invocation from the proof's path
+    (_proof_runner._run_browser), so a stub script substituted in for
+    `command` can no longer intercept it. This monkeypatches run_proof
+    itself with a canned PASS result instead; INV-QA-0001's real dispatch
+    (a genuine `npx playwright test` against the live compose stack) is
+    exercised by the real-repo test below."""
+    from tools.harness._proof_runner import Outcome, ProofRun, ReasonCode
+
     proof_file = tmp_path / "spec.ts"
     proof_file.write_text("// fixture\n", encoding="utf-8")
-    inv = _active_invariant(
-        "INV-TEST-0007", "spec.ts", f"python3 {stub} --run", proof_kind="browser"
+    inv = _active_invariant("INV-TEST-0007", "spec.ts", "npx playwright test spec.ts", proof_kind="browser")
+
+    monkeypatch.setattr(
+        check,
+        "run_proof",
+        lambda *a, **kw: ProofRun(
+            outcome=Outcome.PASS,
+            reason=ReasonCode.proof_passed,
+            runner="browser",
+            target="spec.ts",
+            collected=1,
+            passed=1,
+            skipped=0,
+            output_tail="",
+            detail="passed",
+        ),
     )
 
     findings = check.check_proof_liveness(tmp_path / ".harness", [inv], current_head="a", write=False, repo_root=tmp_path)
@@ -740,33 +795,48 @@ def test_write_mode_restamps_passing_once_a_broken_unit_proof_is_fixed(tmp_path:
     assert on_disk["last_verified_sha"] == "b"
 
 
-def test_write_mode_does_not_auto_clear_a_browser_proof_on_a_single_green_run(tmp_path: Path) -> None:
+def test_write_mode_does_not_auto_clear_a_browser_proof_on_a_single_green_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Team-lead's caution: a browser/infra proof depends on external
     mutable state (INV-QA-0001 passed on one run and failed on the next
     with no code change). A single successful run must not restamp
     `passing` for these kinds — only last_verified_sha advances; clearing
     proof_status is left to a human or to the underlying flakiness
-    actually getting fixed (U8)."""
+    actually getting fixed (U8).
+
+    Fix 05: run_proof no longer reads `command`, so this monkeypatches it
+    with a canned PASS result rather than a stub script — see the sibling
+    dispatch test above for why."""
+    from tools.harness._proof_runner import Outcome, ProofRun, ReasonCode
+
     harness_dir = tmp_path / ".harness"
-    stub = tmp_path / "stub_playwright.py"
-    stub.write_text(
-        "import sys\n"
-        "if '--list' in sys.argv:\n"
-        "    print('Total: 1 tests in 1 files')\n"
-        "else:\n"
-        "    print('1 passed')\n",
-        encoding="utf-8",
-    )
     proof_file = tmp_path / "spec.ts"
     proof_file.write_text("// fixture\n", encoding="utf-8")
     inv_id = "INV-TEST-0011"
     _write_yaml(
         harness_dir / "learned" / "invariants" / f"{inv_id}.yaml",
         _active_invariant(
-            inv_id, "spec.ts", f"python3 {stub} --run", proof_kind="browser", proof_status="broken"
+            inv_id, "spec.ts", "npx playwright test spec.ts", proof_kind="browser", proof_status="broken"
         ),
     )
     invariants = [check.load_yaml(harness_dir / "learned" / "invariants" / f"{inv_id}.yaml")]
+
+    monkeypatch.setattr(
+        check,
+        "run_proof",
+        lambda *a, **kw: ProofRun(
+            outcome=Outcome.PASS,
+            reason=ReasonCode.proof_passed,
+            runner="browser",
+            target="spec.ts",
+            collected=1,
+            passed=1,
+            skipped=0,
+            output_tail="",
+            detail="passed",
+        ),
+    )
 
     findings = check.check_proof_liveness(harness_dir, invariants, current_head="c", write=True, repo_root=tmp_path)
 
