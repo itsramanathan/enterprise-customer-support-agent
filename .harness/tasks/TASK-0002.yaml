@@ -98,19 +98,20 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: e11262c61b6d19d526b74cfa500d6854e04dae96
+    head_sha: 1de4edb2004ab90319c3e8d4194962c18fd05560
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..e11262c --reviewer 
+    command: review.py TASK-0002 --verdict pass --range 84167cf..1de4edb --reviewer 
       reviewer-0005 (sonnet, session d1c5c98a)
-    evidence: 'Post-harness-hardening re-review (fixes 01-14): diff 84167cf..e11262c read;
-      each fix reviewed RED/GREEN by team-lead; 820 tests, mypy clean, risk verify 13/13.'
-    evidence_digest: 95790eebaec6dc8fc5147b6ccd18d6ac0b50b1733bd59bc925bf45f82b2faafe
-    diff_sha256: f3fad88f50036c48e848a3f11dc7d4d9fe24519f4edf60e92dbf4716ae9dc999
+    evidence: 'Post-harness-hardening re-review (fixes 01-15): diff 84167cf..1de4edb read;
+      each fix reviewed RED/GREEN by team-lead; 822 tests, mypy (gate target) clean, risk
+      verify 13/13.'
+    evidence_digest: 82979d7bb798f743b10f08b8b8ea88fb6ad997d0a46b6d5e06b74648d990a063
+    diff_sha256: 8b1848b964ab7cfd1477a3c017cc7d672e81b42b4fa5462533cdcc3137fd0699
     reviewer: reviewer-0005 (sonnet, session d1c5c98a)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-27T09:56:05.591723+00:00'
+    ran_at: '2026-08-27T10:17:47.904480+00:00'
   browser_qa:
     status: pass
     base_sha: f3bf267b3fc9e2b3dac9aa3554e931b6842b47ab
@@ -219,4 +220,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-27T10:01:57.085141+00:00'
+updated_at: '2026-08-27T10:17:47.904480+00:00'
