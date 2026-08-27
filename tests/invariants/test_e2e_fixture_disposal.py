@@ -184,3 +184,112 @@ def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
         "the host port docker-compose published Postgres on, and the invariant's proof command "
         "fails in any shell that has not exported POSTGRES_PORT by hand."
     )
+
+
+# --------------------------------------------------------------------------
+# Fix 11 (docs/harness-fixes/11-browser-state-ownership.md) — every browser
+# run owns its state, and seed dependence is declared, not assumed.
+# --------------------------------------------------------------------------
+
+# Constants a spec importing means "this spec depends on a seeded row's
+# current state" — the exact silent dependence fix 11 closes.
+_SEED_CONSTANT_MARKERS = (
+    re.compile(r"\bSEEDED_AGENT_ID\b"),
+    re.compile(r"\bOTHER_AGENT_ID\b"),
+    re.compile(r"\bSEEDED_AGENT_NAME\b"),
+)
+
+
+def test_every_spec_that_imports_a_seed_constant_declares_requires_seed() -> None:
+    """A spec that reads a seeded row's id/name without declaring `test.use({
+    requiresSeed: [...] })` fails somewhere inside the test body with an
+    unrelated-looking error the moment the seed drifts (renamed, archived,
+    deleted) — or worse, passes vacuously. Declaring the dependence moves
+    the failure to the fixture, with a message naming the seed."""
+    offenders: list[str] = []
+    for spec in _spec_files():
+        source = spec.read_text(encoding="utf-8")
+        if not any(marker.search(source) for marker in _SEED_CONSTANT_MARKERS):
+            continue
+        if "requiresSeed" not in source:
+            offenders.append(spec.relative_to(REPO_ROOT).as_posix())
+
+    assert not offenders, (
+        "spec(s) reference a seed constant (SEEDED_AGENT_ID / OTHER_AGENT_ID / "
+        "SEEDED_AGENT_NAME) without declaring `test.use({ requiresSeed: [...] })`:\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+def test_the_fixture_names_agents_within_a_run_namespace() -> None:
+    """Every agent the `agents` fixture creates must be named
+    `e2e-${RUN_ID}-<local>` — a per-run namespace lets teardown scope its
+    DELETE to exactly the rows THIS run created, never another concurrent
+    run's in-flight agent (see the fullyParallel note already in
+    fixtures.ts)."""
+    assert FIXTURE_MODULE.exists(), f"{FIXTURE_MODULE.relative_to(REPO_ROOT)} does not exist."
+    source = FIXTURE_MODULE.read_text(encoding="utf-8")
+    assert "RUN_ID" in source, (
+        "fixtures.ts declares no RUN_ID — there is no per-run namespace for created agents, so "
+        "a global sweep cannot distinguish this run's rows from a concurrent run's."
+    )
+    assert re.search(r"e2e-\$\{[^}]*\}-", source), (
+        "fixtures.ts does not build agent names as `e2e-${RUN_ID}-<local>` — the run namespace "
+        "must be a literal, greppable prefix on every created agent's name, not merely tracked "
+        "in memory."
+    )
+
+
+def test_no_spec_hardcodes_a_run_namespaced_literal_name() -> None:
+    """Specs must go through `agents.name(local)` / `agents.create(local)` for
+    the run-namespace prefix — a spec that hand-writes an `e2e-...-` literal
+    would bypass the single source of truth for what "this run's agents"
+    means, defeating the sweep."""
+    offenders: list[str] = []
+    for spec in _spec_files():
+        source = spec.read_text(encoding="utf-8")
+        for line_number, line in enumerate(source.splitlines(), start=1):
+            if re.search(r'["\']e2e-[0-9a-fA-F]', line):
+                offenders.append(f"{spec.relative_to(REPO_ROOT)}:{line_number}: {line.strip()}")
+
+    assert not offenders, (
+        "spec(s) hand-write a run-namespaced agent name literal instead of using "
+        "agents.name(local)/agents.create(local):\n  " + "\n  ".join(offenders)
+    )
+
+
+def test_global_teardown_exists_and_is_wired() -> None:
+    """A killed run never reaches a spec's own teardown; only a process-level
+    globalTeardown, wired into playwright.config.ts, can sweep what that run
+    leaked the next time anything runs Playwright in this repo."""
+    config = (E2E_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
+    assert "globalTeardown" in config, (
+        "playwright.config.ts declares no globalTeardown — an interrupted run's leaked agents "
+        "are never recovered until someone notices and prunes them by hand."
+    )
+
+    teardown = E2E_ROOT / "global-teardown.ts"
+    assert teardown.exists(), f"{teardown.relative_to(REPO_ROOT)} does not exist."
+
+
+def test_global_teardown_scopes_its_sweep_to_this_run_and_excludes_protected_ids() -> None:
+    """The sweep must delete `agents WHERE name LIKE 'e2e-${RUN_ID}-%'` (this
+    run's namespace only — never a blanket `e2e-%`, which would delete a
+    concurrent run's in-flight agents) and must exclude the protected seeded
+    ids the same way fixtures.ts's own per-test disposal does."""
+    teardown = E2E_ROOT / "global-teardown.ts"
+    assert teardown.exists(), f"{teardown.relative_to(REPO_ROOT)} does not exist."
+    source = teardown.read_text(encoding="utf-8")
+
+    assert "DELETE FROM agents" in source, (
+        "global-teardown.ts must actually delete leaked rows — a report-only sweep does not "
+        "recover an interrupted run's leaked agents."
+    )
+    assert re.search(r"LIKE\s+[^\n]*RUN_ID|`e2e-\$\{[^}]*runId", source, re.IGNORECASE), (
+        "global-teardown.ts's DELETE is not visibly scoped to this run's own namespace "
+        "(`e2e-${RUN_ID}-%`) — an unscoped sweep would delete a concurrent run's in-flight rows."
+    )
+    assert "<> ALL" in source or "!= ALL" in source, (
+        "global-teardown.ts's DELETE does not exclude the protected seeded ids — nothing stops "
+        "an unscoped or mis-scoped sweep from deleting the seeded workspace/tenancy anchors."
+    )
