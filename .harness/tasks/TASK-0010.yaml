@@ -67,6 +67,7 @@ predicted_files:
 - tests/invariants/test_pool_size_config_boundary.py
 - src/enterprise_support_agent/api/seed.py
 - tests/api/test_seed.py
+- tests/api/test_identity_provider.py
 - tests/adapters/test_ingestion_pipeline.py
 - tests/invariants/test_knowledge_activation_atomicity.py
 - tests/invariants/test_knowledge_job_stages_idempotent.py
@@ -184,6 +185,17 @@ commits:
 - 76c1bff
 - eccb895
 - ab6d670
+# Group (c) — execution-mode gating, sync_due, scheduler. Fable review
+# 2026-08-28: RED 21102b0 proven red at parent (collection error + route
+# tests); GREEN d50dcfd 1154 passed, 61 infra, mypy clean; compose app/
+# worker/scheduler rebuilt; live API train 202 queued -> succeeded via the
+# worker. Two expected failures left for group (d) (scheduled_work
+# discovery declaration; create_pool allowlist for sync_due). Browser
+# suite: 25 passed, 3 knowledge specs fail — SourceCard never refetches
+# the source after the job poll reaches terminal (was masked by the
+# synchronous inline train) — group (e) root cause.
+- 21102b0
+- d50dcfd
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
