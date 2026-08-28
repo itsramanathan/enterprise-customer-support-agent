@@ -1,0 +1,245 @@
+"""RED-first tests for `adapters/knowledge/ingestion_runner.py`'s
+`InlineIngestionRunner` (`docs/specs/phase2-contracts.md` §2, TASK-0004
+c1-5) — offline, against a fake repository/embedding-provider/chunker.
+Real-Postgres activation semantics (§2's compare-and-set, concurrent
+train||train, train||disable) are proven separately in
+`tests/api/test_ingestion_activation.py` (c1-6, `@pytest.mark.infra`);
+this file exercises the RUNNER's own control flow — the hash
+short-circuit, the failure-injection seam, the "any exception ->
+mark_job_failed with a user-visible message" rule — against fakes that
+can be scripted to fail deterministically, which real Postgres cannot be
+made to do on demand.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import dataclass, field
+
+import pytest
+
+from enterprise_support_agent.adapters.knowledge.ingestion_runner import (
+    InlineIngestionRunner,
+)
+from enterprise_support_agent.domain.knowledge import ChunkingOptions
+
+WORKSPACE_ID = uuid.uuid4()
+AGENT_ID = uuid.uuid4()
+ACTOR_ID = uuid.uuid4()
+SOURCE_ID = uuid.uuid4()
+
+
+@dataclass
+class _FakeJob:
+    id: uuid.UUID
+    source_id: uuid.UUID
+    source_version_id: uuid.UUID
+    status: str = "queued"
+    error: str | None = None
+    started_at: object = None
+    finished_at: object = None
+    created_at: object = None
+
+
+@dataclass
+class _FakeVersionSummary:
+    id: uuid.UUID
+    version: int
+    content_sha256: str
+    status: str = "active"
+    created_at: object = None
+
+
+@dataclass
+class _FakeSource:
+    id: uuid.UUID
+    active_version_id: uuid.UUID | None
+    active_version: _FakeVersionSummary | None = None
+
+
+@dataclass
+class _FakeVersion:
+    id: uuid.UUID
+    source_id: uuid.UUID
+    content_sha256: str
+    content: str
+    qa: object = None
+
+
+@dataclass
+class _FakeRepository:
+    job: _FakeJob
+    source: _FakeSource
+    version: _FakeVersion
+    activate_result: bool = True
+    staged_chunks: list = field(default_factory=list)
+    failed_calls: list = field(default_factory=list)
+    activate_calls: list = field(default_factory=list)
+    marked_running: bool = False
+
+    async def get_job(self, workspace_id: object, agent_id: object, job_id: object) -> _FakeJob:
+        return self.job
+
+    async def get_source(self, workspace_id: object, agent_id: object, source_id: object) -> _FakeSource:
+        return self.source
+
+    async def get_source_version(
+        self, workspace_id: object, agent_id: object, source_id: object, version_id: object
+    ) -> _FakeVersion:
+        return self.version
+
+    async def mark_job_running(self, job_id: object) -> None:
+        self.marked_running = True
+        self.job.status = "running"
+
+    async def mark_job_failed(self, job_id: object, *, error: str, actor_user_id: object, request_id: str) -> None:
+        self.failed_calls.append(error)
+        self.job.status = "failed"
+        self.job.error = error
+
+    async def stage_chunks(
+        self, source_version_id: object, chunks: list, *, workspace_id: object, agent_id: object, source_id: object
+    ) -> None:
+        self.staged_chunks.extend(chunks)
+
+    async def activate_version(
+        self,
+        workspace_id: object,
+        source_id: object,
+        version_id: object,
+        *,
+        expected_previous: object,
+        actor_user_id: object,
+        request_id: str,
+    ) -> bool:
+        self.activate_calls.append((source_id, version_id, expected_previous))
+        if self.activate_result:
+            self.job.status = "succeeded"
+        return self.activate_result
+
+
+class _FakeEmbeddingProvider:
+    dimensions = 4
+
+    def __init__(self) -> None:
+        self.embed_calls: list[list[str]] = []
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        self.embed_calls.append(texts)
+        return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
+
+
+class _FakeChunker:
+    def chunk(self, text: str, options: ChunkingOptions) -> list[str]:
+        return [text] if text else []
+
+
+def _runner(repo: _FakeRepository, embedder: _FakeEmbeddingProvider, *, fail_injected: bool = False) -> InlineIngestionRunner:
+    return InlineIngestionRunner(
+        repository=repo,  # type: ignore[arg-type]
+        embedding_provider=embedder,  # type: ignore[arg-type]
+        chunker=_FakeChunker(),
+        chunk_options=ChunkingOptions(strategy_name="fixed_window", window_size=800, overlap=100),
+        workspace_id=WORKSPACE_ID,
+        agent_id=AGENT_ID,
+        actor_user_id=ACTOR_ID,
+        request_id="req-1",
+        fail_injected=fail_injected,
+    )
+
+
+def _fresh_repo(*, active: bool = False) -> _FakeRepository:
+    version_id = uuid.uuid4()
+    job = _FakeJob(id=uuid.uuid4(), source_id=SOURCE_ID, source_version_id=version_id)
+    version = _FakeVersion(id=version_id, source_id=SOURCE_ID, content_sha256="sha-new", content="hello world")
+    source = _FakeSource(
+        id=SOURCE_ID,
+        active_version_id=uuid.uuid4() if active else None,
+        active_version=_FakeVersionSummary(id=uuid.uuid4(), version=1, content_sha256="sha-old") if active else None,
+    )
+    return _FakeRepository(job=job, source=source, version=version)
+
+
+def test_successful_run_marks_job_running_stages_chunks_and_activates() -> None:
+    repo = _fresh_repo()
+    embedder = _FakeEmbeddingProvider()
+    runner = _runner(repo, embedder)
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.marked_running is True
+    assert len(repo.staged_chunks) == 1
+    assert len(repo.activate_calls) == 1
+    assert repo.job.status == "succeeded"
+    assert not repo.failed_calls
+
+
+def test_hash_short_circuit_skips_embed_when_content_matches_active() -> None:
+    repo = _fresh_repo(active=True)
+    repo.version.content_sha256 = repo.source.active_version.content_sha256  # type: ignore[union-attr]
+    embedder = _FakeEmbeddingProvider()
+    runner = _runner(repo, embedder)
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert embedder.embed_calls == []
+    assert repo.staged_chunks == []
+    assert len(repo.activate_calls) == 1
+    assert repo.job.status == "succeeded"
+
+
+def test_activation_lost_marks_job_failed_with_activation_lost_message() -> None:
+    repo = _fresh_repo()
+    repo.activate_result = False
+    runner = _runner(repo, _FakeEmbeddingProvider())
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.failed_calls == ["activation lost"]
+    assert repo.job.status == "failed"
+
+
+def test_embedding_provider_failure_marks_job_failed_with_user_visible_message() -> None:
+    repo = _fresh_repo()
+
+    class _RaisingEmbedder:
+        dimensions = 4
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise RuntimeError("embedding backend unreachable")
+
+    runner = _runner(repo, _RaisingEmbedder())  # type: ignore[arg-type]
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.failed_calls == ["embedding backend unreachable"]
+    assert repo.job.status == "failed"
+    assert not repo.activate_calls
+
+
+def test_failure_injected_flag_fails_the_job_without_touching_activation() -> None:
+    repo = _fresh_repo()
+    runner = _runner(repo, _FakeEmbeddingProvider(), fail_injected=True)
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.failed_calls
+    assert repo.job.status == "failed"
+    assert not repo.activate_calls
+    assert not repo.staged_chunks
+
+
+def test_error_message_is_never_empty_even_for_a_blank_exception_message() -> None:
+    repo = _fresh_repo()
+
+    class _RaisingEmbedder:
+        dimensions = 4
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise RuntimeError()
+
+    runner = _runner(repo, _RaisingEmbedder())  # type: ignore[arg-type]
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.failed_calls == ["RuntimeError"]

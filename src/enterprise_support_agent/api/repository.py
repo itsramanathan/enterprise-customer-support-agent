@@ -443,6 +443,16 @@ class WorkspaceAgentRepository(Protocol):
         route-layer concern, out of this method's job)."""
         ...
 
+    async def get_source_version(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID, version_id: uuid.UUID
+    ) -> SourceVersionRow | None:
+        """One version's full row, content included — `InlineIngestionRunner`
+        (c1-5) uses this to load the sanitized content it chunks/embeds
+        for a specific job's `source_version_id` (which may not be the
+        source's LATEST version by the time the job actually runs — §2's
+        "edit || train" case)."""
+        ...
+
     async def list_sources(
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
     ) -> list[KnowledgeSourceRow]:
@@ -1573,6 +1583,27 @@ class AsyncpgWorkspaceAgentRepository:
                 source_id,
             )
             return [_version_row(r) for r in rows]
+        finally:
+            await self.pool.release(connection)
+
+    async def get_source_version(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID, version_id: uuid.UUID
+    ) -> SourceVersionRow | None:
+        connection = await self.pool.acquire()
+        try:
+            row = await connection.fetchrow(
+                f"""
+                SELECT {", ".join(f"v.{c.strip()}" for c in _VERSION_COLUMNS.split(","))}
+                FROM knowledge_source_versions v
+                JOIN knowledge_sources s ON s.id = v.source_id
+                WHERE s.workspace_id = $1 AND s.agent_id = $2 AND s.id = $3 AND v.id = $4
+                """,
+                workspace_id,
+                agent_id,
+                source_id,
+                version_id,
+            )
+            return _version_row(row) if row is not None else None
         finally:
             await self.pool.release(connection)
 

@@ -73,6 +73,18 @@ Env vars:
                            200_000, §1).
   KNOWLEDGE_PREVIEW_MAX_LIMIT    Max `limit` accepted by the retrieval-preview route (default:
                            20, §4).
+  KNOWLEDGE_INGESTION_FAILURE_INJECTION  Dev/test-only seam: when true,
+                           `adapters/knowledge/ingestion_runner.py`'s
+                           `InlineIngestionRunner` deliberately raises before doing any
+                           work, so a caller can exercise §2's "failed job leaves the
+                           previous version serving" path without needing a real
+                           chunking/embedding failure — this is what a later e2e
+                           transport-failure journey (§10) selects. Default: false.
+                           Fail-closed the same shape as
+                           `adapters.platform.identity.select_identity_provider`'s
+                           production refusal: `true` outside `ENVIRONMENT=development|test`
+                           refuses at `Settings` construction rather than silently running a
+                           test-only failure seam in staging/production.
   EMBEDDING_DIMENSIONS     Width of the `knowledge_chunks.embedding` vector column (default:
                            64, TASK-0004, `docs/specs/phase2-contracts.md` §3). A migration
                            cannot import this module (dependency-direction rule, migration
@@ -181,6 +193,7 @@ class Settings(BaseSettings):
     knowledge_chunk_overlap_chars: int = 100
     knowledge_max_content_chars: int = 200_000
     knowledge_preview_max_limit: int = 20
+    knowledge_ingestion_failure_injection: bool = False
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -242,6 +255,15 @@ class Settings(BaseSettings):
         if self.knowledge_preview_max_limit <= 0:
             raise ValueError(
                 f"knowledge_preview_max_limit must be positive, got {self.knowledge_preview_max_limit!r}"
+            )
+        if self.knowledge_ingestion_failure_injection and self.environment not in (
+            Environment.development,
+            Environment.test,
+        ):
+            raise ValueError(
+                "knowledge_ingestion_failure_injection=true is refused outside "
+                f"ENVIRONMENT=development|test (got {self.environment!r}) — this is a "
+                "dev/test-only failure-injection seam, never a production behaviour."
             )
         return self
 
