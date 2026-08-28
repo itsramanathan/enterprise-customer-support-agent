@@ -70,6 +70,7 @@ predicted_files:
 - e2e/tests/knowledge-cross-tenant.spec.ts
 - docs/specs/phase2-contracts.md
 - ADR/0037-pgvector-reference-retrieval-store-and-ingestion-port.md
+- docker-compose.yml
 - src/enterprise_support_agent/api/tenancy.py
 - tests/invariants/_discovery.py
 - tests/api/test_auth_malformed_session_payload.py
@@ -114,6 +115,9 @@ predicted_files:
 - frontend/src/lib/knowledge-source-display.test.ts
 - frontend/src/lib/knowledge-form.ts
 - frontend/src/lib/knowledge-form.test.ts
+- src/enterprise_support_agent/adapters/platform/identity.py
+- e2e/tests/helpers.ts
+- tests/api/test_knowledge_train_failure_injection.py
 risk: TASK-0004.risk.yaml
 retrieval:
   experiences:
@@ -131,8 +135,7 @@ retrieval:
   - add-api-route
   - add-migration
 worktree:
-agent: 'phase2-orchestrator (fable-5, session b237b9c3); implementer: sonnet subagents, one
-  at a time'
+agent: 'sonnet implementers t4-group-a/b/c1/c2/e/f (session b237b9c3), orchestrated by fable-5'
 gates:
   developer_loop:
     status: pending
@@ -207,7 +210,218 @@ commits:
 - 15c8d8a
 - 7d187a7
 - '7930365'
+- 730ee52
+- 1d079f7
+- fcdc8ff
+- 5b0dbfc
+- '2800381'
+- 05b1bdb
+- 46c83be
+- 132abde
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T04:00:00Z"
+updated_at: "2026-08-28T03:56:46.375344+00:00"
+reconciliation:
+  predicted_files:
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/seed.py
+  - src/enterprise_support_agent/api/routes/health.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/auth.py
+  - src/enterprise_support_agent/api/config.py
+  - tests/api/conftest.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/ports/knowledge_ingestion.py
+  - src/enterprise_support_agent/adapters/knowledge/chunking_fixed_window.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+  - src/enterprise_support_agent/adapters/knowledge/pgvector_knowledge_store.py
+  - src/enterprise_support_agent/adapters/knowledge/sanitizer.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - migrations/versions/0006_knowledge_sources_versions_jobs.py
+  - migrations/versions/0007_knowledge_chunks_pgvector.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_knowledge_pii_boundary.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_knowledge_path_offline.py
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/lib/api-client.ts
+  - e2e/tests/knowledge-sources.spec.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-cross-tenant.spec.ts
+  - docs/specs/phase2-contracts.md
+  - ADR/0037-pgvector-reference-retrieval-store-and-ingestion-port.md
+  - docker-compose.yml
+  - src/enterprise_support_agent/api/tenancy.py
+  - tests/invariants/_discovery.py
+  - tests/api/test_auth_malformed_session_payload.py
+  - tests/invariants/test_connection_pool_boundary.py
+  - tests/api/test_config_pool_size.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - tests/api/test_infra_semantics.py
+  - tests/api/test_repository_asyncpg.py
+  - tests/api/test_seed.py
+  - .env.example
+  - tests/api/test_embedding_dimensions_drift.py
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/domain/test_knowledge_domain_status.py
+  - tests/domain/test_knowledge_ingestion_port_shape.py
+  - tests/invariants/test_persistent_entities_workspace_scoped.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/harness/test_migration_immutability.py
+  - .harness/learned/repo-model/index.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - tests/adapters/test_sanitizer.py
+  - tests/adapters/test_chunking_fixed_window.py
+  - tests/adapters/test_embedding_deterministic.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_failure_injection_config.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - src/enterprise_support_agent/adapters/knowledge/__init__.py
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - tests/api/_knowledge_fake_repository.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  - tests/invariants/test_mutating_routes_audited.py
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/components/states/ConfirmDialog.tsx
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-form.ts
+  - frontend/src/lib/knowledge-form.test.ts
+  - src/enterprise_support_agent/adapters/platform/identity.py
+  - e2e/tests/helpers.ts
+  - tests/api/test_knowledge_train_failure_injection.py
+  actual_files:
+  - .env.example
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0004.analysis.yaml
+  - .harness/tasks/TASK-0004.risk.yaml
+  - .harness/tasks/TASK-0004.yaml
+  - docker-compose.yml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/helpers.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-cross-tenant.spec.ts
+  - e2e/tests/knowledge-sources.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/components/states/ConfirmDialog.tsx
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-form.test.ts
+  - frontend/src/lib/knowledge-form.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/types.ts
+  - migrations/versions/0006_knowledge_sources_versions_jobs.py
+  - migrations/versions/0007_knowledge_chunks_pgvector.py
+  - src/enterprise_support_agent/adapters/knowledge/chunking_fixed_window.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/adapters/knowledge/sanitizer.py
+  - src/enterprise_support_agent/adapters/platform/identity.py
+  - src/enterprise_support_agent/api/auth.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/health.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/seed.py
+  - src/enterprise_support_agent/api/tenancy.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/ports/knowledge_ingestion.py
+  - tests/adapters/__init__.py
+  - tests/adapters/test_chunking_fixed_window.py
+  - tests/adapters/test_embedding_deterministic.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/adapters/test_sanitizer.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/conftest.py
+  - tests/api/test_auth_malformed_session_payload.py
+  - tests/api/test_config_pool_size.py
+  - tests/api/test_embedding_dimensions_drift.py
+  - tests/api/test_infra_semantics.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_failure_injection_config.py
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_knowledge_pii_boundary.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_repository_asyncpg.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_seed.py
+  - tests/domain/test_knowledge_domain_status.py
+  - tests/domain/test_knowledge_ingestion_port_shape.py
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/_discovery.py
+  - tests/invariants/test_connection_pool_boundary.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_knowledge_path_offline.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_mutating_routes_audited.py
+  - tests/invariants/test_persistent_entities_workspace_scoped.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/tasks/TASK-0004.analysis.yaml
+  - .harness/tasks/TASK-0004.risk.yaml
+  - .harness/tasks/TASK-0004.yaml
+  - tests/adapters/__init__.py
+  predicted_contracts:
+  - KnowledgeSource
+  - SourceVersion
+  - IngestionJob
+  - KnowledgeChunk provenance
+  - vector-index activation
+  - KnowledgeIngestion port (new — stated decision, existing KnowledgeEngine port not 
+    mutated)
+  - DB connection pool lifecycle (repository methods take a lifespan-managed pool)
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-28T03:56:46.375344+00:00'

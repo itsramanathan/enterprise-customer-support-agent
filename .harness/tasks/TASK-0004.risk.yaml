@@ -184,7 +184,8 @@ surfaces:
   - claim: "the full sources journey passes as builder and is denied as viewer (role-variant
       journey, M8 trio); the disable confirmation is completable and cancelable via the keyboard
       path alone (M8 trio)"
-    proof:
+    proof: 'e2e/tests/knowledge-sources.spec.ts::disable confirmation: keyboard-only cancel
+      path leaves the source active, keyboard-only confirm path disables it'
     kind: e2e
     disposition: blocking
     required_by: developer-preview
@@ -348,7 +349,9 @@ surfaces:
     verified_sha:
   - claim: "a transport failure injected mid-train surfaces as a failed job with a visible
       error in the UI, previous answers still serving (M8 trio: transport-failure injection)"
-    proof:
+    proof: e2e/tests/knowledge-activation.spec.ts::a transport failure injected 
+      mid-train surfaces as a failed job with a visible error; the previous version 
+      keeps serving
     kind: e2e
     disposition: blocking
     required_by: developer-preview
