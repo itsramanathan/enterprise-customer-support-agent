@@ -27,6 +27,7 @@ from enterprise_support_agent.api.seed import (
     OTHER_AGENT_ID,
     OTHER_WORKSPACE_ID,
     SeedRefusedError,
+    VIEWER_USER_EMAIL,
     run_seed,
 )
 
@@ -120,3 +121,44 @@ def test_seed_inserts_the_demo_user_their_membership_and_a_second_non_member_wor
     # Nothing published: no agent_config_versions row, matching what the
     # config endpoint already returns for a fresh agent.
     assert not any("agent_config_versions" in q for q, _ in connection.calls)
+
+
+def test_seed_inserts_a_viewer_member_of_the_demo_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-0004 group (f): F1's role-variant browser journey (a viewer on
+    the data-sources page cannot see mutating controls, and a direct POST
+    from a viewer session is refused 403) needs a real, seeded VIEWER
+    member of the demo workspace to sign in as — every user the seed
+    produced before this was `owner`. Offline, same fake-connection
+    pattern as the test above: asserts the INSERT statements themselves,
+    not a live database."""
+    connection = _FakeConnection()
+    pool = _FakePool(connection)
+
+    async def _fake_create_pool(dsn: str, **kwargs: object) -> _FakePool:
+        return pool
+
+    monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.create_pool", _fake_create_pool)
+    settings = Settings(environment=Environment.development)
+
+    asyncio.run(run_seed(settings))
+
+    viewer_user_id = DEFAULT_SEEDED_USERS[VIEWER_USER_EMAIL]
+
+    user_inserts = [(q, a) for q, a in connection.calls if "INSERT INTO users" in q]
+    assert any(viewer_user_id in args for _, args in user_inserts), (
+        f"expected an INSERT INTO users row for the seeded viewer {VIEWER_USER_EMAIL!r} "
+        f"({viewer_user_id}); calls were: {user_inserts}"
+    )
+
+    membership_inserts = [(q, a) for q, a in connection.calls if "INSERT INTO workspace_memberships" in q]
+    assert any(
+        viewer_user_id in args and DEMO_WORKSPACE_ID in args and "viewer" in args
+        for _, args in membership_inserts
+    ), (
+        f"expected a 'viewer' membership row for {viewer_user_id} in the demo workspace "
+        f"{DEMO_WORKSPACE_ID}; membership inserts were: {membership_inserts}"
+    )
+    # The viewer must never be seeded into the second (cross-tenant) workspace.
+    assert not any(
+        viewer_user_id in args and OTHER_WORKSPACE_ID in args for _, args in membership_inserts
+    )
