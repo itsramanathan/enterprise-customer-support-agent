@@ -155,6 +155,21 @@ impact:
   - path: tests/api/test_knowledge_pii_boundary.py
     role: sibling
     in_scope: true
+  # group (b) (fe85468): the worker's Settings-derived create_pool is a
+  # second discovered site for the pool-size boundary invariant.
+  - path: tests/invariants/test_pool_size_config_boundary.py
+    role: sibling
+    in_scope: true
+  # group (b2): seeded system actor for scheduler-enqueued rows (§11.1).
+  - path: src/enterprise_support_agent/api/seed.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_seed.py
+    role: sibling
+    in_scope: true
+  - path: tests/adapters/test_ingestion_pipeline.py
+    role: primary
+    in_scope: true
   # --- invariants and discovery ---
   - path: tests/invariants/test_knowledge_activation_atomicity.py
     role: primary
