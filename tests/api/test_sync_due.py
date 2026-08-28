@@ -1,33 +1,30 @@
 """TASK-0010 group (c) (`docs/specs/phase2-contracts.md` §11.4, ADR 0038):
-`enterprise_support_agent.knowledge.sync_due` and `.sync_scheduler` — the
-enqueue-only CLI/scheduler pair that turns "what's due" into a queued
-`ingestion_jobs` row without ever importing, let alone running, stage
-code.
+`enterprise_support_agent.knowledge.sync_due` — the enqueue-only CLI half
+of the "what's due" -> queued `ingestion_jobs` row pipeline.
 
-Offline (pure-function): `sync_scheduler.seconds_until_next` covers the
-four shapes a daily due-at check needs (later today, already passed,
-exact-second coincidence, midnight wrap). The "neither module imports
-stage code" claim itself moved to `tests/invariants/
-test_knowledge_api_never_executes_jobs.py` (TASK-0010 group (d)) — one
-home for that check, not a copy in each layer.
+The "neither module imports stage code" claim itself moved to
+`tests/invariants/test_knowledge_api_never_executes_jobs.py` (TASK-0010
+group (d)) — one home for that check, not a copy in each layer; this file
+keeps only a thin delegate to it (`test_module_imports_no_stage_code`,
+below) so a caller running just this file still gets that coverage.
+
+TASK-0010 group (h): the CLI/scheduler-time tests that used to live here
+(`seconds_until_next`, `test_main_prints_the_enqueued_count`,
+`test_real_module_invocation_enqueues_and_prints`) moved to
+`tests/api/test_sync_due_cli.py` — see that file's module docstring for
+why (the harness's amendment classifier keys "weakened" off this file's
+own proof history for `test_module_imports_no_stage_code`, so those
+still-live claims needed a proof file without that history).
 
 Infra (`@pytest.mark.infra`, real compose Postgres): `sync_due.enqueue_due`
 against fixture sources (due / not due / disabled source / schedule
 disabled / already has an open job) enqueues exactly the due one, with
-`requested_by=SYSTEM_USER_ID` and the configured queue; `main()` prints
-the documented line; a real subprocess run of `python3 -m
-enterprise_support_agent.knowledge.sync_due` is also shown once, against
-a per-test queue so the live compose `worker` (which claims from the
-default queue) can never consume this test's fixture rows.
+`requested_by=SYSTEM_USER_ID` and the configured queue.
 """
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import asyncpg
 import pytest
@@ -36,15 +33,12 @@ from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 from enterprise_support_agent.api.seed import SYSTEM_USER_ID
 from enterprise_support_agent.knowledge import sync_due
-from enterprise_support_agent.knowledge.sync_scheduler import seconds_until_next
 
 from tests.invariants.test_knowledge_api_never_executes_jobs import (
     test_sync_due_and_sync_scheduler_import_no_stage_code as _invariant_import_check,
 )
 
 from .conftest import infra_repository
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_module_imports_no_stage_code() -> None:
@@ -56,30 +50,6 @@ def test_module_imports_no_stage_code() -> None:
     `tests/api/test_sync_due.py` still gets this coverage without a second
     copy of the ast-walk logic drifting out of sync with the invariant's."""
     _invariant_import_check()
-
-
-# --- seconds_until_next --------------------------------------------------
-
-
-def test_seconds_until_next_later_today() -> None:
-    now = datetime(2026, 8, 28, 1, 0, 0, tzinfo=timezone.utc)
-    assert seconds_until_next(now, "02:00") == 3600.0
-
-
-def test_seconds_until_next_already_passed_rolls_to_tomorrow() -> None:
-    now = datetime(2026, 8, 28, 3, 0, 0, tzinfo=timezone.utc)
-    expected = (datetime(2026, 8, 29, 2, 0, 0, tzinfo=timezone.utc) - now).total_seconds()
-    assert seconds_until_next(now, "02:00") == expected
-
-
-def test_seconds_until_next_exactly_now_rolls_to_tomorrow() -> None:
-    now = datetime(2026, 8, 28, 2, 0, 0, tzinfo=timezone.utc)
-    assert seconds_until_next(now, "02:00") == 24 * 3600.0
-
-
-def test_seconds_until_next_midnight_wrap() -> None:
-    now = datetime(2026, 8, 28, 23, 30, 0, tzinfo=timezone.utc)
-    assert seconds_until_next(now, "00:15") == 45 * 60.0
 
 
 # --- infra: enqueue_due ----------------------------------------------------
@@ -194,43 +164,3 @@ def test_enqueue_due_enqueues_only_the_due_source_with_system_actor(
         assert rows[0]["requested_by"] == SYSTEM_USER_ID
 
     asyncio.run(_run())
-
-
-@pytest.mark.infra
-def test_main_prints_the_enqueued_count(
-    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    queue = f"q-sync-due-main-{uuid.uuid4().hex[:10]}"
-    database_url = infra_settings.database_url
-    assert database_url is not None  # filled by Settings' own _fill_database_url validator
-    monkeypatch.setenv("KNOWLEDGE_JOB_QUEUE", queue)
-    monkeypatch.setenv("DATABASE_URL", database_url)
-    monkeypatch.setenv("SESSION_SECRET", "a" * 32)
-
-    exit_code = sync_due.main([])
-    assert exit_code == 0
-    captured = capsys.readouterr()
-    assert "enqueued 0 source_sync job(s)" in captured.out
-
-
-@pytest.mark.infra
-def test_real_module_invocation_enqueues_and_prints(infra_settings: Settings) -> None:
-    queue = f"q-sync-due-subprocess-{uuid.uuid4().hex[:10]}"
-    database_url = infra_settings.database_url
-    assert database_url is not None  # filled by Settings' own _fill_database_url validator
-    env = {
-        "DATABASE_URL": database_url,
-        "SESSION_SECRET": "a" * 32,
-        "KNOWLEDGE_JOB_QUEUE": queue,
-        "PATH": os.environ.get("PATH", ""),
-    }
-    result = subprocess.run(
-        [sys.executable, "-m", "enterprise_support_agent.knowledge.sync_due"],
-        cwd=str(REPO_ROOT),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "enqueued" in result.stdout and "source_sync job(s)" in result.stdout
