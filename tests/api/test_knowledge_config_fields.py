@@ -138,3 +138,52 @@ def test_lease_strictly_greater_than_heartbeat_is_accepted() -> None:
         session_secret="a" * 32, knowledge_job_lease_seconds=11, knowledge_job_heartbeat_seconds=10
     )
     assert settings.knowledge_job_lease_seconds == 11
+
+
+# ---------------------------------------------------------------------------
+# TASK-0010 review fix: "no literals for limits" (Settings/env only) was
+# violated by hidden defaults on `max_attempts`/`lease_seconds` — a caller
+# that forgot to pass the Settings-derived value would silently fall back
+# to a baked-in literal instead of failing loudly. These are static,
+# structural assertions (inspect.signature / dataclasses.fields), never
+# exercising behaviour, so they can never be satisfied by accident — only
+# by the parameter/field genuinely carrying no default.
+# ---------------------------------------------------------------------------
+
+
+def test_ingestion_job_row_max_attempts_field_has_no_default() -> None:
+    import dataclasses
+
+    from enterprise_support_agent.api.repository import IngestionJobRow
+
+    field = next(f for f in dataclasses.fields(IngestionJobRow) if f.name == "max_attempts")
+    assert field.default is dataclasses.MISSING
+    assert field.default_factory is dataclasses.MISSING  # type: ignore[comparison-overlap]
+
+
+def test_create_ingestion_job_protocol_max_attempts_parameter_has_no_default() -> None:
+    import inspect
+
+    from enterprise_support_agent.api.repository import WorkspaceAgentRepository
+
+    signature = inspect.signature(WorkspaceAgentRepository.create_ingestion_job)
+    assert signature.parameters["max_attempts"].default is inspect.Parameter.empty
+
+
+def test_create_ingestion_job_asyncpg_impl_max_attempts_parameter_has_no_default() -> None:
+    import inspect
+
+    from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
+
+    signature = inspect.signature(AsyncpgWorkspaceAgentRepository.create_ingestion_job)
+    assert signature.parameters["max_attempts"].default is inspect.Parameter.empty
+
+
+def test_inline_ingestion_runner_lease_seconds_field_has_no_default() -> None:
+    import dataclasses
+
+    from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
+
+    field = next(f for f in dataclasses.fields(InlineIngestionRunner) if f.name == "lease_seconds")
+    assert field.default is dataclasses.MISSING
+    assert field.default_factory is dataclasses.MISSING  # type: ignore[comparison-overlap]
