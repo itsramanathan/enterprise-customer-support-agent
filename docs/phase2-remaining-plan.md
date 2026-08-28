@@ -409,6 +409,6 @@ Slice-1 calibration: ~10 dispatches / 74 commits for one task; expect
 
 ## 12. Launch
 `docs/phase2-slice2-launch-prompt.md` — first task is now **TASK-0010**
-(durable jobs), then 0013 → 0018 in order. Expect stale-gate findings at
+(durable jobs), then 0011 → 0016 in order. Expect stale-gate findings at
 session start (docs commits after the clean re-gate); TASK-0010's endgame
 re-gates everything once.
