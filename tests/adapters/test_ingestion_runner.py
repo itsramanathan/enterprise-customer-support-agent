@@ -12,10 +12,12 @@ made to do on demand.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
@@ -52,6 +54,14 @@ class _FakeJob:
     finished_at: object = None
     created_at: object = None
     inject_failure: bool = False
+    # TASK-0010 group (b): the pipeline now reads the actor/correlation id
+    # off the JOB ROW (durable), not the runner's own constructor args —
+    # defaults mirror `_runner()`'s constructor args below so every
+    # existing test's expected message text ("Support code: req-1") is
+    # unchanged.
+    kind: str = "train"
+    requested_by: uuid.UUID = ACTOR_ID
+    request_id: str = "req-1"
 
 
 @dataclass
@@ -97,6 +107,7 @@ class _FakeRepository:
     failed_calls: list = field(default_factory=list)
     activate_calls: list = field(default_factory=list)
     marked_running: bool = False
+    claim_lease_owner: str | None = None
 
     async def get_job(self, workspace_id: object, agent_id: object, job_id: object) -> _FakeJob:
         return self.job
@@ -111,6 +122,7 @@ class _FakeRepository:
 
     async def claim_job(self, job_id: object, *, lease_owner: str, lease_seconds: int) -> _FakeClaimedJob | None:
         self.marked_running = True
+        self.claim_lease_owner = lease_owner
         self.job.status = "running"
         return _FakeClaimedJob(job=self.job)
 
@@ -410,3 +422,51 @@ def test_ingestion_failure_is_logged_with_the_request_id(caplog: pytest.LogCaptu
     matching = [r for r in caplog.records if getattr(r, "request_id", None) == "req-1"]
     assert matching, "expected a log record carrying request_id=req-1"
     assert matching[0].exc_info is not None  # logger.exception, not logger.error
+
+
+def test_inline_runner_claims_by_id_with_inline_prefixed_lease_owner() -> None:
+    """TASK-0010 group (b), contracts §11.2 step 1: "the inline host
+    claims by id with the same guarded shape (`lease_owner =
+    'inline:<request_id>'`)"."""
+    repo = _fresh_repo()
+    runner = _runner(repo, _FakeEmbeddingProvider())
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.claim_lease_owner == "inline:req-1"
+
+
+_RUNNER_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "enterprise_support_agent"
+    / "adapters"
+    / "knowledge"
+    / "ingestion_runner.py"
+)
+# TASK-0010 group (b): the pipeline stages now live in
+# `ingestion_pipeline.py` ONLY — this module must be a thin host
+# (`claim_job` + `get_job` and nothing else touching a stage or the
+# activation write).
+_FORBIDDEN_STAGE_CALL_NAMES = {"stage_chunks", "copy_chunks", "activate_version", "embed", "chunk"}
+
+
+def test_runner_module_hosts_no_stage_logic_directly() -> None:
+    """Static, structural-only (same discipline as
+    `tests/invariants/test_job_errors_are_translated.py`): an AST walk
+    over `ingestion_runner.py` asserting it contains no direct call to
+    any pipeline-stage method. `run_claimed_job(...)` itself IS an
+    allowed call (that's the delegation this module exists to make)."""
+    tree = ast.parse(_RUNNER_PATH.read_text(), filename=str(_RUNNER_PATH))
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in _FORBIDDEN_STAGE_CALL_NAMES
+        ):
+            violations.append(f"{_RUNNER_PATH.name}:{node.lineno}: .{node.func.attr}(...)")
+    assert not violations, (
+        "ingestion_runner.py must host no stage logic directly — every stage call belongs in "
+        f"ingestion_pipeline.py; violations: {violations}"
+    )

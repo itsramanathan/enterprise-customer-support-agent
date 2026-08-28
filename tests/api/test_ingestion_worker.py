@@ -1,0 +1,378 @@
+"""Live-Postgres proofs of `knowledge/ingestion_worker.py` (TASK-0010
+group (b), `docs/specs/phase2-contracts.md` §11.2, ADR 0038) — the
+claim -> heartbeat -> pipeline -> release loop, run IN-PROCESS as
+coroutines (never a subprocess: `run_once`/`run_forever` are plain
+`async def`s imported directly, same conventions as
+`test_ingestion_jobs_durable.py`: `@pytest.mark.infra`, plain
+`def test_...(): asyncio.run(...)`, `infra_workspace` for readiness +
+throwaway rows, a test-local `_insert_agent` helper, fresh UUID rows per
+test).
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime, timezone
+
+import asyncpg
+import pytest
+
+from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
+from enterprise_support_agent.knowledge.ingestion_worker import (
+    WorkerDeps,
+    run_forever,
+    run_once,
+)
+
+from .conftest import infra_repository
+
+pytestmark = pytest.mark.infra
+
+
+async def _insert_agent(connection: asyncpg.Connection, workspace_id: uuid.UUID, name: str) -> uuid.UUID:
+    agent_id = uuid.uuid4()
+    await connection.execute(
+        "INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, $3)", agent_id, workspace_id, name
+    )
+    return agent_id
+
+
+def _worker_settings(**overrides: object) -> Settings:
+    defaults: dict[str, object] = dict(
+        session_secret="a" * 32,
+        environment="test",
+        knowledge_job_heartbeat_seconds=1,
+        knowledge_job_lease_seconds=3,
+        knowledge_worker_poll_seconds=0.1,
+    )
+    defaults.update(overrides)
+    return Settings(**defaults)  # type: ignore[arg-type]
+
+
+class _FakeEmbeddingProvider:
+    dimensions = 64
+
+    def __init__(self, *, delay: float = 0.0) -> None:
+        self.delay = delay
+        self.embed_calls: list[list[str]] = []
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        self.embed_calls.append(texts)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return [[0.1] * self.dimensions for _ in texts]
+
+
+def test_run_once_returns_false_on_an_empty_queue(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        async with infra_repository(infra_settings) as repo:
+            deps = WorkerDeps(repository=repo, embedding_provider=_FakeEmbeddingProvider(), settings=_worker_settings())
+            claimed_something = await run_once(deps, lease_owner="worker-empty")
+            assert claimed_something is False
+
+    asyncio.run(_run())
+
+
+def test_run_once_claims_a_queued_train_job_and_succeeds(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "run-once-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="worker success content", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job",
+                actor_user_id=user_id, max_attempts=3,
+            )
+
+            deps = WorkerDeps(repository=repo, embedding_provider=_FakeEmbeddingProvider(), settings=_worker_settings())
+            claimed_something = await run_once(deps, lease_owner="worker-1")
+            assert claimed_something is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded"
+            assert after_job.lease_owner is None
+
+            after_source = await repo.get_source(workspace_id, agent_id, source.id)
+            assert after_source is not None
+            assert after_source.active_version_id == source.latest_version.id  # type: ignore[union-attr]
+
+        conn = await asyncpg.connect(infra_settings.database_url)
+        try:
+            chunk_count = await conn.fetchval(
+                "SELECT count(*) FROM knowledge_chunks WHERE source_version_id = $1",
+                source.latest_version.id,  # type: ignore[union-attr]
+            )
+            assert chunk_count > 0
+
+            audit_row = await conn.fetchrow(
+                "SELECT actor_user_id FROM audit_events WHERE action = 'knowledge.train' AND resource_id = $1 "
+                "ORDER BY created_at DESC LIMIT 1",
+                source.id,
+            )
+            assert audit_row is not None
+            assert audit_row["actor_user_id"] == user_id
+        finally:
+            await conn.close()
+
+    asyncio.run(_run())
+
+
+def test_heartbeat_renews_the_lease_during_a_slow_stage(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "heartbeat-renewal-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="slow stage content", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job-slow",
+                actor_user_id=user_id, max_attempts=3,
+            )
+
+            # lease=3s, heartbeat=1s, stage takes ~2.5s — without renewal
+            # the lease would expire mid-run; with it, the job still
+            # succeeds under the SAME owner.
+            settings = _worker_settings(knowledge_job_lease_seconds=3, knowledge_job_heartbeat_seconds=1)
+            deps = WorkerDeps(repository=repo, embedding_provider=_FakeEmbeddingProvider(delay=2.5), settings=settings)
+            claimed_something = await run_once(deps, lease_owner="worker-slow")
+            assert claimed_something is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded"
+
+    asyncio.run(_run())
+
+
+def test_a_lost_lease_stops_the_first_worker_and_the_second_owner_completes(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "lost-lease-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo_a, infra_repository(infra_settings) as repo_b:
+            source = await repo_a.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="lost lease content", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            job = await repo_a.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job-lost",
+                actor_user_id=user_id, max_attempts=3,
+            )
+
+            # Worker A claims with a short lease and a slow stage (longer
+            # than the lease, heartbeat disabled by making the heartbeat
+            # interval longer than the stage so it never renews) — its
+            # lease expires mid-flight.
+            settings_a = _worker_settings(knowledge_job_lease_seconds=2, knowledge_job_heartbeat_seconds=5)
+            deps_a = WorkerDeps(repository=repo_a, embedding_provider=_FakeEmbeddingProvider(delay=3.0), settings=settings_a)
+
+            async def _run_worker_a() -> bool:
+                return await run_once(deps_a, lease_owner="worker-a")
+
+            task_a = asyncio.ensure_future(_run_worker_a())
+
+            # Let worker A claim and start its slow embed, then let its
+            # lease expire while worker B recovers the row.
+            await asyncio.sleep(2.3)
+            settings_b = _worker_settings()
+            deps_b = WorkerDeps(repository=repo_b, embedding_provider=_FakeEmbeddingProvider(), settings=settings_b)
+            claimed_b = await run_once(deps_b, lease_owner="worker-b")
+            assert claimed_b is True
+
+            await task_a  # worker A must finish (cancel its own stage) without raising
+
+            after_job = await repo_a.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded", "worker B must have completed the job"
+            assert after_job.attempt == 2, "worker B's claim was a recovery (attempt incremented)"
+
+    asyncio.run(_run())
+
+
+def test_max_attempts_exhaustion_ends_failed_lease_expired(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "exhaustion-worker-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="exhaustion content", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job-exhausted",
+                actor_user_id=user_id, max_attempts=1,
+            )
+
+            # Claim it once directly (attempt 1, matching max_attempts) and
+            # let the lease expire without releasing it — run_once's
+            # underlying claim_next_job increments to attempt 2, exceeding
+            # max_attempts=1, and fails it with no claimable row returned.
+            first = await repo.claim_next_job(lease_owner="worker-pre", lease_seconds=1)
+            assert first is not None
+            await asyncio.sleep(1.2)
+
+            deps = WorkerDeps(repository=repo, embedding_provider=_FakeEmbeddingProvider(), settings=_worker_settings())
+            claimed_something = await run_once(deps, lease_owner="worker-2")
+            assert claimed_something is False
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "failed"
+            assert after_job.failure_kind == "lease_expired"
+
+    asyncio.run(_run())
+
+
+def test_a_job_crashed_mid_stage_is_recovered_to_the_identical_chunk_set(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """Simulates a crash directly (claim, partially stage, let the lease
+    expire) rather than actually killing a running pipeline — cheaper and
+    deterministic. A second `run_once` re-claims at attempt 2 and
+    converges to the identical 2-chunk set (this source's content chunks
+    into exactly 2 windows)."""
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "crash-recovery-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            settings = _worker_settings(knowledge_chunk_window_chars=10, knowledge_chunk_overlap_chars=2)
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="0123456789ABCDEFGHIJ", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            version_id = source.latest_version.id  # type: ignore[union-attr]
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job-crash",
+                actor_user_id=user_id, max_attempts=3,
+            )
+
+            claimed = await repo.claim_next_job(lease_owner="worker-crashed", lease_seconds=1)
+            assert claimed is not None
+            # Partial stage: only ordinal 0 lands before the "crash".
+            await repo.stage_chunks(
+                version_id, [(0, "0123456789", [0.1] * 64)],
+                workspace_id=workspace_id, agent_id=agent_id, source_id=source.id,
+            )
+            await asyncio.sleep(1.2)
+
+            deps = WorkerDeps(repository=repo, embedding_provider=_FakeEmbeddingProvider(), settings=settings)
+            claimed_something = await run_once(deps, lease_owner="worker-recovered")
+            assert claimed_something is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded"
+            assert after_job.attempt == 2
+
+        conn = await asyncpg.connect(infra_settings.database_url)
+        try:
+            rows = await conn.fetch(
+                "SELECT ordinal, text FROM knowledge_chunks WHERE source_version_id = $1 ORDER BY ordinal",
+                version_id,
+            )
+        finally:
+            await conn.close()
+        assert [r["ordinal"] for r in rows] == list(range(len(rows)))
+        assert rows[0]["text"] == "0123456789"
+
+    asyncio.run(_run())
+
+
+def test_run_forever_exits_cleanly_after_the_current_job_once_stop_is_set(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "run-forever-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="run forever content", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job-forever",
+                actor_user_id=user_id, max_attempts=3,
+            )
+
+            deps = WorkerDeps(
+                repository=repo, embedding_provider=_FakeEmbeddingProvider(),
+                settings=_worker_settings(knowledge_worker_poll_seconds=0.05),
+            )
+            stop = asyncio.Event()
+
+            async def _stop_soon() -> None:
+                await asyncio.sleep(0.5)
+                stop.set()
+
+            asyncio.ensure_future(_stop_soon())
+            await asyncio.wait_for(run_forever(deps, lease_owner="worker-forever", stop=stop), timeout=5.0)
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded"
+
+    asyncio.run(_run())
