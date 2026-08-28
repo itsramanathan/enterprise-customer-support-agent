@@ -20,6 +20,13 @@ from uuid import UUID
 class ChunkingOptions:
     strategy_name: str
     window_size: int
+    # TASK-0004 c1: §2's pipeline stage parametrization
+    # (`KNOWLEDGE_CHUNK_WINDOW_CHARS`/`KNOWLEDGE_CHUNK_OVERLAP_CHARS`).
+    # Defaulted to 0 rather than made required so every existing
+    # construction site (the chunking_fixed_window.py stub's canned
+    # `ChunkingOptions(strategy_name="fixed_window", window_size=256)`)
+    # keeps compiling unchanged.
+    overlap: int = 0
 
 
 @dataclass(frozen=True)
