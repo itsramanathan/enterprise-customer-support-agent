@@ -226,6 +226,10 @@ impact:
   - path: e2e/tests/knowledge-sources-visual.spec.ts
     role: sibling
     in_scope: true
+  # group (f) (6a8852a): shared runCompose/waitForApiHealthy helpers.
+  - path: e2e/tests/helpers.ts
+    role: sibling
+    in_scope: true
   # --- e2e ---
   - path: e2e/tests/knowledge-durable-jobs.spec.ts
     role: primary

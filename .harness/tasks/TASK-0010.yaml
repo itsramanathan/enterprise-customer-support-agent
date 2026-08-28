@@ -84,6 +84,7 @@ predicted_files:
 - frontend/src/lib/knowledge-source-display.test.ts
 - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
 - e2e/tests/knowledge-sources-visual.spec.ts
+- e2e/tests/helpers.ts
 - e2e/tests/knowledge-durable-jobs.spec.ts
 - e2e/tests/knowledge-activation.spec.ts
 - e2e/tests/knowledge-sources.spec.ts
@@ -214,6 +215,13 @@ commits:
 # site, whole-page revalidation so card/board/preview cannot drift.
 - a22d5a5
 - feeeb25
+# Group (f) — headed durable-jobs spec. Fable review 2026-08-28: 6a8852a
+# (spec; passed first run — no product gap, stated honestly), 69262ea
+# (restart-case detection via started_at vs restart timestamp). Fable
+# re-ran headed: 3/3, 0 leaked, app restarted mid-test, worker claimed
+# AFTER the restart; no skip/fixme/waitForTimeout in the spec.
+- 6a8852a
+- '69262ea'
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"

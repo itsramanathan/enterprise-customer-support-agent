@@ -249,7 +249,9 @@ surfaces:
       to succeeded after `docker compose restart app` between the click and the worker's claim
       — the job survives the API process; headed, with screenshots (role-variant journey of
       the M8 trio: the viewer sees no train button and a direct POST is 403)"
-    proof:
+    proof: "e2e/tests/knowledge-durable-jobs.spec.ts::api-restart || running job: a builder's
+      train survives `docker compose restart app`; a viewer sees no Train button and a direct
+      POST is 403"
     kind: e2e
     disposition: blocking
     required_by: developer-preview
@@ -257,7 +259,9 @@ surfaces:
       by the worker) surfaces in the UI as a failed job with a visible error and support code;
       the previous version keeps serving (M8 trio: transport-failure injection, now proven
       through the worker path)"
-    proof:
+    proof: e2e/tests/knowledge-durable-jobs.spec.ts::a transport failure injected 
+      mid-train, executed by the worker, surfaces as a failed job with a visible error; 
+      the previous version keeps serving
     kind: e2e
     disposition: blocking
     required_by: developer-preview
@@ -272,7 +276,8 @@ surfaces:
   - claim: "keyboard-user: Train is reachable and activatable by keyboard alone and the job
       polls to succeeded through the worker; a job that was superseded renders as terminal,
       never as an endless spinner (M8 trio: keyboard path)"
-    proof:
+    proof: 'e2e/tests/knowledge-durable-jobs.spec.ts::keyboard-user: Train is reachable and
+      activatable by keyboard alone; a superseded job renders terminal, never an endless spinner'
     kind: e2e
     disposition: blocking
     required_by: developer-preview
