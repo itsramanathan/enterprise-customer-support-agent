@@ -76,24 +76,25 @@ surfaces:
     disposition: blocking
     required_by: developer-preview
     verified_sha:
-  - claim: "the e2e preflight computes the same identity over its own connection and refuses
-      when it differs from the API's, naming both identities and the precedence level that
-      produced its DSN — specs never execute against a mismatched instance identity"
+  - claim: "for a direct-playwright-runner, the e2e preflight computes the same identity over
+      its own connection and refuses when it differs from the API's, naming both identities
+      and the precedence level that produced its DSN — specs never execute against a mismatched
+      instance identity"
     proof:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
     verified_sha:
-  - claim: "an unreachable supplied target is refused, not replaced by a default — the suite
-      never starts; reproduced first as the P2-033 shape (the reported startup-succeeds behaviour)
-      before the fix"
+  - claim: "a stale-or-mismatched-environment or an unreachable supplied target is refused,
+      not replaced by a default — the suite never starts; reproduced first as the P2-033 shape
+      (the reported startup-succeeds behaviour) before the fix"
     proof:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
     verified_sha:
-  - claim: "gate.py passes its resolved DSN and identity to the Playwright subprocess explicitly;
-      the subprocess never re-derives them from ambient state on a gate run"
+  - claim: "on a gate-runner run, gate.py passes its resolved DSN and identity to the Playwright
+      subprocess explicitly; the subprocess never re-derives them from ambient state"
     proof:
     kind: unit
     disposition: blocking
