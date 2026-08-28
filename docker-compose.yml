@@ -69,6 +69,15 @@ services:
       # random SESSION_SECRET and never rely on this default.
       SESSION_SECRET: ${SESSION_SECRET:-local-development-only-session-secret-not-for-deployment}
       DEFAULT_AGENT_MODEL_ID: ${DEFAULT_AGENT_MODEL_ID:-claude-sonnet-4-6-20260401}
+      # TASK-0004 group (f) / phase2-contracts.md §10: arms the e2e
+      # transport-failure-injection seam (routes/knowledge.py's
+      # inject_failure opt-in on POST .../train). Safe to leave on in this
+      # dev/local compose stack ONLY because api/config.py's Settings
+      # itself refuses this flag outside ENVIRONMENT=development|test, and
+      # ENVIRONMENT above is pinned to development — a request must still
+      # explicitly opt in (inject_failure: true) for anything to actually
+      # fail; every ordinary train call is unaffected.
+      KNOWLEDGE_INGESTION_FAILURE_INJECTION: ${KNOWLEDGE_INGESTION_FAILURE_INJECTION:-true}
     ports:
       - "${APP_PORT:-8000}:8000"
     depends_on:
