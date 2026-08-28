@@ -743,7 +743,12 @@ workspace-scoped through `require_membership`.
     KNOWLEDGE_UPLOAD_MAX_BYTES               positive (default 26214400 = 25 MiB)
     KNOWLEDGE_STORAGE_QUOTA_BYTES            positive; >= KNOWLEDGE_UPLOAD_MAX_BYTES (default 1073741824 = 1 GiB)
     KNOWLEDGE_FILENAME_MAX_CHARS             positive (default 200)
-    KNOWLEDGE_BLOB_RECONCILE_QUEUE           non-empty; != KNOWLEDGE_JOB_QUEUE (default "blob_reconcile")
+    KNOWLEDGE_BLOB_RECONCILE_QUEUE           non-empty (default "blob_reconcile"); read by ENQUEUERS only
+                                             (app, scheduler, CLI). A worker claims from KNOWLEDGE_JOB_QUEUE;
+                                             the compose `reconciler` is a worker whose KNOWLEDGE_JOB_QUEUE is
+                                             this value, so the two legitimately coincide in that process
+                                             (in-task revision 2026-08-28: an earlier "!= KNOWLEDGE_JOB_QUEUE"
+                                             rule was unsatisfiable for the reconciler itself and is withdrawn)
     KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS positive (default 300)
     KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS        > KNOWLEDGE_JOB_LEASE_SECONDS (default 3600)
 

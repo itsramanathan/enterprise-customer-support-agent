@@ -473,7 +473,9 @@ surfaces:
     - env: KNOWLEDGE_BLOB_RECONCILE_QUEUE
       required: false
       supplied_by: "compose-env"
-      on_missing: "documented default; non-empty and different from KNOWLEDGE_JOB_QUEUE (fail-closed)"
+      on_missing: "documented default; non-empty (fail-closed). Read by enqueuers only; the
+        reconciler worker's own KNOWLEDGE_JOB_QUEUE equals it by design (in-task revision
+        2026-08-28 withdrew an unsatisfiable != rule)"
     below_ui_reachable: false
 
   evidence:
@@ -521,8 +523,8 @@ surfaces:
     disposition: blocking
     required_by: production
   - claim: "Settings refuses KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS <= KNOWLEDGE_JOB_LEASE_SECONDS,
-      a non-positive KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS, and a KNOWLEDGE_BLOB_RECONCILE_QUEUE
-      that is empty or equal to KNOWLEDGE_JOB_QUEUE"
+      a non-positive KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS, and an empty KNOWLEDGE_BLOB_RECONCILE_QUEUE
+      (equal to KNOWLEDGE_JOB_QUEUE is accepted — that is the reconciler worker's own configuration)"
     proof:
     kind: unit
     disposition: blocking
