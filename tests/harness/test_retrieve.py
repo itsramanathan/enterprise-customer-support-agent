@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tools.harness import retrieve
@@ -392,3 +393,115 @@ def test_reconcile_reports_unpredicted_files(tmp_path: Path) -> None:
 
     written = yaml.safe_load(task_path.read_text(encoding="utf-8"))
     assert written["reconciliation"]["unpredicted"] == block["unpredicted"]
+
+
+# --- Fix 18-B: reconcile must refuse cleanly, never crash, on a malformed
+# --- contracts_touched --------------------------------------------------
+#
+# Real crash this session: `retrieve reconcile TASK-0006 --range ...` raised
+# `TypeError: cannot use 'ruamel.yaml.comments.CommentedMap' as a set
+# element`. Root cause: a `contracts_touched` list item written as an
+# unquoted `key: value` pair (`- some text: more text`) is valid YAML for a
+# one-key MAPPING, not a string — SCHEMA.yaml declares `contracts_touched`
+# as a list of strings, but nothing enforced that shape on write or on
+# read, so `set(predicted_contracts)` further down in `reconcile()` blew up
+# trying to hash an unhashable CommentedMap.
+
+
+def test_reconcile_refuses_cleanly_when_contracts_touched_contains_a_mapping(tmp_path: Path) -> None:
+    """`reconcile()` must raise a named, informative exception — never let
+    the TypeError from `set()` on an unhashable element propagate as a raw
+    traceback."""
+    repo = tmp_path / "repo"
+    _init_scripted_repo(repo)
+    (repo / "backend").mkdir(parents=True, exist_ok=True)
+    (repo / "backend" / "seed.py").write_text("# seed\n", encoding="utf-8")
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-q", "-m", "base")
+    base_sha = _run_git(repo, "rev-parse", "HEAD")
+    (repo / "backend" / "seed.py").write_text("# changed\n", encoding="utf-8")
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-q", "-m", "touch seed")
+    head_sha = _run_git(repo, "rev-parse", "HEAD")
+
+    harness_dir = tmp_path / ".harness"
+    task_path = harness_dir / "tasks" / "TASK-0006.yaml"
+    task_path.parent.mkdir(parents=True, exist_ok=True)
+    # Hand-written, not yaml.safe_dump'd: safe_dump would quote a string
+    # containing ": " to avoid exactly this ambiguity. The real defect
+    # needs the raw, unquoted block-sequence form that reads as a mapping.
+    task_path.write_text(
+        "id: TASK-0006\n"
+        "predicted_files:\n"
+        "- backend/seed.py\n"
+        "contracts_touched:\n"
+        "- readiness endpoint payload: additive\n"
+        "- a genuinely fine contract name\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(retrieve.MalformedFieldError) as excinfo:
+        retrieve.reconcile(
+            harness_dir,
+            repo_root=repo,
+            task_id="TASK-0006",
+            range_spec=f"{base_sha}..{head_sha}",
+        )
+
+    assert excinfo.value.task_id == "TASK-0006"
+    assert excinfo.value.field == "contracts_touched"
+    assert "TASK-0006" in str(excinfo.value)
+    assert "contracts_touched" in str(excinfo.value)
+
+
+def test_reconcile_cli_reports_the_malformed_field_not_a_traceback(tmp_path: Path) -> None:
+    """The CLI boundary (`run_reconcile`) must catch `MalformedFieldError`
+    the same way it already catches `DuplicateKeyError` — print a `refuse:`
+    line and exit 1, never let the exception escape to a bare traceback."""
+    repo = tmp_path / "repo"
+    _init_scripted_repo(repo)
+    (repo / "backend").mkdir(parents=True, exist_ok=True)
+    (repo / "backend" / "seed.py").write_text("# seed\n", encoding="utf-8")
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-q", "-m", "base")
+    base_sha = _run_git(repo, "rev-parse", "HEAD")
+    (repo / "backend" / "seed.py").write_text("# changed\n", encoding="utf-8")
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-q", "-m", "touch seed")
+    head_sha = _run_git(repo, "rev-parse", "HEAD")
+
+    harness_dir = tmp_path / ".harness"
+    task_path = harness_dir / "tasks" / "TASK-0007.yaml"
+    task_path.parent.mkdir(parents=True, exist_ok=True)
+    task_path.write_text(
+        "id: TASK-0007\n"
+        "predicted_files:\n"
+        "- backend/seed.py\n"
+        "contracts_touched:\n"
+        "- oops unquoted: colon\n",
+        encoding="utf-8",
+    )
+
+    import io
+    from contextlib import redirect_stderr
+
+    stderr_buf = io.StringIO()
+    with redirect_stderr(stderr_buf):
+        rc = retrieve.main(
+            [
+                "reconcile",
+                "TASK-0007",
+                "--range",
+                f"{base_sha}..{head_sha}",
+                "--harness-dir",
+                str(harness_dir),
+                "--repo",
+                str(repo),
+            ]
+        )
+
+    assert rc == 1
+    stderr_text = stderr_buf.getvalue()
+    assert stderr_text.startswith("refuse:"), f"expected a clean refuse: line, got {stderr_text!r}"
+    assert "TASK-0007" in stderr_text
+    assert "Traceback" not in stderr_text

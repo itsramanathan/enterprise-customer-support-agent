@@ -148,6 +148,44 @@ def test_schema_conformance_clean_task_produces_no_findings() -> None:
     assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
 
 
+def test_schema_conformance_flags_a_mapping_shaped_contracts_touched_element() -> None:
+    """Fix 18-B: SCHEMA.yaml declares `contracts_touched` as a list of
+    strings. An unquoted `- key: value` list item parses as a one-key
+    mapping, not a string — the exact shape that crashed
+    `retrieve.py reconcile` with `TypeError: cannot use
+    'ruamel.yaml.comments.CommentedMap' as a set element`. check.py must
+    catch this statically, not wait for reconcile to crash on it."""
+    task = {
+        "id": "TASK-0006",
+        "phase": 2,
+        "status": "gated",
+        "gates": {},
+        "contracts_touched": ["fine contract name", {"readiness endpoint payload": "additive"}],
+    }
+    findings = check.check_schema_conformance(SCHEMA_FIXTURE, [task])
+
+    assert any(
+        f.check_id == "schema.contracts_touched_shape" and f.record == "TASK-0006" for f in findings
+    )
+    assert all(f.blocking for f in findings)
+
+
+def test_schema_conformance_silent_on_a_clean_list_of_string_contracts() -> None:
+    task = {
+        "id": "TASK-0011",
+        "phase": 2,
+        "status": "gated",
+        "gates": {},
+        "contracts_touched": ["contract a", "contract b"],
+    }
+    assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
+
+
+def test_schema_conformance_silent_when_contracts_touched_is_absent() -> None:
+    task = {"id": "TASK-0012", "phase": 2, "status": "gated", "gates": {}}
+    assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
+
+
 # --- 2. status-gate entailment ------------------------------------------------
 
 
