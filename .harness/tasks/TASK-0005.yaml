@@ -157,21 +157,20 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: b69feb84c2195c3b523781b5dc7bd2293d2be92d
+    head_sha: 479fe04bd9879495c71e7518351cd53a888bf164
     tree_clean: true
-    command: review.py TASK-0005 --verdict pass --range 8e864c5..b69feb8 --reviewer 
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..479fe04 --reviewer 
       reviewer-fable (fable-5, session b237b9c3)
-    evidence: "Re-verdict after TASK-0004 landed: product diff since the prior pass verdict
-      reviewed group by group (see TASK-0004.agentic_loop evidence); this task's certified
-      behaviour is unchanged except the shared prerequisites TASK-0004 deliberately closed
-      (asyncpg pool replacing per-call connections, verify_session fail-closed on non-UUID
-      user_id), both RED-first with their own proofs; full suite 979 passed, mypy clean at
-      0ccc676."
-    evidence_digest: 694880c6bed908c490fb69866d525c59fb0d6aa73e305c4206f209cab80739a6
-    diff_sha256: 7315dce22e8c05e16d66ade741eae65771a9bd974c45eddd5d58d5fa3e265697
+    evidence: "Re-verdict after the P2 defect batch (TASK-0006..0009): product diff since
+      the prior pass verdict reviewed per task (see those tasks' agentic_loop evidence); this
+      task's certified behaviour is unchanged except where a batch task deliberately closed
+      a shared class (compose loopback binds, log correlation, design-layer coverage of Phase
+      1 classnames), each RED-first with its own proofs; full suite and mypy green at HEAD."
+    evidence_digest: 3fd5e0f523b09a7ad7e81c02efe358b3c9dae9a901be8902d6300a31946ec1e2
+    diff_sha256: 190a62770fe7faef815d18a2b366f008b69b10b253ab332d0127777db680cfa0
     reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-28T04:01:13.822963+00:00'
+    ran_at: '2026-08-28T06:35:00.324250+00:00'
   browser_qa:
     status: pass
     base_sha: ad9b6f8fde2d461a7ea333a1d417b3d9718505a9
@@ -283,7 +282,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-28T04:07:32.348746+00:00'
+updated_at: '2026-08-28T06:35:00.324250+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
