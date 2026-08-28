@@ -13,8 +13,14 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    # Host interface this service is published on. Defaults to loopback-only
+    # (127.0.0.1) so postgres — reachable with the dev credentials committed
+    # to this repo — is never open to the LAN by Docker's own 0.0.0.0
+    # default (P2-034). Set POSTGRES_BIND=0.0.0.0 (repo-root .env) only as a
+    # deliberate operator decision, e.g. to reach the dev DB from another
+    # machine on a trusted network.
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-support_agent} -d $${POSTGRES_DB:-support_agent}"]
       interval: 5s
@@ -24,8 +30,11 @@ services:
   redis:
     image: redis:7.4.1-alpine
     command: ["redis-server", "--save", ""]
+    # Host interface this service is published on. Defaults to loopback-only
+    # (127.0.0.1) — same reasoning as postgres above (P2-034); set
+    # REDIS_BIND=0.0.0.0 only as a deliberate operator decision.
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "${REDIS_BIND:-127.0.0.1}:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -78,8 +87,12 @@ services:
       # explicitly opt in (inject_failure: true) for anything to actually
       # fail; every ordinary train call is unaffected.
       KNOWLEDGE_INGESTION_FAILURE_INJECTION: ${KNOWLEDGE_INGESTION_FAILURE_INJECTION:-true}
+    # Host interface this service is published on. Defaults to loopback-only
+    # (127.0.0.1); set APP_BIND=0.0.0.0 only as a deliberate operator
+    # decision, e.g. to drive the API from a phone or another machine on a
+    # trusted LAN.
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -108,8 +121,11 @@ services:
       # dashboard is unreachable, so the local stack must supply one. Deployments override
       # this with a real random secret; it is never a source-level default.
       SESSION_SECRET: ${SESSION_SECRET:-local-development-only-session-secret-not-for-deployment}
+    # Host interface this service is published on. Defaults to loopback-only
+    # (127.0.0.1); set FRONTEND_BIND=0.0.0.0 only as a deliberate operator
+    # decision.
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     depends_on:
       app:
         condition: service_healthy
