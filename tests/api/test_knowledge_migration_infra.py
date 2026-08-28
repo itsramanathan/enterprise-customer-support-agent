@@ -675,3 +675,222 @@ def test_version_insert_rejected_for_nonexistent_source(
             await connection.close()
 
     asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# TASK-0011 (migration 0009, `docs/specs/phase2-contracts.md` §12.1): the
+# extended trigger's file-column immutability + scan-column mutability, and
+# the widened source_type/kind CHECKs.
+# ---------------------------------------------------------------------------
+
+
+async def _insert_file_source_version(
+    connection: asyncpg.Connection,
+    *,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    user_id: uuid.UUID,
+    file_name: str = "report.pdf",
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Inserts a `knowledge_blobs` row (`finalized`, matching what
+    `finalize_file_source` would leave behind) plus a `file`-typed
+    `knowledge_sources`/`knowledge_source_versions` pair naming it —
+    raw SQL, not the repository, since these tests prove the SCHEMA
+    (trigger/CHECK), not the repository layer."""
+    source_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    blob_id = uuid.uuid4()
+    empty_sha = hashlib.sha256(b"").hexdigest()
+    await connection.execute(
+        "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title) "
+        "VALUES ($1, $2, $3, 'file', 'infra test file source')",
+        source_id,
+        workspace_id,
+        agent_id,
+    )
+    # Two-phase, same circular-FK shape migration 0006 uses for
+    # knowledge_sources <-> knowledge_source_versions: the blob row is
+    # inserted first with source_version_id NULL (the version doesn't
+    # exist yet), then the version row (which references the now-existing
+    # blob via blob_id), then the blob's source_version_id is backfilled.
+    await connection.execute(
+        "INSERT INTO knowledge_blobs "
+        "(id, workspace_id, agent_id, source_version_id, key, expected_bytes, actual_bytes, sha256, "
+        " content_type, state, finalized_at) "
+        "VALUES ($1, $2, $3, NULL, $4, 10, 10, $5, 'application/pdf', 'finalized', now())",
+        blob_id,
+        workspace_id,
+        agent_id,
+        f"{blob_id.hex[:2]}/{blob_id}",
+        "0" * 64,
+    )
+    await connection.execute(
+        "INSERT INTO knowledge_source_versions "
+        "(id, source_id, version, content_sha256, content, status, created_by, "
+        " file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine) "
+        "VALUES ($1, $2, 1, $3, '', 'staged', $4, $5, 'application/pdf', 10, $6, $7, 'pending', NULL)",
+        version_id,
+        source_id,
+        empty_sha,
+        user_id,
+        file_name,
+        blob_id,
+        "0" * 64,
+    )
+    await connection.execute(
+        "UPDATE knowledge_blobs SET source_version_id = $1 WHERE id = $2", version_id, blob_id
+    )
+    return source_id, version_id, blob_id
+
+
+def test_0009_file_columns_are_immutable_and_scan_columns_are_writable(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            _source_id, version_id, _blob_id = await _insert_file_source_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+
+            # file_name, mime_type, byte_size, blob_id, blob_sha256: frozen,
+            # exactly like content/qa already are.
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_source_versions SET file_name = $1 WHERE id = $2",
+                    "tampered.pdf",
+                    version_id,
+                )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_source_versions SET mime_type = $1 WHERE id = $2",
+                    "text/plain",
+                    version_id,
+                )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_source_versions SET byte_size = $1 WHERE id = $2", 999, version_id
+                )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_source_versions SET blob_id = $1 WHERE id = $2", uuid.uuid4(), version_id
+                )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_source_versions SET blob_sha256 = $1 WHERE id = $2", "1" * 64, version_id
+                )
+
+            # scan_status/scan_engine: deliberately left mutable
+            # (TASK-0012's rescan) — these must NOT raise.
+            await connection.execute(
+                "UPDATE knowledge_source_versions SET scan_status = $1, scan_engine = $2 WHERE id = $3",
+                "clean",
+                "clamav",
+                version_id,
+            )
+            row = await connection.fetchrow(
+                "SELECT scan_status, scan_engine FROM knowledge_source_versions WHERE id = $1", version_id
+            )
+            assert row is not None
+            assert row["scan_status"] == "clean"
+            assert row["scan_engine"] == "clamav"
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_0009_source_type_accepts_file_and_kind_accepts_blob_reconcile_with_null_source(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+
+            # source_type = 'file' is now accepted (was refused pre-0009).
+            source_id, version_id, _blob_id = await _insert_file_source_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            row = await connection.fetchrow("SELECT source_type FROM knowledge_sources WHERE id = $1", source_id)
+            assert row is not None
+            assert row["source_type"] == "file"
+
+            # An invalid source_type is still refused (CHECK is widened,
+            # not dropped).
+            with pytest.raises(asyncpg.CheckViolationError):
+                await connection.execute(
+                    "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title) "
+                    "VALUES ($1, $2, $3, 'bogus', 'x')",
+                    uuid.uuid4(),
+                    infra_workspace["workspace_id"],
+                    agent_id,
+                )
+
+            # kind = 'blob_reconcile' with source_id NULL is now accepted.
+            job_id = uuid.uuid4()
+            queue = f"q-{uuid.uuid4().hex[:10]}"
+            await connection.execute(
+                "INSERT INTO ingestion_jobs "
+                "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
+                "VALUES ($1, NULL, NULL, 'queued', 'blob_reconcile', 1, 3, $2, $3)",
+                job_id,
+                queue,
+                infra_workspace["user_id"],
+            )
+            job_row = await connection.fetchrow(
+                "SELECT kind, source_id FROM ingestion_jobs WHERE id = $1", job_id
+            )
+            assert job_row is not None
+            assert job_row["kind"] == "blob_reconcile"
+            assert job_row["source_id"] is None
+
+            # A NULL source_id for a 'train' row is still refused — this
+            # revision's own ck_ingestion_jobs_reconcile_source_optional
+            # (kind = 'blob_reconcile' OR source_id IS NOT NULL) rejects
+            # it (0008's ck_ingestion_jobs_train_has_version, about
+            # source_version_id rather than source_id, is untouched by
+            # this revision and would also reject this same row).
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
+                    "VALUES ($1, NULL, NULL, 'queued', 'train', 1, 3, $2, $3)",
+                    uuid.uuid4(),
+                    f"q-{uuid.uuid4().hex[:10]}",
+                    infra_workspace["user_id"],
+                )
+
+            # A second open blob_reconcile row is refused by the partial
+            # unique index (at most one open row, across every queue —
+            # same "product invariant across queues" shape as
+            # ux_ingestion_jobs_one_open_per_source).
+            with pytest.raises(asyncpg.UniqueViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
+                    "VALUES ($1, NULL, NULL, 'queued', 'blob_reconcile', 1, 3, $2, $3)",
+                    uuid.uuid4(),
+                    f"q-{uuid.uuid4().hex[:10]}",
+                    infra_workspace["user_id"],
+                )
+            # (version_id referenced only to keep the file-source fixture
+            # from being flagged unused by a stricter linter)
+            assert version_id is not None
+        finally:
+            # blob_reconcile rows carry source_id NULL, so infra_workspace's
+            # own cascade teardown (via knowledge_sources) never reaches
+            # this row — and the at-most-one-open-row partial index is
+            # GLOBAL, so leaving it behind would starve every other
+            # blob_reconcile test that runs after this one.
+            await connection.execute("DELETE FROM ingestion_jobs WHERE id = $1", job_id)
+            await connection.close()
+
+    asyncio.run(_run())
