@@ -23,6 +23,7 @@ from enterprise_support_agent.api.repository import (
     AsyncpgWorkspaceAgentRepository,
     IngestionJobConflictError,
 )
+from enterprise_support_agent.api.seed import SYSTEM_USER_ID
 
 from .conftest import infra_repository
 
@@ -72,6 +73,7 @@ def test_claim_next_job_claims_the_oldest_queued_job_and_sets_lease_fields(
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "claim-target")
@@ -84,11 +86,11 @@ def test_claim_next_job_claims_the_oldest_queued_job_and_sets_lease_fields(
                 title="Doc", request_id="r-create",
             )
             job = await repo.create_ingestion_job(
-                workspace_id, agent_id, source_id, request_id="r-job", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue=queue
             )
             assert job.attempt == 1
 
-            claimed = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=60)
+            claimed = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=60, queue=queue)
             assert claimed is not None
             assert claimed.job.id == job.id
             assert claimed.job.status == "running"
@@ -102,7 +104,7 @@ def test_claim_next_job_claims_the_oldest_queued_job_and_sets_lease_fields(
 
             # A second claim while the first lease is live returns None —
             # nothing else claimable exists.
-            second = await repo.claim_next_job(lease_owner="worker-2", lease_seconds=60)
+            second = await repo.claim_next_job(lease_owner="worker-2", lease_seconds=60, queue=queue)
             assert second is None
 
     asyncio.run(_run())
@@ -118,6 +120,7 @@ def test_claim_next_job_concurrent_claimants_each_claim_exactly_one_job(
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "claim-race-target")
@@ -134,16 +137,16 @@ def test_claim_next_job_concurrent_claimants_each_claim_exactly_one_job(
                 title="Doc B", request_id="r-b",
             )
             job_a = await shared.create_ingestion_job(
-                workspace_id, agent_id, source_a, request_id="r-job-a", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_a, request_id="r-job-a", actor_user_id=user_id, max_attempts=3, queue=queue
             )
             job_b = await shared.create_ingestion_job(
-                workspace_id, agent_id, source_b, request_id="r-job-b", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_b, request_id="r-job-b", actor_user_id=user_id, max_attempts=3, queue=queue
             )
 
         async with infra_repository(infra_settings) as repo_x, infra_repository(infra_settings) as repo_y:
             results = await asyncio.gather(
-                repo_x.claim_next_job(lease_owner="worker-x", lease_seconds=60),
-                repo_y.claim_next_job(lease_owner="worker-y", lease_seconds=60),
+                repo_x.claim_next_job(lease_owner="worker-x", lease_seconds=60, queue=queue),
+                repo_y.claim_next_job(lease_owner="worker-y", lease_seconds=60, queue=queue),
             )
             claimed_ids = {r.job.id for r in results if r is not None}
             assert None not in results, "SKIP LOCKED must give each claimant a distinct row, never None for both"
@@ -159,6 +162,7 @@ def test_claim_next_job_recovers_an_expired_lease_with_a_new_owner_and_increment
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "lease-expiry-target")
@@ -171,16 +175,16 @@ def test_claim_next_job_recovers_an_expired_lease_with_a_new_owner_and_increment
                 title="Doc", request_id="r-create",
             )
             job = await repo.create_ingestion_job(
-                workspace_id, agent_id, source_id, request_id="r-job", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue=queue
             )
 
-            first = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=1)
+            first = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=1, queue=queue)
             assert first is not None
             assert first.job.attempt == 1
 
             await asyncio.sleep(1.2)
 
-            second = await repo.claim_next_job(lease_owner="worker-2", lease_seconds=60)
+            second = await repo.claim_next_job(lease_owner="worker-2", lease_seconds=60, queue=queue)
             assert second is not None
             assert second.job.id == job.id
             assert second.job.lease_owner == "worker-2"
@@ -200,6 +204,7 @@ def test_heartbeat_keeps_a_lease_alive_and_a_recovering_claimant_gets_none(
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "heartbeat-target")
@@ -212,9 +217,9 @@ def test_heartbeat_keeps_a_lease_alive_and_a_recovering_claimant_gets_none(
                 title="Doc", request_id="r-create",
             )
             job = await repo.create_ingestion_job(
-                workspace_id, agent_id, source_id, request_id="r-job", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue=queue
             )
-            claimed = await repo.claim_next_job(lease_owner="worker-a", lease_seconds=1)
+            claimed = await repo.claim_next_job(lease_owner="worker-a", lease_seconds=1, queue=queue)
             assert claimed is not None
 
             renewed = await repo.heartbeat_job(job.id, lease_owner="worker-a", lease_seconds=1)
@@ -222,12 +227,12 @@ def test_heartbeat_keeps_a_lease_alive_and_a_recovering_claimant_gets_none(
 
             # The lease is fresh again (renewed just now) — a recovering
             # claimant sees nothing claimable.
-            no_claim = await repo.claim_next_job(lease_owner="worker-b", lease_seconds=60)
+            no_claim = await repo.claim_next_job(lease_owner="worker-b", lease_seconds=60, queue=queue)
             assert no_claim is None
 
             await asyncio.sleep(1.2)
 
-            recovered = await repo.claim_next_job(lease_owner="worker-b", lease_seconds=60)
+            recovered = await repo.claim_next_job(lease_owner="worker-b", lease_seconds=60, queue=queue)
             assert recovered is not None
             assert recovered.job.id == job.id
             assert recovered.job.lease_owner == "worker-b"
@@ -261,6 +266,7 @@ def test_attempts_exhausted_job_is_failed_with_lease_expired_and_claim_returns_n
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "exhausted-target")
@@ -274,9 +280,9 @@ def test_attempts_exhausted_job_is_failed_with_lease_expired_and_claim_returns_n
             )
             job = await repo.create_ingestion_job(
                 workspace_id, agent_id, source_id, request_id="r-job-exhausted",
-                actor_user_id=user_id, max_attempts=1,
+                actor_user_id=user_id, max_attempts=1, queue=queue
             )
-            first = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=1)
+            first = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=1, queue=queue)
             assert first is not None
             assert first.job.attempt == 1
 
@@ -285,7 +291,7 @@ def test_attempts_exhausted_job_is_failed_with_lease_expired_and_claim_returns_n
             # Re-claiming increments attempt to 2, which exceeds
             # max_attempts=1 — nothing else is queued, so this must
             # return None (not a claimed row) with the job marked failed.
-            result = await repo.claim_next_job(lease_owner="worker-2", lease_seconds=60)
+            result = await repo.claim_next_job(lease_owner="worker-2", lease_seconds=60, queue=queue)
             assert result is None
 
             after = await repo.get_job(workspace_id, agent_id, job.id)
@@ -311,6 +317,7 @@ def test_create_ingestion_job_supersedes_a_queued_job_and_conflicts_on_running(
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "supersede-target")
@@ -323,12 +330,12 @@ def test_create_ingestion_job_supersedes_a_queued_job_and_conflicts_on_running(
                 title="Doc", request_id="r-create",
             )
             first = await repo.create_ingestion_job(
-                workspace_id, agent_id, source_id, request_id="r-first", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_id, request_id="r-first", actor_user_id=user_id, max_attempts=3, queue=queue
             )
             assert first.status == "queued"
 
             second = await repo.create_ingestion_job(
-                workspace_id, agent_id, source_id, request_id="r-second", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source_id, request_id="r-second", actor_user_id=user_id, max_attempts=3, queue=queue
             )
             assert second.status == "queued"
 
@@ -338,13 +345,13 @@ def test_create_ingestion_job_supersedes_a_queued_job_and_conflicts_on_running(
             assert superseded_first.superseded_by == second.id
             assert superseded_first.finished_at is not None
 
-            claimed = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=60)
+            claimed = await repo.claim_next_job(lease_owner="worker-1", lease_seconds=60, queue=queue)
             assert claimed is not None
             assert claimed.job.id == second.id, "the superseded row must never be claimable"
 
             with pytest.raises(IngestionJobConflictError):
                 await repo.create_ingestion_job(
-                    workspace_id, agent_id, source_id, request_id="r-third", actor_user_id=user_id, max_attempts=3
+                    workspace_id, agent_id, source_id, request_id="r-third", actor_user_id=user_id, max_attempts=3, queue=queue
                 )
 
     asyncio.run(_run())
@@ -362,6 +369,7 @@ def test_enqueue_due_source_syncs_selects_exactly_the_due_set(
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "sync-due-target")
@@ -425,13 +433,13 @@ def test_enqueue_due_source_syncs_selects_exactly_the_due_set(
 
             await repo.create_ingestion_job(
                 workspace_id, agent_id, due_open_job_id, request_id="r-open-job",
-                actor_user_id=user_id, max_attempts=3,
+                actor_user_id=user_id, max_attempts=3, queue=queue
             )
             # Claim it so it is 'running' (still "open") rather than
             # 'queued' — the ON CONFLICT predicate covers both.
-            await repo.claim_next_job(lease_owner="worker-preexisting", lease_seconds=60)
+            await repo.claim_next_job(lease_owner="worker-preexisting", lease_seconds=60, queue=queue)
 
-            inserted = await repo.enqueue_due_source_syncs(now=now, max_attempts=3)
+            inserted = await repo.enqueue_due_source_syncs(now=now, max_attempts=3, queue=queue, requested_by=SYSTEM_USER_ID)
             assert inserted == 1
 
             due_job = await asyncpg.connect(infra_settings.database_url)
@@ -449,7 +457,7 @@ def test_enqueue_due_source_syncs_selects_exactly_the_due_set(
 
             # Re-run: nothing new is due (the one due source already has
             # an open job now).
-            again = await repo.enqueue_due_source_syncs(now=now, max_attempts=3)
+            again = await repo.enqueue_due_source_syncs(now=now, max_attempts=3, queue=queue, requested_by=SYSTEM_USER_ID)
             assert again == 0
 
             # Concurrent double-run inserts exactly one row total for a
@@ -470,8 +478,8 @@ def test_enqueue_due_source_syncs_selects_exactly_the_due_set(
 
             async with infra_repository(infra_settings) as repo_a, infra_repository(infra_settings) as repo_b:
                 results = await asyncio.gather(
-                    repo_a.enqueue_due_source_syncs(now=now, max_attempts=3),
-                    repo_b.enqueue_due_source_syncs(now=now, max_attempts=3),
+                    repo_a.enqueue_due_source_syncs(now=now, max_attempts=3, queue=queue, requested_by=SYSTEM_USER_ID),
+                    repo_b.enqueue_due_source_syncs(now=now, max_attempts=3, queue=queue, requested_by=SYSTEM_USER_ID),
                 )
             assert sum(results) == 1, "a concurrent double-run must insert exactly one row, never two"
 
@@ -611,6 +619,7 @@ def test_activate_version_with_wrong_lease_owner_leaves_state_untouched(
     user_id = infra_workspace["user_id"]
 
     async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
         setup = await asyncpg.connect(infra_settings.database_url)
         try:
             agent_id = await _insert_agent(setup, workspace_id, "guarded-activation-target")
@@ -625,9 +634,9 @@ def test_activate_version_with_wrong_lease_owner_leaves_state_untouched(
             version_id = source.latest_version.id  # type: ignore[union-attr]
 
             job = await repo.create_ingestion_job(
-                workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue=queue
             )
-            claimed = await repo.claim_next_job(lease_owner="worker-real", lease_seconds=60)
+            claimed = await repo.claim_next_job(lease_owner="worker-real", lease_seconds=60, queue=queue)
             assert claimed is not None
 
             activated = await repo.activate_version(

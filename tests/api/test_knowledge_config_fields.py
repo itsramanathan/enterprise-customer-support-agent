@@ -141,6 +141,27 @@ def test_lease_strictly_greater_than_heartbeat_is_accepted() -> None:
 
 
 # ---------------------------------------------------------------------------
+# TASK-0010 group (b2), in-task revision of migration 0008 (§11.1/§11.3):
+# KNOWLEDGE_JOB_QUEUE — default and fail-closed empty-string refusal, same
+# discipline as the fields above.
+# ---------------------------------------------------------------------------
+
+
+def test_knowledge_job_queue_default_is_default() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_job_queue == "default"
+
+
+def test_knowledge_job_queue_env_var_name_is_the_contract_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KNOWLEDGE_JOB_QUEUE", "parse-pool")
+    assert Settings(session_secret="a" * 32).knowledge_job_queue == "parse-pool"
+
+
+def test_knowledge_job_queue_empty_string_is_refused() -> None:
+    with pytest.raises(ValueError, match="knowledge_job_queue"):
+        Settings(session_secret="a" * 32, knowledge_job_queue="")
+
+
+# ---------------------------------------------------------------------------
 # TASK-0010 review fix: "no literals for limits" (Settings/env only) was
 # violated by hidden defaults on `max_attempts`/`lease_seconds` — a caller
 # that forgot to pass the Settings-derived value would silently fall back
@@ -187,3 +208,76 @@ def test_inline_ingestion_runner_lease_seconds_field_has_no_default() -> None:
     field = next(f for f in dataclasses.fields(InlineIngestionRunner) if f.name == "lease_seconds")
     assert field.default is dataclasses.MISSING
     assert field.default_factory is dataclasses.MISSING  # type: ignore[comparison-overlap]
+
+
+# ---------------------------------------------------------------------------
+# TASK-0010 group (b2): the SAME "no literals for limits" discipline,
+# extended to `queue` — a caller that forgot to pass it would silently
+# fall back to a baked-in literal instead of `Settings.knowledge_job_queue`,
+# defeating the isolation this column exists for (a live worker consuming
+# another consumer's fixture jobs, the defect this group fixes).
+# ---------------------------------------------------------------------------
+
+
+def test_ingestion_job_row_queue_field_has_no_default() -> None:
+    import dataclasses
+
+    from enterprise_support_agent.api.repository import IngestionJobRow
+
+    field = next(f for f in dataclasses.fields(IngestionJobRow) if f.name == "queue")
+    assert field.default is dataclasses.MISSING
+    assert field.default_factory is dataclasses.MISSING  # type: ignore[comparison-overlap]
+
+
+def test_create_ingestion_job_protocol_queue_parameter_has_no_default() -> None:
+    import inspect
+
+    from enterprise_support_agent.api.repository import WorkspaceAgentRepository
+
+    signature = inspect.signature(WorkspaceAgentRepository.create_ingestion_job)
+    assert signature.parameters["queue"].default is inspect.Parameter.empty
+
+
+def test_create_ingestion_job_asyncpg_impl_queue_parameter_has_no_default() -> None:
+    import inspect
+
+    from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
+
+    signature = inspect.signature(AsyncpgWorkspaceAgentRepository.create_ingestion_job)
+    assert signature.parameters["queue"].default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("impl_name", ["WorkspaceAgentRepository", "AsyncpgWorkspaceAgentRepository"])
+def test_claim_next_job_queue_parameter_has_no_default(impl_name: str) -> None:
+    import inspect
+
+    from enterprise_support_agent.api import repository
+
+    impl = getattr(repository, impl_name)
+    signature = inspect.signature(impl.claim_next_job)
+    assert signature.parameters["queue"].default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("impl_name", ["WorkspaceAgentRepository", "AsyncpgWorkspaceAgentRepository"])
+def test_claim_job_queue_parameter_has_no_default(impl_name: str) -> None:
+    import inspect
+
+    from enterprise_support_agent.api import repository
+
+    impl = getattr(repository, impl_name)
+    signature = inspect.signature(impl.claim_job)
+    assert signature.parameters["queue"].default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("impl_name", ["WorkspaceAgentRepository", "AsyncpgWorkspaceAgentRepository"])
+@pytest.mark.parametrize("param_name", ["queue", "requested_by"])
+def test_enqueue_due_source_syncs_has_no_default_for_queue_or_requested_by(
+    impl_name: str, param_name: str
+) -> None:
+    import inspect
+
+    from enterprise_support_agent.api import repository
+
+    impl = getattr(repository, impl_name)
+    signature = inspect.signature(impl.enqueue_due_source_syncs)
+    assert signature.parameters[param_name].default is inspect.Parameter.empty

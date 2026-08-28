@@ -74,7 +74,7 @@ def test_seeded_pii_absent_from_persisted_version_and_chunk_rows_and_hash_input(
                 request_id="r-create",
             )
             job = await repo.create_ingestion_job(
-                workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue="default"
             )
             runner = InlineIngestionRunner(
                 repository=repo,  # type: ignore[arg-type]
@@ -156,7 +156,7 @@ def test_cross_workspace_identical_corpus_is_isolated_at_retrieval(
                     actor_user_id=user_id, reason=None, request_id="r-a-create",
                 )
                 job_a = await repo.create_ingestion_job(
-                    workspace_a, agent_a, source_a.id, request_id="r-a-job", actor_user_id=user_id, max_attempts=3
+                    workspace_a, agent_a, source_a.id, request_id="r-a-job", actor_user_id=user_id, max_attempts=3, queue="default"
                 )
                 runner_a = InlineIngestionRunner(
                     repository=repo,  # type: ignore[arg-type]

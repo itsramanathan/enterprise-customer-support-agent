@@ -356,6 +356,7 @@ def test_ingestion_jobs_has_every_durable_job_column_with_expected_type_and_null
                 "progress": ("jsonb", "NO"),
                 "cancel_requested_at": ("timestamp with time zone", "YES"),
                 "inject_failure": ("boolean", "NO"),
+                "queue": ("text", "NO"),
             }
             for name, (data_type, nullable) in expected.items():
                 assert name in columns, f"ingestion_jobs is missing column {name!r}"
@@ -364,6 +365,68 @@ def test_ingestion_jobs_has_every_durable_job_column_with_expected_type_and_null
                 )
             # source_version_id: nullable now (was NOT NULL under 0006/0007).
             assert columns["source_version_id"] == ("uuid", "YES")
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_queue_defaults_to_default_and_backfills_existing_rows(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """TASK-0010 group (b2), in-task revision of migration 0008 (§11.1):
+    `queue TEXT NOT NULL DEFAULT 'default'` — an INSERT that never
+    mentions `queue` gets 'default', exactly the same `ADD COLUMN ...
+    DEFAULT` backfill mechanism `max_attempts` already documents (module
+    docstring of migration 0008)."""
+
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            job_id = uuid.uuid4()
+            await connection.execute(
+                "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                "VALUES ($1, $2, $3, 'queued', 3)",
+                job_id,
+                source_id,
+                version_id,
+            )
+            queue = await connection.fetchval("SELECT queue FROM ingestion_jobs WHERE id = $1", job_id)
+            assert queue == "default"
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_queue_check_rejects_empty_string(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts, queue) "
+                    "VALUES ($1, $2, $3, 'queued', 3, '')",
+                    uuid.uuid4(),
+                    source_id,
+                    version_id,
+                )
         finally:
             await connection.close()
 
@@ -526,6 +589,45 @@ def test_ingestion_jobs_one_open_per_source_partial_unique_index_rejects_a_secon
                 source_id,
                 version_id,
             )
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_one_open_per_source_index_is_queue_agnostic(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """TASK-0010 group (b2), contracts §11.1: "the one-open-job-per-source
+    index stays queue-agnostic (a product invariant across queues)" — a
+    second open row for the same source is rejected even when it names a
+    DIFFERENT queue from the first."""
+
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            await connection.execute(
+                "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts, queue) "
+                "VALUES ($1, $2, $3, 'queued', 3, 'queue-a')",
+                uuid.uuid4(),
+                source_id,
+                version_id,
+            )
+            with pytest.raises(asyncpg.UniqueViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts, queue) "
+                    "VALUES ($1, $2, $3, 'queued', 3, 'queue-b')",
+                    uuid.uuid4(),
+                    source_id,
+                    version_id,
+                )
         finally:
             await connection.close()
 

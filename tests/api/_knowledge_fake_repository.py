@@ -245,6 +245,7 @@ class FakeKnowledgeRepository:
         request_id,
         actor_user_id: uuid.UUID | None = None,
         max_attempts: int,
+        queue: str,
         inject_failure: bool = False,
     ) -> IngestionJobRow:
         state = self._get(workspace_id, agent_id, source_id)
@@ -269,6 +270,7 @@ class FakeKnowledgeRepository:
                     status="superseded", error=existing.error, started_at=existing.started_at, finished_at=_now(),
                     created_at=existing.created_at, kind=existing.kind, requested_by=existing.requested_by,
                     request_id=existing.request_id, attempt=existing.attempt, max_attempts=existing.max_attempts,
+                    queue=existing.queue,
                     superseded_by=job_id, failure_kind=existing.failure_kind, progress=existing.progress,
                     inject_failure=existing.inject_failure,
                 ),
@@ -277,7 +279,7 @@ class FakeKnowledgeRepository:
             id=job_id, source_id=source_id, source_version_id=latest.id, status="queued",
             error=None, started_at=None, finished_at=None, created_at=_now(),
             kind="train", requested_by=actor_user_id, request_id=request_id, attempt=1,
-            max_attempts=max_attempts, inject_failure=inject_failure,
+            max_attempts=max_attempts, queue=queue, inject_failure=inject_failure,
         )
         state.jobs.append(job)
         return job
@@ -298,19 +300,26 @@ class FakeKnowledgeRepository:
                     state.jobs[i] = updated
                     return
 
-    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+    async def claim_job(
+        self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int, queue: str
+    ) -> ClaimedJob | None:
         for state in self._sources.values():
             for i, job in enumerate(state.jobs):
                 if job.id != job_id:
                     continue
                 if job.status not in ("queued", "running"):
                     return None
+                if job.queue != queue:
+                    # TASK-0010 group (b2): a claimant never claims across
+                    # queues, even by id — matches the real repository's
+                    # `claim_job`.
+                    return None
                 claimed = IngestionJobRow(
                     id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
                     status="running", error=None, started_at=_now(), finished_at=None, created_at=job.created_at,
                     kind=job.kind, requested_by=job.requested_by, request_id=job.request_id, attempt=job.attempt,
-                    max_attempts=job.max_attempts, lease_owner=lease_owner, failure_kind=job.failure_kind,
-                    progress=job.progress, inject_failure=job.inject_failure,
+                    max_attempts=job.max_attempts, queue=job.queue, lease_owner=lease_owner,
+                    failure_kind=job.failure_kind, progress=job.progress, inject_failure=job.inject_failure,
                 )
                 state.jobs[i] = claimed
                 return ClaimedJob(job=claimed, workspace_id=state.workspace_id, agent_id=state.agent_id)
@@ -326,7 +335,7 @@ class FakeKnowledgeRepository:
                         id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
                         status="failed", error=error, started_at=job.started_at, finished_at=_now(), created_at=job.created_at,
                         kind=job.kind, requested_by=job.requested_by, request_id=job.request_id, attempt=job.attempt,
-                        max_attempts=job.max_attempts, failure_kind=failure_kind, progress=job.progress,
+                        max_attempts=job.max_attempts, queue=job.queue, failure_kind=failure_kind, progress=job.progress,
                         inject_failure=job.inject_failure,
                     )
                     self._audit(action="knowledge.train_failed", resource_type="knowledge_source", resource_id=job.source_id, actor_user_id=actor_user_id)
@@ -380,7 +389,7 @@ class FakeKnowledgeRepository:
                     id=j.id, source_id=j.source_id, source_version_id=j.source_version_id,
                     status="succeeded", error=None, started_at=j.started_at, finished_at=_now(), created_at=j.created_at,
                     kind=j.kind, requested_by=j.requested_by, request_id=j.request_id, attempt=j.attempt,
-                    max_attempts=j.max_attempts, failure_kind=j.failure_kind, progress=j.progress,
+                    max_attempts=j.max_attempts, queue=j.queue, failure_kind=j.failure_kind, progress=j.progress,
                     inject_failure=j.inject_failure,
                 )
         self._audit(action="knowledge.train", resource_type="knowledge_source", resource_id=source_id, actor_user_id=actor_user_id)

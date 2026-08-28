@@ -120,7 +120,9 @@ class _FakeRepository:
     ) -> _FakeVersion:
         return self.version
 
-    async def claim_job(self, job_id: object, *, lease_owner: str, lease_seconds: int) -> _FakeClaimedJob | None:
+    async def claim_job(
+        self, job_id: object, *, lease_owner: str, lease_seconds: int, queue: str = "default"
+    ) -> _FakeClaimedJob | None:
         self.marked_running = True
         self.claim_lease_owner = lease_owner
         self.job.status = "running"

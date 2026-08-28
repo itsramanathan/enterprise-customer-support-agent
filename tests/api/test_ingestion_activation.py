@@ -55,10 +55,10 @@ async def _claimed_job_for(
     that guard — this enqueues and claims one the same way
     `InlineIngestionRunner` would."""
     job = await repository.create_ingestion_job(
-        workspace_id, agent_id, source_id, request_id=request_id, actor_user_id=actor_user_id, max_attempts=3
+        workspace_id, agent_id, source_id, request_id=request_id, actor_user_id=actor_user_id, max_attempts=3, queue="default"
     )
     lease_owner = f"inline:{request_id}"
-    claimed = await repository.claim_job(job.id, lease_owner=lease_owner, lease_seconds=60)
+    claimed = await repository.claim_job(job.id, lease_owner=lease_owner, lease_seconds=60, queue="default")
     assert claimed is not None
     return claimed.job.id, lease_owner
 
@@ -123,7 +123,7 @@ def test_train_succeeds_and_chunks_retrievable_only_after_activation(
             pre = await repo.retrieve(workspace_id, agent_id, [0.0] * 64, limit=10)
             assert pre == []
 
-            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3)
+            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue="default")
             assert job.status == "queued"
 
             runner = _runner(
@@ -203,7 +203,7 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
                 request_id="r-create",
             )
             base_job = await repo_a.create_ingestion_job(
-                workspace_id, agent_id, source.id, request_id="r-base", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source.id, request_id="r-base", actor_user_id=user_id, max_attempts=3, queue="default"
             )
             base_runner = _runner(
                 repo_a, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-base-run"
@@ -261,7 +261,7 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
             # Part 2: the CAS still resolves the one race that remains
             # legitimately possible — two callers claiming/activating the
             # SAME already-queued job concurrently (duplicate dispatch).
-            claimed = await repo_a.claim_job(job_x_id, lease_owner="worker-x", lease_seconds=60)
+            claimed = await repo_a.claim_job(job_x_id, lease_owner="worker-x", lease_seconds=60, queue="default")
             assert claimed is not None
             runner_x = _runner(
                 repo_a, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-x"
@@ -417,7 +417,7 @@ def test_failed_train_leaves_previous_version_serving_and_staged_chunks_unretrie
                 reason=None,
                 request_id="r-create",
             )
-            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1", actor_user_id=user_id, max_attempts=3)
+            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1", actor_user_id=user_id, max_attempts=3, queue="default")
             runner1 = _runner(
                 repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run1"
             )
@@ -437,7 +437,7 @@ def test_failed_train_leaves_previous_version_serving_and_staged_chunks_unretrie
                 actor_user_id=user_id, reason=None, request_id="r-v2",
             )
             job2 = await repo.create_ingestion_job(
-                workspace_id, agent_id, source.id, request_id="r-job2", actor_user_id=user_id, max_attempts=3
+                workspace_id, agent_id, source.id, request_id="r-job2", actor_user_id=user_id, max_attempts=3, queue="default"
             )
             failing_runner = InlineIngestionRunner(
                 repository=repo,  # type: ignore[arg-type]
@@ -496,7 +496,7 @@ def test_train_and_disable_race_activation_loses(
                 reason=None,
                 request_id="r-create",
             )
-            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3)
+            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3, queue="default")
 
             disabled = await repo.disable_source(
                 workspace_id, agent_id, source.id, actor_user_id=user_id, reason=None, request_id="r-disable"
@@ -557,7 +557,7 @@ def test_hash_short_circuit_retrain_still_serves_chunks_on_the_new_version(
                 workspace_id, agent_id, source_type="text", title="Doc", content=content, qa=None,
                 actor_user_id=user_id, reason=None, request_id="r-create",
             )
-            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1", actor_user_id=user_id, max_attempts=3)
+            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1", actor_user_id=user_id, max_attempts=3, queue="default")
             runner1 = _runner(
                 repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run1"
             )
@@ -581,7 +581,7 @@ def test_hash_short_circuit_retrain_still_serves_chunks_on_the_new_version(
             assert v2 is not None
             assert v2.content_sha256 == first_active.active_version.content_sha256  # type: ignore[union-attr]
 
-            job2 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job2", actor_user_id=user_id, max_attempts=3)
+            job2 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job2", actor_user_id=user_id, max_attempts=3, queue="default")
             runner2 = _runner(
                 repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run2"
             )

@@ -136,6 +136,7 @@ def _job_row(**overrides: object) -> IngestionJobRow:
         finished_at=None,
         created_at=None,
         max_attempts=3,
+        queue="default",
         kind="train",
         requested_by=ACTOR_ID,
         request_id="req-1",

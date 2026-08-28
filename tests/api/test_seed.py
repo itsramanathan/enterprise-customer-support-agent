@@ -17,16 +17,24 @@ e2e has a real cross-tenant target for the 404 fail-closed path
 from __future__ import annotations
 
 import asyncio
+import uuid
 
+import asyncpg
 import pytest
+from fastapi.testclient import TestClient
 
 from enterprise_support_agent.adapters.platform.identity import DEFAULT_SEEDED_USERS
+from enterprise_support_agent.api import auth
 from enterprise_support_agent.api.config import Environment, Settings
+from enterprise_support_agent.api.main import create_app
+from enterprise_support_agent.api.repository import MembershipRow
 from enterprise_support_agent.api.seed import (
     DEMO_WORKSPACE_ID,
     OTHER_AGENT_ID,
     OTHER_WORKSPACE_ID,
     SeedRefusedError,
+    SYSTEM_USER_EMAIL,
+    SYSTEM_USER_ID,
     VIEWER_USER_EMAIL,
     run_seed,
 )
@@ -162,3 +170,104 @@ def test_seed_inserts_a_viewer_member_of_the_demo_workspace(monkeypatch: pytest.
     assert not any(
         viewer_user_id in args and OTHER_WORKSPACE_ID in args for _, args in membership_inserts
     )
+
+
+# ---------------------------------------------------------------------------
+# TASK-0010 group (b2), contracts §11.1's "System actor for scheduler-
+# enqueued rows": the seeded system user is a `users` row and NOTHING
+# else — no membership, so it cannot act as a human even with a validly
+# signed session.
+# ---------------------------------------------------------------------------
+
+
+def test_seed_inserts_the_system_user_with_zero_memberships(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Offline (module docstring): asserts the INSERT statements the seed
+    issues, same fake-connection pattern as the tests above."""
+    connection = _FakeConnection()
+    pool = _FakePool(connection)
+
+    async def _fake_create_pool(dsn: str, **kwargs: object) -> _FakePool:
+        return pool
+
+    monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.create_pool", _fake_create_pool)
+    settings = Settings(environment=Environment.development)
+
+    asyncio.run(run_seed(settings))
+
+    user_inserts = [(q, a) for q, a in connection.calls if "INSERT INTO users" in q]
+    assert any(
+        SYSTEM_USER_ID in args and SYSTEM_USER_EMAIL in args for _, args in user_inserts
+    ), f"expected an INSERT INTO users row for {SYSTEM_USER_ID}/{SYSTEM_USER_EMAIL!r}; calls were: {user_inserts}"
+
+    membership_inserts = [(q, a) for q, a in connection.calls if "INSERT INTO workspace_memberships" in q]
+    assert not any(
+        SYSTEM_USER_ID in args for _, args in membership_inserts
+    ), "the system user must never be given a workspace_memberships row"
+
+
+def test_system_user_id_email_are_never_seeded_into_identity_provider_defaults() -> None:
+    """The system user must never be able to log in interactively —
+    `SeededIdentityProvider` authenticates only the emails in
+    `DEFAULT_SEEDED_USERS`; a real session for it (below) is built
+    directly with `auth.issue_session`, never through that provider."""
+    assert SYSTEM_USER_EMAIL not in DEFAULT_SEEDED_USERS
+    assert SYSTEM_USER_ID not in DEFAULT_SEEDED_USERS.values()
+
+
+def test_a_session_for_the_system_user_gets_404_on_a_workspace_scoped_route() -> None:
+    """Offline/api: a validly-signed session for `SYSTEM_USER_ID` still
+    404s on a workspace-scoped route, because it has no membership row —
+    the tenancy fail-closed path (`require_membership`,
+    `tests/api/test_tenancy.py`'s own pattern), proven here for the
+    specific identity `enqueue_due_source_syncs` stamps onto
+    scheduler-enqueued rows."""
+    from enterprise_support_agent.api.routes.v1 import get_repository
+
+    workspace_id = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
+    settings = Settings(session_secret="a" * 32)
+
+    class _NoMembershipRepository:
+        async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None:
+            return None
+
+    app = create_app(settings)
+    app.dependency_overrides[get_repository] = lambda: _NoMembershipRepository()
+    client = TestClient(app)
+
+    cookie = auth.issue_session(user_id=SYSTEM_USER_ID, email=SYSTEM_USER_EMAIL, settings=settings)
+    client.cookies.set(auth.SESSION_COOKIE, cookie)
+
+    response = client.get(f"/api/v1/workspaces/{workspace_id}/agents")
+
+    assert response.status_code == 404
+
+
+@pytest.mark.infra
+def test_system_user_exists_with_zero_memberships_after_seeding(infra_settings: Settings) -> None:
+    """Infra: the live-Postgres counterpart of the offline INSERT-shape
+    test above — requires the compose `migrate` service to have already
+    run `python -m enterprise_support_agent.api.seed` against the shared
+    database (this task's own review recipe does exactly that)."""
+
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            row = await connection.fetchrow("SELECT email FROM users WHERE id = $1", SYSTEM_USER_ID)
+            assert row is not None, (
+                f"system user {SYSTEM_USER_ID} was not found — run "
+                "`docker compose run --rm migrate sh -c "
+                "'alembic upgrade head && python -m enterprise_support_agent.api.seed'` first"
+            )
+            assert row["email"] == SYSTEM_USER_EMAIL
+
+            membership_count = await connection.fetchval(
+                "SELECT count(*) FROM workspace_memberships WHERE user_id = $1", SYSTEM_USER_ID
+            )
+            assert membership_count == 0
+        finally:
+            await connection.close()
+
+    try:
+        asyncio.run(asyncio.wait_for(_run(), timeout=5.0))
+    except (OSError, asyncio.TimeoutError, asyncpg.PostgresError) as exc:
+        pytest.skip(f"SKIPPED-BLOCKING: compose Postgres unavailable ({exc.__class__.__name__}: {exc}).")
