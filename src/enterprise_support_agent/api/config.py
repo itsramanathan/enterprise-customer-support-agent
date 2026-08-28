@@ -53,6 +53,17 @@ Env vars:
                            construction (fail closed, same as SESSION_SECRET's shape, though
                            this one raises rather than silently disabling a feature: a
                            misconfigured pool size has no safe degraded mode to fall back to).
+  EMBEDDING_DIMENSIONS     Width of the `knowledge_chunks.embedding` vector column (default:
+                           64, TASK-0004, `docs/specs/phase2-contracts.md` §3). A migration
+                           cannot import this module (dependency-direction rule, migration
+                           0004's docstring), so `migrations/versions/0007_knowledge_chunks_
+                           pgvector.py` declares the same value as a literal; the two are kept
+                           from drifting by `tests/api/test_embedding_dimensions_drift.py`,
+                           which compares this field's *default* (not a live-configured
+                           value) against the migration's DDL. Only the deterministic
+                           embedding provider (§3) exists in this slice, so this is not yet
+                           read at runtime by anything — it exists for the drift test and for
+                           the real-provider adapter group (c) introduces.
 
 No other model identifiers live here: Phase 0 makes no model calls, so there
 is nothing else to route through config yet. When a phase adds one, it
@@ -139,6 +150,10 @@ class Settings(BaseSettings):
     # call site — module docstring above explains the min_size=0 default.
     database_pool_min_size: int = 0
     database_pool_max_size: int = 10
+    # Width of knowledge_chunks.embedding (TASK-0004). Kept from drifting against
+    # migrations/versions/0007_knowledge_chunks_pgvector.py's literal vector(64) by
+    # tests/api/test_embedding_dimensions_drift.py — see module docstring above.
+    embedding_dimensions: int = 64
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
