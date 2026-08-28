@@ -512,3 +512,262 @@ outside development|test (unit); the API process executes nothing in worker
 mode (static invariant); the single CAS write site survives (static
 invariant); the UI polls to `succeeded` through the worker and renders
 `superseded` as terminal (headed).
+
+## 12. Amendment (2026-08-28, TASK-0011): file storage foundation
+
+*Plan mapping: `docs/phase2-remaining-plan.md` rev 2 §1 assigns this
+amendment the label "§9"; §11 above is TASK-0010's amendment by the same
+next-free-number rule, so this one is §12. ADR 0039 records the decision.
+Migration `0009_knowledge_files_and_blobs`; `0008` is applied and immutable.*
+
+**Scope.** Raw bytes get exactly one home (a blob store behind a streaming
+port), a Postgres ledger row with an explicit lifecycle, a workspace quota
+metered under a row lock, a reconciler job that repairs every non-terminal
+state, hardened download, and two storage summary scopes. Parsing,
+MIME/magic policy and malware scanning are TASK-0012; the upload UI is
+TASK-0013. Nothing in §1–§11 is edited; every change below is additive.
+
+### 12.1 Domain (migration `0009`)
+
+    KnowledgeSource.source_type   'text' | 'qa' | 'file'   -- CHECK widened; URL is a later amendment
+
+    SourceVersion (file version; new NULLABLE columns, NULL for text|qa)
+      file_name    text      -- normalised + sanitized (12.6); never a path
+      mime_type    text      -- the declared Content-Type of the part (policy is TASK-0012)
+      byte_size    bigint    -- actual raw bytes
+      blob_id      uuid      REFERENCES knowledge_blobs (id)
+      blob_sha256  text      -- over the RAW bytes: provenance of the original object
+      scan_status  text      CHECK IN ('pending','clean','flagged','skipped')  -- 'pending' here
+      scan_engine  text
+      -- content: the extracted, sanitized text (TASK-0012's parse feeds finalize);
+      --          '' with status 'staged' until then. content_sha256 over that text.
+
+    knowledge_blobs                       -- the ledger; one row per object
+      id uuid PK, workspace_id uuid NOT NULL, agent_id uuid NOT NULL,
+      source_version_id uuid NULL REFERENCES knowledge_source_versions (id),
+      key text NOT NULL UNIQUE,           -- opaque, UUID-derived; no user text
+      expected_bytes bigint NOT NULL, actual_bytes bigint NULL, sha256 text NULL,
+      content_type text NOT NULL,
+      state text NOT NULL CHECK IN ('reserved','written','finalized','orphaned','deleted'),
+      created_at timestamptz NOT NULL, finalized_at timestamptz NULL
+
+    workspace_storage                     -- the single quota counter
+      workspace_id uuid PK REFERENCES workspaces (id),
+      used_bytes bigint NOT NULL CHECK (used_bytes >= 0),
+      quota_bytes bigint NOT NULL CHECK (quota_bytes > 0),
+      updated_at timestamptz NOT NULL
+
+    ingestion_jobs
+      kind CHECK widens to ('train','source_sync','agent_sync','blob_reconcile')
+      source_id becomes NULLABLE with CHECK (kind = 'blob_reconcile' OR source_id IS NOT NULL)
+      partial unique index ux_ingestion_jobs_one_open_reconcile ON ((kind))
+        WHERE kind = 'blob_reconcile' AND status IN ('queued','running')
+
+- **Immutability trigger extended.** `0006`'s trigger function enumerates
+  columns explicitly; `0009` replaces it so `file_name`, `mime_type`,
+  `byte_size`, `blob_id` and `blob_sha256` are immutable like `content`.
+  `scan_status` and `scan_engine` are deliberately **left mutable**: TASK-0012's
+  rescan job rewrites them on an existing version (recorded here so the
+  omission is not mistaken for an oversight). `downgrade()` restores the
+  `0006` function body, drops the columns/tables/index and restores the
+  `0008` CHECKs — the review recipe is `alembic downgrade 0008 → RED →
+  upgrade head`.
+- **Blob lifecycle (closed transition table).** `reserved → written →
+  finalized` is the upload path (12.3). `reserved|written → deleted` and
+  `finalized → orphaned` are the reconciler's and only the reconciler's
+  (12.4). There is no transition out of `orphaned` or `deleted` in this
+  phase; a future hard-delete route is the only deletion path for a
+  `finalized` object. Downloads (12.5) and training accept **only
+  `finalized`**.
+- **Sanitize-before-persist, restated.** §1's rule covers every **database
+  row** derived from content: version `content`/`qa`/`file_name`, chunks,
+  embeddings, audit `before`/`after`. The raw object under the blob store is
+  the one recorded exception; `blob_sha256` is over raw bytes because it is
+  provenance of the object, not content. No code path reads the raw object
+  except the download stream (12.5) and, from TASK-0012, the parse stage;
+  a static invariant pins that.
+- **`Source` JSON** gains `file: {name, mime_type, byte_size, scan_status,
+  blob_state} | null` (`null` for `text|qa`). `blob_state` is the ledger
+  row's `state` for the latest version. No other field changes.
+- **Train on a file source** (`POST …/train`, §6) is **409 `conflict`**
+  while `source_type = 'file'` until TASK-0012 lands parsing: a file version
+  has no extracted text, and activating it would serve a chunkless version
+  (EXP-0010). No job row is created. `text|qa` behaviour is unchanged.
+
+### 12.2 `BlobStore` port (`ports/blob_store.py`) and local adapter
+
+    class BlobStore(Protocol):
+        def open_write(self, key: str) -> AsyncContextManager[BlobWriter]   # write(bytes) -> None; aborts on exit-with-error
+        def open_read(self, key: str) -> AsyncIterator[bytes]
+        async def rename(self, src: str, dst: str) -> None                 # atomic on the local store
+        async def delete(self, key: str) -> None                            # missing object is success (idempotent)
+        async def stat(self, key: str) -> BlobStat | None                   # size; None when absent
+
+There is **no `-> bytes` API** on the port and none may be added. Local-disk
+adapter (`adapters/knowledge/blob_store_local.py`): root from
+`KNOWLEDGE_BLOB_ROOT`, created `0700`, refused at construction if the root
+is or resolves through a symlink; keys are `<uuid[:2]>/<uuid>` with a
+`.tmp` suffix for temporary keys — never user text; every open uses
+`O_NOFOLLOW` and a `realpath` containment check against the root; `rename`
+is `os.rename` (atomic within one filesystem); `delete` of a missing key
+returns normally. An S3-compatible adapter is a Phase 7 config change
+behind the same port.
+
+### 12.3 Upload protocol and routes
+
+    POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/upload            editor+  201 Source
+    PUT  /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/upload      editor+  200 Source (version N+1)
+
+Both take `multipart/form-data` with a `title` field (POST only; §1's rules)
+and one `file` part carrying `filename` and `Content-Type`. Membership is
+resolved by `require_membership("editor")` before the body is read.
+
+1. **Pre-read refusals.** `Content-Length` is **required** — a request
+   without one is `411`, because the reservation needs an upper bound before
+   any byte is read. `Content-Length > KNOWLEDGE_UPLOAD_MAX_BYTES` is `413
+   upload_too_large` **before any body byte is read**.
+2. **Reserve** — one transaction: `INSERT … workspace_storage ON CONFLICT DO
+   NOTHING` (row created with `quota_bytes = KNOWLEDGE_STORAGE_QUOTA_BYTES`
+   on first use), `SELECT … FOR UPDATE` on that row, refuse `409
+   storage_quota_exceeded` when `used_bytes + expected_bytes > quota_bytes`
+   (no blob row is written), else insert the blob row `reserved` with
+   `expected_bytes = Content-Length` and `used_bytes += expected_bytes`.
+   Two concurrent uploads serialise on this lock and **cannot both pass**.
+3. **Stream** the `file` part from `request.stream()` through a multipart
+   parser to `open_write(<temp key>)`, counting bytes and hashing; the
+   routes never call `request.form()` or accept `UploadFile` (Starlette
+   would spool the whole body first, defeating mid-stream refusal). A part
+   exceeding `expected_bytes` or `KNOWLEDGE_UPLOAD_MAX_BYTES` is refused
+   `413` **mid-stream**: the temp object is deleted and the reservation
+   released (step 6). Limits are refused, never clamped.
+4. **Written** — blob row `written` with `actual_bytes`, `sha256`.
+5. **Processing** — TASK-0012's parse/scan produce the extracted text and
+   scan metadata here; in this task the result is `content = ''`,
+   `scan_status = 'pending'`, `scan_engine = NULL`.
+6. **Finalize** — one transaction: `rename(temp → final)` issued inside the
+   transaction immediately before commit; the version row (file columns,
+   `status = 'staged'`); for POST the source row (`source_type = 'file'`);
+   the audit event `knowledge_source.upload` (`after` = sanitized metadata
+   only); blob row `finalized`, `source_version_id`, `finalized_at`;
+   `used_bytes` adjusted by `actual_bytes − expected_bytes`. A failure
+   between steps 2 and 6 leaves the row `reserved|written` for the
+   reconciler; **release** (any refusal after reserve) is one transaction:
+   blob row `deleted`, `used_bytes −= expected_bytes`, temp object deleted,
+   and the audit event `knowledge_source.upload_refused` with **exactly**
+   `{reason_kind, byte_size, mime_declared}` — never the filename or any
+   content.
+
+`reason_kind` is a closed set in `adapters/knowledge/errors.py`:
+`upload_too_large`, `storage_quota_exceeded`, `length_required`,
+`multipart_invalid`, `blob_not_available`. Every refusal is a translated
+`AppError` with a support code (§2.1's policy).
+
+### 12.4 Reconciler — a job kind on its own queue
+
+The reconciler is `kind = 'blob_reconcile'` on `ingestion_jobs`, executed
+**only** by a worker whose `KNOWLEDGE_JOB_QUEUE` equals
+`KNOWLEDGE_BLOB_RECONCILE_QUEUE` (compose service `reconciler`: the worker
+image and command with that queue). The train worker never sees it (§11.1's
+queue partition); the claim statement's join to `knowledge_sources` becomes a
+`LEFT JOIN`, and `ClaimedJob.workspace_id/agent_id` are `None` for this kind.
+
+- **Enqueue** — `knowledge/blob_reconcile.py::enqueue_blob_reconcile`
+  inserts one queued row (`requested_by` = the seeded system user, `queue` =
+  the reconcile queue, `source_id NULL`) with `ON CONFLICT DO NOTHING` under
+  the partial unique index — at most one open reconcile row. Callers: the
+  CLI `python -m enterprise_support_agent.knowledge.blob_reconcile` (prints
+  the job id or `already queued`, exit 0) and `knowledge/sync_scheduler.py`,
+  which now also fires it every `KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS`.
+  Neither imports stage code (INV-KNOW-0004 covers both).
+- **Stages** (`adapters/knowledge/blob_reconciler.py`, dispatched by
+  `ingestion_pipeline.run_claimed_job` on kind; `SUPPORTED_JOB_KINDS` gains
+  `blob_reconcile`), every one idempotent and per-row transactional:
+  1. for each `reserved|written` row with `created_at < now() −
+     KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS`: lock the row, re-check state and
+     age, `delete(temp key)` **and** `delete(final key)` (a crash between a
+     finalize's rename and its commit leaves the object under the final
+     key), state `deleted`, `used_bytes −= expected_bytes`;
+  2. for each `finalized` row: `stat(final key)`; when absent, state
+     `orphaned` (the object is never deleted by the reconciler — a
+     `finalized` object → deleted is not a transition it owns);
+  3. write `knowledge.blob_reconcile` `{released, deleted, orphaned}` as the
+     system actor in the job-success transaction.
+  A row younger than the orphan age is never touched, so an in-flight upload
+  cannot lose its temp object; `KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS` must
+  exceed `KNOWLEDGE_JOB_LEASE_SECONDS` (Settings refuses otherwise).
+  Running twice changes nothing the second time.
+
+### 12.5 Download
+
+    GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/download   editor+
+
+The version must belong to the source, agent and workspace or the response
+is the identical `404` a nonexistent agent returns. Only a `finalized` blob is
+served; any other state is `409 blob_not_available`. One transaction reads
+the blob row `FOR SHARE` and writes `knowledge_source.download`
+`{version_id, byte_size}` before the stream starts. The response is
+`StreamingResponse` over `open_read(final key)` with `Content-Type` = the
+stored `mime_type`, `Content-Length` = `byte_size`,
+`X-Content-Type-Options: nosniff`, and `Content-Disposition: attachment;
+filename="<ascii fallback>"; filename*=UTF-8''<RFC 5987 encoded file_name>`
+built by one header function that handles control characters, quotes and
+non-ASCII for every input. A missing object after the state check is a
+`404` with a logged support code, never a traceback.
+
+### 12.6 Filename policy
+
+`adapters/knowledge/filenames.py::normalise_filename`: NFC-normalise; strip
+the directory part and every control character (`< 0x20`, `0x7f`); collapse
+whitespace; cap at `KNOWLEDGE_FILENAME_MAX_CHARS` (env, positive); a result
+that is empty becomes the documented placeholder `upload`; then pass through
+`adapters/knowledge/sanitizer.py` (PII in a filename is PII). The result is
+what is stored, listed and echoed in the download header. A filename is
+never part of a storage key.
+
+### 12.7 Storage summaries (plan §10 R7 — two scopes)
+
+    GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/storage     viewer+
+        {finalized_bytes, version_count}                            -- this agent, finalized rows only
+    GET /api/v1/workspaces/{ws}/storage                             admin+
+        {used_bytes, quota_bytes, finalized_bytes,
+         by_agent: [{agent_id, finalized_bytes, version_count}]}    -- workspace totals; by_agent only agents the caller can read
+
+`finalized_bytes` is the sum over `finalized` rows ("stored files" in the
+UI); `used_bytes` on the workspace scope includes live reservations and is
+labelled separately. Both are read-only (no audit event) and are
+workspace-scoped through `require_membership`.
+
+### 12.8 Settings (`api/config.py`; documented in `.env.example`)
+
+    KNOWLEDGE_BLOB_ROOT                      path; created 0700; refused if a symlink (default: ./var/blobs)
+    KNOWLEDGE_UPLOAD_MAX_BYTES               positive (default 26214400 = 25 MiB)
+    KNOWLEDGE_STORAGE_QUOTA_BYTES            positive; >= KNOWLEDGE_UPLOAD_MAX_BYTES (default 1073741824 = 1 GiB)
+    KNOWLEDGE_FILENAME_MAX_CHARS             positive (default 200)
+    KNOWLEDGE_BLOB_RECONCILE_QUEUE           non-empty; != KNOWLEDGE_JOB_QUEUE (default "blob_reconcile")
+    KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS positive (default 300)
+    KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS        > KNOWLEDGE_JOB_LEASE_SECONDS (default 3600)
+
+Defaults live in `api/config.py`'s docstring and `.env.example`, never as a
+literal at a call site; the drift test pins them. `python-multipart` joins
+`[project.dependencies]` (the multipart parser); compose gains the
+`reconciler` service and a `blobs` volume mounted at `KNOWLEDGE_BLOB_ROOT`
+for `app` and `reconciler`.
+
+### 12.9 Proofs this amendment binds
+
+Editor 201/200, viewer 403, non-member 404, no cookie 401 on upload (api);
+413 pre-read and mid-stream with temp object deleted and reservation
+released; 411 without `Content-Length` (api); 409 over quota under the row
+lock and upload||upload cannot both pass (infra); no raw bytes in any
+Postgres row and filename sanitized (api); no `request.form()`/`UploadFile`
+and no `-> bytes` on the port (static); finalize is one transaction — a
+failure injected before it leaves `written`, no version row (infra);
+trigger immutability of the file columns with scan columns writable
+(infra); `upload_refused` audit shape (api); train on a file source 409
+(api); Settings refusals (unit); reconciler releases old reservations,
+orphans missing objects, never touches young rows or finalized objects,
+converges on re-run, train worker never claims it, at most one open row,
+scheduler and CLI enqueue only (infra + static); download bytes identical,
+headers, roles, non-finalized 409, symlink refused (api + unit); storage
+scopes and roles (api); API-driven upload → list → download → quota refusal
+→ cross-tenant 404 in a real browser session (headed and headless).
