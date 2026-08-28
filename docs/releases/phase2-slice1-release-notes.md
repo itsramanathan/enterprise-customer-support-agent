@@ -1,5 +1,7 @@
 # Release notes — Phase 2, slice 1: Knowledge sources & training pipeline
 
+**Revision 3 (2026-08-28, TASK-0010 durable job execution — the first of the seven remaining Phase 2 tasks, `docs/phase2-remaining-plan.md` rev 2 §1).** Branch **`phase-2`** (`dev` stays the baseline at `ab5d8a0`), not pushed. See §9 below; §1–§8 are revision 2's text, unchanged except where marked.
+
 **Revision 2 (2026-08-28, after the P2 defect handoff).** Handoff verdict was NO-GO on P2-033/034 (critical) and P2-037/038. All four are remediated below as TASK-0006..0009, and the full release-verification workflow was re-run on a **clean environment** (`docker compose down -v` → rebuild → migrate → reseed → all eight tasks re-gated). Harness `check.py`: **0 blocking findings** at `74d4d39`.
 
 **Branch:** `dev`, ~150 local commits since `05d62ec`, **not pushed**. Frozen contract: `docs/specs/phase2-contracts.md` (+ amendments §2.1, §3.1). Design record: `ADR/0037`.
@@ -51,5 +53,25 @@ By design, unchanged: deterministic embeddings give meaningless scores (D4); Q&A
 
 ## 8. Operating notes
 - Dev database identity changed with the clean rebuild (new `initdb`); nothing pins the old value.
-- Migrations apply only via the compose `migrate` service; the DB is at `0007`.
+- Migrations apply only via the compose `migrate` service; the DB is at `0007` (revision 3: `0008`).
 - Screenshots for slice 1 and the styling task live in the session scratchpad (ephemeral); ask to have them copied into the repo.
+
+## 9. Revision 3 — TASK-0010: durable job execution
+
+**Outcome.** A train enqueued from Build → Data sources completes to `succeeded` through a separate, Postgres-leased **worker** process — proven headed with `docker compose restart app` between the click and the worker's claim. The API and the CLI only enqueue; nothing executes in the API process when `KNOWLEDGE_JOB_EXECUTION=worker` (the compose default). The 202 + poll contract and the UI are unchanged apart from one additive terminal status, `superseded`.
+
+**Contract.** `docs/specs/phase2-contracts.md` **§11** (dated amendment; the plan's table calls it "§8" — the frozen file already had §8–§10) and **ADR 0038**. Migration **`0008_ingestion_jobs_durable`** (revised once in-task, before any gate): `ingestion_jobs` gains `kind`, `queue`, `requested_by`, `request_id`, `attempt`/`max_attempts`, `lease_owner`/`lease_expires_at`/`heartbeat_at`, `superseded_by`, `failure_kind`, `progress`, `cancel_requested_at`, `inject_failure`; status CHECK gains `superseded`; `source_version_id` nullable for sync kinds; partial unique index = one open job per source (queue-agnostic); `knowledge_sources.next_sync_at`/`schedule_enabled` (semantics owned by TASK-0015).
+
+**What shipped.**
+- One stage implementation (`adapters/knowledge/ingestion_pipeline.py`), two hosts: the thin inline runner (dev/test fast path; `Settings` refuses `inline` outside development|test at construction) and `knowledge/ingestion_worker.py` (claim with `FOR UPDATE SKIP LOCKED` on its configured queue, heartbeat, guarded post-claim writes, recovery only through the claim predicate, `max_attempts` → `failed`/`lease_expired`). Every stage idempotent; activation is the unchanged compare-and-set.
+- Supersession: a second Train while a job is `queued` supersedes it (202); while `running` it stays 409.
+- `knowledge/sync_due.py` (enqueue-only CLI) and the compose `scheduler` service (`knowledge/sync_scheduler.py`, fires at `KNOWLEDGE_SYNC_DUE_AT` UTC); scheduler-enqueued rows carry a seeded **system user** as `requested_by` (zero memberships; every workspace-scoped route 404s it). A `source_sync` row claimed before TASK-0015 fails `unsupported_job_kind`, audited as that actor.
+- Frontend: the card refreshes the source when its job reaches a terminal state (root cause of three worker-mode browser failures — and of the previously "unexplained" visual-spec flake: the badge colour was read before the state it derives from had arrived); `superseded` renders as terminal.
+- New env (all documented in `.env.example`, defaults in `api/config.py`, never at call sites): `KNOWLEDGE_JOB_EXECUTION`, `KNOWLEDGE_JOB_QUEUE`, `KNOWLEDGE_JOB_LEASE_SECONDS`, `KNOWLEDGE_JOB_HEARTBEAT_SECONDS`, `KNOWLEDGE_JOB_MAX_ATTEMPTS`, `KNOWLEDGE_WORKER_POLL_SECONDS`, `KNOWLEDGE_SYNC_DUE_AT`.
+- Invariants: `INV-KNOW-0003` (stages idempotent, lease-guarded writes; covers `queue_consumers` — the discovery rule now sees a Postgres-table consumer), `INV-KNOW-0004` (enqueue-only edges; covers `scheduled_work`), `INV-KNOW-0002` generalised to one pipeline/two hosts.
+
+**Verification at HEAD (before the re-gate; the ledger's gate blocks are authoritative).** Backend **1180 pytest** (incl. 63 live-Postgres infra tests, run with the compose worker running) · mypy clean (240 files) · frontend lint/typecheck clean, 83 vitest · browser **31/31 headed** (28 existing + `knowledge-durable-jobs.spec.ts`: restart survival + role variant, transport failure through the worker, keyboard path + supersession), 0 leaked fixtures · risk YAML: 18/18 blocking claims carry proofs (verified at the re-gate).
+
+**Process record.** 21 implementation commits in seven Sonnet groups (a, b, b2, c, d, e, f) plus one proof-only group (b3); every group RED→GREEN in separate commits, every RED re-run at its parent by the orchestrator (migration REDs via `alembic downgrade 0007`). Review defects caught by re-running rather than reading reports: literal limit defaults (`max_attempts=3`, `lease_seconds=60`, `queue="default"`) ×3 groups; a live worker consuming the infra suite's fixture jobs (→ `queue` column); scheduler rows with no audit actor burning attempts into `lease_expired` (→ system user); two mapped infra proofs a group reported as covered but never wrote (→ b3). One implementer ran `docker compose down -v` unasked (dev volume rebuilt from `0001`; dev database identity changed again) — recorded, not repeated.
+
+**Deferred (recorded in §11/ADR 0038).** Cancellation (`cancel_requested_at` reserved), per-kind concurrency, the sync routes themselves (TASK-0015/0016), K8s CronJob (Phase 7), a broker/`LISTEN/NOTIFY` behind the same claim function.
