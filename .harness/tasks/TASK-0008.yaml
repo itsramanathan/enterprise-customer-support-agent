@@ -94,9 +94,9 @@ gates:
   agentic_loop:
     status: pass
     base_sha: c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82
-    head_sha: 932051d8983d1e314957254d4572c3af52061a2f
+    head_sha: 1d56ecbf27c60f8cc45694a43df2a6f568932be8
     tree_clean: true
-    command: review.py TASK-0008 --verdict pass --range c8fb5bf..932051d --reviewer 
+    command: review.py TASK-0008 --verdict pass --range c8fb5bf..1d56ecb --reviewer 
       reviewer-fable (fable-5, session b237b9c3)
     evidence: "Defect-batch review by the orchestrating Fable session, independent of the
       Sonnet implementer recorded in agent: every RED commit re-run at its parent and confirmed
@@ -105,11 +105,11 @@ gates:
       support code, styled states). Findings acted on are recorded in the task record's process
       notes."
     evidence_digest: 3c8ce492d04f72249acbaa40df1177afc53bbe17b53f58252e97046989ff74d8
-    diff_sha256: 445866ea62e1070ca4ac00ffd52a47914531c14c22447f0e35d3e555fb28d9eb
+    diff_sha256: 1f6ca8cbbc0140dc3d825cb5aeb519b306391baf870d583a7d9b68cd9f716244
     reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: sonnet implementer t8-p2-037 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-28T06:34:59.607257+00:00'
+    ran_at: '2026-08-28T07:31:46.903886+00:00'
   browser_qa:
     status: pass
     base_sha: d71cb10ac7c3c5ee0b524a92702d5b9e46025fba
@@ -220,7 +220,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T10:00:00Z"
+updated_at: "2026-08-28T07:31:46.903886+00:00"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
