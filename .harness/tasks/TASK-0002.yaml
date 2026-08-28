@@ -96,20 +96,25 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: 1de4edb2004ab90319c3e8d4194962c18fd05560
+    head_sha: a0c94d485fd7e4b9569e4015f2cb4bbd8f5f232d
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..1de4edb --reviewer 
-      reviewer-0005 (sonnet, session d1c5c98a)
-    evidence: 'Post-harness-hardening re-review (fixes 01-15): diff 84167cf..1de4edb read;
-      each fix reviewed RED/GREEN by team-lead; 822 tests, mypy (gate target) clean, risk
-      verify 13/13.'
-    evidence_digest: 82979d7bb798f743b10f08b8b8ea88fb6ad997d0a46b6d5e06b74648d990a063
-    diff_sha256: 8b1848b964ab7cfd1477a3c017cc7d672e81b42b4fa5462533cdcc3137fd0699
-    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
+    command: review.py TASK-0002 --verdict pass --range 84167cf..a0c94d4 --reviewer 
+      reviewer-fable (fable-5, session b237b9c3)
+    evidence: 'Post-fix16-U1 re-review: incremental diff since the previous verdict (5582fab..a0c94d4)
+      read in full — tools/harness/analysis.py (new/lint/sync; unused import load_strict_file
+      noted, non-blocking), .harness/tasks/ANALYSIS-SCHEMA.yaml (null-scalar normalisation
+      for byte-identical round-trip), .gitignore, docs/harness-fixes/16-*, docs/harness-rca,
+      dreams. Zero changes under src/, frontend/, e2e/, migrations/ since the prior pass verdict
+      (git diff --stat e547f7e..a0c94d4 -- src frontend e2e migrations is empty); product
+      behaviour this task certifies is unchanged. Re-ran: pytest 849 passed, tests/harness
+      597 passed, mypy clean.'
+    evidence_digest: 4faa085e51862f13f8cd2b37a2a4bb3582673d1f79bd9277f0b26858b331a050
+    diff_sha256: 0e821a3bd45ada67d2636e36ab70347be306d75d3ac7429a69b2f4b359243340
+    reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-27T10:17:47.904480+00:00'
+    ran_at: '2026-08-28T01:16:05.408202+00:00'
   browser_qa:
     status: pass
     base_sha: 2b4301a98b660fbfae7c55492522c5e33e984ca6
@@ -219,4 +224,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-27T10:23:31.242060+00:00'
+updated_at: '2026-08-28T01:16:05.408202+00:00'
