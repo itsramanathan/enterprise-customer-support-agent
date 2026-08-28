@@ -27,12 +27,24 @@ export const OTHER_AGENT_ID = SEEDS.otherAgent.id;
 
 export { DEMO_USER_EMAIL };
 
+// TASK-0004 group (f): a VIEWER member of the DEMO workspace (seed.py), distinct from the demo
+// user who is `owner` everywhere. Used by knowledge-sources.spec.ts's role-variant journey —
+// same workspace/agent as the demo (editor-equivalent, per phase2-contracts.md §5) user, so no
+// second agent or seed change is needed to exercise "viewer sees the page read-only".
+export const VIEWER_USER_EMAIL = "viewer@acme.com";
+
 // Signs in through the real form — not a cookie shortcut — so this exercises the actual
 // session-issuing path (LoginForm -> POST /api/session -> POST /api/v1/auth/login, which sets
 // the backend-issued, backend-verified ecsa_session cookie; docs/specs/phase1-contracts.md §0/§1).
 export async function signIn(page: Page) {
+  await signInAs(page, DEMO_USER_EMAIL);
+}
+
+// TASK-0004 group (f): generalizes `signIn` to any seeded identity (currently DEMO_USER_EMAIL
+// and VIEWER_USER_EMAIL) — same real login-form path, just parameterized on which seeded user.
+export async function signInAs(page: Page, email: string) {
   await page.goto("/login");
-  await page.locator("#email").fill(DEMO_USER_EMAIL);
+  await page.locator("#email").fill(email);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/agents$/);
 }
