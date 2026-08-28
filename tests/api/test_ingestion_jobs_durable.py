@@ -305,6 +305,78 @@ def test_attempts_exhausted_job_is_failed_with_lease_expired_and_claim_returns_n
     asyncio.run(_run())
 
 
+def test_claim_next_job_never_claims_a_job_from_another_queue(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """TASK-0010 group (b3) risk claim: "worker: claims only from its
+    configured KNOWLEDGE_JOB_QUEUE — a queued job in another queue is
+    never claimed by a worker on a different queue, and the
+    one-open-job-per-source index still holds across queues." The index
+    half is already covered by
+    `test_knowledge_migration_infra.py::test_ingestion_jobs_one_open_per_source_index_is_queue_agnostic`
+    — this proves the claim-path half: `claim_next_job` and `claim_job`
+    both never cross a queue boundary."""
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        queue_a = f"test-A-{uuid.uuid4().hex[:10]}"
+        queue_b = f"test-B-{uuid.uuid4().hex[:10]}"
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "queue-isolation-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            source_a = await _create_source(
+                repo, workspace_id=workspace_id, agent_id=agent_id, user_id=user_id,
+                title="Queue A Doc", request_id="r-queue-a",
+            )
+            source_b = await _create_source(
+                repo, workspace_id=workspace_id, agent_id=agent_id, user_id=user_id,
+                title="Queue B Doc", request_id="r-queue-b",
+            )
+            job_a = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_a, request_id="r-job-a",
+                actor_user_id=user_id, max_attempts=3, queue=queue_a,
+            )
+            job_b = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_b, request_id="r-job-b",
+                actor_user_id=user_id, max_attempts=3, queue=queue_b,
+            )
+
+            # claim_next_job(queue=A) claims A's job, never B's.
+            claimed_a = await repo.claim_next_job(lease_owner="worker-a", lease_seconds=60, queue=queue_a)
+            assert claimed_a is not None
+            assert claimed_a.job.id == job_a.id
+
+            # A second claim on queue A returns None — B's row, though
+            # queued, is invisible to a worker on a different queue.
+            second_a = await repo.claim_next_job(lease_owner="worker-a2", lease_seconds=60, queue=queue_a)
+            assert second_a is None
+
+            b_after = await repo.get_job(workspace_id, agent_id, job_b.id)
+            assert b_after is not None
+            assert b_after.status == "queued", "B's row must be untouched by any queue-A claim attempt"
+
+            # claim_job(id_B, queue=A) — targeted claim by id must also
+            # respect the queue boundary and return None without touching B.
+            targeted_wrong_queue = await repo.claim_job(job_b.id, lease_owner="worker-a3", lease_seconds=60, queue=queue_a)
+            assert targeted_wrong_queue is None
+
+            b_still = await repo.get_job(workspace_id, agent_id, job_b.id)
+            assert b_still is not None
+            assert b_still.status == "queued", "a claim_job call scoped to the wrong queue must not claim B"
+
+            # Finally, claim_next_job(queue=B) claims B's job.
+            claimed_b = await repo.claim_next_job(lease_owner="worker-b", lease_seconds=60, queue=queue_b)
+            assert claimed_b is not None
+            assert claimed_b.job.id == job_b.id
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # create_ingestion_job: supersession
 # ---------------------------------------------------------------------------

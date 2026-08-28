@@ -19,6 +19,7 @@ import pytest
 
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
+from enterprise_support_agent.api.seed import SYSTEM_USER_ID
 from enterprise_support_agent.knowledge.ingestion_worker import (
     WorkerDeps,
     run_forever,
@@ -350,6 +351,101 @@ def test_a_job_crashed_mid_stage_is_recovered_to_the_identical_chunk_set(
             await conn.close()
         assert [r["ordinal"] for r in rows] == list(range(len(rows)))
         assert rows[0]["text"] == "0123456789"
+
+    asyncio.run(_run())
+
+
+def test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_system_actor(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """TASK-0010 group (b3) risk claim: "scheduler: every job it enqueues
+    carries requested_by = the seeded system user ...; a source_sync row
+    the worker claims before TASK-0015 is failed with
+    unsupported_job_kind and audited as that system actor — never left to
+    burn max_attempts into lease_expired." `enqueue_due_source_syncs`
+    inserts the row with a real `requested_by` (§11.1's system actor);
+    `run_claimed_job`'s kind guard (`adapters/knowledge/
+    ingestion_pipeline.py`) then fails it immediately via
+    `mark_job_failed`, never falling through to the attempts-exhaustion/
+    `lease_expired` path `_finalize_claim` would otherwise take."""
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        queue = f"q-{uuid.uuid4().hex[:10]}"
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "unsupported-kind-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc",
+                content="scheduled sync content", qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+
+            due_conn = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await due_conn.execute(
+                    "UPDATE knowledge_sources SET schedule_enabled = true, "
+                    "next_sync_at = now() - interval '1 hour' WHERE id = $1",
+                    source.id,
+                )
+            finally:
+                await due_conn.close()
+
+            inserted = await repo.enqueue_due_source_syncs(
+                now=datetime.now(timezone.utc), max_attempts=3, queue=queue, requested_by=SYSTEM_USER_ID
+            )
+            assert inserted == 1
+
+            sync_job_row = await asyncpg.connect(infra_settings.database_url)
+            try:
+                row = await sync_job_row.fetchrow(
+                    "SELECT id, requested_by FROM ingestion_jobs WHERE source_id = $1 AND kind = 'source_sync'",
+                    source.id,
+                )
+            finally:
+                await sync_job_row.close()
+            assert row is not None
+            assert row["requested_by"] == SYSTEM_USER_ID
+            job_id = row["id"]
+
+            deps = WorkerDeps(
+                repository=repo, embedding_provider=_FakeEmbeddingProvider(),
+                settings=_worker_settings(knowledge_job_queue=queue),
+            )
+            claimed_something = await run_once(deps, lease_owner="worker-unsupported-kind")
+            assert claimed_something is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job_id)
+            assert after_job is not None
+            assert after_job.status == "failed"
+            assert after_job.failure_kind == "unsupported_job_kind"
+            assert "Support code:" in (after_job.error or "")
+            assert after_job.lease_owner is None
+            assert after_job.attempt == 1, "must fail on the first claim, never burning attempts into lease_expired"
+
+            after_source = await repo.get_source(workspace_id, agent_id, source.id)
+            assert after_source is not None
+            assert after_source.active_version_id is None
+
+        audit_conn = await asyncpg.connect(infra_settings.database_url)
+        try:
+            audit_rows = await audit_conn.fetch(
+                "SELECT actor_user_id FROM audit_events WHERE resource_type = 'ingestion_job' AND resource_id = $1",
+                job_id,
+            )
+            chunk_count = await audit_conn.fetchval(
+                "SELECT count(*) FROM knowledge_chunks WHERE source_id = $1", source.id
+            )
+        finally:
+            await audit_conn.close()
+        assert len(audit_rows) == 1, "exactly one audit_events row for this job"
+        assert audit_rows[0]["actor_user_id"] == SYSTEM_USER_ID
+        assert chunk_count == 0
 
     asyncio.run(_run())
 
