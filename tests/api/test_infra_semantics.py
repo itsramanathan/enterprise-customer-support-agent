@@ -37,6 +37,8 @@ import pytest
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 
+from .conftest import infra_repository
+
 pytestmark = pytest.mark.infra
 
 
@@ -213,7 +215,6 @@ def test_duplicate_agent_source_read_is_locked_against_concurrent_holder(
     # MVCC — which is exactly what a plain (unlocked) SELECT would do,
     # and exactly the gap this test is red against before the fix.
     agent_id = uuid.uuid4()
-    repository = AsyncpgWorkspaceAgentRepository(settings=infra_settings)
 
     async def _run() -> None:
         setup = await asyncpg.connect(infra_settings.database_url)
@@ -227,43 +228,49 @@ def test_duplicate_agent_source_read_is_locked_against_concurrent_holder(
         finally:
             await setup.close()
 
-        holder = await asyncpg.connect(infra_settings.database_url)
-        try:
-            holder_tx = holder.transaction()
-            await holder_tx.start()
-            await holder.fetchrow("SELECT name FROM agents WHERE id = $1 FOR UPDATE", agent_id)
+        # TASK-0004: repository construction moved inside _run() — a real
+        # asyncpg.Pool is bound to the event loop that created it, so
+        # infra_repository's pool must be created (and closed) within THIS
+        # asyncio.run() call, never held across two (conftest.py's
+        # infra_repository docstring).
+        async with infra_repository(infra_settings) as repository:
+            holder = await asyncpg.connect(infra_settings.database_url)
+            try:
+                holder_tx = holder.transaction()
+                await holder_tx.start()
+                await holder.fetchrow("SELECT name FROM agents WHERE id = $1 FOR UPDATE", agent_id)
 
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(
+                        repository.duplicate_agent(
+                            infra_workspace["workspace_id"],
+                            agent_id,
+                            name=None,
+                            actor_user_id=infra_workspace["user_id"],
+                            reason=None,
+                            request_id="r-duplicate-lock",
+                        ),
+                        timeout=1.0,
+                    )
+
+                await holder_tx.commit()
+
+                # Lock released: duplicate_agent now completes promptly and
+                # copies the name as read after the holder's lock was gone.
+                copy = await asyncio.wait_for(
                     repository.duplicate_agent(
                         infra_workspace["workspace_id"],
                         agent_id,
                         name=None,
                         actor_user_id=infra_workspace["user_id"],
                         reason=None,
-                        request_id="r-duplicate-lock",
+                        request_id="r-duplicate-unlocked",
                     ),
-                    timeout=1.0,
+                    timeout=2.0,
                 )
-
-            await holder_tx.commit()
-
-            # Lock released: duplicate_agent now completes promptly and
-            # copies the name as read after the holder's lock was gone.
-            copy = await asyncio.wait_for(
-                repository.duplicate_agent(
-                    infra_workspace["workspace_id"],
-                    agent_id,
-                    name=None,
-                    actor_user_id=infra_workspace["user_id"],
-                    reason=None,
-                    request_id="r-duplicate-unlocked",
-                ),
-                timeout=2.0,
-            )
-            assert copy.name == "duplicate-lock-target (copy)"
-        finally:
-            await holder.close()
+                assert copy.name == "duplicate-lock-target (copy)"
+            finally:
+                await holder.close()
 
     asyncio.run(_run())
 
@@ -300,41 +307,52 @@ def test_concurrent_draft_creation_hits_one_draft_per_agent_index(
         finally:
             await setup.close()
 
-        repo_a = AsyncpgWorkspaceAgentRepository(settings=infra_settings)
-        repo_b = AsyncpgWorkspaceAgentRepository(settings=infra_settings)
+        # TASK-0004: ONE shared pool now backs both racers — a pool exists
+        # precisely to serve concurrent callers (max_size=4 comfortably
+        # covers two), so this is the same concurrency shape the old
+        # two-separate-connections version proved, not a weaker one. Two
+        # `AsyncpgWorkspaceAgentRepository` instances still wrap it (kept,
+        # rather than sharing one, so this stays a proof about two
+        # independent CALLERS racing, not an artifact of reusing one
+        # object) — repository construction is cheap and stateless; the
+        # pool underneath is what's actually shared and is bound to this
+        # asyncio.run(), per infra_repository's docstring.
+        async with infra_repository(infra_settings) as shared:
+            repo_a = AsyncpgWorkspaceAgentRepository(pool=shared.pool)
+            repo_b = AsyncpgWorkspaceAgentRepository(pool=shared.pool)
 
-        async def _upsert(repo: AsyncpgWorkspaceAgentRepository, tag: str) -> object:
-            return await repo.upsert_draft_config(
-                workspace_id,
-                agent_id,
-                instructions=f"racer-{tag}",
-                model_id=f"model-{tag}",
-                temperature=0.2,
-                guardrails={},
-                actor_user_id=user_id,
-                reason=None,
-                request_id=f"req-{uuid.uuid4()}",
+            async def _upsert(repo: AsyncpgWorkspaceAgentRepository, tag: str) -> object:
+                return await repo.upsert_draft_config(
+                    workspace_id,
+                    agent_id,
+                    instructions=f"racer-{tag}",
+                    model_id=f"model-{tag}",
+                    temperature=0.2,
+                    guardrails={},
+                    actor_user_id=user_id,
+                    reason=None,
+                    request_id=f"req-{uuid.uuid4()}",
+                )
+
+            results = await asyncio.gather(
+                _upsert(repo_a, "a"), _upsert(repo_b, "b"), return_exceptions=True
             )
+            successes = [r for r in results if not isinstance(r, BaseException)]
+            failures = [r for r in results if isinstance(r, BaseException)]
 
-        results = await asyncio.gather(
-            _upsert(repo_a, "a"), _upsert(repo_b, "b"), return_exceptions=True
-        )
-        successes = [r for r in results if not isinstance(r, BaseException)]
-        failures = [r for r in results if isinstance(r, BaseException)]
+            assert len(successes) == 1, f"exactly one racer should win the partial unique index, got {results!r}"
+            assert len(failures) == 1
+            assert isinstance(failures[0], asyncpg.UniqueViolationError)
 
-        assert len(successes) == 1, f"exactly one racer should win the partial unique index, got {results!r}"
-        assert len(failures) == 1
-        assert isinstance(failures[0], asyncpg.UniqueViolationError)
-
-        verify = await asyncpg.connect(infra_settings.database_url)
-        try:
-            draft_count = await verify.fetchval(
-                "SELECT count(*) FROM agent_config_versions WHERE agent_id = $1 AND status = 'draft'",
-                agent_id,
-            )
-            assert draft_count == 1
-        finally:
-            await verify.close()
+            verify = await asyncpg.connect(infra_settings.database_url)
+            try:
+                draft_count = await verify.fetchval(
+                    "SELECT count(*) FROM agent_config_versions WHERE agent_id = $1 AND status = 'draft'",
+                    agent_id,
+                )
+                assert draft_count == 1
+            finally:
+                await verify.close()
 
     asyncio.run(_run())
 

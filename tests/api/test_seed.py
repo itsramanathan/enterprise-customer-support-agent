@@ -36,7 +36,10 @@ def test_seed_refuses_outside_development(monkeypatch: pytest.MonkeyPatch, envir
     def _fail_if_called(*args: object, **kwargs: object) -> None:
         raise AssertionError("seed must not attempt a database connection when refused")
 
-    monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.connect", _fail_if_called)
+    # TASK-0004: the seed opens its own short-lived pool via
+    # asyncpg.create_pool now, not asyncpg.connect — the fake seam moves
+    # with it.
+    monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.create_pool", _fail_if_called)
     settings = Settings(environment=environment)
 
     with pytest.raises(SeedRefusedError):
@@ -58,18 +61,42 @@ class _FakeConnection:
         return None
 
 
+class _FakePool:
+    """TASK-0004: stands in for the short-lived pool `run_seed` now opens
+    via `asyncpg.create_pool`, handing back the one fake connection on
+    `acquire()` and recording `close()` — `run_seed` closes the pool in
+    its `finally`, and a test that never observed `closed` becoming True
+    would miss a pool that leaked."""
+
+    def __init__(self, connection: _FakeConnection) -> None:
+        self._connection = connection
+        self.closed = False
+
+    async def acquire(self) -> _FakeConnection:
+        return self._connection
+
+    async def release(self, connection: object) -> None:
+        return None
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 def test_seed_inserts_the_demo_user_their_membership_and_a_second_non_member_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection = _FakeConnection()
+    pool = _FakePool(connection)
 
-    async def _fake_connect(dsn: str) -> _FakeConnection:
-        return connection
+    async def _fake_create_pool(dsn: str, **kwargs: object) -> _FakePool:
+        return pool
 
-    monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.connect", _fake_connect)
+    monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.create_pool", _fake_create_pool)
     settings = Settings(environment=Environment.development)
 
     asyncio.run(run_seed(settings))
+
+    assert pool.closed, "run_seed must close its own short-lived pool when it's done"
 
     demo_user_id = DEFAULT_SEEDED_USERS["demo@acme.com"]
 

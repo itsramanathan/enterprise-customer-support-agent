@@ -14,10 +14,23 @@ which is out of this slice's frozen §6 API.
 
 Extended again (slice 2, spec §4/§6/§7) with the agent lifecycle
 mutations and `agent_config_versions` persistence. Every mutating method
-here opens one connection, runs its SQL and exactly one
+here acquires one connection from the pool, runs its SQL and exactly one
 `write_audit_event` call inside a single `connection.transaction()`
 block, and commits together — "same transaction as the mutation" (spec
 §5) means the audit row and the mutation succeed or fail as one unit.
+
+TASK-0004 prerequisite (phase2-contracts.md §9): every method used to
+open and close its own `asyncpg`'s per-call `.connect()` per call — correct Phase 0
+simplicity (`.harness/learned/skills/add-api-route.md` item 8) until
+`publish_draft_config` needed a read-then-write atomic across statements,
+which per-call connections structurally can't span. `AsyncpgWorkspaceAgentRepository`
+now takes a lifespan-managed `asyncpg.Pool` (see `api/main.py`'s lifespan)
+instead of `Settings`; every method acquires from it and releases back in
+its `finally`, and `async with connection.transaction():` blocks are
+otherwise unchanged — the read-then-write locking this module's docstrings
+describe (`publish_draft_config`, `set_agent_status`, `rename_agent`,
+`duplicate_agent`) still holds, since it was always about the transaction
+span, never about how the connection reached the method.
 """
 from __future__ import annotations
 
@@ -30,7 +43,6 @@ from typing import Any, Protocol
 import asyncpg
 
 from enterprise_support_agent.adapters.governance.audit import write_audit_event
-from enterprise_support_agent.api.config import Settings
 
 
 @dataclass(frozen=True)
@@ -280,7 +292,15 @@ def _config_row(record: asyncpg.Record) -> AgentConfigVersionRow:
 
 @dataclass
 class AsyncpgWorkspaceAgentRepository:
-    settings: Settings
+    # Lifespan-managed pool (created in main.py's app lifespan; a short-lived
+    # pool for scripts/tests, per api/seed.py and tests/api/conftest.py's
+    # `infra_repository`). Every method acquires from it and releases back
+    # rather than opening/closing its own connection per call (TASK-0004
+    # prerequisite; the 13 asyncpg per-call .connect() call sites this class used
+    # to have generated a real publish TOCTOU once atomicity required a
+    # transaction spanning more than one statement — see the module
+    # docstring and .harness/learned/skills/add-api-route.md's item 8).
+    pool: asyncpg.Pool
 
     async def list_agents(
         self, workspace_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
@@ -310,7 +330,7 @@ class AsyncpgWorkspaceAgentRepository:
         call site uncertifiable — and would hand three parameters to a
         one-parameter statement.
         """
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             # `offset is None`, NOT `not offset`: 0 is falsy, so `not offset`
             # reads an explicit `offset=0` as "no pagination requested" and
@@ -327,20 +347,20 @@ class AsyncpgWorkspaceAgentRepository:
                 )
             return [AgentRow(**row) for row in rows]
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def count_agents(self, workspace_id: uuid.UUID) -> int:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             total = await connection.fetchval(
                 "SELECT COUNT(*) FROM agents WHERE workspace_id = $1", workspace_id
             )
             return int(total)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def get_agent(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentRow | None:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             row = await connection.fetchrow(
                 _AGENT_SELECT_SQL + " WHERE a.workspace_id = $1 AND a.id = $2",
@@ -349,12 +369,12 @@ class AsyncpgWorkspaceAgentRepository:
             )
             return AgentRow(**row) if row is not None else None
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def create_agent(
         self, workspace_id: uuid.UUID, *, name: str, actor_user_id: uuid.UUID, reason: str | None, request_id: str
     ) -> AgentRow:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 agent_id = uuid.uuid4()
@@ -381,7 +401,7 @@ class AsyncpgWorkspaceAgentRepository:
             assert row is not None
             return AgentRow(**row)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def rename_agent(
         self,
@@ -393,7 +413,7 @@ class AsyncpgWorkspaceAgentRepository:
         reason: str | None,
         request_id: str,
     ) -> AgentRow:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 # FOR UPDATE (agentic_loop review round 3, FIX A): rename
@@ -429,7 +449,7 @@ class AsyncpgWorkspaceAgentRepository:
             assert row is not None
             return AgentRow(**row)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def duplicate_agent(
         self,
@@ -441,7 +461,7 @@ class AsyncpgWorkspaceAgentRepository:
         reason: str | None,
         request_id: str,
     ) -> AgentRow:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 # FOR UPDATE (I4, docs/harness-redesign-plan.md AMENDMENT
@@ -479,7 +499,7 @@ class AsyncpgWorkspaceAgentRepository:
             assert row is not None
             return AgentRow(**row)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def set_agent_status(
         self,
@@ -493,7 +513,7 @@ class AsyncpgWorkspaceAgentRepository:
         reason: str | None,
         request_id: str,
     ) -> AgentRow | None:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 # Lock and re-read the agent row fresh (agentic_loop
@@ -530,10 +550,10 @@ class AsyncpgWorkspaceAgentRepository:
             assert row is not None
             return AgentRow(**row)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def get_draft_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             row = await connection.fetchrow(
                 f"SELECT {_CONFIG_VERSION_COLUMNS} FROM agent_config_versions "
@@ -543,10 +563,10 @@ class AsyncpgWorkspaceAgentRepository:
             )
             return _config_row(row) if row is not None else None
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def get_active_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             row = await connection.fetchrow(
                 f"""
@@ -560,10 +580,10 @@ class AsyncpgWorkspaceAgentRepository:
             )
             return _config_row(row) if row is not None else None
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def list_config_versions(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> list[AgentConfigVersionRow]:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             rows = await connection.fetch(
                 f"SELECT {_CONFIG_VERSION_COLUMNS} FROM agent_config_versions "
@@ -573,7 +593,7 @@ class AsyncpgWorkspaceAgentRepository:
             )
             return [_config_row(r) for r in rows]
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def upsert_draft_config(
         self,
@@ -588,7 +608,7 @@ class AsyncpgWorkspaceAgentRepository:
         reason: str | None,
         request_id: str,
     ) -> AgentConfigVersionRow:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 existing = await connection.fetchrow(
@@ -677,7 +697,7 @@ class AsyncpgWorkspaceAgentRepository:
                 )
             return _config_row(row)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def publish_draft_config(
         self,
@@ -688,7 +708,7 @@ class AsyncpgWorkspaceAgentRepository:
         reason: str | None,
         request_id: str,
     ) -> AgentConfigVersionRow | None:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 # Lock and re-read the AGENT row fresh, first — before
@@ -752,10 +772,10 @@ class AsyncpgWorkspaceAgentRepository:
                 )
             return _config_row(row)
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             row = await connection.fetchrow(
                 """
@@ -769,10 +789,10 @@ class AsyncpgWorkspaceAgentRepository:
             )
             return MembershipRow(**row) if row is not None else None
         finally:
-            await connection.close()
+            await self.pool.release(connection)
 
     async def list_memberships_for_user(self, user_id: uuid.UUID) -> list[MembershipRow]:
-        connection = await asyncpg.connect(self.settings.database_url)
+        connection = await self.pool.acquire()
         try:
             rows = await connection.fetch(
                 """
@@ -786,4 +806,4 @@ class AsyncpgWorkspaceAgentRepository:
             )
             return [MembershipRow(**row) for row in rows]
         finally:
-            await connection.close()
+            await self.pool.release(connection)

@@ -17,10 +17,23 @@ just at the function that happens to implement it — `require_session`
 call sites elsewhere (`require_membership`) could in principle swallow or
 re-wrap an exception `verify_session` raises, which a unit test on
 `verify_session` alone would not catch. The route needs no repository
-double: `require_session` is called before `list_memberships_for_user`,
-so a request that never authenticates never reaches the repository.
+double: `require_session` is called (and raises) inside the handler
+body, before `list_memberships_for_user` is ever awaited, so a request
+that never authenticates never calls a repository method — but FastAPI
+still resolves the `repository: ... = Depends(get_repository)`
+DECLARATION before entering the handler body regardless of what the
+handler does with it, and `get_repository_for_tenancy` (TASK-0004) reads
+`request.app.state.pool`. That means the app's lifespan must actually
+run for this test to construct the repository at all (the pool itself is
+never acquired-from, just referenced) — `with TestClient(...) as client:`,
+not a bare `TestClient(...)`, which Starlette never sends startup/shutdown
+events through. `min_size=0` on the pool (`api/main.py`) keeps this
+offline: pool CREATION touches no network, only a real `acquire()` would.
 """
 from __future__ import annotations
+
+from contextlib import contextmanager
+from typing import Iterator
 
 from fastapi.testclient import TestClient
 
@@ -31,11 +44,14 @@ from enterprise_support_agent.api.main import create_app
 SETTINGS = Settings(session_secret="a" * 32)
 
 
-def _client() -> TestClient:
-    return TestClient(create_app(SETTINGS))
+@contextmanager
+def _client() -> Iterator[TestClient]:
+    with TestClient(create_app(SETTINGS)) as client:
+        yield client
 
 
 def _signed_cookie(payload_bytes: bytes) -> str:
+    assert SETTINGS.session_secret is not None
     payload = auth._b64url_encode(payload_bytes)  # noqa: SLF001 - constructing an attack payload deliberately
     signature = auth._sign(payload, SETTINGS.session_secret)  # noqa: SLF001
     return f"{payload}.{signature}"
@@ -64,8 +80,8 @@ def test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500() -> None:
     ).encode("utf-8")
     cookie = _signed_cookie(payload_bytes)
 
-    client = _client()
-    response = client.get("/api/v1/workspaces", cookies={auth.SESSION_COOKIE: cookie})
+    with _client() as client:
+        response = client.get("/api/v1/workspaces", cookies={auth.SESSION_COOKIE: cookie})
 
     assert response.status_code == 401, response.text
     assert response.json()["code"] == "unauthenticated"
@@ -80,8 +96,8 @@ def test_validly_signed_cookie_over_non_json_payload_is_401_pin() -> None:
     # can't silently narrow it back open.
     cookie = _signed_cookie(b"this is not json at all")
 
-    client = _client()
-    response = client.get("/api/v1/workspaces", cookies={auth.SESSION_COOKIE: cookie})
+    with _client() as client:
+        response = client.get("/api/v1/workspaces", cookies={auth.SESSION_COOKIE: cookie})
 
     assert response.status_code == 401, response.text
     assert response.json()["code"] == "unauthenticated"

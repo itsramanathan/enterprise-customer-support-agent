@@ -4,9 +4,35 @@ CORS, request ids, error envelopes — and defers to the existing
 ports/orchestrator for any business logic once a phase needs one. Phase 0
 introduces no business routes, so nothing here calls into
 `enterprise_support_agent.orchestrator` yet.
-"""
+
+TASK-0004 prerequisite (phase2-contracts.md §9): owns the one
+lifespan-managed `asyncpg.Pool` the process uses — created here, on
+`app.state.pool`, and injected into `AsyncpgWorkspaceAgentRepository`
+via `api/tenancy.py`'s `get_repository_for_tenancy` (which reads it off
+`request.app.state.pool`) and into `routes/health.py`'s readiness check
+the same way. `min_size=0`: pool CREATION must never touch the network —
+liveness (`/health`) must never depend on anything external (module
+docstring, Phase 0 spec), and `create_app()` itself must stay safe to
+call offline (most of `tests/api/` constructs an app with a fake
+repository and never runs the lifespan at all). The FIRST real
+`pool.acquire()` call is where a DB-down failure actually surfaces —
+exactly the readiness check's job, and each repository method's `finally:
+await self.pool.release(...)`.
+
+Deliberately NOT a process-wide cache keyed by DSN: pool objects are
+bound to the event loop that created them, and this app can be built
+fresh inside more than one `asyncio.run()` (most of this test suite runs
+`def test_...(): asyncio.run(...)` per test, per `tests/api/conftest.py`'s
+module docstring). A pool surviving past the loop that created it would
+raise on next use, not silently misbehave, but a fresh pool per
+`create_app()`/lifespan cycle sidesteps the whole hazard rather than
+managing it."""
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import asyncpg
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -18,6 +44,18 @@ from enterprise_support_agent.api.routes import auth as auth_routes
 from enterprise_support_agent.api.routes import health, v1
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings: Settings = app.state.settings
+    # min_size=0: see module docstring — pool construction must not touch
+    # the network, only the first real acquire() does.
+    app.state.pool = await asyncpg.create_pool(settings.database_url, min_size=0, max_size=10)
+    try:
+        yield
+    finally:
+        await app.state.pool.close()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
 
@@ -25,7 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # IdentityProvider stub must never be reachable (spec §2).
     identity_provider = select_identity_provider(settings)
 
-    app = FastAPI(title="Enterprise Customer Support Agent API", version="0.1.0")
+    app = FastAPI(title="Enterprise Customer Support Agent API", version="0.1.0", lifespan=_lifespan)
     app.state.settings = settings
     app.state.identity_provider = identity_provider
 

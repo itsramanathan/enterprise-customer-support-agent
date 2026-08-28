@@ -28,8 +28,14 @@ from enterprise_support_agent.api.repository import (
 ROLE_LEVELS = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
 
 
-def get_repository_for_tenancy(settings: Settings = Depends(get_request_settings)) -> WorkspaceAgentRepository:
-    return AsyncpgWorkspaceAgentRepository(settings)
+def get_repository_for_tenancy(request: Request) -> WorkspaceAgentRepository:
+    """`request.app.state.pool` (TASK-0004 prerequisite): the lifespan-
+    managed pool `api/main.py`'s `_lifespan` creates, not a fresh
+    connection per call. `request.app`, not `get_settings()`'s
+    process-wide singleton, so this always agrees with whichever
+    `Settings`/pool `create_app()` was actually built with — the same
+    reasoning `get_request_settings` documents for `Settings` itself."""
+    return AsyncpgWorkspaceAgentRepository(pool=request.app.state.pool)
 
 
 def require_session(request: Request, settings: Settings):  # type: ignore[no-untyped-def]

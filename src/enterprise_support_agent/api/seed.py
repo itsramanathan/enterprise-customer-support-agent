@@ -20,6 +20,16 @@ and matches what GET .../config already returns for a fresh agent.
 
 The environment check runs before any connection is opened, so refusal
 never depends on database reachability and is safe to test offline.
+
+TASK-0004 prerequisite: uses its OWN short-lived `asyncpg.Pool`
+(`min_size=1, max_size=1`), created and closed within this one
+`run_seed` call, rather than the app's lifespan-managed pool
+(`api/main.py`) — this is a standalone dev script invoked outside any
+running app process (`python -m enterprise_support_agent.api.seed`),
+so there is no app lifespan to share. `min_size=1` (not 0, unlike the
+app pool): this script always intends to touch the database immediately,
+so there's no offline-safety reason to defer the connection the way the
+app's liveness probe needs to.
 """
 from __future__ import annotations
 
@@ -55,7 +65,8 @@ async def run_seed(settings: Settings) -> None:
             f"Refusing to seed: ENVIRONMENT={settings.environment.value!r}, not 'development'."
         )
 
-    connection = await asyncpg.connect(settings.database_url)
+    pool = await asyncpg.create_pool(settings.database_url, min_size=1, max_size=1)
+    connection = await pool.acquire()
     try:
         await connection.execute(
             """
@@ -121,7 +132,8 @@ async def run_seed(settings: Settings) -> None:
             OTHER_AGENT_NAME,
         )
     finally:
-        await connection.close()
+        await pool.release(connection)
+        await pool.close()
 
 
 def main() -> None:

@@ -55,6 +55,11 @@ def _grep_connect_sites(root: Path) -> dict[str, int]:
 
 
 def test_grep_mechanism_is_non_vacuous_against_a_synthetic_tree(tmp_path: Path) -> None:
+    """structural-only: universal-invariant text-scan discovery over
+    product source — the same class of check as
+    test_read_then_write_atomicity.py's structural-only tests (AST
+    instead of grep, same reason: proving the SCANNER works, not
+    behaviour any runtime path exercises)."""
     planted = tmp_path / "src" / "enterprise_support_agent" / "somewhere.py"
     planted.parent.mkdir(parents=True)
     planted.write_text(
@@ -66,6 +71,9 @@ def test_grep_mechanism_is_non_vacuous_against_a_synthetic_tree(tmp_path: Path) 
 
 
 def test_empty_tree_has_no_false_positive() -> None:
+    """structural-only: same reason as
+    test_grep_mechanism_is_non_vacuous_against_a_synthetic_tree — proving
+    the scanner, not exercising a runtime path."""
     # `domain/` is pure business logic with no DB access at all (ports and
     # adapters own I/O in this codebase's layering) — confirmed empty by
     # `git grep -l asyncpg.connect src/enterprise_support_agent/domain`
@@ -75,6 +83,11 @@ def test_empty_tree_has_no_false_positive() -> None:
 
 
 def test_no_asyncpg_connect_call_sites_remain_outside_the_allowlist() -> None:
+    """structural-only: the real check — universal-invariant text-scan
+    over product source under src/enterprise_support_agent, same class as
+    test_read_then_write_atomicity.py's AST-based repository_classes
+    non-vacuity guards. No runtime path exists to exercise "no stray
+    connect call sites" any other way."""
     hits = _grep_connect_sites(SRC_ROOT)
     unexpected = {path: count for path, count in hits.items() if path not in _ALLOWED_CONNECT_SITES}
     assert not unexpected, (

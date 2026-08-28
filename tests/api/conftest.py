@@ -33,15 +33,47 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 
 import asyncpg
 import pytest
 from _pytest.terminal import TerminalReporter
 
 from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 
 _SKIPPED_BLOCKING: list[str] = []
+
+
+@asynccontextmanager
+async def infra_repository(settings: Settings) -> AsyncIterator[AsyncpgWorkspaceAgentRepository]:
+    """A real `AsyncpgWorkspaceAgentRepository` backed by its OWN
+    short-lived pool, scoped to the caller's single `asyncio.run()` call —
+    TASK-0004's test seam for `tests/api/test_infra_semantics.py`, which
+    needs a real repository against real compose Postgres. Pools are bound
+    to the event loop that created them exactly like a bare connection is
+    (module docstring above), so this must be entered and exited inside
+    the SAME `asyncio.run()` as its caller, never held across two — never
+    a fixture-scoped/module-scoped pool shared between tests.
+
+    `min_size=4`, not the offline-safe `min_size=0` `api/main.py`'s app
+    pool uses: this pool exists to run real concurrent-caller tests
+    (`test_concurrent_draft_creation_hits_one_draft_per_agent_index`), and
+    `min_size=1` broke that once already — the first of two racers to
+    `acquire()` got the one pre-warmed idle connection instantly while the
+    second paid full TCP-handshake latency to grow the pool, turning an
+    intended race into a foregone conclusion (both calls "succeeded": one
+    legitimately inserted, the other's later SELECT then saw that row and
+    updated it, instead of racing an INSERT against a still-empty table).
+    Pre-warming enough connections for the largest concurrent caller count
+    any infra test needs removes the asymmetry instead of chasing it per
+    test."""
+    pool = await asyncpg.create_pool(settings.database_url, min_size=4, max_size=8)
+    try:
+        yield AsyncpgWorkspaceAgentRepository(pool=pool)
+    finally:
+        await pool.close()
 
 
 @pytest.fixture(scope="session")
