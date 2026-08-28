@@ -39,3 +39,5 @@ e2e/test-results/
 # root (rather than from e2e/) drops them here — an untracked directory is
 # enough to make gate.py record tree_clean=false and refuse the gate.
 test-results/
+.claude/settings.local.json
+docs/transcripts/
