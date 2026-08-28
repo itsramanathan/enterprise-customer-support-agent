@@ -230,10 +230,18 @@ commits:
 # no product change needed; Fable re-ran both (2 passed) and a negative
 # flip (FAILED, reverted); 1180 passed, mypy clean.
 - 034ca72
+# Group (g) — endgame verify findings: e2e serial (fullyParallel false,
+# workers 1 — the restart spec cannot coexist with parallel workers; RED
+# reproduced headless: 5 failed), pre-restart existence assertion
+# restored, sync_due import test restored as a delegate. a32b4df /
+# c17ef64. Fable re-ran the invariant's exact headless command: 31/31,
+# 0 leaked; 1181 passed; mypy clean.
+- a32b4df
+- c17ef64
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T20:31:18.403722+00:00"
+updated_at: "2026-08-28T20:46:44.543568+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0008_ingestion_jobs_durable.py
@@ -288,6 +296,7 @@ reconciliation:
   - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
   - e2e/tests/knowledge-sources-visual.spec.ts
   - e2e/tests/helpers.ts
+  - e2e/playwright.config.ts
   - e2e/tests/knowledge-durable-jobs.spec.ts
   - e2e/tests/knowledge-activation.spec.ts
   - e2e/tests/knowledge-sources.spec.ts
@@ -317,6 +326,7 @@ reconciliation:
   - docker-compose.yml
   - docs/releases/phase2-slice1-release-notes.md
   - docs/specs/phase2-contracts.md
+  - e2e/playwright.config.ts
   - e2e/tests/helpers.ts
   - e2e/tests/knowledge-activation.spec.ts
   - e2e/tests/knowledge-durable-jobs.spec.ts
@@ -390,4 +400,4 @@ reconciliation:
     superseded (was: 409 for queued|running)"
   actual_contracts: []
   unpredicted_contracts: []
-  ran_at: '2026-08-28T20:31:18.403722+00:00'
+  ran_at: '2026-08-28T20:46:44.543568+00:00'

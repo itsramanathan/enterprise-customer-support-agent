@@ -1,0 +1,80 @@
+id: EXP-0012
+scope:
+  repo: enterprise-customer-support-agent
+  area: durable-jobs-and-multi-process-tests
+  files:
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - tests/api/test_ingestion_jobs_durable.py
+  - tests/api/test_ingestion_worker.py
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+trigger:
+  when:
+  - a second process (worker, scheduler, consumer) starts reading rows that a test suite
+    or a UI used to own exclusively
+  - work moves from synchronous-in-request to asynchronous, and a view or a test 
+    asserted the outcome right after the request returned
+  - a job row can be created by a path with no human actor (scheduler, reconciler, 
+    retry) and an audit or failure write needs an actor
+  - a subagent reports "covered by a new test" for a mapped claim
+mistake: >
+  Making train durable exposed four latent couplings, none visible from the
+  reports: (1) the compose worker consumed the infra suite's fixture jobs
+  from the shared database, so the suite flaked whenever the worker was up;
+  (2) scheduler-enqueued rows had no actor, so the worker could not fail
+  them (audit actor NOT NULL) and let them burn every attempt into
+  `lease_expired`, misreporting the failure kind; (3) the data-sources card
+  revalidated the page when the job was created, not when it finished — the
+  synchronous inline runner had made the two moments coincide, and the
+  "unexplained" visual-spec flake was this same read-before-state race;
+  (4) a group's report said queue isolation was "confirmed by a new infra
+  test with two queues" when the only such test checked the unique index —
+  two mapped claims had no proof until the test names were audited against
+  the risk claims.
+root_cause: >
+  Synchronous, single-process execution had been silently load-bearing for
+  three separate contracts — test-fixture ownership, audit-actor presence,
+  and view freshness — and nobody had written those contracts down because
+  they held by coincidence. Adding a second process is a change of ownership
+  model, not just of latency, and a report is evidence of what an
+  implementer believes, not of what a file contains.
+correct_rule: >
+  When a second process starts consuming rows, give every producer/consumer
+  an explicit partition key (a `queue` column, claimed only by its
+  configured consumer) so tests and deployments own their rows by
+  construction — never rely on "the worker is stopped". Give every
+  non-human producer a seeded system principal so audit and failure writes
+  never depend on a request actor. Refresh a derived view on the job's
+  terminal state, never on its creation, and assert state before any value
+  derived from it. Before accepting a group, grep the test names against
+  every risk claim it was mapped to; a claim with no node id is unproven,
+  whatever the report says.
+required_check: >
+  tests/api/test_ingestion_jobs_durable.py::test_claim_next_job_never_claims_a_job_from_another_queue
+  and tests/api/test_ingestion_worker.py::test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_system_actor
+  (infra) stay green with the compose worker running; INV-KNOW-0003/0004
+  stay ACTIVE; frontend/src/lib/knowledge-source-display.test.ts's
+  shouldRefreshOnJobUpdate cases stay green; at every group review the
+  orchestrator lists test node ids per risk claim before filling proofs.
+example_fix: "queue column 7bdc678/76c1bff; system actor same; refresh-on-terminal a22d5a5/feeeb25;
+  missing proofs 034ca72 (TASK-0010, 2026-08-28)"
+confidence: high
+times_prevented: 0
+preconditions:
+- more than one process reads or writes the same job/queue table
+- a UI or test observes the outcome of work it did not execute itself
+not_applicable_when:
+- execution is single-process and synchronous by design, with no plan to change it
+expires_when:
+- the job table moves behind a broker that owns partitioning and dead-lettering (then 
+  re-verify the queue and actor rules against the broker's semantics)
+last_verified_sha: 034ca72
+risk_tags:
+- concurrency
+- test-isolation
+- audit
+- derived-state
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
