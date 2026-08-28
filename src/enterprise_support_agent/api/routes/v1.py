@@ -226,6 +226,30 @@ async def list_workspaces(
 MAX_PAGE_SIZE = 200
 
 
+def require_limit_when_offset_given(limit: int | None, offset: int | None, *, max_page_size: int = MAX_PAGE_SIZE) -> None:
+    """Shared "offset requires limit" guard (spec §6.1, amendment
+    2026-08-26 / DEC-0005-G), extracted here rather than duplicated so
+    `routes/knowledge.py`'s `GET .../knowledge/sources` (which "adopts
+    the agents-list amendment verbatim", phase2-contracts.md §6.1) shares
+    the exact same rejection shape `list_agents` below already proved
+    out, instead of a second hand-copied `RequestValidationError` that
+    could drift from it. See `list_agents`'s inline comment for why this
+    is rejected rather than defaulted."""
+    if limit is None and offset is not None:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", "limit"),
+                    "msg": (
+                        "`offset` requires `limit`; without one the response would be "
+                        f"unbounded. `limit` may be 1..{max_page_size}."
+                    ),
+                    "type": "value_error.missing",
+                }
+            ]
+        )
+
+
 @router.get("/workspaces/{workspace_id}/agents")
 async def list_agents(
     workspace_id: uuid.UUID,
@@ -256,19 +280,7 @@ async def list_agents(
     # reason an over-large limit is rejected rather than clamped (DEC-0005-B):
     # a caller handed a bounded page it never asked to be bounded has no way to
     # know it holds a fragment.
-    if limit is None:
-        raise RequestValidationError(
-            [
-                {
-                    "loc": ("query", "limit"),
-                    "msg": (
-                        "`offset` requires `limit`; without one the response would be "
-                        f"unbounded. `limit` may be 1..{MAX_PAGE_SIZE}."
-                    ),
-                    "type": "value_error.missing",
-                }
-            ]
-        )
+    require_limit_when_offset_given(limit, offset)
 
     agents = await repository.list_agents(workspace_id, limit=limit, offset=offset or 0)
     total = await repository.count_agents(workspace_id)
