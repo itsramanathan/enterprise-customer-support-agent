@@ -196,6 +196,13 @@ commits:
 # synchronous inline train) — group (e) root cause.
 - 21102b0
 - d50dcfd
+# Group (d) — invariants + discovery flips. Fable review 2026-08-28: RED
+# babd479 proven red at parent (3 failures: SKIP LOCKED discovery fixture,
+# non-vacuity, queue_consumers declaration); GREEN 62650a7 1176 passed
+# (both inherited failures gone), mypy clean. INV-KNOW-0003/0004 written
+# and INV-KNOW-0002 generalised by Fable from the proofs (d) landed.
+- babd479
+- 62650a7
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"

@@ -1,0 +1,40 @@
+id: INV-KNOW-0004
+statement: 'The edges that create work never execute it: `knowledge/sync_due.py` and `knowledge/sync_scheduler.py`
+  (the scheduled-work modules) import no ingestion-stage code (`ingestion_pipeline`, `ingestion_runner`,
+  `ingestion_worker`, `embedding_*`, `chunking_*`), every `InlineIngestionRunner` construction
+  in the API process is dominated by an early-return guard on `settings.knowledge_job_execution`,
+  and the compose `app`, `worker` and `scheduler` services all default `KNOWLEDGE_JOB_EXECUTION`
+  to `worker` — so neither the scheduler nor the API process (outside the development/test
+  inline mode) can ever run a job stage; only a lease-holding worker does.
+
+  '
+severity: critical
+covers:
+- scheduled_work
+derived_from: []
+origin: 'TASK-0010 groups (c)/(d) (docs/specs/phase2-contracts.md §11.3–§11.4, ADR 0038 §2.4):
+  `knowledge/sync_scheduler.py` landed and flipped the `scheduled_work` discovery category
+  to present. The static proof is ast import inspection over the discovered scheduled-work
+  modules, a dominance check over the runner construction site in `api/routes/knowledge.py`,
+  and a parse of `docker-compose.yml` (a deployment contract), each with non-empty discovery
+  and a negative fixture. The live half — `sync_due` enqueues exactly the due set and no chunk
+  row appears; the API returns 202 `queued` in worker mode and the job completes only through
+  the worker — is `tests/api/test_sync_due.py` (`@pytest.mark.infra`) and `tests/api/test_knowledge_sources.py`''s
+  worker-mode route tests, referenced by TASK-0010.risk.yaml''s two surfaces rather than duplicated
+  here.
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_api_never_executes_jobs.py
+  command: python3 -m pytest -q 
+    tests/invariants/test_knowledge_api_never_executes_jobs.py
+proof_kind: static
+quantification: universal
+proof_status: passing
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
+last_verified_sha: 62650a7bfd391f060370ff82a97803fa73dba207
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

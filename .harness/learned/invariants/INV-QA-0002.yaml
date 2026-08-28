@@ -34,7 +34,7 @@ proof:
   command: cd e2e && npx playwright test tests
 proof_kind: browser
 quantification: universal
-proof_status: passing
+proof_status: broken
 created_at: 2026-08-25
 last_verified: 2026-08-25
 superseded_by:

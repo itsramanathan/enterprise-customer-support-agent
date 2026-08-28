@@ -76,6 +76,26 @@ evals:
     unretrievable."
   location: tests/invariants/test_knowledge_activation_atomicity.py
   status: passing
+- invariant: INV-KNOW-0003
+  proves: "A durable job consumer can never clobber another claimant's work or diverge on
+    re-run: every chunk-stage write the ingestion pipeline performs (`stage_chunks`, `copy_chunks`)
+    is idempotent by `ON CONFLICT (source_version_id, ordinal) DO NOTHING`, and every post-claim
+    write in a lease-owning repository method (`activate_version`'s job-success UPDATE, `mark_job_failed`,
+    `heartbeat_job`) is guarded by `lease_owner = … AND status = 'running'` — so a claimant
+    that lost its lease writes nothing, a recovering claimant's re-run of a half-staged version
+    yields the identical chunk set, and activation stays exactly-once."
+  location: tests/invariants/test_knowledge_job_stages_idempotent.py
+  status: passing
+- invariant: INV-KNOW-0004
+  proves: 'The edges that create work never execute it: `knowledge/sync_due.py` and `knowledge/sync_scheduler.py`
+    (the scheduled-work modules) import no ingestion-stage code (`ingestion_pipeline`, `ingestion_runner`,
+    `ingestion_worker`, `embedding_*`, `chunking_*`), every `InlineIngestionRunner` construction
+    in the API process is dominated by an early-return guard on `settings.knowledge_job_execution`,
+    and the compose `app`, `worker` and `scheduler` services all default `KNOWLEDGE_JOB_EXECUTION`
+    to `worker` — so neither the scheduler nor the API process (outside the development/test
+    inline mode) can ever run a job stage; only a lease-holding worker does.'
+  location: tests/invariants/test_knowledge_api_never_executes_jobs.py
+  status: passing
 - invariant: INV-PROVIDER-0001
   proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
     satisfy its port's Protocol — not just by public-method-name superset (what discovery
@@ -98,7 +118,7 @@ evals:
   proves: "Every e2e/tests/** spec actually passes when run against a real browser. Execution
     half of the original INV-QA-0001 claim.\n"
   location: e2e/tests
-  status: passing
+  status: broken
 - invariant: INV-SEC-0001
   proves: "Session tokens are signed and verified; unsigned/tampered tokens are rejected.\n"
   location: tests/invariants/test_session_token_path.py
