@@ -33,7 +33,7 @@ from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import (
     FixedWindowChunkingStrategy,
 )
 from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
-from enterprise_support_agent.api.config import Settings, get_request_settings
+from enterprise_support_agent.api.config import Environment, Settings, get_request_settings
 from enterprise_support_agent.api.errors import ConflictError, NotFoundError
 from enterprise_support_agent.api.repository import (
     IngestionJobConflictError,
@@ -163,6 +163,16 @@ class DisableSourceBody(BaseModel):
 
 class TrainSourceBody(BaseModel):
     reason: str | None = None
+    # TASK-0004 group (f) — the e2e transport-failure-injection seam
+    # (phase2-contracts.md §10). A PER-REQUEST opt-in rather than a
+    # process-wide always-fail flag: `Settings.knowledge_ingestion_failure_injection`
+    # is resolved once at app startup, so an e2e run that needs both a
+    # normal train journey and a failure-injection journey against the SAME
+    # live stack cannot flip it mid-suite. Honoured (see train_source below)
+    # only when the flag is on AND the environment is development|test —
+    # never in production, and never silently ignored: an opt-in sent
+    # anywhere else is refused 422, not quietly downgraded to a normal train.
+    inject_failure: bool = False
 
 
 class RetrievalPreviewBody(BaseModel):
@@ -452,6 +462,19 @@ async def train_source(
 ) -> dict[str, object]:
     await _require_agent(repository, workspace_id, agent_id)
 
+    if body.inject_failure and not (
+        settings.knowledge_ingestion_failure_injection
+        and settings.environment in (Environment.development, Environment.test)
+    ):
+        # Never silently ignored, never reachable in production: environment
+        # is fixed at process start, so no request body a caller sends can
+        # make this branch honour the opt-in outside development|test.
+        raise _validation_error(
+            ("body", "inject_failure"),
+            "inject_failure is refused unless knowledge_ingestion_failure_injection is enabled "
+            "and ENVIRONMENT is development or test.",
+        )
+
     try:
         job = await repository.create_ingestion_job(
             workspace_id, agent_id, source_id, request_id=get_request_id()
@@ -476,6 +499,7 @@ async def train_source(
         agent_id=agent_id,
         actor_user_id=membership.user_id,
         request_id=get_request_id(),
+        fail_injected=body.inject_failure,
     )
     await runner.run(job.id)
 
