@@ -1,6 +1,11 @@
 # Fix 18 — browser failure artifacts survive; reconcile fails legibly
 
-Status: IN PROGRESS 2026-08-28 (implementer: Sonnet, reviewer: Fable).
+Status: LANDED 2026-08-28 — 18-A RED `c1de0e8` / GREEN `523a610`; 18-B RED
+`2ca478a` / GREEN `ca51687`. Reviewer re-ran: 634 harness tests, mypy clean,
+both REDs red at their parents. Side effects accepted: `_truncate` keeps
+head+tail (developer_loop inherits it), `_store.write_text_atomic` added so
+the evidence file write satisfies the atomic-writes rule, `.harness/evidence/`
+gitignored at the root.
 
 ## 18-A Defect
 
