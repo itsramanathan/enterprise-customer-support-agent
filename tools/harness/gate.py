@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.database_identity import fetch_database_identity
 from tools.harness import _gate_provenance
 from tools.harness._cli_ids import non_blank_id
 from tools.harness._hermetic_exec import interpreter_provenance
@@ -438,6 +439,33 @@ def _e2e_run_id() -> str:
     return secrets.token_hex(4)
 
 
+async def _resolve_database_identity(dsn: str) -> str | None:
+    """The SAME query + hash `PostgresIdentityProvider.identity()`
+    (`api/routes/health.py`) runs, computed once here so gate.py hands the
+    Playwright subprocess an identity it does not need to re-derive.
+    Returns `None` (never a fallback value) when the connection or query
+    fails — `E2E_DATABASE_IDENTITY` is then simply absent from the
+    subprocess env, and the suite's own preflight (which independently
+    computes its own identity against whatever DSN it resolves) is what
+    actually refuses the run; this function's job is only to hand over a
+    value when one is genuinely available, never to paper over one that
+    is not."""
+    try:
+        import asyncpg
+    except ImportError:  # pragma: no cover - asyncpg is a project dep
+        return None
+    try:
+        connection = await asyncpg.connect(dsn, timeout=5)
+    except Exception:
+        return None
+    try:
+        return await fetch_database_identity(connection)
+    except Exception:
+        return None
+    finally:
+        await connection.close()
+
+
 def run_browser_qa(dry_run: bool) -> GateResult:
     e2e_dir = REPO_ROOT / "e2e"
     if not e2e_dir.exists():
@@ -446,10 +474,28 @@ def run_browser_qa(dry_run: bool) -> GateResult:
 
     run_id = _e2e_run_id()
     api_base_url = os.environ.get("E2E_API_BASE_URL", "http://localhost:8000")
+    # Fix P2-033 (TASK-0006): resolve the database ONCE, through Settings —
+    # the one authoritative resolver — and hand the Playwright subprocess
+    # the resolved DSN and its instance identity EXPLICITLY, rather than
+    # letting the subprocess re-derive both from ambient os.environ with
+    # its own (TypeScript-side) precedence rules. See
+    # .harness/tasks/TASK-0006.analysis.yaml `why`.
+    settings = Settings()
+    assert settings.database_url is not None, "Settings().database_url unset after validation"
+    resolved_dsn = settings.database_url
     # gate.py sets E2E_RUN_ID explicitly (never lets the Playwright process
     # invent its own) so the namespace fixtures.ts names agents with and the
-    # run id recorded in conditions below always agree.
-    subprocess_env = {**os.environ, "E2E_RUN_ID": run_id}
+    # run id recorded in conditions below always agree. E2E_DATABASE_URL is
+    # the same idea applied to the database itself (level 1 of fixtures.ts's
+    # precedence — always wins for a gate-launched run).
+    subprocess_env: dict[str, str] = {**os.environ, "E2E_RUN_ID": run_id, "E2E_DATABASE_URL": resolved_dsn}
+    resolved_identity: str | None = None
+    if not dry_run:
+        import asyncio
+
+        resolved_identity = asyncio.run(_resolve_database_identity(resolved_dsn))
+        if resolved_identity is not None:
+            subprocess_env["E2E_DATABASE_IDENTITY"] = resolved_identity
 
     npx = shutil.which("npx")
     base = ["npx", "playwright", "test"] if npx else ["playwright", "test"]
@@ -472,7 +518,18 @@ def run_browser_qa(dry_run: bool) -> GateResult:
         status=status,
         evidence=evidence,
         command=command_desc,
-        conditions={"before": before, "after": after, "run_id": run_id, "api_base_url": api_base_url},
+        conditions={
+            "before": before,
+            "after": after,
+            "run_id": run_id,
+            "api_base_url": api_base_url,
+            # TASK-0006 (P2-033): the identity gate.py itself resolved and
+            # handed the Playwright subprocess via E2E_DATABASE_IDENTITY —
+            # None when it could not be computed (unreachable/refused
+            # query), never a fallback guess. Non-secret by construction
+            # (database_identity.py), safe in a committed evidence block.
+            "database_identity": resolved_identity,
+        },
     )
 
 
