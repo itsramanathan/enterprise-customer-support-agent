@@ -427,9 +427,18 @@ def test_blob_reconcile_queue_empty_string_is_refused() -> None:
         Settings(session_secret="a" * 32, knowledge_blob_reconcile_queue="")
 
 
-def test_blob_reconcile_queue_equal_to_job_queue_is_refused() -> None:
-    with pytest.raises(ValueError, match="knowledge_blob_reconcile_queue"):
-        Settings(session_secret="a" * 32, knowledge_job_queue="shared", knowledge_blob_reconcile_queue="shared")
+def test_blob_reconcile_queue_equal_to_job_queue_is_accepted() -> None:
+    """§12.8 in-task revision (2026-08-28): KNOWLEDGE_BLOB_RECONCILE_QUEUE
+    is read by ENQUEUERS only (app, scheduler, CLI); a worker claims from
+    KNOWLEDGE_JOB_QUEUE. The compose `reconciler` service is a plain
+    worker whose KNOWLEDGE_JOB_QUEUE happens to equal the reconcile
+    queue — the two values legitimately coincide in that one process, so
+    Settings must not refuse it. The withdrawn `!=` rule is gone; only
+    non-emptiness (`test_blob_reconcile_queue_empty_string_is_refused`
+    above) remains."""
+    settings = Settings(session_secret="a" * 32, knowledge_job_queue="shared", knowledge_blob_reconcile_queue="shared")
+    assert settings.knowledge_job_queue == "shared"
+    assert settings.knowledge_blob_reconcile_queue == "shared"
 
 
 @pytest.mark.parametrize("value", [0, -1])
