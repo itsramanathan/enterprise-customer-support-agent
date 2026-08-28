@@ -104,20 +104,10 @@ test("api-restart || running job: a builder's train survives `docker compose res
     );
     expect(enqueued.status()).toBe(202);
     job = ((await enqueued.json()) as { job: JobBody }).job;
-
-    // "a job row exists as queued, committed by the API" — read it back as close to the
-    // enqueue as possible and strictly BEFORE the restart command runs below.
-    const preRestartRead = await preRestartApi.get(
-      `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/jobs/${job.id}`,
-    );
-    expect(preRestartRead.status(), "the job row must exist (never 404) before the restart").toBe(200);
-    const preRestartJob = ((await preRestartRead.json()) as { job: JobBody }).job;
-    console.log(
-      `[TASK-0010 f] pre-restart job ${job.id} status=${preRestartJob.status} ` +
-        "(queued: the worker had not yet claimed it when read; running: it already had — either " +
-        "is a valid case for this proof, since the claim under test is that the ROW, not the API " +
-        "process, is what the worker's claim depends on)",
-    );
+    // The 202 response body itself IS the "a job row exists as queued, committed by the API"
+    // proof — an extra GET here would only widen the enqueue-to-restart window and bias this
+    // test toward the weak interleaving (worker claims well before the restart even starts).
+    expect(job.status).toBe("queued");
   } finally {
     // The old context's keep-alive sockets belong to the `app` process this test is about to
     // kill; dropping it here (rather than reusing it after the restart) avoids a stale-socket
@@ -126,7 +116,9 @@ test("api-restart || running job: a builder's train survives `docker compose res
   }
 
   // execFileSync blocks until the command returns, so this genuinely happens "between the
-  // click and the worker's claim" rather than racing it asynchronously.
+  // click and the worker's claim" rather than racing it asynchronously — and immediately after
+  // the POST above resolved, to keep the enqueue-to-restart window as tight as possible.
+  const restartAt = Date.now();
   runCompose(["restart", "app"]);
   await waitForApiHealthy();
 
@@ -135,8 +127,34 @@ test("api-restart || running job: a builder's train survives `docker compose res
     storageState: await page.context().storageState(),
   });
   try {
+    // "the job row existed before the restart" — the GET closest to the restart that can still
+    // be trusted is the FIRST one the freshly-healthy API answers: a 404 here would mean the row
+    // never survived the process boundary at all.
+    const immediateRead = await postRestartApi.get(
+      `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/jobs/${job.id}`,
+    );
+    expect(immediateRead.status(), "the job row must exist (never 404) once the API is healthy again").toBe(
+      200,
+    );
+    const immediateJob = ((await immediateRead.json()) as { job: JobBody }).job;
+
     const finalJob = await pollJobToTerminal(postRestartApi, agentId, job.id, "succeeded", 45_000);
     expect(finalJob.error).toBeNull();
+    expect(finalJob.started_at, "the worker must stamp started_at when it claims the job").not.toBeNull();
+
+    // Which interleaving actually happened: compare the worker's own started_at timestamp
+    // (server clock) against the moment this test issued the restart (test-process clock) — the
+    // status read immediately post-health is NOT sufficient to tell the two cases apart, since a
+    // 1s-poll worker can claim and finish the job before `docker compose restart` even returns.
+    const claimedAfterRestart = Date.parse(finalJob.started_at!) > restartAt;
+    console.log(
+      `[TASK-0010 f] job ${job.id}: status immediately after health returned was ` +
+        `"${immediateJob.status}"; the worker actually claimed it ` +
+        `${claimedAfterRestart ? "AFTER" : "BEFORE"} the restart ` +
+        `(started_at=${finalJob.started_at}, restart issued at=${new Date(restartAt).toISOString()}) — ` +
+        "both interleavings are valid proofs of the same claim (the row, not the API process, is " +
+        "what the worker's claim depends on), but only this comparison actually distinguishes them.",
+    );
   } finally {
     await postRestartApi.dispose();
   }
