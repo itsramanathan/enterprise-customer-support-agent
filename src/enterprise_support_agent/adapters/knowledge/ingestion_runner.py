@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
+from enterprise_support_agent.api.repository import IngestionJobRow, KnowledgeSourceRow, SourceVersionRow
 from enterprise_support_agent.domain.knowledge import ChunkingOptions, IngestionJob
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
 
@@ -31,15 +32,23 @@ class _RepositoryForIngestion(Protocol):
     """The exact subset of `api.repository.WorkspaceAgentRepository` this
     runner depends on, declared narrowly here (rather than importing the
     full Protocol) so the dependency surface is self-evident and a test
-    double only needs to implement what's actually called."""
+    double only needs to implement what's actually called. Return types
+    are the real Row dataclasses from `api.repository` — safe to import
+    (that module never imports this one, no circular dependency) and it
+    replaces every `# type: ignore[attr-defined]` this file used to carry
+    with a real mypy-checked attribute access."""
 
-    async def get_job(self, workspace_id: uuid.UUID, agent_id: uuid.UUID, job_id: uuid.UUID) -> object: ...
+    async def get_job(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, job_id: uuid.UUID
+    ) -> IngestionJobRow | None: ...
 
-    async def get_source(self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID) -> object: ...
+    async def get_source(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
+    ) -> KnowledgeSourceRow | None: ...
 
     async def get_source_version(
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID, version_id: uuid.UUID
-    ) -> object: ...
+    ) -> SourceVersionRow | None: ...
 
     async def mark_job_running(self, job_id: uuid.UUID) -> None: ...
 
@@ -118,8 +127,8 @@ class InlineIngestionRunner:
             job_row = await self.repository.get_job(self.workspace_id, self.agent_id, job_id)
             if job_row is None:
                 raise ValueError(f"no such ingestion job {job_id}")
-            source_id = job_row.source_id  # type: ignore[attr-defined]
-            source_version_id = job_row.source_version_id  # type: ignore[attr-defined]
+            source_id = job_row.source_id
+            source_version_id = job_row.source_version_id
 
             source = await self.repository.get_source(self.workspace_id, self.agent_id, source_id)
             if source is None:
@@ -128,8 +137,8 @@ class InlineIngestionRunner:
             # `expected_previous` (§2): the version that was active when
             # this run started, not whatever's active by the time
             # activate_version's own transaction runs.
-            expected_previous = source.active_version_id  # type: ignore[attr-defined]
-            active_summary = source.active_version  # type: ignore[attr-defined]
+            expected_previous = source.active_version_id
+            active_summary = source.active_version
 
             await self.repository.mark_job_running(job_id)
 
@@ -143,8 +152,7 @@ class InlineIngestionRunner:
             # content as the currently-active version skips straight to
             # activation without re-chunking/re-embedding.
             already_current = (
-                active_summary is not None
-                and version.content_sha256 == active_summary.content_sha256  # type: ignore[attr-defined]
+                active_summary is not None and version.content_sha256 == active_summary.content_sha256
             )
             if already_current:
                 # ADR 0003 rule 2 is "skip re-embedding", never "serve
@@ -162,7 +170,7 @@ class InlineIngestionRunner:
                     to_version_id=source_version_id,
                 )
             else:
-                chunk_texts = self.chunker.chunk(version.content, self.chunk_options)  # type: ignore[attr-defined]
+                chunk_texts = self.chunker.chunk(version.content, self.chunk_options)
                 if chunk_texts:
                     embeddings = await self.embedding_provider.embed(chunk_texts)
                     await self.repository.stage_chunks(
@@ -202,12 +210,17 @@ class InlineIngestionRunner:
         final = await self.repository.get_job(self.workspace_id, self.agent_id, job_id)
         assert final is not None
         return IngestionJob(
-            id=final.id,  # type: ignore[attr-defined]
-            source_id=final.source_id,  # type: ignore[attr-defined]
-            source_version_id=final.source_version_id,  # type: ignore[attr-defined]
-            status=final.status,  # type: ignore[attr-defined]
-            error=final.error,  # type: ignore[attr-defined]
-            started_at=final.started_at,  # type: ignore[attr-defined]
-            finished_at=final.finished_at,  # type: ignore[attr-defined]
-            created_at=final.created_at,  # type: ignore[attr-defined]
+            id=final.id,
+            source_id=final.source_id,
+            source_version_id=final.source_version_id,
+            # IngestionJobRow.status is plain `str` at the repository
+            # layer (the DB CHECK constraint enforces the enum, not
+            # mypy — same shape as every other row dataclass in
+            # repository.py); domain.IngestionJob narrows it to a
+            # Literal, so this one assignment needs the ignore.
+            status=final.status,  # type: ignore[arg-type]
+            error=final.error,
+            started_at=final.started_at,
+            finished_at=final.finished_at,
+            created_at=final.created_at,
         )
