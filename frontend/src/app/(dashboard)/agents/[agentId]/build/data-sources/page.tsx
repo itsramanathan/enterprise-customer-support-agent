@@ -1,11 +1,42 @@
-import { ComingNextState } from "@/components/states/ComingNextState";
+import { apiClient } from "@/lib/api-client";
+import { getCurrentWorkspace } from "@/lib/workspace";
+import { ErrorState } from "@/components/states/ErrorState";
+import { KnowledgeSource } from "@/lib/types";
+import { SourcesBoard } from "./SourcesBoard";
 
-export default function BuildDataSourcesPage() {
+// §5: viewer can list/read/preview; create/edit/disable/train require editor+.
+function canMutate(role: string): boolean {
+  return role === "editor" || role === "admin" || role === "owner";
+}
+
+export default async function BuildDataSourcesPage({
+  params,
+}: {
+  params: Promise<{ agentId: string }>;
+}) {
+  const { agentId } = await params;
+
+  let sources: KnowledgeSource[];
+  let workspaceId: string;
+  let mutable: boolean;
+  try {
+    const workspace = await getCurrentWorkspace();
+    const { sources: loaded } = await apiClient.listSources(workspace.id, agentId);
+    sources = loaded;
+    workspaceId = workspace.id;
+    mutable = canMutate(workspace.role);
+  } catch (error) {
+    return <ErrorState error={error} />;
+  }
+
   return (
-    <ComingNextState
-      title="Data sources"
-      description="Upload files, paste text, crawl a website, or add Q&A pairs, then watch ingestion, chunking, embedding, and retrain status here."
-      phase="Phase 2 (knowledge sources and training pipeline)"
-    />
+    <div className="data-sources">
+      <SourcesBoard
+        agentId={agentId}
+        workspaceId={workspaceId}
+        initialSources={sources}
+        canMutate={mutable}
+      />
+    </div>
   );
 }
