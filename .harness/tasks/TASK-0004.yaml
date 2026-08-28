@@ -63,7 +63,7 @@ predicted_files:
 - tests/invariants/test_knowledge_pii_persistence_boundary.py
 - tests/invariants/test_knowledge_activation_atomicity.py
 - tests/invariants/test_knowledge_path_offline.py
-- frontend/src/app/(dashboard)/agents/[agentId]/build/sources/page.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
 - frontend/src/lib/api-client.ts
 - e2e/tests/knowledge-sources.spec.ts
 - e2e/tests/knowledge-activation.spec.ts
@@ -102,6 +102,18 @@ predicted_files:
 - tests/invariants/test_route_authz.py
 - tests/invariants/test_route_indistinguishability.py
 - tests/invariants/test_mutating_routes_audited.py
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+- frontend/src/components/states/ConfirmDialog.tsx
+- frontend/src/lib/types.ts
+- frontend/src/lib/api-client.test.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- frontend/src/lib/knowledge-form.ts
+- frontend/src/lib/knowledge-form.test.ts
 risk: TASK-0004.risk.yaml
 retrieval:
   experiences:
@@ -191,7 +203,11 @@ commits:
 - ec0ab9c
 - 74542a0
 - b3d9094
+- 7ecf560
+- 15c8d8a
+- 7d187a7
+- '7930365'
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T03:30:00Z"
+updated_at: "2026-08-28T04:00:00Z"

@@ -107,7 +107,7 @@ impact:
   - path: tests/invariants/test_knowledge_path_offline.py
     role: primary
     in_scope: true
-  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/sources/page.tsx
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
     role: primary
     in_scope: true
   - path: frontend/src/lib/api-client.ts
@@ -246,6 +246,46 @@ impact:
   - path: tests/invariants/test_mutating_routes_audited.py
     role: sibling
     in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/components/states/ConfirmDialog.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/types.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/api-client.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.test.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-form.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-form.test.ts
+    role: primary
+    in_scope: true
   contracts:
   - docs/specs/phase1-contracts.md (unchanged — must not break)
   - docs/specs/phase2-contracts.md (new, frozen before implementation)
@@ -284,4 +324,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: '2026-08-28T01:26:41.892333+00:00'
-updated_at: '2026-08-28T03:30:00Z'
+updated_at: '2026-08-28T04:00:00Z'
