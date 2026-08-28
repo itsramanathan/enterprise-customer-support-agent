@@ -32,7 +32,7 @@ Phase 3 starts only after every task below is `complete` (owner decision
 
 ---
 
-## 1. Delivery structure — seven gated tasks, two parents
+## 1. Delivery structure — seven gated tasks
 
 Revision 1's two 40–50-commit tasks with one gate each are replaced by seven
 tasks, each with its own analysis/risk records and its own re-gate, each
@@ -54,8 +54,20 @@ inside one.
 | 6 | **TASK-0015 URL snapshot model + sync** | Page identity / page versions / crawl snapshots with differential reuse; manual source sync, agent-wide sync, due-source enqueue command on the worker. |
 | 7 | **TASK-0016 Corpus management UI** | URL create/edit, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures. |
 
-Parent mapping: TASK-0010 (files) = 0013–0015; TASK-0011 (URLs) = 0016–0018;
-TASK-0010 is shared infrastructure and is listed under both.
+Slice identity: files = TASK-0011–0013; URLs = TASK-0014–0016; TASK-0010 is
+shared infrastructure.
+
+**Contract amendments and migrations, assigned once:**
+
+| Task | `phase2-contracts.md` amendment | Migration |
+|---|---|---|
+| TASK-0010 durable jobs | §8 | `0008_ingestion_jobs_durable` |
+| TASK-0011 file storage | §9 (file domain + blob ledger + storage routes) | `0009_knowledge_files_and_blobs` (file enum member, version file columns, blob ledger, workspace_storage) |
+| TASK-0012 file processing | §10 (limits, scan metadata, rescan) | `0010_knowledge_scan_metadata` (scan_signature_version, scanned_at; `rescan` job kind CHECK) |
+| TASK-0013 file journey | — (UI only; preview `which=` route is §9) | — |
+| TASK-0014 URL kernel | §11 (fetch posture, crawl_config shape) | — |
+| TASK-0015 URL snapshots + sync | §12 (pages, snapshots, sync semantics) | `0011_knowledge_pages` |
+| TASK-0016 corpus UI | §13 (URL CRUD, re-enable, bulk, search) | — |
 
 ---
 
