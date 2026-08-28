@@ -571,11 +571,42 @@ def discover_scheduled_work(repo_root: Path) -> list[Discovered]:
     return out
 
 
+def _docstring_constant_ids(tree: ast.AST) -> set[int]:
+    """`id()`s of `ast.Constant` nodes that are docstrings — the first
+    statement of a module/class/function body, when it's a bare string
+    expression. Used to exclude "mentions SKIP LOCKED in prose" from
+    `discover_queue_consumers`'s fix-10d SKIP LOCKED rule below, so a
+    docstring/comment describing the technique is never mistaken for a
+    real call site (comments never reach the AST at all; docstrings do,
+    which is the actual false-positive risk here)."""
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = node.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                ids.add(id(body[0].value))
+    return ids
+
+
 def discover_queue_consumers(repo_root: Path) -> list[Discovered]:
     """Imports of `aio_pika`, `kafka`, `redis.asyncio` `consume`/`xread`, or
     a `*_consumer.py` module. A bare `redis.asyncio` import used only for a
     ping (no `.consume(`/`.xread(` call site) does NOT count — see
-    test_discovery_categories.py's health.py-shaped false-positive guard."""
+    test_discovery_categories.py's health.py-shaped false-positive guard.
+
+    TASK-0010 group (d) (fix 10d, review of fix 02/02b): a Postgres-table
+    consumer (`claim_next_job`'s `FOR UPDATE SKIP LOCKED`, `api/
+    repository.py`) is a queue consumer too — it just uses a table as the
+    queue instead of a broker. A string constant containing `FOR UPDATE
+    SKIP LOCKED` under `src/` counts, EXCLUDING any such constant that is
+    itself a module/class/function docstring (see `_docstring_constant_ids`
+    above) — the same "the NAME/call site, never prose describing it"
+    discipline `idempotency_boundaries`/`provenance_flows` already use."""
     src = repo_root / "src"
     out: list[Discovered] = []
     for f in _iter_source_files(src):
@@ -610,6 +641,23 @@ def discover_queue_consumers(repo_root: Path) -> list[Discovered]:
                             node.lineno,
                         )
                     )
+
+        docstring_ids = _docstring_constant_ids(tree)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and "FOR UPDATE SKIP LOCKED" in node.value
+                and id(node) not in docstring_ids
+            ):
+                out.append(
+                    Discovered(
+                        "queue_consumers",
+                        f"{f.stem}:SKIP LOCKED",
+                        str(f.relative_to(repo_root)),
+                        node.lineno,
+                    )
+                )
     return out
 
 
