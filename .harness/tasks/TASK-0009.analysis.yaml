@@ -85,6 +85,9 @@ impact:
     in_scope: false
     reason: "already styled (state-panel rules exist); listed because the data sources page
       must reuse it for its loading state rather than invent a new one"
+  - path: e2e/tests/knowledge-sources-visual.spec.ts
+    role: primary
+    in_scope: true
   contracts: []
   invariants_affected:
   - INV-QA-0001 (browser coverage of data-rendering pages — the styled states are proven
@@ -111,4 +114,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T09:10:00Z"

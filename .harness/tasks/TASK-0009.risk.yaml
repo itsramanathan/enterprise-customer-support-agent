@@ -53,7 +53,8 @@ surfaces:
   - claim: "a builder sees a finished data sources interface in every state on desktop and
       narrow viewports — loading, empty, staged, active, failed (readable error + support
       code), disabled — proven headed with screenshots at 1280px and 390px"
-    proof:
+    proof: 'e2e/tests/knowledge-sources-visual.spec.ts::builder: data sources renders styled
+      states with resolved backgrounds, at 1280px and 390px'
     kind: e2e
     disposition: blocking
     required_by: developer-preview
@@ -61,7 +62,8 @@ surfaces:
   - claim: "a keyboard-user sees visible focus on every interactive element and can complete
       the disable journey; a viewer sees the same layout with mutating controls absent, not
       blank gaps"
-    proof:
+    proof: 'e2e/tests/knowledge-sources-visual.spec.ts::keyboard-user: source-card action
+      buttons show a visible focus ring; viewer: mutating controls absent, no layout gaps'
     kind: e2e
     disposition: blocking
     required_by: developer-preview
@@ -69,14 +71,16 @@ surfaces:
   - claim: "every literal className under frontend/src resolves to a rule in globals.css —
       a classname without rule never lets the invariant passes-check succeed, it fails; discovery
       asserted non-empty; clsx and template literals excluded by stated rule"
-    proof:
+    proof: 
+      tests/invariants/test_frontend_classnames_have_rules.py::test_every_literal_classname_resolves_to_a_globals_css_rule
     kind: unit
     disposition: blocking
     required_by: developer-preview
     verified_sha:
   - claim: "the pre-existing unstyled classnames (InstructionsForm, AgentRowActions, CreateAgentForm,
       ConfirmDialog, EmptyState, agents list) are styled in the same task, not allowlisted"
-    proof:
+    proof: 
+      tests/invariants/test_frontend_classnames_have_rules.py::test_every_literal_classname_resolves_to_a_globals_css_rule
     kind: unit
     disposition: blocking
     required_by: developer-preview

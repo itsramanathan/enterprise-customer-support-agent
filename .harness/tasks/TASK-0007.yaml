@@ -70,4 +70,66 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T08:00:00Z"
+updated_at: "2026-08-28T06:33:21.939920+00:00"
+reconciliation:
+  predicted_files:
+  - docker-compose.yml
+  - .env.example
+  - tests/invariants/test_compose_ports_bind_loopback.py
+  actual_files:
+  - .env.example
+  - .harness/tasks/TASK-0006.risk.yaml
+  - .harness/tasks/TASK-0007.risk.yaml
+  - .harness/tasks/TASK-0007.yaml
+  - .harness/tasks/TASK-0008.analysis.yaml
+  - .harness/tasks/TASK-0008.risk.yaml
+  - .harness/tasks/TASK-0008.yaml
+  - .harness/tasks/TASK-0009.risk.yaml
+  - .harness/tasks/TASK-0009.yaml
+  - docker-compose.yml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/logging_config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/request_context.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_logging_correlation.py
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_compose_ports_bind_loopback.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/test_job_errors_are_translated.py
+  unpredicted:
+  - .harness/tasks/TASK-0006.risk.yaml
+  - .harness/tasks/TASK-0007.risk.yaml
+  - .harness/tasks/TASK-0007.yaml
+  - .harness/tasks/TASK-0008.analysis.yaml
+  - .harness/tasks/TASK-0008.risk.yaml
+  - .harness/tasks/TASK-0008.yaml
+  - .harness/tasks/TASK-0009.risk.yaml
+  - .harness/tasks/TASK-0009.yaml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/logging_config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/request_context.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_logging_correlation.py
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/test_job_errors_are_translated.py
+  predicted_contracts:
+  - docker-compose.yml published ports (host interface)
+  - .env.example (bind-address variables)
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-28T06:33:21.939920+00:00'

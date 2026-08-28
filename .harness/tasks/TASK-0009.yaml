@@ -31,6 +31,7 @@ predicted_files:
 - tests/invariants/test_frontend_classnames_have_rules.py
 - tests/invariants/_frontend_discovery.py
 - e2e/tests/knowledge-sources.spec.ts
+- e2e/tests/knowledge-sources-visual.spec.ts
 risk: TASK-0009.risk.yaml
 retrieval:
   experiences:
@@ -76,8 +77,44 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+commits:
+- 6bb3e88
+- '1298253'
+- 5fa06c1
+- 811112d
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:33:22.053182+00:00"
+reconciliation:
+  predicted_files:
+  - frontend/src/app/globals.css
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/components/states/ConfirmDialog.tsx
+  - frontend/src/components/states/EmptyState.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/InstructionsForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/page.tsx
+  - frontend/src/app/(dashboard)/agents/AgentRowActions.tsx
+  - frontend/src/app/(dashboard)/agents/CreateAgentForm.tsx
+  - frontend/src/app/(dashboard)/agents/page.tsx
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/_frontend_discovery.py
+  - e2e/tests/knowledge-sources.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  actual_files:
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  unpredicted:
+  - docs/specs/phase2-contracts.md
+  predicted_contracts:
+  - frontend design layer (globals.css) — additive
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-28T06:33:22.053182+00:00'
