@@ -96,6 +96,19 @@ services:
       # (not a fail-closed requirement) to exercise the real worker path
       # in local dev rather than the historical in-request shape.
       KNOWLEDGE_JOB_EXECUTION: ${KNOWLEDGE_JOB_EXECUTION:-worker}
+      # TASK-0011 (§12.2/§12.8, ADR 0039): the local BlobStore's root —
+      # shared with `worker`/`reconciler` via the `blobs` named volume
+      # below, since all three processes construct their own
+      # LocalBlobStore against the SAME filesystem tree.
+      KNOWLEDGE_BLOB_ROOT: /var/blobs
+      # §12.8: read by this ENQUEUER only (`POST .../train` never enqueues
+      # blob_reconcile, but Settings still validates it at construction) —
+      # the queue a blob_reconcile row gets enqueued into. `worker` does
+      # not carry this var: it only claims from KNOWLEDGE_JOB_QUEUE, never
+      # reads this one (§12.8's own "read by enqueuers only").
+      KNOWLEDGE_BLOB_RECONCILE_QUEUE: ${KNOWLEDGE_BLOB_RECONCILE_QUEUE:-blob_reconcile}
+    volumes:
+      - blobs:/var/blobs
     # Host interface this service is published on. Defaults to loopback-only
     # (127.0.0.1); set APP_BIND=0.0.0.0 only as a deliberate operator
     # decision, e.g. to drive the API from a phone or another machine on a
@@ -134,6 +147,44 @@ services:
       DEFAULT_AGENT_MODEL_ID: ${DEFAULT_AGENT_MODEL_ID:-claude-sonnet-4-6-20260401}
       KNOWLEDGE_INGESTION_FAILURE_INJECTION: ${KNOWLEDGE_INGESTION_FAILURE_INJECTION:-true}
       KNOWLEDGE_JOB_EXECUTION: ${KNOWLEDGE_JOB_EXECUTION:-worker}
+      # TASK-0011 (§12.2/§12.8, ADR 0039): the local BlobStore's root —
+      # NOT KNOWLEDGE_BLOB_RECONCILE_QUEUE (this service never enqueues;
+      # §12.8's "read by enqueuers only").
+      KNOWLEDGE_BLOB_ROOT: /var/blobs
+    volumes:
+      - blobs:/var/blobs
+    command: ["python", "-m", "enterprise_support_agent.knowledge.ingestion_worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # TASK-0011 (§12.4, ADR 0039 decision 4): claims `blob_reconcile` rows
+  # under a lease and executes them — the SAME worker image/command as
+  # `worker` above, differing ONLY in KNOWLEDGE_JOB_QUEUE (set to the
+  # reconcile queue rather than the default train queue). §12.8's
+  # in-task revision (2026-08-28): this is the one process where
+  # KNOWLEDGE_JOB_QUEUE and KNOWLEDGE_BLOB_RECONCILE_QUEUE legitimately
+  # coincide — the reconciler is a plain worker, not a distinct role.
+  reconciler:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-support_agent}:${POSTGRES_PASSWORD:-support_agent_dev_only}@postgres:5432/${POSTGRES_DB:-support_agent}
+      REDIS_URL: redis://redis:6379/0
+      ENVIRONMENT: development
+      SESSION_SECRET: ${SESSION_SECRET:-local-development-only-session-secret-not-for-deployment}
+      DEFAULT_AGENT_MODEL_ID: ${DEFAULT_AGENT_MODEL_ID:-claude-sonnet-4-6-20260401}
+      KNOWLEDGE_JOB_EXECUTION: ${KNOWLEDGE_JOB_EXECUTION:-worker}
+      KNOWLEDGE_JOB_QUEUE: ${KNOWLEDGE_BLOB_RECONCILE_QUEUE:-blob_reconcile}
+      KNOWLEDGE_BLOB_ROOT: /var/blobs
+    volumes:
+      - blobs:/var/blobs
     command: ["python", "-m", "enterprise_support_agent.knowledge.ingestion_worker"]
     depends_on:
       postgres:
@@ -162,6 +213,12 @@ services:
       DEFAULT_AGENT_MODEL_ID: ${DEFAULT_AGENT_MODEL_ID:-claude-sonnet-4-6-20260401}
       KNOWLEDGE_JOB_EXECUTION: ${KNOWLEDGE_JOB_EXECUTION:-worker}
       KNOWLEDGE_SYNC_DUE_AT: ${KNOWLEDGE_SYNC_DUE_AT:-02:00}
+      # TASK-0011 (§12.4/§12.8): this process now also enqueues a
+      # blob_reconcile row every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
+      # (knowledge/sync_scheduler.py's second timer) — an ENQUEUER, so it
+      # reads this var (§12.8: "read by enqueuers only"), never
+      # KNOWLEDGE_JOB_QUEUE (it claims nothing).
+      KNOWLEDGE_BLOB_RECONCILE_QUEUE: ${KNOWLEDGE_BLOB_RECONCILE_QUEUE:-blob_reconcile}
     command: ["python", "-m", "enterprise_support_agent.knowledge.sync_scheduler"]
     depends_on:
       postgres:
@@ -205,3 +262,8 @@ services:
 
 volumes:
   postgres_data:
+  # TASK-0011 (§12.2/§12.8, ADR 0039): the local BlobStore's shared root,
+  # mounted at KNOWLEDGE_BLOB_ROOT (/var/blobs) on app, worker, and
+  # reconciler — all three construct their own LocalBlobStore against
+  # this same filesystem tree.
+  blobs:
