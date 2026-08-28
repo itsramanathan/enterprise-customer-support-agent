@@ -319,3 +319,153 @@ journey (editor passes, viewer denied), cross-tenant not-found. The PII
 boundary is API/DB-proven (`tests/api/test_knowledge_pii_boundary.py`,
 `tests/invariants/test_knowledge_pii_persistence_boundary.py`) because the UI
 cannot observe it.
+
+## 11. Amendment (2026-08-28, TASK-0010): durable job execution
+
+*Plan mapping: `docs/phase2-remaining-plan.md` rev 2 §1 assigns this
+amendment the label "§8"; this file already had §8–§10 when it was frozen,
+so the amendment takes the next free number. ADR 0038 records the decision.*
+
+**Decision, not an edit.** §2's "slice 1 binds an inline runner" was a
+binding, not a contract. From this amendment on, the job row in Postgres is
+the unit of durability: the API and the CLI **only enqueue**; a separate
+worker process **claims under a lease and executes**; every stage is
+idempotent so a re-claim after a crash converges to the same end state. The
+202 + poll contract (§2, §6) and the UI are unchanged.
+
+### 11.1 `ingestion_jobs` columns (migration `0008_ingestion_jobs_durable`)
+
+    kind                 TEXT NOT NULL DEFAULT 'train'
+                         CHECK (kind IN ('train', 'source_sync', 'agent_sync'))
+    requested_by         UUID NULL            -- users.id of the actor; the worker writes
+                                              -- the audit event as this user
+    request_id           TEXT NULL            -- correlation id of the enqueuing request;
+                                              -- rendered as the job's Support code (§2.1)
+    attempt              INT  NOT NULL DEFAULT 1 CHECK (attempt >= 1)
+    max_attempts         INT  NOT NULL CHECK (max_attempts >= 1)   -- from Settings at enqueue
+    lease_owner          TEXT NULL            -- worker identity; NULL when not claimed
+    lease_expires_at     TIMESTAMPTZ NULL
+    heartbeat_at         TIMESTAMPTZ NULL
+    superseded_by        UUID NULL REFERENCES ingestion_jobs (id)
+    failure_kind         TEXT NULL            -- closed set, adapters/knowledge/errors.py
+    progress             JSONB NOT NULL DEFAULT '{}'::jsonb   -- crawl counters (TASK-0015)
+    cancel_requested_at  TIMESTAMPTZ NULL     -- reserved; no route sets it in this task
+    inject_failure       BOOLEAN NOT NULL DEFAULT false       -- §10's seam, now persisted
+
+- `status` CHECK widens to `('queued','running','succeeded','failed','superseded')`.
+  `superseded` is **terminal**; the frontend's terminal set gains exactly this
+  value.
+- Partial unique index `ux_ingestion_jobs_one_open_per_source ON
+  ingestion_jobs (source_id) WHERE status IN ('queued','running')` — the
+  one-open-job-per-source key that supersession and idempotent enqueue rely
+  on.
+- Existing rows are backfilled `kind='train', attempt=1, max_attempts=<the
+  migration's documented constant, equal to the Settings default>`.
+- `knowledge_sources` gains `next_sync_at TIMESTAMPTZ NULL` and
+  `schedule_enabled BOOLEAN NOT NULL DEFAULT false`, read by `sync_due`
+  (§11.4). Their write-side semantics (crawl config, backoff) are TASK-0015's
+  amendment; in this task nothing writes them except tests.
+- Failure kinds: the closed set in `adapters/knowledge/errors.py` gains
+  `lease_expired` ("Training was interrupted and could not be completed after
+  N attempts.") and `unsupported_job_kind` (a `source_sync`/`agent_sync` row
+  claimed before TASK-0015 lands). `IngestionJob.error` content policy (§2.1)
+  is unchanged: translated sentence + `Support code: <request_id>`.
+
+### 11.2 Worker lease protocol
+
+`python -m enterprise_support_agent.knowledge.ingestion_worker`, compose
+service `worker` (same image as `app`, different command). Loop:
+
+1. **Claim** — one statement:
+
+       UPDATE ingestion_jobs j
+          SET status = 'running', lease_owner = :me, lease_expires_at = now() + :lease,
+              heartbeat_at = now(), started_at = COALESCE(started_at, now()),
+              attempt = CASE WHEN j.status = 'running' THEN attempt + 1 ELSE attempt END
+        WHERE j.id = (SELECT id FROM ingestion_jobs
+                       WHERE status = 'queued'
+                          OR (status = 'running' AND lease_expires_at < now())
+                       ORDER BY created_at
+                       FOR UPDATE SKIP LOCKED LIMIT 1)
+        RETURNING <job columns>, <workspace_id, agent_id via knowledge_sources>
+
+   A row whose incremented `attempt` exceeds `max_attempts` is not run: the
+   same worker marks it `failed` with `failure_kind='lease_expired'` and the
+   translated error, pointer untouched.
+2. **Heartbeat** — while the stages run, a companion task every
+   `KNOWLEDGE_JOB_HEARTBEAT_SECONDS` sets `heartbeat_at = now(),
+   lease_expires_at = now() + :lease WHERE id = :job AND lease_owner = :me
+   AND status = 'running'`. Zero rows updated means the lease was lost: the
+   worker abandons the job without writing anything further.
+3. **Stages** — the shared pipeline module (`adapters/knowledge/
+   ingestion_pipeline.py`): load job/source/version → hash short-circuit
+   (`copy_chunks`, keyed) or chunk → embed → `stage_chunks` (**upsert** on
+   `UNIQUE (source_version_id, ordinal)`; a re-run after a partial stage
+   yields the identical chunk set) → `activate_version` (the existing CAS
+   transaction, which also marks the job `succeeded` and writes
+   `knowledge.train` as `requested_by` with `request_id`). The inline runner
+   (§11.3) hosts the same module; there is exactly one stage implementation.
+4. **Failure** — any stage exception marks the job `failed` with a
+   translated `error` and `failure_kind`, exactly as §2.1; a persisted
+   `inject_failure=true` raises the simulated failure inside the worker.
+
+Every write in steps 2–4 is guarded by `lease_owner = :me AND status =
+'running'`, so a worker that lost its lease can never overwrite a successor's
+work. Recovery is only ever the claim predicate's second branch — nothing
+else re-schedules.
+
+### 11.3 Execution mode (`api/config.py`)
+
+    KNOWLEDGE_JOB_EXECUTION        inline | worker   (default: inline; inline is REFUSED at
+                                   Settings construction unless ENVIRONMENT is development|test —
+                                   the knowledge_ingestion_failure_injection shape. Compose sets
+                                   worker explicitly for app, worker and scheduler.)
+    KNOWLEDGE_JOB_LEASE_SECONDS    positive; must exceed KNOWLEDGE_JOB_HEARTBEAT_SECONDS
+    KNOWLEDGE_JOB_HEARTBEAT_SECONDS positive
+    KNOWLEDGE_JOB_MAX_ATTEMPTS     positive; stamped on each job at enqueue
+    KNOWLEDGE_WORKER_POLL_SECONDS  positive; idle sleep between empty claims
+    KNOWLEDGE_SYNC_DUE_AT          HH:MM UTC (default 02:00); the scheduler's firing time
+
+Documented defaults live in `api/config.py`'s docstring and `.env.example`,
+never as literals at a call site. `POST .../train` inserts the queued row
+and, **only when the mode is `inline`**, hosts the pipeline in-request before
+returning; when the mode is `worker` the route returns 202 with `status:
+queued` and constructs no runner (`tests/invariants/
+test_knowledge_api_never_executes_jobs.py`).
+
+### 11.4 Enqueue-only API and CLI; supersession
+
+- `POST .../train`: **409 only while a job for the source is `running`**. A
+  `queued` job is marked `superseded` (`superseded_by` = the new job) in the
+  same transaction that inserts the new queued row, under the existing
+  `FOR UPDATE` on the source row; the response is 202 with the new job. (Was:
+  409 for `queued|running`. A queued job has never been claimed, so nothing
+  is lost; a running job holds a lease and is mid-flight.) The superseded job
+  is terminal and pollable.
+- `python -m enterprise_support_agent.knowledge.sync_due`: selects
+  `knowledge_sources WHERE schedule_enabled AND next_sync_at <= now() AND
+  disabled_at IS NULL` and inserts one `kind='source_sync'` queued job per
+  source with `INSERT … ON CONFLICT (source_id) WHERE status IN
+  ('queued','running') DO NOTHING`; prints the count; exit 0. It imports no
+  stage code. The compose `scheduler` service runs
+  `knowledge.sync_scheduler`, which sleeps until the next
+  `KNOWLEDGE_SYNC_DUE_AT` and calls the same enqueue function. A K8s CronJob
+  replaces it in Phase 7.
+- `POST /knowledge/sources/{sid}/sync` and `POST /knowledge/sync`
+  (`source_sync` / `agent_sync` enqueue routes) are **not** part of this
+  amendment — they land with TASK-0015/0016's amendments. A worker that
+  claims such a row before then fails it with `unsupported_job_kind`.
+
+### 11.5 Proofs this amendment binds
+
+Worker claims a queued job after an API restart (headed e2e: `docker compose
+restart app` between the click and the claim); expired lease recovered by a
+second worker instance and refused while the first heartbeats (infra);
+idempotent re-run of a half-staged version produces the identical chunk set
+(infra); attempts exhausted → failed, pointer untouched (infra); `sync_due`
+enqueues exactly the due set and never executes, twice-run and concurrent
+(infra); train||train supersedes queued / 409 running (api); inline refused
+outside development|test (unit); the API process executes nothing in worker
+mode (static invariant); the single CAS write site survives (static
+invariant); the UI polls to `succeeded` through the worker and renders
+`superseded` as terminal (headed).
