@@ -82,6 +82,8 @@ predicted_files:
 - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
 - frontend/src/lib/knowledge-source-display.ts
 - frontend/src/lib/knowledge-source-display.test.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+- e2e/tests/knowledge-sources-visual.spec.ts
 - e2e/tests/knowledge-durable-jobs.spec.ts
 - e2e/tests/knowledge-activation.spec.ts
 - e2e/tests/knowledge-sources.spec.ts
@@ -203,6 +205,15 @@ commits:
 # and INV-KNOW-0002 generalised by Fable from the proofs (d) landed.
 - babd479
 - 62650a7
+# Group (e) — frontend refetch-on-terminal + superseded. Fable review
+# 2026-08-28: RED a22d5a5 proven red at parent (9 vitest failures);
+# GREEN feeeb25 lint/typecheck clean, 83 vitest, frontend rebuilt, full
+# browser suite headed 28/28 (0 leaked). e2e edits are assertion-ordering
+# only (poll the injected job to terminal; assert badge state before its
+# colour) — nothing weakened. Root cause closed: one refreshIfTerminal
+# site, whole-page revalidation so card/board/preview cannot drift.
+- a22d5a5
+- feeeb25
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"

@@ -217,6 +217,15 @@ impact:
   - path: frontend/src/lib/knowledge-source-display.test.ts
     role: sibling
     in_scope: true
+  # group (e) (feeeb25): the refresh action lives with the other server
+  # actions; the visual spec's assertion ordering had to follow the async
+  # contract (the pre-existing flake's root cause).
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-sources-visual.spec.ts
+    role: sibling
+    in_scope: true
   # --- e2e ---
   - path: e2e/tests/knowledge-durable-jobs.spec.ts
     role: primary
