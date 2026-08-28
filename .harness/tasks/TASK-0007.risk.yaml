@@ -67,15 +67,17 @@ surfaces:
   - claim: "a local-developer reaches every service on 127.0.0.1 with no configuration: the
       compose stack comes up and the readiness probe, the e2e preflight and the frontend all
       answer on loopback"
-    proof:
-    kind: e2e
+    proof: 
+      tests/invariants/test_e2e_environment_identity.py::test_preflight_accepts_the_real_database_instance
+    kind: infra
     disposition: blocking
     required_by: developer-preview
     verified_sha:
   - claim: "a lan-peer cannot reach postgres, redis, the api or the frontend by default —
       every `ports:` entry in docker-compose.yml names a host interface and the default renders
       to 127.0.0.1"
-    proof:
+    proof: 
+      tests/invariants/test_compose_ports_bind_loopback.py::test_every_published_port_names_a_host_interface_defaulting_to_loopback
     kind: unit
     disposition: blocking
     required_by: developer-preview
@@ -84,7 +86,8 @@ surfaces:
       is documented in .env.example; a published port without host interface never lets the
       invariant passes-check succeed — it fails, with discovery of `ports:` entries asserted
       non-empty first"
-    proof:
+    proof: 
+      tests/invariants/test_compose_ports_bind_loopback.py::test_env_example_documents_the_four_bind_variables
     kind: unit
     disposition: blocking
     required_by: developer-preview

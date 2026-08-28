@@ -5,7 +5,7 @@ id: TASK-0008
 phase: 2
 title: "P2-037 — ingestion and provider failures cross the service boundary as stable user
   messages with a support code; diagnostics stay in structured logs"
-status: proposed
+status: in-progress
 user_outcome: "When training fails, a builder sees a short sentence saying what happened and
   what to do next, plus a support code they can quote. They never see an environment variable,
   an exception class, or a stack fragment. An operator can find the full diagnostic in the
@@ -29,7 +29,7 @@ retrieval:
   - INV-SEC-0001
   skills: []
 worktree:
-agent:
+agent: sonnet implementer t8-p2-037 (session b237b9c3), orchestrated by fable-5
 gates:
   developer_loop:
     status: pending
