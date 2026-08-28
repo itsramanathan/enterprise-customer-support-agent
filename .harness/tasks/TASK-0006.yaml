@@ -33,6 +33,12 @@ predicted_files:      # derived by `analysis.py sync` from the analysis record's
 - tests/harness/test_gate_browser_env_handoff.py
 - tests/invariants/test_database_resolver_parity.py
 - tests/invariants/test_e2e_fixture_disposal.py
+- src/enterprise_support_agent/api/database_identity.py
+- e2e/lib/databaseIdentity.ts
+- tests/invariants/test_e2e_environment_identity.py
+- tests/invariants/test_database_identity_parity.py
+- tests/api/test_ready.py
+- tests/harness/test_gate_e2e_run_namespace.py
 risk: TASK-0006.risk.yaml
 retrieval:
   experiences:
@@ -80,8 +86,14 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+commits:
+- 2b2fbec
+- ab08a2f
+- 0e5c022
+- 9a51ad2
+- b21950f
+- a9915c3
 pr:
 learned: []
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-28T06:00:00Z"
+updated_at: "2026-08-28T07:30:00Z"

@@ -6,7 +6,7 @@ id: TASK-0007
 phase: 2
 title: "P2-034 — every published compose port binds an explicit host interface, loopback by
   default"
-status: proposed
+status: in-progress
 user_outcome: "A developer who runs `docker compose up` gets Postgres, Redis, the API and
   the frontend reachable from their own machine only. Exposing any of them to other devices
   on the network is an explicit, documented operator choice (one variable per service), never
@@ -28,7 +28,7 @@ retrieval:
   - INV-QA-0002
   skills: []
 worktree:
-agent:
+agent: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by fable-5
 gates:
   developer_loop:
     status: pending

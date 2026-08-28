@@ -28,8 +28,7 @@ why:
     to the API"
   - "api/config.py database_fingerprint is DSN-derived, so suite-side and API-side fingerprints
     differ by construction"
-  reproduction: "e2e/tests/environment-identity.spec.ts::refuses to run when the suite's database
-    instance differs from the API's"
+  reproduction: "tests/invariants/test_e2e_environment_identity.py::test_preflight_refuses_a_reachable_schema_shaped_wrong_database_instance"
 class: "A fact that must be identical across every process in a stack (which database instance
   we are talking to) is re-derived independently by each process from ambient state, with
   different precedence rules and silent fallbacks, and no process ever checks that the others
@@ -84,6 +83,24 @@ impact:
     reason: "the API's internal DSN is correct as-is; the fix is to compare instance identity
       across the boundary, not to make the container read host-side ports. Port binding changes
       belong to TASK-0007"
+  - path: src/enterprise_support_agent/api/database_identity.py
+    role: primary
+    in_scope: true
+  - path: e2e/lib/databaseIdentity.ts
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_e2e_environment_identity.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_database_identity_parity.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_ready.py
+    role: sibling
+    in_scope: true
+  - path: tests/harness/test_gate_e2e_run_namespace.py
+    role: sibling
+    in_scope: true
   contracts:
   - docs/specs/phase1-contracts.md §8 (browser QA) — preflight contract extended, 
     additive
@@ -112,4 +129,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-28T06:00:00Z"
+updated_at: "2026-08-28T07:30:00Z"

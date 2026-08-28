@@ -71,7 +71,8 @@ surfaces:
   evidence:
   - claim: "the API's readiness payload carries a non-secret database instance identity (sha256(system_identifier
       + current_database), truncated) and never the DSN or password"
-    proof:
+    proof: 
+      tests/api/test_ready_database_identity.py::test_ready_payload_never_contains_a_dsn_shaped_value
     kind: api
     disposition: blocking
     required_by: developer-preview
@@ -80,7 +81,8 @@ surfaces:
       its own connection and refuses when it differs from the API's, naming both identities
       and the precedence level that produced its DSN — specs never execute against a mismatched
       instance identity"
-    proof:
+    proof: 
+      tests/invariants/test_e2e_environment_identity.py::test_preflight_refuses_a_reachable_schema_shaped_wrong_database_instance
     kind: e2e
     disposition: blocking
     required_by: developer-preview
@@ -88,14 +90,16 @@ surfaces:
   - claim: "a stale-or-mismatched-environment or an unreachable supplied target is refused,
       not replaced by a default — the suite never starts; reproduced first as the P2-033 shape
       (the reported startup-succeeds behaviour) before the fix"
-    proof:
+    proof: 
+      tests/invariants/test_e2e_environment_identity.py::test_preflight_refuses_a_reachable_schema_shaped_wrong_database_instance
     kind: e2e
     disposition: blocking
     required_by: developer-preview
     verified_sha:
   - claim: "on a gate-runner run, gate.py passes its resolved DSN and identity to the Playwright
       subprocess explicitly; the subprocess never re-derives them from ambient state"
-    proof:
+    proof: 
+      tests/harness/test_gate_browser_env_handoff.py::test_run_browser_qa_hands_off_its_own_resolved_dsn_explicitly
     kind: unit
     disposition: blocking
     required_by: developer-preview
@@ -103,7 +107,8 @@ surfaces:
   - claim: "the Python and TypeScript resolvers still render identical defaults (existing
       parity invariant unchanged) and the preflight's printed precedence level matches Settings'
       documented order"
-    proof:
+    proof: 
+      tests/invariants/test_database_identity_parity.py::test_python_and_a_reimplemented_ts_algorithm_agree_on_sample_input
     kind: unit
     disposition: blocking
     required_by: developer-preview

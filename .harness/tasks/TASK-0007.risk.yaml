@@ -11,7 +11,7 @@ surfaces:
     property_author: "phase2-defects-planner (fable-5, session b237b9c3)"
     authored_at: "2026-08-28T06:30:00Z"
     independent_approver: {}
-    implementation_started_at:
+    implementation_started_at: '2026-08-28T07:30:00Z'
 
   actors:
     matrix:
