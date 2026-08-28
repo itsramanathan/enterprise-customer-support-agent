@@ -17,15 +17,23 @@ runner ever writes it except `activate_version`'s own CAS.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
+from enterprise_support_agent.adapters.knowledge.errors import (
+    IngestionFailureInjected,
+    IngestionFailureKind,
+    translate,
+)
 from enterprise_support_agent.api.repository import IngestionJobRow, KnowledgeSourceRow, SourceVersionRow
 from enterprise_support_agent.domain.knowledge import ChunkingOptions, IngestionJob
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
 
-_MAX_ERROR_MESSAGE_CHARS = 500
+__all__ = ["IngestionFailureInjected", "InlineIngestionRunner"]
+
+logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
 
 
 class _RepositoryForIngestion(Protocol):
@@ -86,25 +94,6 @@ class _RepositoryForIngestion(Protocol):
         actor_user_id: uuid.UUID,
         request_id: str,
     ) -> bool: ...
-
-
-class IngestionFailureInjected(RuntimeError):
-    """Raised deliberately when the runner is constructed with
-    `fail_injected=True` (wired from `Settings.
-    knowledge_ingestion_failure_injection`, refused outside
-    `ENVIRONMENT=development|test` at `Settings` construction — see
-    `api/config.py`'s module docstring). Caught by `run()` the same as
-    any other pipeline-stage failure: this is the injectable seam a
-    transport-failure journey (§10) selects, not a special code path."""
-
-
-def _user_visible_error(exc: BaseException) -> str:
-    """§2: `IngestionJob.error` is "user-visible; never a stack trace".
-    Falls back to the exception's class name when `str(exc)` is empty
-    (e.g. a bare `RuntimeError()`) so the job never ends up with a blank
-    error on a real failure."""
-    message = str(exc).strip() or exc.__class__.__name__
-    return message[:_MAX_ERROR_MESSAGE_CHARS]
 
 
 @dataclass
@@ -195,14 +184,24 @@ class InlineIngestionRunner:
             if not activated:
                 await self.repository.mark_job_failed(
                     job_id,
-                    error="activation lost",
+                    error=translate(IngestionFailureKind.ACTIVATION_LOST, self.request_id),
                     actor_user_id=self.actor_user_id,
                     request_id=self.request_id,
                 )
         except Exception as exc:  # noqa: BLE001 - §2: every pipeline-stage failure marks the job failed
+            # §8 / TASK-0008 (P2-037): the diagnostic (exc, class, traceback)
+            # goes ONLY to the log, keyed by request id; the persisted job
+            # error is always the closed translation table's text (never
+            # str(exc)) — see adapters/knowledge/errors.py.
+            logger.exception(
+                "ingestion job %s failed (%s)",
+                job_id,
+                type(exc).__name__,
+                extra={"request_id": self.request_id},
+            )
             await self.repository.mark_job_failed(
                 job_id,
-                error=_user_visible_error(exc),
+                error=translate(exc, self.request_id),
                 actor_user_id=self.actor_user_id,
                 request_id=self.request_id,
             )
