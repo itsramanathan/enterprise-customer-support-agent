@@ -72,7 +72,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
   - claim: "a lan-peer cannot reach postgres, redis, the api or the frontend by default —
       every `ports:` entry in docker-compose.yml names a host interface and the default renders
       to 127.0.0.1"
@@ -81,7 +81,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
   - claim: "an operator-opt-in bind variable per service widens exposure deliberately and
       is documented in .env.example; a published port without host interface never lets the
       invariant passes-check succeed — it fails, with discovery of `ports:` entries asserted
@@ -91,9 +91,9 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
 
 production_impacting: false
 
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:34:20.893382+00:00"
+updated_at: "2026-08-28T07:26:37.435832+00:00"

@@ -76,7 +76,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
   - claim: "for a direct-playwright-runner, the e2e preflight computes the same identity over
       its own connection and refuses when it differs from the API's, naming both identities
       and the precedence level that produced its DSN — specs never execute against a mismatched
@@ -86,7 +86,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
   - claim: "a stale-or-mismatched-environment or an unreachable supplied target is refused,
       not replaced by a default — the suite never starts; reproduced first as the P2-033 shape
       (the reported startup-succeeds behaviour) before the fix"
@@ -95,7 +95,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
   - claim: "on a gate-runner run, gate.py passes its resolved DSN and identity to the Playwright
       subprocess explicitly; the subprocess never re-derives them from ambient state"
     proof: 
@@ -103,7 +103,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
   - claim: "the Python and TypeScript resolvers still render identical defaults (existing
       parity invariant unchanged) and the preflight's printed precedence level matches Settings'
       documented order"
@@ -112,9 +112,9 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
 
 production_impacting: false
 
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-28T06:34:18.358694+00:00"
+updated_at: "2026-08-28T07:26:35.016029+00:00"
