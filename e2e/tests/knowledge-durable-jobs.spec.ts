@@ -104,10 +104,17 @@ test("api-restart || running job: a builder's train survives `docker compose res
     );
     expect(enqueued.status()).toBe(202);
     job = ((await enqueued.json()) as { job: JobBody }).job;
-    // The 202 response body itself IS the "a job row exists as queued, committed by the API"
-    // proof — an extra GET here would only widen the enqueue-to-restart window and bias this
-    // test toward the weak interleaving (worker claims well before the restart even starts).
     expect(job.status).toBe("queued");
+
+    // Existence check, not the interleaving check (that's the started_at-vs-restartAt
+    // comparison below): proves the row was actually committed and readable through the
+    // STILL-PRE-RESTART api process, before this test does anything to the API at all —
+    // otherwise a later 404 post-restart could just as easily mean "the row never existed"
+    // as "the row didn't survive the process boundary".
+    const preRestartRead = await preRestartApi.get(
+      `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/jobs/${job.id}`,
+    );
+    expect(preRestartRead.status(), "the job row must exist (never 404) before the restart").toBe(200);
   } finally {
     // The old context's keep-alive sockets belong to the `app` process this test is about to
     // kill; dropping it here (rather than reusing it after the restart) avoids a stale-socket

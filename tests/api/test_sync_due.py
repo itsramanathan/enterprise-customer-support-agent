@@ -38,9 +38,24 @@ from enterprise_support_agent.api.seed import SYSTEM_USER_ID
 from enterprise_support_agent.knowledge import sync_due
 from enterprise_support_agent.knowledge.sync_scheduler import seconds_until_next
 
+from tests.invariants.test_knowledge_api_never_executes_jobs import (
+    test_sync_due_and_sync_scheduler_import_no_stage_code as _invariant_import_check,
+)
+
 from .conftest import infra_repository
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_module_imports_no_stage_code() -> None:
+    """TASK-0010 group (g): the "these two modules never import stage code"
+    claim lives in exactly one place — `tests/invariants/
+    test_knowledge_api_never_executes_jobs.py`'s AST import scan (group
+    (d)). This test keeps the ORIGINAL name in ITS ORIGINAL FILE as a thin
+    delegate to that one implementation, so a caller running only
+    `tests/api/test_sync_due.py` still gets this coverage without a second
+    copy of the ast-walk logic drifting out of sync with the invariant's."""
+    _invariant_import_check()
 
 
 # --- seconds_until_next --------------------------------------------------
