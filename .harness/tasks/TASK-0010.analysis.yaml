@@ -141,6 +141,15 @@ impact:
   - path: tests/api/test_ingestion_activation.py
     role: sibling
     in_scope: true
+  # group (a) review, 2026-08-28: two sites the proposal missed —
+  # the immutability MANIFEST must register 0008's hash, and the domain
+  # status test pins the widened Literal.
+  - path: tests/harness/test_migration_immutability.py
+    role: sibling
+    in_scope: true
+  - path: tests/domain/test_knowledge_domain_status.py
+    role: sibling
+    in_scope: true
   # --- invariants and discovery ---
   - path: tests/invariants/test_knowledge_activation_atomicity.py
     role: primary

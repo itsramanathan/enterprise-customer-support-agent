@@ -61,6 +61,8 @@ predicted_files:
 - tests/api/conftest.py
 - tests/adapters/test_ingestion_runner.py
 - tests/api/test_ingestion_activation.py
+- tests/harness/test_migration_immutability.py
+- tests/domain/test_knowledge_domain_status.py
 - tests/invariants/test_knowledge_activation_atomicity.py
 - tests/invariants/test_knowledge_job_stages_idempotent.py
 - tests/invariants/test_knowledge_api_never_executes_jobs.py
