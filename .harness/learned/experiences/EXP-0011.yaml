@@ -1,0 +1,68 @@
+id: EXP-0011
+scope:
+  repo: enterprise-customer-support-agent
+  area: harness-operation
+  files:
+  - tools/harness/check.py
+  - tools/harness/gate.py
+  - tools/harness/retrieve.py
+trigger:
+  when:
+  - a script or agent sets a task status (verified/complete) after running gates
+  - a gate fails once and passes on re-run
+  - a ledger tool prints output but the expected field is absent afterwards
+  - a new status or field is added to the ledger vocabulary
+mistake: >
+  The defect-batch endgame script promoted four tasks to `complete`
+  unconditionally after running their gates; TASK-0007's browser_qa had
+  failed. check.py reported zero findings because status entailment only
+  inspected `verified`, so the wrong status survived until a human read the
+  log. The failing spec's diagnostic was also gone: the gate keeps the first
+  4 KB of Playwright output and the next run overwrote test-results. And a
+  reconciliation block for TASK-0006 had silently never been written because
+  `retrieve reconcile` crashed on a prose `contracts_touched` entry that YAML
+  parsed as a mapping — nothing checked the field's shape.
+root_cause: >
+  Three instances of one shape: a mechanism was trusted instead of a check.
+  The script trusted itself to promote; the entailment check trusted that
+  `complete` implied `verified` had been checked; the reconcile step trusted
+  that "printed output" meant "wrote the record". Each gap was invisible
+  because the artefact that would have exposed it (the gate exit code, the
+  failure text, the reconciliation key) was discarded or never inspected.
+correct_rule: >
+  Promote a status only from the gate's own exit status, never
+  unconditionally, and treat check.py as the net rather than the mechanism.
+  Every status that is a superset of another must be entailment-checked for
+  the superset too (fix 17). Any evidence writer must keep the tail of the
+  output and preserve failure artefacts durably before the next run can
+  overwrite them (fix 18-A). Any ledger field a tool consumes must be shape-
+  linted, and the tool must refuse legibly, not crash (fix 18-B). After a
+  one-off failure, capture the failing test's name in the same command that
+  reran the suite — a bare "1 failed" line is not evidence.
+required_check: >
+  tests/harness/test_check.py::test_entailment_flags_complete_with_a_failed_required_gate
+  and ::test_entailment_flags_complete_with_no_reconciliation_block stay green;
+  gate.py's failure-artefact tests (fix 18-A) and retrieve.py's MalformedFieldError
+  tests (fix 18-B) stay green; endgame scripts promote only inside an
+  `if [ $rc -eq 0 ]` branch.
+example_fix: "fix 17 (e691f81/fccd49c), fix 18 (c1de0e8/523a610, 2ca478a/ca51687); TASK-0007
+  reset to gated in 7369df2 and re-gated on a clean environment"
+confidence: high
+times_prevented: 0
+preconditions:
+- a ledger whose statuses are derived from gate records and validated by a separate 
+  checker
+not_applicable_when:
+- statuses are computed by the checker itself and never hand- or script-set
+expires_when:
+- check.py derives status instead of validating a hand-set one (then the promotion rule 
+  is moot; keep the evidence and shape rules)
+last_verified_sha: ca51687
+risk_tags:
+- harness
+- evidence
+- status-entailment
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
