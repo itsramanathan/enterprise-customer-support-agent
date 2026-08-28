@@ -1,0 +1,367 @@
+"""Analysis-before-change: `new` / `lint` / `sync` over per-task
+`.harness/tasks/TASK-NNNN.analysis.yaml` records (fix 16 U1,
+docs/harness-fixes/16-analysis-before-change.md, schema in
+`.harness/tasks/ANALYSIS-SCHEMA.yaml`).
+
+    python3 -m tools.harness.analysis new TASK-0004 --tier full --kind feature
+    python3 -m tools.harness.analysis lint TASK-0004
+    python3 -m tools.harness.analysis sync TASK-0004 [--dry-run]
+
+The harness proves code was tested and reviewed; it does not prove anyone
+understood WHY a change was needed or WHERE ELSE the same change belongs
+before the first line was written. This module is the write/lint/derive
+surface for that record — the mechanical entailment (a task's first
+non-attestation commit refused without a complete, attested analysis; a
+task's commits must touch every declared in-scope site) is check.py's job
+in later units (U2-U5), not this one. This unit only writes, lints for
+completeness, and derives `predicted_files`.
+
+`exempt` and `cosmetic` tiers never get an analysis file at all — `new`
+refuses for both (see ANALYSIS-SCHEMA.yaml's "Applicability" section).
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from tools.harness._cli_ids import non_blank_id
+from tools.harness._store import DEFAULT_HARNESS_DIR, load_yaml, write_yaml_atomic
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+TIERS = ("exempt", "cosmetic", "light", "full")
+NO_FILE_TIERS = ("exempt", "cosmetic")
+KINDS = ("defect", "design_change", "feature")
+
+_PLACEHOLDER_MARK = "PLACEHOLDER"
+
+
+def _tasks_dir(harness_dir: Path) -> Path:
+    return harness_dir / "tasks"
+
+
+def _analysis_path(harness_dir: Path, task_id: str) -> Path:
+    return _tasks_dir(harness_dir) / f"{task_id}.analysis.yaml"
+
+
+def _task_path(harness_dir: Path, task_id: str) -> Path:
+    return _tasks_dir(harness_dir) / f"{task_id}.yaml"
+
+
+# --------------------------------------------------------------------------
+# new
+# --------------------------------------------------------------------------
+
+
+def build_skeleton(task_id: str, *, tier: str, kind: str) -> dict[str, Any]:
+    """The placeholder-filled skeleton `new` writes. `kind: defect` forces
+    `tier: full` regardless of what was requested — per the plan, a defect
+    is unconditionally full-tier."""
+    if kind == "defect":
+        tier = "full"
+
+    now = datetime.now(timezone.utc).isoformat()
+    return {
+        "id": task_id,
+        "tier": tier,
+        "kind": kind,
+        "why": {
+            "statement": f"{_PLACEHOLDER_MARK} — root cause (defect) or motivation (feature/design_change)",
+            "evidence": [],
+            "reproduction": (
+                f"{_PLACEHOLDER_MARK} — RED test nodeid that reproduces the defect"
+                if kind == "defect"
+                else None
+            ),
+        },
+        "class": f"{_PLACEHOLDER_MARK} — the general pattern this change belongs to, not the instance",
+        "impact": {
+            "sites": [],
+            "contracts": [],
+            "invariants_affected": [],
+            "adrs": [],
+            "sole_instance": False,
+            "sole_instance_reason": None,
+        },
+        "strategy": (
+            f"{_PLACEHOLDER_MARK} — how the class is closed, not the instance" if tier == "full" else None
+        ),
+        "reviewer_attestation": {
+            "reviewer": None,
+            "head_sha": None,
+            "agreed": None,
+            "notes": None,
+        },
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def _cmd_new(args: argparse.Namespace) -> int:
+    harness_dir: Path = args.harness_dir
+    task_id: str = args.task_id
+    tier: str = args.tier
+    kind: str = args.kind
+
+    if tier not in TIERS:
+        print(f"refuse: --tier {tier!r} is not one of {TIERS}", file=sys.stderr)
+        return 1
+    if kind not in KINDS:
+        print(f"refuse: --kind {kind!r} is not one of {KINDS}", file=sys.stderr)
+        return 1
+    if tier in NO_FILE_TIERS:
+        print(
+            f"refuse: tier '{tier}' carries no analysis file by design — "
+            f"'{tier}' tasks are exempt from analysis-before-change "
+            f"(see ANALYSIS-SCHEMA.yaml's Applicability section). Nothing written.",
+            file=sys.stderr,
+        )
+        return 1
+
+    path = _analysis_path(harness_dir, task_id)
+    if path.exists():
+        print(f"refuse: {path} already exists — new never overwrites", file=sys.stderr)
+        return 1
+
+    task_path = _task_path(harness_dir, task_id)
+    if not task_path.exists():
+        print(f"refuse: no task file at {task_path}", file=sys.stderr)
+        return 1
+
+    skeleton = build_skeleton(task_id, tier=tier, kind=kind)
+    write_yaml_atomic(path, skeleton)
+    print(f"[new] wrote {path} (tier={skeleton['tier']}, kind={skeleton['kind']})")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# lint
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.message}"
+
+
+def _is_placeholder(value: Any) -> bool:
+    return isinstance(value, str) and _PLACEHOLDER_MARK in value
+
+
+def _is_blank(value: Any) -> bool:
+    return not isinstance(value, str) or not value.strip()
+
+
+def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
+    """Return every completeness finding for one analysis record. Empty
+    list = clean. Never raises on a structurally short document — every
+    lookup below is defensive (`or {}` / `or []`) so a document missing a
+    whole section reports as findings, not a crash; `analysis.py` is meant
+    to be run against an incomplete, in-progress file."""
+    findings: list[Finding] = []
+
+    tier = doc.get("tier")
+    kind = doc.get("kind")
+
+    # --- placeholder / empty prose fields ----------------------------------
+    why = doc.get("why") or {}
+    statement = why.get("statement")
+    if _is_placeholder(statement):
+        findings.append(Finding("placeholder_field", "why.statement still contains PLACEHOLDER"))
+    elif _is_blank(statement):
+        findings.append(Finding("empty_block", "why.statement is empty"))
+
+    cls = doc.get("class")
+    if _is_placeholder(cls):
+        findings.append(Finding("placeholder_field", "class still contains PLACEHOLDER"))
+    elif _is_blank(cls):
+        findings.append(Finding("empty_block", "class is empty"))
+
+    # --- impact.sites --------------------------------------------------------
+    impact = doc.get("impact") or {}
+    sites = impact.get("sites") or []
+    sole_instance = bool(impact.get("sole_instance"))
+    sole_instance_reason = impact.get("sole_instance_reason")
+
+    if not sites and not sole_instance:
+        findings.append(
+            Finding(
+                "sites_empty",
+                "impact.sites is empty and sole_instance is not true — a class was named "
+                "but nowhere was said to hold it",
+            )
+        )
+    if sole_instance and _is_blank(sole_instance_reason):
+        findings.append(
+            Finding(
+                "sole_instance_without_reason",
+                "impact.sole_instance is true but impact.sole_instance_reason is empty",
+            )
+        )
+
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+        if site.get("in_scope") is False and _is_blank(site.get("reason")):
+            findings.append(
+                Finding(
+                    "site_out_of_scope_without_reason",
+                    f"site '{site.get('path')}' has in_scope: false with no reason",
+                )
+            )
+
+    # --- tier-gated requirements ---------------------------------------------
+    if tier == "full":
+        strategy = doc.get("strategy")
+        if _is_placeholder(strategy) or _is_blank(strategy):
+            findings.append(Finding("full_missing_strategy", "tier: full requires a non-empty strategy"))
+        if not (impact.get("adrs") or []):
+            findings.append(Finding("full_missing_adrs", "tier: full requires a non-empty impact.adrs"))
+
+    # --- defect kind -----------------------------------------------------------
+    if kind == "defect":
+        if tier != "full":
+            findings.append(
+                Finding("defect_tier_not_full", f"kind: defect requires tier: full, got tier: {tier!r}")
+            )
+        reproduction = why.get("reproduction")
+        if _is_placeholder(reproduction) or _is_blank(reproduction):
+            findings.append(
+                Finding("defect_missing_reproduction", "kind: defect requires a non-empty why.reproduction")
+            )
+
+    # --- reviewer attestation: must be null at lint time ------------------------
+    attestation = doc.get("reviewer_attestation") or {}
+    if any(v is not None for v in attestation.values()):
+        findings.append(
+            Finding(
+                "attestation.hand_written",
+                "reviewer_attestation carries a value at lint time — it must be null; only "
+                "review.py --attest-analysis may write it",
+            )
+        )
+
+    return findings
+
+
+def _cmd_lint(args: argparse.Namespace) -> int:
+    path = _analysis_path(args.harness_dir, args.task_id)
+    if not path.exists():
+        print(f"refuse: no analysis file at {path}", file=sys.stderr)
+        return 1
+    doc = load_yaml(path)
+    findings = lint_analysis(doc)
+    if not findings:
+        print(f"[lint] {path}: clean")
+        return 0
+    print(f"[lint] {path}: {len(findings)} finding(s)")
+    for finding in findings:
+        print(f"  - {finding}")
+    return 1
+
+
+# --------------------------------------------------------------------------
+# sync
+# --------------------------------------------------------------------------
+
+
+def in_scope_paths(doc: dict[str, Any]) -> list[str]:
+    impact = doc.get("impact") or {}
+    sites = impact.get("sites") or []
+    return [s["path"] for s in sites if isinstance(s, dict) and s.get("in_scope") and s.get("path")]
+
+
+def _cmd_sync(args: argparse.Namespace) -> int:
+    harness_dir: Path = args.harness_dir
+    task_id: str = args.task_id
+
+    analysis_path = _analysis_path(harness_dir, task_id)
+    if not analysis_path.exists():
+        print(f"refuse: no analysis file at {analysis_path}", file=sys.stderr)
+        return 1
+    doc = load_yaml(analysis_path)
+    derived = in_scope_paths(doc)
+
+    task_path = _task_path(harness_dir, task_id)
+    if not task_path.exists():
+        print(f"refuse: no task file at {task_path}", file=sys.stderr)
+        return 1
+
+    task = load_roundtrip(task_path)
+    current = list(task.get("predicted_files") or [])
+
+    added = [p for p in derived if p not in current]
+    removed = [p for p in current if p not in derived]
+
+    print(f"[sync] {task_id}: predicted_files derived from {len(derived)} in-scope site(s)")
+    for p in added:
+        print(f"  + {p}")
+    for p in removed:
+        print(f"  - {p}")
+    if not added and not removed:
+        print("  (no change)")
+
+    if not args.dry_run:
+        task["predicted_files"] = derived
+        dump_roundtrip(task_path, task)
+    else:
+        print("  (--dry-run: not written)")
+
+    return 0
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+
+def _add_harness_dir(p: argparse.ArgumentParser) -> None:
+    # Attached to each SUBparser, not the top-level parser: argparse only
+    # accepts a flag positioned after its own parser's options, and every
+    # test in this suite (matching risk.py's/check.py's own CLI usage)
+    # passes `--harness-dir` after the subcommand token
+    # (`sync TASK-0004 --harness-dir ...`), which only the subparser sees.
+    p.add_argument("--harness-dir", type=Path, default=DEFAULT_HARNESS_DIR, help="Path to the .harness directory.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    new_p = sub.add_parser("new", help="write a placeholder analysis skeleton for a task")
+    new_p.add_argument("task_id", type=non_blank_id)
+    new_p.add_argument("--tier", choices=TIERS, default="light")
+    new_p.add_argument("--kind", choices=KINDS, default="feature")
+    _add_harness_dir(new_p)
+    new_p.set_defaults(func=_cmd_new)
+
+    lint_p = sub.add_parser("lint", help="check an analysis file for completeness")
+    lint_p.add_argument("task_id", type=non_blank_id)
+    _add_harness_dir(lint_p)
+    lint_p.set_defaults(func=_cmd_lint)
+
+    sync_p = sub.add_parser("sync", help="derive predicted_files from in-scope impact.sites")
+    sync_p.add_argument("task_id", type=non_blank_id)
+    sync_p.add_argument("--dry-run", action="store_true", help="report the diff but don't write")
+    _add_harness_dir(sync_p)
+    sync_p.set_defaults(func=_cmd_sync)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except DuplicateKeyError as exc:
+        print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
