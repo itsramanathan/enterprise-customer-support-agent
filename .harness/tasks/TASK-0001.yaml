@@ -41,46 +41,53 @@ agent: orchestrator (multi-agent Phase 0 build + background security review)
 gates:
   developer_loop:
     status: pass
-    base_sha: 479cc1e7de83ae105a02ffe6d49612e91124dccf
-    head_sha: 479cc1e7de83ae105a02ffe6d49612e91124dccf
+    base_sha: 0db2e10259b12cdd6db5f66679dfcde548a02ddc
+    head_sha: 0db2e10259b12cdd6db5f66679dfcde548a02ddc
     tree_clean: true
     command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
       src tools/harness tests; npm run lint; npm run typecheck; npm run test
     evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
-      [  8%]\n........................................................................ [ 16%]\n\
-      ........................................................................ [ 25%]\n........................................................................
-      [ 33%]\n........................................................................ [ 42%]\n\
-      ........................................................................ [ 50%]\n........................................................................
-      [ 59%]\n........................................................................ [ 67%]\n\
-      ........................................................................ [ 76%]\n........................................................................
-      [ 84%]\n........................................................................ [ 93%]\n\
-      .........................................................                [100%]\n===============================
-      warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      [  7%]\n........................................................................ [ 14%]\n\
+      ........................................................................ [ 22%]\n........................................................................
+      [ 29%]\n........................................................................ [ 36%]\n\
+      ........................................................................ [ 44%]\n........................................................................
+      [ 51%]\n........................................................................ [ 58%]\n\
+      ........................................................................ [ 66%]\n........................................................................
+      [ 73%]\n........................................................................ [ 80%]\n\
+      ........................................................................ [ 88%]\n........................................................................
+      [ 95%]\n...........................................                              [100%]\n\
+      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
       Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
       \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
       11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
-      4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      4 warnings\ntests/api/test_knowledge_sources.py: 8 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
       StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
-      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\n-- Docs:
-      https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n849 passed, 22 warnings
-      in 38.31s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness tests (cwd=.)\n\
-      exit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default the bodies
-      of untyped functions are not checked, consider using --check-untyped-defs  [annotation-unchecked]\n\
-      tests/harness/test_gate_fail_closed.py:289: note: By default the bodies of untyped functions
-      are not checked, consider using --check-untyped-defs  [annotation-unchecked]\nSuccess:
-      no issues found in 188 source files\n\n\n$ npm run lint (cwd=frontend)\nexit=0\n\n>
-      frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck (cwd=frontend)\nexit=0\n\n\
-      > frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run test (cwd=frontend)\nexit=0\n\
-      \n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11 /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
-      \n\n Test Files  7 passed (7)\n      Tests  29 passed (29)\n   Start at  18:16:57\n\
-      \   Duration  121ms (transform 200ms, setup 0ms, import 238ms, tests 36ms, environment
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      979 passed, 38 warnings in 37.36s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness
+      tests (cwd=.)\nexit=0\ntests/harness/test_gate_hermetic_binding.py:46: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 217 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  9 passed (9)\n      Tests  74 passed (74)\n   Start at  21:03:38\n\
+      \   Duration  137ms (transform 310ms, setup 0ms, import 369ms, tests 50ms, environment
       0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
-    evidence_digest: 4504d16caa5d44db83b932194735f1d1b2f23b8eb6ce25851bf91de27dd1437f
+    evidence_digest: e4060778fe1f437d52359d4d7e1d8aa5cbd39f4c8f6316719d9c5e48f5c53cca
     conditions:
     reviewer:
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-28T01:19:09.986921+00:00'
+    ran_at: '2026-08-28T04:04:30.060321+00:00'
     reason_code: proof_passed
   agentic_loop:
     status: pass
@@ -102,52 +109,61 @@ gates:
     ran_at: '2026-08-28T04:01:13.542802+00:00'
   browser_qa:
     status: pass
-    base_sha: 479cc1e7de83ae105a02ffe6d49612e91124dccf
-    head_sha: 479cc1e7de83ae105a02ffe6d49612e91124dccf
+    base_sha: 0db2e10259b12cdd6db5f66679dfcde548a02ddc
+    head_sha: 0db2e10259b12cdd6db5f66679dfcde548a02ddc
     tree_clean: true
     command: npx playwright test --headed --workers=1 
       (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e,
-      E2E_RUN_ID=6ccfc383)
-    evidence: "◇ injected env (2) from ../.env // tip: ◈ encrypted .env [www.dotenvx.com]\n\
-      e2e preflight: connected to localhost:55432/support_agent#b4e0c9c4\ne2e preflight: this
-      run's namespace is e2e-6ccfc383-*\n\nRunning 19 tests using 1 worker\n\n◇ injected env
-      (0) from ../.env // tip: ◈ encrypted .env [www.dotenvx.com]\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7
-      › adversarial: publish surface › publishing with an unsaved edit in the form publishes
-      the last-saved draft, not the dirty value (2.7s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
-      › adversarial: publish surface › navigating away mid-edit and back never lies about
-      the active published version (3.4s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
-      › adversarial: publish surface › archiving a published agent: the agents-list card and
-      Playground Overview agree nothing is live (3.4s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
-      › a freshly created agent card renders with correct text and non-collapsed layout (1.6s)\n\
+      E2E_RUN_ID=a1697d22)
+    evidence: "◇ injected env (2) from ../.env // tip: ⌘ override existing { override: true
+      }\ne2e preflight: connected to localhost:55432/support_agent#b4e0c9c4\ne2e preflight:
+      this run's namespace is e2e-a1697d22-*\n\nRunning 25 tests using 1 worker\n\n◇ injected
+      env (0) from ../.env // tip: ⌘ override existing { override: true }\n  ✓   1 [chromium]
+      › tests/adversarial-publish.spec.ts:21:7 › adversarial: publish surface › publishing
+      with an unsaved edit in the form publishes the last-saved draft, not the dirty value
+      (1.2s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7 › adversarial: publish
+      surface › navigating away mid-edit and back never lies about the active published version
+      (2.5s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7 › adversarial:
+      publish surface › archiving a published agent: the agents-list card and Playground Overview
+      agree nothing is live (976ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5 ›
+      a freshly created agent card renders with correct text and non-collapsed layout (714ms)\n\
       \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
       visible on the default page even when the workspace holds more agents than fit on one
-      page (33.7s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
-      reach the next page using only the keyboard (36.4s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
-      › paging through the list reaches every agent this test created, exactly once (33.6s)\n\
+      page (10.0s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (11.5s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (12.0s)\n\
       \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
-      its phase-labelled coming-next card (1.9s)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
-      › saving a draft never moves the active published version; publishing does (3.1s)\n\
+      its phase-labelled coming-next card (689ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (934ms)\n\
       \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
-      renders the not-found surface, not the agent's data (689ms)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:34:7
+      renders the not-found surface, not the agent's data (310ms)\n  ✓  11 [chromium] › tests/fixture-disposal.spec.ts:34:7
       › an agent created by a spec does not outlive the test that created it › creates an
-      agent, which exists while its owning test runs (1.6s)\n  ✓  12 [chromium] › tests/fixture-disposal.spec.ts:51:7
+      agent, which exists while its owning test runs (646ms)\n  ✓  12 [chromium] › tests/fixture-disposal.spec.ts:51:7
       › an agent created by a spec does not outlive the test that created it › and is gone
-      from the API once that test has ended (327ms)\n  ✓  13 [chromium] › tests/forged-cookie.spec.ts:14:5
-      › a forged session cookie is rejected in a single redirect hop, not a loop (178ms)\n\
-      \  ✓  14 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects
-      to /login, and signing in reaches /agents (1.1s)\n  ✓  15 [chromium] › tests/playground-empty-state.spec.ts:13:5
-      › Playground Overview shows the no-published-configuration empty state (2.0s)\n  ✓ \
-      \ 16 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent the fixture creates
-      is named within this run's namespace (1.6s)\n  ✓  17 [chromium] › tests/seed-dependence.spec.ts:47:5
-      › a declared requiresSeed mismatch throws, naming the seed and the mismatch, before
-      any test body could run (1.6s)\n  ✓  18 [chromium] › tests/seed-dependence.spec.ts:66:5
-      › a declared requiresSeed for a nonexistent id throws, naming the seed (8ms)\n  ✓  19
-      [chromium] › tests/seed-dependence.spec.ts:72:5 › an interrupted run's leaked agent
-      is recovered by the sweep (373ms)\ne2e teardown: run 6ccfc383 left nothing behind (0
-      leaked)\n\n  19 passed (2.2m)\n\n\n[conditions] row counts before -> after\n  tables
-      observed: 7\n  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n\
-      \    audit_events: 21536 -> 21640"
-    evidence_digest: 640ae61517c943e57d1b690b5ad869d69535c806ebc642fdf45bd70a05f96443
+      from the API once that test has ended (261ms)\n  ✓  13 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (205ms)\n\
+      \  ✓  14 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (1.0s)\n  ✓  15 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (268ms)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (325ms)\n  ✓  17 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (1.2s)\n  ✓  18 [chromium] › tests/knowledge-sources.spec.ts:88:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.1s)\n  ✓  19 [chromium] › tests/knowledge-sources.spec.ts:143:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (953ms)\n  ✓  20 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents
+      redirects to /login, and signing in reaches /agents (626ms)\n  ✓  21 [chromium] › tests/playground-empty-state.spec.ts:13:5
+      › Playground Overview shows the no-published-configuration empty state (750ms)\n  ✓\
+      \  22 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent the fixture creates
+      is named within this run's namespace (696ms)\n  ✓  23 [chromium] › tests/seed-dependence.spec.ts:47:5
+      › a declared requiresSeed mismatch throws, naming the\n... [truncated, 401 more chars]\n\
+      \n[conditions] row counts before -> after\n  tables observed: 11\n  CHANGED BY THIS
+      RUN (a suite that owns its fixtures leaves these equal):\n    audit_events: 24000 ->
+      24124"
+    evidence_digest: 96cfebdb575e58394d416fbae3ea40ee98457aa28271f35c5b01e32d42f956f5
     conditions:
       before:
         available: true
@@ -156,9 +172,13 @@ gates:
           agent_config_versions: 0
           agents: 2
           alembic_version: 1
-          audit_events: 21536
-          users: 1
-          workspace_memberships: 1
+          audit_events: 24000
+          ingestion_jobs: 2
+          knowledge_chunks: 2
+          knowledge_source_versions: 2
+          knowledge_sources: 2
+          users: 2
+          workspace_memberships: 2
           workspaces: 2
         fingerprint: localhost:55432/support_agent#b4e0c9c4
       after:
@@ -168,16 +188,20 @@ gates:
           agent_config_versions: 0
           agents: 2
           alembic_version: 1
-          audit_events: 21640
-          users: 1
-          workspace_memberships: 1
+          audit_events: 24124
+          ingestion_jobs: 2
+          knowledge_chunks: 2
+          knowledge_source_versions: 2
+          knowledge_sources: 2
+          users: 2
+          workspace_memberships: 2
           workspaces: 2
         fingerprint: localhost:55432/support_agent#b4e0c9c4
-      run_id: 6ccfc383
+      run_id: a1697d22
       api_base_url: http://localhost:8000
     reviewer:
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-28T01:19:09.986921+00:00'
+    ran_at: '2026-08-28T04:04:30.060321+00:00'
 commits:
 - 37f2bc6  # docs: map the 12 components and their 44 connections
 - 672f65d  # docs: add Python architecture blueprint
@@ -201,4 +225,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-28T04:01:13.542802+00:00'
+updated_at: '2026-08-28T04:04:30.060321+00:00'
