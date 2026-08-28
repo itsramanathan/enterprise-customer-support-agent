@@ -10,7 +10,7 @@ id: TASK-0006
 phase: 2
 title: "P2-033 — one resolved environment for the browser stack, with a database-instance
   identity check between the suite and the API"
-status: proposed
+status: in-progress
 user_outcome: "A developer or CI job that points the browser suite at a database that the
   running API is not using is refused before any spec runs, with a message naming both identities
   and which configuration level produced each. Every process in the browser stack (gate.py,
@@ -44,7 +44,7 @@ retrieval:
   skills:
   - verify-a-user-outcome
 worktree:
-agent:
+agent: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by fable-5
 gates:
   developer_loop:
     status: pending
