@@ -134,6 +134,22 @@ start, same fail-closed shape as `SESSION_SECRET`/`DEFAULT_AGENT_MODEL_ID`. A
 real provider is a new adapter plus a model id resolved through config; the
 name of any model never appears in Python or TypeScript.
 
+### 3.1 Amendment (2026-08-28): provider default
+
+**Decision, not an edit.** `KNOWLEDGE_EMBEDDING_PROVIDER` defaults to
+`deterministic` rather than refusing when unset. The fail-closed rule above
+exists to stop a *guessed model* reaching production; the deterministic
+provider is not a model, it is the offline baseline the plan (§10) calls a
+"reversible local default", and it is the only value that exists in this
+slice. `select_embedding_provider` still refuses any value that is not a
+registered provider (including an explicit empty string), which is the
+property that matters. When a real provider adapter lands, the default
+stays `deterministic` and production deployments must set the variable
+explicitly — that is the point at which "unset in production → refuse"
+should be added (same shape as the seeded identity provider's production
+refusal), and this amendment is the record that it was deferred, not
+forgotten.
+
 ## 4. Retrieval preview (read-only)
 
     POST .../knowledge/retrieval-preview  {query, limit?}  -> {chunks:[{chunk_id, text, score,
