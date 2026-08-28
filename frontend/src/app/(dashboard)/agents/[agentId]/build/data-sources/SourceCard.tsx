@@ -4,8 +4,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { ConfirmDialog } from "@/components/states/ConfirmDialog";
 import {
   activeVersionIndicator,
+  describeJobStatus,
   describeSourceStatus,
+  isJobTerminal,
   needsTraining,
+  shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "@/lib/knowledge-source-display";
 import {
@@ -13,7 +16,13 @@ import {
   buildUpdateTextSourcePayload,
 } from "@/lib/knowledge-form";
 import { IngestionJob, KnowledgeSource } from "@/lib/types";
-import { disableSourceAction, jobStatusAction, trainSourceAction, updateSourceAction } from "./actions";
+import {
+  disableSourceAction,
+  jobStatusAction,
+  refreshSourceAction,
+  trainSourceAction,
+  updateSourceAction,
+} from "./actions";
 import { SourceForm, SourceFormSubmitValue } from "./SourceForm";
 
 interface SourceCardProps {
@@ -22,7 +31,6 @@ interface SourceCardProps {
   canMutate: boolean;
 }
 
-const TERMINAL_JOB_STATUSES: IngestionJob["status"][] = ["succeeded", "failed"];
 const POLL_INTERVAL_MS = 1000;
 
 export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
@@ -32,6 +40,10 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Tracks the job id `refreshSourceAction` has already been fired for, so a terminal status
+  // observed repeatedly (e.g. the final poll tick right after the initial train response was
+  // already terminal) triggers exactly one refetch — see shouldRefreshOnJobUpdate.
+  const refreshedJobIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -41,6 +53,19 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
     };
   }, []);
 
+  // A derived view that depends on an async job's outcome must be refreshed when the job
+  // reaches a terminal state, not when the job is created — this is the single call site both
+  // the initial train response and every poll tick route through.
+  function refreshIfTerminal(latestJob: IngestionJob) {
+    if (shouldRefreshOnJobUpdate(latestJob, refreshedJobIdRef.current)) {
+      refreshedJobIdRef.current = latestJob.id;
+      void refreshSourceAction(agentId).catch(() => {
+        // Best-effort: a failed refresh leaves the card showing the last-known source state;
+        // the job status line above still reflects the true terminal outcome.
+      });
+    }
+  }
+
   function pollJob(jobId: string) {
     if (pollRef.current) {
       clearInterval(pollRef.current);
@@ -49,10 +74,11 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
       jobStatusAction(agentId, jobId)
         .then((latest) => {
           setJob(latest);
-          if (TERMINAL_JOB_STATUSES.includes(latest.status) && pollRef.current) {
+          if (isJobTerminal(latest.status) && pollRef.current) {
             clearInterval(pollRef.current);
             pollRef.current = null;
           }
+          refreshIfTerminal(latest);
         })
         .catch(() => {
           if (pollRef.current) {
@@ -69,7 +95,9 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
       try {
         const newJob = await trainSourceAction(agentId, source.id);
         setJob(newJob);
-        if (!TERMINAL_JOB_STATUSES.includes(newJob.status)) {
+        if (isJobTerminal(newJob.status)) {
+          refreshIfTerminal(newJob);
+        } else {
           pollJob(newJob.id);
         }
       } catch (cause) {
@@ -109,6 +137,7 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
 
   const { label: statusLabel, tone: statusTone } = describeSourceStatus(source.status);
   const jobStatus = job?.status ?? source.latest_job?.status ?? null;
+  const jobStatusDisplay = jobStatus ? describeJobStatus(jobStatus) : null;
   const errorText = job?.status === "failed" ? job.error ?? "Training failed." : sourceErrorText(source);
   const disabled = source.status === "disabled";
 
@@ -140,9 +169,12 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
         </p>
       ) : null}
 
-      {jobStatus ? (
-        <p className="source-card__job-status" data-testid="source-job-status">
-          Job: {jobStatus}
+      {jobStatusDisplay ? (
+        <p
+          className={`source-card__job-status source-card__job-status--${jobStatusDisplay.tone}`}
+          data-testid="source-job-status"
+        >
+          Job: {jobStatusDisplay.label}
         </p>
       ) : null}
 

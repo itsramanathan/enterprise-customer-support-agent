@@ -54,6 +54,19 @@ export async function jobStatusAction(agentId: string, jobId: string): Promise<I
   return job;
 }
 
+// A derived view that depends on an async job's outcome must be refreshed when the job reaches
+// a terminal state, not when the job is created (worker mode: `POST .../train` returns 202
+// while the job is still queued, so the `revalidatePath` inside trainSourceAction above refetches
+// too early to see the flip). The card calls this once, when its own poll loop or initial train
+// response observes a terminal status (`isJobTerminal`/`shouldRefreshOnJobUpdate` in
+// knowledge-source-display.ts) — after that, revalidating the whole page (rather than
+// re-fetching just this one source) keeps the card's badge/active-version AND the
+// board/retrieval-preview's view of the source list consistent with each other, both re-derived
+// from the same page.tsx `listSources` call.
+export async function refreshSourceAction(agentId: string): Promise<void> {
+  revalidatePath(PATH(agentId));
+}
+
 // Side-effect free (§4) — no revalidatePath, this never writes anything.
 export async function retrievalPreviewAction(
   agentId: string,

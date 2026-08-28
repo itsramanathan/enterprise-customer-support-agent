@@ -86,6 +86,12 @@ test("builder: data sources renders styled states with resolved backgrounds, at 
   // --- train -> active ---
   await row.getByTestId("source-train-button").click();
   await expect(row.getByTestId("source-job-status")).toHaveText(/Job: succeeded/, { timeout: 15_000 });
+  // The state text is the contract; the badge color is only derived from it once the async
+  // train job's terminal outcome has been reflected back into the source's own status (worker
+  // mode: `Job: succeeded` can render before the card has refetched the source that flips its
+  // badge to "Active" — see SourceCard.tsx's refreshIfTerminal). Assert the state transition
+  // before reading the computed color it drives.
+  await expect(stagedBadge).toHaveText(/active/i);
   const activeBg = await stagedBadge.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(activeBg, "active status badge must have a resolved background distinct from staged").not.toBe(
     "rgba(0, 0, 0, 0)",

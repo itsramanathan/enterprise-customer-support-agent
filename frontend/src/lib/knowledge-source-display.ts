@@ -1,4 +1,4 @@
-import { KnowledgeSource, KnowledgeSourceStatus } from "./types";
+import { IngestionJob, IngestionJobStatus, KnowledgeSource, KnowledgeSourceStatus } from "./types";
 
 /**
  * Renders the already-derived `Source.status` (docs/specs/phase2-contracts.md §6: "derived,
@@ -56,4 +56,47 @@ export function needsTraining(source: KnowledgeSource): boolean {
     return false;
   }
   return source.latest_version.id !== source.active_version?.id;
+}
+
+// §11.1/§11.4: `superseded` widens the terminal set — a queued job superseded by a newer train
+// is terminal and pollable, never left running forever. Exported as the single source of truth
+// so a card/board never carries its own component-local terminal-status constant that can drift
+// from the contract.
+export const JOB_TERMINAL_STATUSES: readonly IngestionJobStatus[] = ["succeeded", "failed", "superseded"];
+
+export function isJobTerminal(status: IngestionJobStatus): boolean {
+  return JOB_TERMINAL_STATUSES.includes(status);
+}
+
+/**
+ * Renders a job status as a label/tone pair. Deliberately keeps the raw lowercase wording for
+ * queued/running/succeeded/failed — e2e specs match job-status text against those exact strings
+ * (`/Job: succeeded/`, etc.) — and only special-cases `superseded`: it is a normal outcome of a
+ * newer train winning a race, not a failure, so it reads as "Superseded" with a neutral tone
+ * rather than the raw enum value or a danger tone that would read as an error.
+ */
+const JOB_STATUS_DISPLAY: Record<IngestionJobStatus, { label: string; tone: StatusTone }> = {
+  queued: { label: "queued", tone: "neutral" },
+  running: { label: "running", tone: "info" },
+  succeeded: { label: "succeeded", tone: "success" },
+  failed: { label: "failed", tone: "danger" },
+  superseded: { label: "Superseded", tone: "neutral" },
+};
+
+export function describeJobStatus(status: IngestionJobStatus): { label: string; tone: StatusTone } {
+  return JOB_STATUS_DISPLAY[status];
+}
+
+/**
+ * "On terminal -> refresh exactly once" as a pure, testable decision (no jsdom/@testing-library
+ * in this project, so a component test isn't available): the card calls this on every job
+ * update it observes (the initial train response, and each poll tick) and only the FIRST time a
+ * given job id is observed terminal should it trigger a refetch of the source. `refreshedJobId`
+ * is the caller's record of the last job id it already refreshed for.
+ */
+export function shouldRefreshOnJobUpdate(
+  latestJob: Pick<IngestionJob, "id" | "status">,
+  refreshedJobId: string | null,
+): boolean {
+  return isJobTerminal(latestJob.status) && refreshedJobId !== latestJob.id;
 }

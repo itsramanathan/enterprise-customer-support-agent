@@ -68,16 +68,36 @@ test("a transport failure injected mid-train surfaces as a failed job with a vis
       { data: { inject_failure: true } },
     );
     expect(injected.status()).toBe(202);
-    const injectedBody = (await injected.json()) as { job: { status: string; error: string | null } };
-    expect(injectedBody.job.status).toBe("failed");
-    expect(injectedBody.job.error).toBeTruthy();
+    let injectedJob = ((await injected.json()) as { job: { id: string; status: string; error: string | null } })
+      .job;
+
+    // TASK-0010: worker mode runs the injected failure asynchronously — the 202 response's job
+    // is `queued`, not yet `failed` (the inline runner used to make this synchronous only by
+    // coincidence). Poll the job to terminal, mirroring the UI's own poll-to-terminal contract,
+    // before asserting on its outcome; every assertion below is unchanged from before.
+    await expect
+      .poll(
+        async () => {
+          const jobResp = await api.get(
+            `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/jobs/${injectedJob.id}`,
+          );
+          expect(jobResp.ok()).toBeTruthy();
+          injectedJob = ((await jobResp.json()) as { job: { id: string; status: string; error: string | null } })
+            .job;
+          return injectedJob.status;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe("failed");
+
+    expect(injectedJob.error).toBeTruthy();
     // TASK-0008 (P2-037): the persisted error is a translated, closed-set
     // sentence plus a support code — never the raw internal exception
     // text (the injected failure's message used to name the env var that
     // triggers it, KNOWLEDGE_INGESTION_FAILURE_INJECTION, directly).
-    expect(injectedBody.job.error).toContain("simulated failure for testing");
-    expect(injectedBody.job.error).toMatch(/Support code: [0-9a-f-]{8,}/);
-    expect(injectedBody.job.error).not.toContain("KNOWLEDGE_INGESTION_FAILURE_INJECTION");
+    expect(injectedJob.error).toContain("simulated failure for testing");
+    expect(injectedJob.error).toMatch(/Support code: [0-9a-f-]{8,}/);
+    expect(injectedJob.error).not.toContain("KNOWLEDGE_INGESTION_FAILURE_INJECTION");
   } finally {
     await api.dispose();
   }
