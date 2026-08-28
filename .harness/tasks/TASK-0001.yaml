@@ -92,21 +92,20 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: 0ccc67654280093293c30f8450e70770a53160b6
+    head_sha: c284d92870158eb38349f9f9246a7cef9c3e6f15
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..0ccc676 --reviewer 
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..c284d92 --reviewer 
       reviewer-fable (fable-5, session b237b9c3)
-    evidence: "Re-verdict after TASK-0004 landed: product diff since the prior pass verdict
-      reviewed group by group (see TASK-0004.agentic_loop evidence); this task's certified
-      behaviour is unchanged except the shared prerequisites TASK-0004 deliberately closed
-      (asyncpg pool replacing per-call connections, verify_session fail-closed on non-UUID
-      user_id), both RED-first with their own proofs; full suite 979 passed, mypy clean at
-      0ccc676."
-    evidence_digest: 694880c6bed908c490fb69866d525c59fb0d6aa73e305c4206f209cab80739a6
-    diff_sha256: 15446d0fdf38a9add381cd5ca99464cbeda1cb573b2d201f8af52563da49872d
+    evidence: "Re-verdict after the P2 defect batch (TASK-0006..0009): product diff since
+      the prior pass verdict reviewed per task (see those tasks' agentic_loop evidence); this
+      task's certified behaviour is unchanged except where a batch task deliberately closed
+      a shared class (compose loopback binds, log correlation, design-layer coverage of Phase
+      1 classnames), each RED-first with its own proofs; full suite and mypy green at HEAD."
+    evidence_digest: 3fd5e0f523b09a7ad7e81c02efe358b3c9dae9a901be8902d6300a31946ec1e2
+    diff_sha256: 2084d143aace0de44914b7a2f4770728b00fb707682eb0846b1f1338f9223bca
     reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-28T04:01:13.542802+00:00'
+    ran_at: '2026-08-28T06:35:00.032268+00:00'
   browser_qa:
     status: pass
     base_sha: 0db2e10259b12cdd6db5f66679dfcde548a02ddc
@@ -225,4 +224,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-28T04:04:30.060321+00:00'
+updated_at: '2026-08-28T06:35:00.032268+00:00'
