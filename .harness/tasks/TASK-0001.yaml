@@ -85,18 +85,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: 5582fab23ff1fc1439b2979c943cb8f6368c7342
+    head_sha: 94b8d5a41163addb294599f5425d8c17120bed6c
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..5582fab --reviewer 
-      reviewer-0005 (sonnet, session d1c5c98a)
-    evidence: 'Post-harness-hardening re-review (fixes 01-15): diff 37f2bc6..5582fab read;
-      each fix reviewed RED/GREEN by team-lead; 822 tests, mypy (gate target) clean, risk
-      verify 13/13.'
-    evidence_digest: e3ed3a46774e047d188d3be28a80207a5cb2ade9c5e00b74bf6ace33360b3789
-    diff_sha256: dff96eb49271496519c435deefd8136ceded2835c2b01d72d19cac5b0d256d9d
-    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..94b8d5a --reviewer 
+      reviewer-fable (fable-5, session b237b9c3)
+    evidence: 'Post-fix16-U1 re-review: incremental diff since the previous verdict (5582fab..94b8d5a)
+      read in full — tools/harness/analysis.py (new/lint/sync; unused import load_strict_file
+      noted, non-blocking), .harness/tasks/ANALYSIS-SCHEMA.yaml (null-scalar normalisation
+      for byte-identical round-trip), .gitignore, docs/harness-fixes/16-*, docs/harness-rca,
+      dreams. Zero changes under src/, frontend/, e2e/, migrations/ since the prior pass verdict
+      (git diff --stat e547f7e..94b8d5a -- src frontend e2e migrations is empty); product
+      behaviour this task certifies is unchanged. Re-ran: pytest 849 passed, tests/harness
+      597 passed, mypy clean.'
+    evidence_digest: c8373a52ea50cf3d1ac4578208dc29ad6afb45d4c64ee9759b1b8a5370ce79b9
+    diff_sha256: 4b3b7044b17beb437be63230d0d1d39ec371ec32f4dac5c4dc061c27ff8f4765
+    reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-27T10:17:47.758930+00:00'
+    ran_at: '2026-08-28T01:15:55.869151+00:00'
   browser_qa:
     status: pass
     base_sha: b04b8094c223de8b4b28a9f66f54aec049c61705
@@ -199,4 +204,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-27T10:20:39.472697+00:00'
+updated_at: '2026-08-28T01:15:55.869151+00:00'
