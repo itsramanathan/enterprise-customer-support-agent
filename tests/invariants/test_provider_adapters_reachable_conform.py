@@ -59,7 +59,10 @@ def test_provider_adapters_category_is_non_vacuous() -> None:
 def test_reachable_provider_adapters_are_exactly_the_known_floor() -> None:
     reachable = _reachable_provider_adapters()
     identifiers = {d.identifier for d in reachable}
-    assert identifiers == {"SeededIdentityProvider -> IdentityProvider"}, (
+    assert identifiers == {
+        "SeededIdentityProvider -> IdentityProvider",
+        "DeterministicEmbeddingProvider -> EmbeddingProvider",
+    }, (
         f"reachable provider_adapters set changed: {identifiers}. A new adapter is now "
         "wired into create_app() — extend this invariant's conformance check for it "
         "(see test_seeded_identity_provider_conforms_to_identity_provider_signatures for "
@@ -97,3 +100,46 @@ def test_seeded_identity_provider_conforms_to_identity_provider_signatures() -> 
             f"SeededIdentityProvider.{name} has a different parameter count than "
             f"IdentityProvider.{name} — the name matches but the signature doesn't"
         )
+
+
+def test_deterministic_embedding_provider_conforms_to_embedding_provider_signatures() -> None:
+    """TASK-0004 c1: `DeterministicEmbeddingProvider` became reachable
+    from `create_app()` via `select_embedding_provider`
+    (`api/main.py`) — same pattern as the seeded-identity-provider check
+    above, for the newly-wired adapter."""
+    embedding_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "embedding_deterministic.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "knowledge_ingestion.py"
+
+    adapter_tree = ast.parse(embedding_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(
+        n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "DeterministicEmbeddingProvider"
+    )
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "EmbeddingProvider")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "EmbeddingProvider Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"DeterministicEmbeddingProvider is missing {name}(...) from EmbeddingProvider"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"DeterministicEmbeddingProvider.{name} has a different parameter count than "
+            f"EmbeddingProvider.{name} — the name matches but the signature doesn't"
+        )
+
+    # `dimensions` is a plain attribute, not a method — the Protocol
+    # declares it as `dimensions: int` (a class-level annotation), which
+    # ast picks up as an ast.AnnAssign, not a FunctionDef, so it's checked
+    # separately here rather than folded into the method loop above.
+    adapter_field_names = {
+        n.target.id
+        for n in adapter_cls.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+    assert "dimensions" in adapter_field_names, "DeterministicEmbeddingProvider is missing the `dimensions` field"

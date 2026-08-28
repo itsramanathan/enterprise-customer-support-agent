@@ -38,6 +38,9 @@ import asyncpg
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from enterprise_support_agent.adapters.knowledge.embedding_deterministic import (
+    select_embedding_provider,
+)
 from enterprise_support_agent.adapters.platform.identity import select_identity_provider
 from enterprise_support_agent.api.config import Settings, get_settings
 from enterprise_support_agent.api.errors import install_error_handlers
@@ -70,10 +73,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Fails closed rather than starting: in production the seeded
     # IdentityProvider stub must never be reachable (spec §2).
     identity_provider = select_identity_provider(settings)
+    # TASK-0004 c1 (phase2-contracts.md §3): same fail-closed shape as
+    # select_identity_provider above — an unset/unrecognized
+    # KNOWLEDGE_EMBEDDING_PROVIDER refuses to start rather than silently
+    # running without one. See api/config.py's module docstring for why
+    # the field itself defaults to "deterministic".
+    embedding_provider = select_embedding_provider(settings)
 
     app = FastAPI(title="Enterprise Customer Support Agent API", version="0.1.0", lifespan=_lifespan)
     app.state.settings = settings
     app.state.identity_provider = identity_provider
+    app.state.embedding_provider = embedding_provider
 
     app.add_middleware(
         CORSMiddleware,

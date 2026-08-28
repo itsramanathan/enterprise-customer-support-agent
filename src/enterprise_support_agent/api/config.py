@@ -53,6 +53,26 @@ Env vars:
                            construction (fail closed, same as SESSION_SECRET's shape, though
                            this one raises rather than silently disabling a feature: a
                            misconfigured pool size has no safe degraded mode to fall back to).
+  KNOWLEDGE_EMBEDDING_PROVIDER  Selects the `EmbeddingProvider` adapter (TASK-0004 c1,
+                           `docs/specs/phase2-contracts.md` §3). Default: "deterministic" — the
+                           ONLY adapter this slice ships. Deliberately defaulted rather than
+                           left unset (unlike SESSION_SECRET/DEFAULT_AGENT_MODEL_ID): the
+                           contract's "unset -> refuse to start" reading would otherwise break
+                           every one of `create_app()`'s ~14 pre-existing test call sites
+                           outside this task's fence. `adapters/knowledge/
+                           embedding_deterministic.py`'s `select_embedding_provider` still
+                           refuses (raises `UnknownEmbeddingProviderError`) for `None` or any
+                           value other than "deterministic" — that is where "unknown -> refuse"
+                           is actually proven, wired into `create_app` the same way
+                           `select_identity_provider` is.
+  KNOWLEDGE_CHUNK_WINDOW_CHARS   Fixed-window chunking size in chars (default: 800, §2).
+  KNOWLEDGE_CHUNK_OVERLAP_CHARS  Fixed-window chunking overlap in chars (default: 100, §2).
+                           Must be non-negative and strictly less than
+                           KNOWLEDGE_CHUNK_WINDOW_CHARS (fail closed at construction).
+  KNOWLEDGE_MAX_CONTENT_CHARS    Max chars a text-source version's content may hold (default:
+                           200_000, §1).
+  KNOWLEDGE_PREVIEW_MAX_LIMIT    Max `limit` accepted by the retrieval-preview route (default:
+                           20, §4).
   EMBEDDING_DIMENSIONS     Width of the `knowledge_chunks.embedding` vector column (default:
                            64, TASK-0004, `docs/specs/phase2-contracts.md` §3). A migration
                            cannot import this module (dependency-direction rule, migration
@@ -154,6 +174,13 @@ class Settings(BaseSettings):
     # migrations/versions/0007_knowledge_chunks_pgvector.py's literal vector(64) by
     # tests/api/test_embedding_dimensions_drift.py — see module docstring above.
     embedding_dimensions: int = 64
+    # TASK-0004 c1 (phase2-contracts.md §2/§3) — see module docstring above
+    # for why this is defaulted rather than left unset like session_secret.
+    knowledge_embedding_provider: str | None = "deterministic"
+    knowledge_chunk_window_chars: int = 800
+    knowledge_chunk_overlap_chars: int = 100
+    knowledge_max_content_chars: int = 200_000
+    knowledge_preview_max_limit: int = 20
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -184,6 +211,37 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"database_pool_min_size ({self.database_pool_min_size!r}) must not exceed "
                 f"database_pool_max_size ({self.database_pool_max_size!r})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_knowledge_chunking(self) -> "Settings":
+        """Fail closed at construction, same discipline as
+        `_validate_pool_size` (module docstring): a non-positive window,
+        a negative overlap, or an overlap that is not strictly smaller
+        than the window has no safe chunking behaviour to fall back to
+        (chunking_fixed_window.py's step would be non-positive and could
+        loop forever)."""
+        if self.knowledge_chunk_window_chars <= 0:
+            raise ValueError(
+                f"knowledge_chunk_window_chars must be positive, got {self.knowledge_chunk_window_chars!r}"
+            )
+        if self.knowledge_chunk_overlap_chars < 0:
+            raise ValueError(
+                f"knowledge_chunk_overlap_chars must not be negative, got {self.knowledge_chunk_overlap_chars!r}"
+            )
+        if self.knowledge_chunk_overlap_chars >= self.knowledge_chunk_window_chars:
+            raise ValueError(
+                f"knowledge_chunk_overlap_chars ({self.knowledge_chunk_overlap_chars!r}) must be "
+                f"smaller than knowledge_chunk_window_chars ({self.knowledge_chunk_window_chars!r})"
+            )
+        if self.knowledge_max_content_chars <= 0:
+            raise ValueError(
+                f"knowledge_max_content_chars must be positive, got {self.knowledge_max_content_chars!r}"
+            )
+        if self.knowledge_preview_max_limit <= 0:
+            raise ValueError(
+                f"knowledge_preview_max_limit must be positive, got {self.knowledge_preview_max_limit!r}"
             )
         return self
 
