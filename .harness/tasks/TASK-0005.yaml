@@ -150,18 +150,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: 763dd23bfb1b7d2592fd4ce46818ba4c9e72c288
+    head_sha: 194895ed313de42d2c89a12d50860a669abbe088
     tree_clean: true
-    command: review.py TASK-0005 --verdict pass --range 8e864c5..763dd23 --reviewer 
-      reviewer-0005 (sonnet, session d1c5c98a)
-    evidence: 'Post-harness-hardening re-review (fixes 01-15): diff 8e864c5..763dd23 read;
-      each fix reviewed RED/GREEN by team-lead; 822 tests, mypy (gate target) clean, risk
-      verify 13/13.'
-    evidence_digest: e8e5ec880ba18094a0d663b54803a112bd16b519a95588c1926a3cea3b9dcc24
-    diff_sha256: 2d49eaa779a6b383f9fcf685160147d0ba2f29c327726f1349990099e8e2bb86
-    reviewer: reviewer-0005 (sonnet, session d1c5c98a)
+    command: review.py TASK-0005 --verdict pass --range 8e864c5..194895e --reviewer 
+      reviewer-fable (fable-5, session b237b9c3)
+    evidence: 'Post-fix16-U1 re-review: incremental diff since the previous verdict (5582fab..194895e)
+      read in full — tools/harness/analysis.py (new/lint/sync; unused import load_strict_file
+      noted, non-blocking), .harness/tasks/ANALYSIS-SCHEMA.yaml (null-scalar normalisation
+      for byte-identical round-trip), .gitignore, docs/harness-fixes/16-*, docs/harness-rca,
+      dreams. Zero changes under src/, frontend/, e2e/, migrations/ since the prior pass verdict
+      (git diff --stat e547f7e..194895e -- src frontend e2e migrations is empty); product
+      behaviour this task certifies is unchanged. Re-ran: pytest 849 passed, tests/harness
+      597 passed, mypy clean.'
+    evidence_digest: d6e6667974e39c6c0abda14359acab225c4f5679833a7f7b23a9b67b1cb35424
+    diff_sha256: e7977d0ede99f1a104d4d353813d70be89ee1c939f1f7f4523eabb07cf1e7079
+    reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-27T10:17:48.040202+00:00'
+    ran_at: '2026-08-28T01:16:05.578787+00:00'
   browser_qa:
     status: pass
     base_sha: d1f1a458897b78264183e90cb0a9216b67c53b18
@@ -257,7 +262,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-27T10:26:23.125081+00:00'
+updated_at: '2026-08-28T01:16:05.578787+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
