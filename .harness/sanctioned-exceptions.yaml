@@ -180,3 +180,23 @@ limitations:
     reason: "doc-hygiene pass, not yet done; do it in one sitting rather than piecemeal"
     review_by: "2026-12-01"
   recorded_at: "2026-08-27"
+- id: LIM-knowledge-cross-tenant-reverse-leg
+  title: 'The reverse cross-tenant leg for knowledge (a workspace-B MEMBER requesting workspace-A
+    sources/preview, and an identical corpus trained in B via the API) is not browser-proven:
+    seed.py gives OTHER_WORKSPACE_ID zero members by design (cross-tenant.spec.ts depends
+    on that absence). Proven directions: A-member probing B agent -> identical 404 (API +
+    browser, knowledge-cross-tenant.spec.ts); query-side isolation for an identical corpus
+    (tests/api/test_retrieval_preview.py::test_another_workspaces_chunks_are_never_returned_for_an_identical_query,
+    infra).'
+  owner: repo-owner — closing it means seeding a member of the other workspace (a seed +
+    identity change with its own RED/GREEN) and extending knowledge-cross-tenant.spec.ts
+    with the B-member journey.
+  disposition:
+    kind: accepted
+    reason: 'TASK-0004 slice 1 (2026-08-28): API-level isolation is proven in both directions
+      the query shape allows; the missing leg is a fixture gap, not a product gap. Must close
+      before any shared-staging deploy (same trigger as the seeded identity provider limitation).'
+    review_by: '2026-11-30'
+  recorded_at: '2026-08-28'
+  identifiers:
+  - e2e/tests/knowledge-cross-tenant.spec.ts

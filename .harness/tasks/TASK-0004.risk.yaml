@@ -118,7 +118,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a viewer in the same workspace gets 403 for create, edit, and disable; the sources
       list stays readable to them"
     proof: 
@@ -126,7 +126,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a non-member gets the identical 404 a nonexistent agent would return, for every
       verb on this surface"
     proof: 
@@ -134,7 +134,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a disabled source never has new content accepted — edit and train on it are rejected
       with 409"
     proof: 
@@ -142,7 +142,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "unsanitized content is never persisted as a source version: seeded PII patterns
       submitted in the body are absent from every persisted source version row"
     proof: 
@@ -150,7 +150,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "missing content or missing source_type fails 422; a missing or forged session
       cookie fails 401 including malformed user_id, never a 500; a source_type the UI does
       not offer is rejected"
@@ -159,7 +159,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "content above the documented size limit is rejected at the API even though the
       UI textarea never produces it (below-UI shape)"
     proof: 
@@ -167,7 +167,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "an edit racing a running train (edit || train) never changes which version that
       job activates; an edit racing a disable (edit || disable) never resurrects the source"
     proof: 
@@ -175,7 +175,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
     proof_amended:
       reason: 45f46c4 added a scenario after Fable review found the hash short-circuit 
         activated a chunkless version; earlier file lacked that case entirely 
@@ -189,7 +189,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
 
   # -------------------------------------------------------------------------
   # Surface 2: ingestion job + atomic activation (train)
@@ -270,7 +270,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a viewer gets 403 triggering train; a non-member gets the identical 404 a nonexistent
       source would return"
     proof: 
@@ -278,7 +278,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a failed ingestion job never leaves chunks visible to retrieval, and the previous
       active version keeps serving unchanged"
     proof: 
@@ -286,7 +286,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
     proof_amended:
       reason: 45f46c4 added a scenario after Fable review found the hash short-circuit 
         activated a chunkless version; earlier file lacked that case entirely 
@@ -299,7 +299,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
     proof_amended:
       reason: 45f46c4 added a scenario after Fable review found the hash short-circuit 
         activated a chunkless version; earlier file lacked that case entirely 
@@ -312,7 +312,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
     proof_amended:
       reason: 45f46c4 added a scenario after Fable review found the hash short-circuit 
         activated a chunkless version; earlier file lacked that case entirely 
@@ -325,7 +325,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "two concurrent train calls (train || train) on one source yield exactly one activation
       and one visible failure; train racing disable (train || disable) never activates"
     proof: 
@@ -333,7 +333,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
     proof_amended:
       reason: 45f46c4 added a scenario after Fable review found the hash short-circuit 
         activated a chunkless version; earlier file lacked that case entirely 
@@ -346,7 +346,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a transport failure injected mid-train surfaces as a failed job with a visible
       error in the UI, previous answers still serving (M8 trio: transport-failure injection)"
     proof: e2e/tests/knowledge-activation.spec.ts::a transport failure injected 
@@ -355,7 +355,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
 
   # -------------------------------------------------------------------------
   # Surface 3: retrieval preview (read-only)
@@ -423,7 +423,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a non-member probing the preview gets the identical 404 a nonexistent agent would
       return (below-UI cross-tenant shape)"
     proof: 
@@ -431,7 +431,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "an inactive source version never has chunks returned: superseded, staged, failed,
       and disabled-source chunks are all excluded"
     proof: 
@@ -439,7 +439,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "another workspace chunks are never returned even for an identical query against
       an identically-seeded corpus in a second workspace"
     proof: 
@@ -447,15 +447,15 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
   - claim: "a missing query fails 422; a missing session cookie fails 401"
     proof: tests/api/test_retrieval_preview.py::test_a_blank_query_fails_422
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 5536f826982306709c8f76a44706bca8a0fd5545
 
 production_impacting: true
 
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-28T03:58:46.580471+00:00"
