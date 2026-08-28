@@ -1,0 +1,270 @@
+id: TASK-0010
+tier: full
+kind: feature
+# Analysis-before-change for TASK-0010 (fix 16, tier full, kind feature).
+# Authored 2026-08-28 by the Phase 2 remaining-work orchestrator (fable-5,
+# session 65e36f28) BEFORE the task's first non-attestation commit.
+# reviewer_attestation stays null: only review.py --attest-analysis (fix 16
+# U6, unbuilt) may write it.
+why:
+  statement: "Slice 1's InlineIngestionRunner executes the whole train pipeline inside the HTTP
+    request after the job row is committed as queued, with actor_user_id, request_id and the
+    failure-injection flag bound only in process memory. A job therefore exists exactly as long
+    as the request that created it: an API restart, a worker-less deployment, or a crash between
+    stages leaves a row stuck queued or running with nothing that will ever pick it up, and
+    ingestion_jobs has no attempt, lease, owner, kind or requester columns to make recovery
+    even expressible. Every later Phase 2 task multiplies the exposure — crawling a site or
+    parsing an upload cannot run inside a request — and the plan's external review is right that
+    durable ingestion jobs cannot be claimed with an in-process runner. This task makes the job
+    row the unit of durability: the API and the CLI only enqueue, a Postgres-leased worker
+    process claims and executes with idempotent stages, expired leases are recovered, and the
+    202 + poll contract and the UI are unchanged."
+  evidence:
+  - "docs/phase2-remaining-plan.md §2 (TASK-0010 design and proofs), §1 (ownership table), §10 R1"
+  - "docs/specs/phase2-contracts.md §2 (inline runner stated as a slice-1 binding; port is already
+    the async shape), §8 (KnowledgeIngestion port)"
+  - "src/enterprise_support_agent/api/routes/knowledge.py train_source: constructs the runner
+    per request and awaits run() before returning 202"
+  - "migrations/versions/0006_knowledge_sources_versions_jobs.py: ingestion_jobs has only
+    (id, source_id, source_version_id, status, error, started_at, finished_at, created_at)"
+  - "EXP-0010 (derived rows must exist for the pointer's target on every path — the idempotent
+    re-run stage inherits this rule)"
+  - ".harness/learned/invariants/INV-KNOW-0002.yaml (single CAS write site — must survive the
+    second execution host)"
+  - "ADR 0037 §2.4 (a worker-backed adapter later changes no contract)"
+  reproduction:
+class: "Work whose lifetime must exceed the request that requested it must be owned by a durable
+  record with an explicit lease, not by a process's memory: the requester persists everything
+  the executor needs (identity, correlation id, options), the executor claims under a lease it
+  must keep alive, every stage is idempotent so a re-claim after a crash converges to the same
+  end state, and the only code path that ever executes is the one behind the lease. Instances:
+  the train job (this task); source_sync/agent_sync jobs and the nightly due-enqueue (TASK-0015);
+  file parse and rescan jobs (TASK-0012); the blob reconciler (TASK-0011). The prior instance of
+  the same shape is Phase 1's config publish, which had to move from read-then-write to one
+  transaction — here the lease is the transaction boundary that spans processes."
+impact:
+  sites:
+  # --- migration: job columns, status/kind CHECKs, partial unique index, sync columns ---
+  - path: migrations/versions/0008_ingestion_jobs_durable.py
+    role: primary
+    in_scope: true
+  # --- shared pipeline: one stage implementation, two execution hosts ---
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/errors.py
+    role: primary
+    in_scope: true
+  # --- worker, CLI, scheduler (new package knowledge/) ---
+  - path: src/enterprise_support_agent/knowledge/__init__.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/ingestion_worker.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/sync_due.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/sync_scheduler.py
+    role: primary
+    in_scope: true
+  # --- repository: claim/heartbeat/renew/recover/supersede/enqueue-due ---
+  - path: src/enterprise_support_agent/api/repository.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/domain/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/ports/knowledge_ingestion.py
+    role: sibling
+    in_scope: true
+  # --- API: enqueue-only train, execution-mode gating ---
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/config.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/main.py
+    role: sibling
+    in_scope: true
+  # --- deployment ---
+  - path: docker-compose.yml
+    role: primary
+    in_scope: true
+  - path: docker/app.Dockerfile
+    role: sibling
+    in_scope: false
+    reason: "one image already serves app and migrate; worker and scheduler reuse it with a
+      different command — no Dockerfile change is needed, verified by reading it"
+  - path: .env.example
+    role: sibling
+    in_scope: true
+  # --- tests: RED-first for every group ---
+  - path: tests/api/test_knowledge_migration_infra.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_ingestion_jobs_durable.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_ingestion_worker.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_sync_due.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_sources.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_train_failure_injection.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_config_fields.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_config_defaults_drift.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/_knowledge_fake_repository.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/conftest.py
+    role: sibling
+    in_scope: true
+  - path: tests/adapters/test_ingestion_runner.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_ingestion_activation.py
+    role: sibling
+    in_scope: true
+  # --- invariants and discovery ---
+  - path: tests/invariants/test_knowledge_activation_atomicity.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_knowledge_job_stages_idempotent.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_knowledge_api_never_executes_jobs.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_job_errors_are_translated.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/_discovery.py
+    role: sibling
+    in_scope: true
+  - path: .harness/learned/repo-model/index.yaml
+    role: sibling
+    in_scope: true
+  - path: .harness/learned/invariants/INV-KNOW-0002.yaml
+    role: primary
+    in_scope: true
+  - path: .harness/learned/invariants/INV-KNOW-0003.yaml
+    role: primary
+    in_scope: true
+  - path: .harness/learned/invariants/INV-KNOW-0004.yaml
+    role: primary
+    in_scope: true
+  # --- frontend: contract unchanged; superseded is one more terminal status ---
+  - path: frontend/src/lib/types.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.test.ts
+    role: sibling
+    in_scope: true
+  # --- e2e ---
+  - path: e2e/tests/knowledge-durable-jobs.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-activation.spec.ts
+    role: sibling
+    in_scope: true
+  - path: e2e/tests/knowledge-sources.spec.ts
+    role: sibling
+    in_scope: true
+  # --- contracts and decisions ---
+  - path: docs/specs/phase2-contracts.md
+    role: primary
+    in_scope: true
+  - path: ADR/0038-durable-job-execution-and-worker-posture.md
+    role: primary
+    in_scope: true
+  # --- siblings deliberately out of scope ---
+  - path: src/enterprise_support_agent/api/routes/knowledge.py#sync-routes
+    role: sibling
+    in_scope: false
+    reason: "POST /knowledge/sources/{sid}/sync and POST /knowledge/sync (source_sync /
+      agent_sync enqueue routes) are plan §7/§8.1 and belong to TASK-0015/0016; this task
+      converts train only and the worker marks an unimplemented kind failed with a translated
+      failure_kind"
+  - path: src/enterprise_support_agent/ports/knowledge_engine.py
+    role: sibling
+    in_scope: false
+    reason: "read-side port; run_nightly_batch_sync stays a stub until TASK-0015 gives it a
+      real sync to run — the scheduler here enqueues through the repository, not this port"
+  contracts:
+  - docs/specs/phase2-contracts.md §11 (new dated amendment — durable jobs)
+  - "Job.status vocabulary +superseded (additive)"
+  - "POST .../train conflict rule narrowed to running (queued is superseded)"
+  - docs/specs/phase1-contracts.md (unchanged — must not break)
+  invariants_affected:
+  - INV-KNOW-0002 (single CAS write site; statement generalised from InlineIngestionRunner to
+    the shared pipeline + both hosts)
+  - INV-KNOW-0003 (new — every job stage idempotent under re-claim)
+  - INV-KNOW-0004 (new — API process executes no stage when mode=worker; scheduler/CLI
+    enqueue only)
+  - INV-AUDIT-0001 (knowledge.train audit event now written by the worker with persisted
+    requester identity — still one event in the activation transaction)
+  - INV-DB-0001 (0001–0007 immutable; 0008 is new)
+  - INV-DATA-0002 (persistent_entities discovery must see the widened ingestion_jobs)
+  - "discovery categories: background_jobs (+ingestion_worker), scheduled_work (flips present:
+    sync_scheduler), queue_consumers (flips present: the discovery rule is extended to detect
+    FOR UPDATE SKIP LOCKED claim sites, fix-02b shape — rule blind, not repo)"
+  adrs:
+  - ADR 0003 (rule 1 nightly window — the scheduler lands its enqueue half; rules 2–4 unchanged)
+  - ADR 0037 (§2.4 slice-1 inline binding superseded as the default by ADR 0038; port unchanged)
+  - ADR 0034 (platform runtime — compose services worker/scheduler; K8s CronJob is Phase 7)
+  - ADR 0038 (new — job execution and worker posture)
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Close the class structurally: (1) migration 0008 makes the job row self-describing
+  (kind, requester, correlation id, attempt/max_attempts, lease_owner/lease_expires_at/heartbeat_at,
+  superseded_by, failure_kind, progress, cancel_requested_at, inject_failure; status CHECK gains
+  superseded; a partial unique index on source_id WHERE status IN ('queued','running') is the
+  one-open-job-per-source key that both supersession and ON CONFLICT DO NOTHING enqueue rely
+  on; knowledge_sources gains next_sync_at/schedule_enabled so sync_due's predicate is real).
+  (2) The stages are extracted from InlineIngestionRunner into one pipeline module with two
+  hosts — the inline runner (dev/test fast path) and the worker — so INV-KNOW-0002's single
+  CAS write site stays true by construction and a static invariant asserts the worker and the
+  inline runner call the same stage functions. (3) The worker claims with one UPDATE ... FOR
+  UPDATE SKIP LOCKED over the predicate status='queued' OR (status='running' AND
+  lease_expires_at < now()), heartbeats on a task that renews the lease, and every stage is
+  idempotent (staging upserts on the existing UNIQUE (source_version_id, ordinal); copy_chunks
+  is keyed; activation is the unchanged CAS transaction that also marks the job succeeded and
+  writes the audit event with the persisted requester), so a re-claim converges to the identical
+  end state — proven infra-side by killing a worker after a partial stage and re-running.
+  (4) The API's train route inserts the row and, only when Settings says inline, hosts the
+  pipeline in-request; Settings defaults to inline and refuses inline outside development|test
+  at construction (the knowledge_ingestion_failure_injection shape), compose sets worker
+  explicitly; an invariant asserts routes/knowledge.py constructs no runner on the worker path.
+  (5) sync_due and the scheduler import only the repository's enqueue method (never a stage);
+  double-enqueue is impossible under the partial unique index. (6) The frontend's terminal set
+  gains superseded and nothing else; the e2e proof restarts the app container between enqueue
+  and claim. Each dispatch group is RED then GREEN in separate commits; Fable re-runs every
+  RED at its parent."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: '2026-08-28T16:57:52.592760+00:00'
+updated_at: '2026-08-28T17:05:00Z'

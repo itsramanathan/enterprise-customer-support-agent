@@ -1,0 +1,361 @@
+# TASK-0010.risk.yaml — durable job execution, written at PROPOSAL time
+# (2026-08-28) before any implementation commit. Every evidence row is
+# honestly `proof: null`: no code exists, so `risk.py verify` MUST fail on
+# this file today. Claims are not laundered into accepted-risk/deferred to
+# quiet verify.
+#
+# property_framing is authored NOW by the planning session with
+# implementation_started_at null. BINDING DUTY: stamp
+# implementation_started_at on every surface when its code starts (launch
+# prompt step 3) — verify's ordering check is what makes this framing an
+# oracle rather than a post-hoc rationalisation.
+#
+# TOOL QUIRK (TASK-0004 note, still open): `risk verify` re-dumps this file
+# through yaml.safe_dump and strips comments. Restore them after a verify.
+task: TASK-0010
+
+surfaces:
+  # -------------------------------------------------------------------------
+  # Surface 1: the job lease — claim, heartbeat, renew, recover, supersede
+  # (plan §2: risk surface `ingestion-job-lease`, production_impacting)
+  # -------------------------------------------------------------------------
+- id: ingestion-job-lease
+  route: "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/train (enqueue
+    only) + WORKER python -m enterprise_support_agent.knowledge.ingestion_worker (claim with
+    FOR UPDATE SKIP LOCKED, heartbeat, renew, recover, run stages, activate)"
+
+  property_framing:
+    property_author: "phase2-remaining-planner (fable-5, session 65e36f28, TASK-0010 proposal)"
+    authored_at: "2026-08-28T16:55:00Z"
+    independent_approver: {}
+    implementation_started_at:
+
+  actors:
+    matrix:
+    - role: builder
+      allowed: true
+      expect: 202       # enqueue returns the queued job; nothing executes in-request
+    - role: viewer
+      allowed: false
+      expect: 403       # may poll a job; may not enqueue one
+    - role: non-member
+      allowed: false
+      expect: 404       # tenancy-leak-safe — identical to a nonexistent agent
+    - role: worker
+      allowed: true
+      expect: "claims exactly one queued-or-expired job per claim statement, under a lease
+        it heartbeats; runs every stage idempotently; activates through the existing CAS"
+    - role: second-worker
+      allowed: true
+      expect: "claims a job only after its lease has expired, incrementing attempt; never
+        a job whose lease is live"
+    - role: api-process
+      allowed: false
+      expect: "executes no ingestion stage when KNOWLEDGE_JOB_EXECUTION=worker — it only inserts
+        the queued row"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "ingestion_jobs.(kind, requested_by, request_id, attempt, max_attempts, lease_owner,
+      lease_expires_at, heartbeat_at, superseded_by, failure_kind, progress, cancel_requested_at,
+      inject_failure) — new columns, migration 0008"
+    - "ingestion_jobs.status: queued -> running -> succeeded|failed, plus queued -> superseded"
+    - "knowledge_chunks — staged rows keyed UNIQUE (source_version_id, ordinal); re-runs upsert"
+    - "knowledge_sources.active_version_id — flipped only by activate_version's CAS"
+    - "audit_events — knowledge.train written by the worker with the job's requested_by and
+      request_id, in the activation transaction"
+    before: "a job row exists as queued (committed by the API); the API process may die at
+      any later instant"
+    after: "on success: exactly one worker ran the stages; chunks exist for the version; the
+      pointer flipped once; job succeeded. On worker death: the lease expires, another worker
+      re-claims with attempt+1 and the idempotent stages produce the identical chunk set.
+      After max_attempts: job failed with a translated failure_kind, pointer untouched"
+    illegal_transitions:
+    - "live-lease running job -> claimed by second worker (the claim predicate is status='queued'
+      OR (status='running' AND lease_expires_at < now()); a heartbeating job is never re-claimed)"
+    - "queued job -> executed inside the API process (when KNOWLEDGE_JOB_EXECUTION=worker
+      the train route inserts the row and returns 202; the runner is never constructed there)"
+    - "attempts-exhausted job -> requeued (attempt > max_attempts marks failed with a translated
+      failure_kind; nothing re-claims a failed job)"
+    - "superseded job -> activated (a job marked superseded is terminal; the worker's claim
+      predicate excludes it and the CAS's expected_previous would lose anyway)"
+    - "running job -> superseded by a new train (a job holding a lease is mid-flight; a new
+      train on that source is refused 409 exactly as today — only a queued job is superseded)"
+    - "inline execution -> accepted outside development|test (Settings refuses KNOWLEDGE_JOB_EXECUTION=inline
+      at construction unless ENVIRONMENT is development or test, same shape as knowledge_ingestion_failure_injection)"
+    - "half-staged version re-run -> duplicate or divergent chunk set (staging upserts on
+      (source_version_id, ordinal); the second run's chunk set is identical to a clean run's)"
+
+  atomicity:
+    mechanism: "row lock"
+    midway_failure: "claim is one UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED
+      LIMIT 1) RETURNING — a crash after the claim commits leaves a running row with a lease
+      that expires; a crash before leaves the row queued. Every stage is idempotent so a re-claimed
+      job re-runs from the top: staging upserts, copy-chunks is keyed, activation is the existing
+      compare-and-set transaction that also marks the job succeeded and writes the audit event
+      — so a crash after activation leaves nothing to redo and a crash before leaves the pointer
+      untouched. Supersession (old queued -> superseded, new queued) is one transaction under
+      the existing FOR UPDATE on the source row."
+
+  concurrency:
+    contended:
+    - "ingestion_jobs.(source_id, status)"
+    - "ingestion_jobs.(lease_owner, lease_expires_at)"
+    - "knowledge_sources.active_version_id"
+    interleavings:
+    - "claim || claim (two workers polling the same queue — SKIP LOCKED gives each row to
+      at most one claimant per statement)"
+    - "heartbeat || recovery (a slow worker still heartbeating must never lose its job to
+      a recovering worker; the recovery predicate reads lease_expires_at under the row lock)"
+    - "train || train (a second train while the first job is still queued supersedes it in
+      one transaction; while running it is 409)"
+    - "api-restart || running job (the job is unaffected: it lives in Postgres and the worker,
+      not in the API process)"
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: KNOWLEDGE_JOB_EXECUTION
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "defaults to inline, and inline is refused at Settings construction outside
+        ENVIRONMENT=development|test — an unset production deployment refuses to start rather
+        than silently executing in-request (fail-closed, same shape as knowledge_ingestion_failure_injection);
+        compose sets worker explicitly"
+    - env: KNOWLEDGE_JOB_LEASE_SECONDS
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default; must be positive and greater than KNOWLEDGE_JOB_HEARTBEAT_SECONDS
+        or Settings refuses (fail-closed)"
+    - env: KNOWLEDGE_JOB_HEARTBEAT_SECONDS
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default; must be positive (fail-closed)"
+    - env: KNOWLEDGE_JOB_MAX_ATTEMPTS
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default; must be positive (fail-closed)"
+    - env: KNOWLEDGE_WORKER_POLL_SECONDS
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default; must be positive (fail-closed)"
+    - field: inject_failure
+      required: false
+      supplied_by: "raw-API-caller"
+      on_missing: "false; when true it is persisted on the job row (same dev/test gating as
+        today) so the WORKER honours it — the e2e transport-failure journey must keep proving
+        the real execution path once compose runs the worker"
+    - cookie: session
+      required: true
+      supplied_by: "UI"
+      on_missing: "401 fail-closed"
+      # A raw API caller can spam train faster than the UI's disabled button
+      # allows, target a source whose job is queued (supersession) or running
+      # (409), or send inject_failure. The UI cannot produce these shapes.
+    below_ui_reachable: true
+
+  evidence:
+  - claim: "a builder gets 202 with a queued job from train and nothing executes in-request;
+      a viewer gets 403; a non-member gets the identical 404 a nonexistent agent would return;
+      a missing session cookie fails 401"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "api-process: when KNOWLEDGE_JOB_EXECUTION=worker a queued job is never executed
+      inside the API process — the train route inserts the row and returns 202 with status
+      queued, and the job stays queued until a worker claims it (queued job -> executed inside
+      the API process is impossible by construction: the runner is not constructed on that
+      path)"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "worker: claims exactly one queued job per claim statement under a lease it heartbeats,
+      runs every stage, activates through the existing CAS, writes the knowledge.train audit
+      event with the job's requested_by and request_id, and marks the job succeeded — claim
+      || claim between two workers never hands one row to both (ingestion_jobs.(source_id,
+      status) and ingestion_jobs.(lease_owner, lease_expires_at) move under FOR UPDATE SKIP
+      LOCKED)"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "second-worker: a live-lease running job is never claimed by second worker while
+      the first heartbeats (heartbeat || recovery), and once the lease has expired without
+      a heartbeat the second worker claims it with attempt incremented and completes it"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "an attempts-exhausted job is never requeued: after KNOWLEDGE_JOB_MAX_ATTEMPTS
+      expired leases the job is failed with a translated failure_kind and support code, the
+      previous active version keeps serving, and knowledge_sources.active_version_id is untouched"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "a half-staged version re-run (a worker that died after staging some chunks) produces
+      the identical chunk set a clean run produces — no duplicate or divergent chunk set —
+      and the job succeeds exactly once"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "train || train: a second train while the first job is queued marks the queued
+      job superseded and returns 202 with the new job, in one transaction; a superseded job
+      is never activated (superseded job -> activated is excluded by the claim predicate);
+      a running job is never superseded by a new train — that train is refused 409"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "inline execution is never accepted outside development|test: Settings(KNOWLEDGE_JOB_EXECUTION=inline)
+      with ENVIRONMENT staging or production raises at construction; unset defaults to inline
+      and therefore also refuses there; KNOWLEDGE_JOB_LEASE_SECONDS, KNOWLEDGE_JOB_HEARTBEAT_SECONDS,
+      KNOWLEDGE_JOB_MAX_ATTEMPTS and KNOWLEDGE_WORKER_POLL_SECONDS are refused when non-positive
+      and the lease must exceed the heartbeat"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "inject_failure persisted on the job row is honoured by the worker: a train with
+      inject_failure=true under the dev/test gate produces a failed job with the translated
+      simulated-failure text from the worker path, and is refused 422 without the gate"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "the only write to knowledge_sources.active_version_id under src/ is still activate_version's
+      compare-and-set after the worker lands, and every stage function the worker runs is
+      reachable from exactly one shared pipeline module used by both the inline runner and
+      the worker"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "api-restart || running job: a builder's train enqueued through the UI completes
+      to succeeded after `docker compose restart app` between the click and the worker's claim
+      — the job survives the API process; headed, with screenshots (role-variant journey of
+      the M8 trio: the viewer sees no train button and a direct POST is 403)"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "a transport failure injected mid-train (inject_failure on the job row, executed
+      by the worker) surfaces in the UI as a failed job with a visible error and support code;
+      the previous version keeps serving (M8 trio: transport-failure injection, now proven
+      through the worker path)"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+  - claim: "keyboard-user: Train is reachable and activatable by keyboard alone and the job
+      polls to succeeded through the worker; a job that was superseded renders as terminal,
+      never as an endless spinner (M8 trio: keyboard path)"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+
+  # -------------------------------------------------------------------------
+  # Surface 2: sync_due — enqueue-only CLI and the scheduler service
+  # -------------------------------------------------------------------------
+- id: sync-due-enqueue
+  route: "CLI python -m enterprise_support_agent.knowledge.sync_due + compose `scheduler`
+    service (python -m enterprise_support_agent.knowledge.sync_scheduler, fires at KNOWLEDGE_SYNC_DUE_AT
+    UTC)"
+
+  property_framing:
+    property_author: "phase2-remaining-planner (fable-5, session 65e36f28, TASK-0010 proposal)"
+    authored_at: "2026-08-28T16:55:00Z"
+    independent_approver: {}
+    implementation_started_at:
+
+  actors:
+    matrix:
+    - role: scheduler
+      allowed: true
+      expect: "enqueues one source_sync job per due source (next_sync_at <= now() AND schedule_enabled
+        AND disabled_at IS NULL) and executes nothing"
+    - role: second-scheduler
+      allowed: true
+      expect: "a concurrent or repeated run enqueues nothing new for a source that already
+        has a queued or running job (INSERT ... ON CONFLICT DO NOTHING on the partial unique
+        index)"
+    - role: operator
+      allowed: true
+      expect: "runs the CLI by hand with the same effect; exit 0, prints the count enqueued"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "ingestion_jobs — one row (kind=source_sync, status=queued) per due source"
+    - "knowledge_sources.(next_sync_at, schedule_enabled) — read only here; columns added
+      in migration 0008, semantics owned by TASK-0015"
+    before: "some sources are due (fixture rows), some are not, some already have a queued
+      job"
+    after: "exactly the due set without an open job gained a queued source_sync job; no stage
+      ran"
+    illegal_transitions:
+    - "due source -> executed by the scheduler (the CLI and scheduler only INSERT queued rows;
+      they import no stage code)"
+    - "not-due source -> enqueued (next_sync_at in the future, schedule_enabled false, or
+      disabled_at set are all excluded)"
+    - "already-queued source -> second open job (the partial unique index on source_id WHERE
+      status IN ('queued','running') makes the second INSERT a no-op)"
+
+  atomicity:
+    mechanism: "idempotency key"
+    midway_failure: "each INSERT is independent and idempotent under the partial unique index;
+      a crash midway leaves a prefix of the due set enqueued and the next run enqueues the
+      rest — nothing is double-enqueued and nothing executes"
+
+  concurrency:
+    contended:
+    - "ingestion_jobs.(source_id, status)"
+    interleavings:
+    - "scheduler || scheduler (two schedulers at 02:00 UTC)"
+    - "scheduler || train (a builder's train racing the nightly enqueue — one open job per
+      source survives)"
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: KNOWLEDGE_SYNC_DUE_AT
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default (02:00 UTC); refused at construction unless HH:MM (fail-closed)"
+    below_ui_reachable: false
+
+  evidence:
+  - claim: "scheduler: sync_due enqueues one source_sync job per due source — exactly the
+      due set over fixture rows (next_sync_at <= now() AND schedule_enabled AND disabled_at
+      IS NULL) — a not-due source is never enqueued, and nothing executes: no stage runs,
+      no chunk row appears, and every enqueued job is still queued afterwards (due source
+      -> executed by the scheduler is impossible: the module imports no stage code)"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "second-scheduler: running sync_due twice, or scheduler || scheduler concurrently,
+      or scheduler || train, never creates a second open job for an already-queued source
+      — ingestion_jobs.(source_id, status) stays one open row per source under the partial
+      unique index"
+    proof:
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "operator: the CLI exits 0 and prints the count enqueued; KNOWLEDGE_SYNC_DUE_AT
+      is refused unless HH:MM; the scheduler module computes the next firing from that value
+      and calls the same enqueue function the CLI does"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: production
+
+production_impacting: true
+
+created_at: "2026-08-28T16:55:00Z"
+updated_at: "2026-08-28T16:59:11.415868+00:00"
