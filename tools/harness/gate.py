@@ -61,7 +61,7 @@ from tools.harness import _gate_provenance
 from tools.harness._cli_ids import non_blank_id
 from tools.harness._hermetic_exec import interpreter_provenance
 from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
-from tools.harness._store import load_yaml
+from tools.harness._store import load_yaml, write_text_atomic
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -154,6 +154,12 @@ class GateResult:
     # per-command reason codes below. `None` only for `agentic_loop`/
     # `browser_qa` paths that don't run through this per-command loop.
     reason_code: str | None = None
+    # Fix 18-A: set ONLY on a genuine browser_qa FAIL — the durable-copy
+    # record {path, sha256_of_stdout, file_count} written by
+    # _preserve_browser_qa_failure_artifacts. None on pass/skipped/pending,
+    # and for every other gate (developer_loop, agentic_loop) — this field
+    # means nothing there.
+    evidence_artifacts: dict[str, Any] | None = None
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
@@ -180,9 +186,20 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[
 
 
 def _truncate(text: str, limit: int = EVIDENCE_LIMIT) -> str:
-    if len(text) <= limit:
+    """Fix 18-A: keeps the FIRST `limit` chars AND the LAST `limit` chars,
+    not just the first. A pytest/Playwright failure's actual summary and
+    traceback live at the END of combined output — the original head-only
+    truncation silently discarded exactly the part a human needs to
+    diagnose a failure. Untruncated whenever the text already fits within
+    2*limit (unchanged for anything short)."""
+    if len(text) <= 2 * limit:
         return text
-    return text[:limit] + f"\n... [truncated, {len(text) - limit} more chars]"
+    dropped = len(text) - 2 * limit
+    return (
+        text[:limit]
+        + f"\n... [truncated, {dropped} more chars — keeping the first {limit} and last {limit}] ...\n"
+        + text[-limit:]
+    )
 
 
 def run_developer_loop(dry_run: bool) -> GateResult:
@@ -466,7 +483,45 @@ async def _resolve_database_identity(dsn: str) -> str | None:
         await connection.close()
 
 
-def run_browser_qa(dry_run: bool) -> GateResult:
+def _preserve_browser_qa_failure_artifacts(
+    task_id: str, run_id: str, stdout_text: str, e2e_dir: Path
+) -> dict[str, Any]:
+    """Fix 18-A: `browser_qa.evidence` truncates to EVIDENCE_LIMIT chars
+    each side (see `_truncate`), and `e2e/test-results/` (Playwright
+    traces, retain-on-failure) is silently overwritten by the very next
+    run — so a one-off failure (TASK-0007 this session: a spec failed in
+    322ms) leaves nothing anyone can diagnose after the fact.
+
+    Copies the FULL, untruncated stdout+stderr and the entire
+    `test-results/` tree into a durable, gitignored
+    `.harness/evidence/<task_id>-<run_id>/` directory (see root
+    `.gitignore`'s `.harness/evidence/` entry — untracked so `tree_clean`
+    never reads false because of it). Called ONLY on a genuine FAIL
+    (`run_browser_qa` gates the call on `status == "fail"`); a PASS copies
+    nothing — doubling disk usage on the common case buys nothing a
+    passing gate already proves.
+
+    `REPO_ROOT` is read as the module global at call time (not bound at
+    import), the same pattern every other REPO_ROOT-relative path in this
+    file uses — tests that `monkeypatch.setattr(gate, "REPO_ROOT", ...)`
+    redirect this too."""
+    dest = REPO_ROOT / ".harness" / "evidence" / f"{task_id}-{run_id}"
+    dest.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(dest / "stdout.txt", stdout_text)
+
+    test_results_src = e2e_dir / "test-results"
+    if test_results_src.is_dir():
+        shutil.copytree(test_results_src, dest / "test-results", dirs_exist_ok=True)
+
+    file_count = sum(1 for p in dest.rglob("*") if p.is_file())
+    return {
+        "path": str(dest.relative_to(REPO_ROOT)),
+        "sha256_of_stdout": hashlib.sha256(stdout_text.encode("utf-8")).hexdigest(),
+        "file_count": file_count,
+    }
+
+
+def run_browser_qa(dry_run: bool, task_id: str | None = None) -> GateResult:
     e2e_dir = REPO_ROOT / "e2e"
     if not e2e_dir.exists():
         reason = f"e2e/ does not exist at {e2e_dir}; no Playwright suite to run."
@@ -514,10 +569,14 @@ def run_browser_qa(dry_run: bool) -> GateResult:
 
     status = "pass" if returncode == 0 else "fail"
     evidence = _truncate(output) + "\n\n" + _describe_conditions(before, after)
+    evidence_artifacts: dict[str, Any] | None = None
+    if status == "fail" and task_id:
+        evidence_artifacts = _preserve_browser_qa_failure_artifacts(task_id, run_id, output, e2e_dir)
     return GateResult(
         status=status,
         evidence=evidence,
         command=command_desc,
+        evidence_artifacts=evidence_artifacts,
         conditions={
             "before": before,
             "after": after,
@@ -553,7 +612,7 @@ def run_gates_for_task(
     results = {
         "developer_loop": run_developer_loop(dry_run),
         "agentic_loop": run_agentic_loop(dry_run),
-        "browser_qa": run_browser_qa(dry_run),
+        "browser_qa": run_browser_qa(dry_run, task_id=task_id),
     }
     if not dry_run:
         _write_results(task_id, results, tasks_dir=tasks_dir)
@@ -635,6 +694,12 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
             "implementer": implementer,
             "ran_at": now,
         }
+        if gate_name == "browser_qa" and result.evidence_artifacts:
+            # Fix 18-A: present ONLY when a FAIL actually preserved
+            # artifacts — omitted entirely (never written as null) on a
+            # pass, matching SCHEMA.yaml's own "omit until it runs"
+            # convention for optional blocks like `reconciliation`.
+            task["gates"][gate_name]["evidence_artifacts"] = result.evidence_artifacts
         if gate_name == "developer_loop":
             # Fix 15: SCHEMA.yaml declares reason_code on developer_loop
             # ONLY (the WORST of run_developer_loop's per-command

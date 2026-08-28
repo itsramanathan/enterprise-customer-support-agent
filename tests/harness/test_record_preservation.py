@@ -222,7 +222,7 @@ def test_gate_py_write_results_preserves_non_owned_content(tmp_path: Path, monke
     stub = gate.GateResult(status="pass", evidence="fixture evidence", command="pytest -q")
     monkeypatch.setattr(gate, "run_developer_loop", lambda dry_run: stub)
     monkeypatch.setattr(gate, "run_agentic_loop", lambda dry_run: stub)
-    monkeypatch.setattr(gate, "run_browser_qa", lambda dry_run: stub)
+    monkeypatch.setattr(gate, "run_browser_qa", lambda dry_run, task_id=None: stub)
 
     # Not asserting rc == 0: _write_results runs (and writes) regardless of
     # the overall gate's pass/fail exit code — this fixture is not a real

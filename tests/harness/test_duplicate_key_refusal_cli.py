@@ -153,7 +153,7 @@ def test_gate_refuses_and_writes_nothing_on_duplicate_key(tmp_path: Path, monkey
     stub = gate.GateResult(status="pass", evidence="stub")
     monkeypatch.setattr(gate, "run_developer_loop", lambda dry_run: stub)
     monkeypatch.setattr(gate, "run_agentic_loop", lambda dry_run: stub)
-    monkeypatch.setattr(gate, "run_browser_qa", lambda dry_run: stub)
+    monkeypatch.setattr(gate, "run_browser_qa", lambda dry_run, task_id=None: stub)
 
     import io
     from contextlib import redirect_stderr, redirect_stdout

@@ -129,3 +129,19 @@ def write_yaml_atomic(path: Path, data: Any) -> None:
     calls `load_roundtrip`/`dump_roundtrip` directly instead — see
     docs/harness-fixes/07-record-preservation.md §2's ownership table."""
     dump_roundtrip(path, data)
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Fix 18-A: the plain-text sibling of `write_yaml_atomic`, for a
+    writer whose payload isn't YAML (gate.py's preserved browser_qa
+    stdout+stderr under `.harness/evidence/`) but still deserves the same
+    crash safety a ledger write gets — a killed process or a full disk
+    must never leave a half-written evidence file masquerading as
+    complete. Routes through the same `_atomic_write` core as
+    `write_yaml_atomic`/`dump_roundtrip`, so `_store.py` stays the one
+    module under tools/harness/ that opens a file in write mode (see
+    tests/harness/test_atomic_writes.py's AST rule)."""
+    def _write(fh: TextIO) -> None:
+        fh.write(text)
+
+    _atomic_write(path, _write)

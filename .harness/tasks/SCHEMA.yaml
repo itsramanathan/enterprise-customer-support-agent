@@ -251,6 +251,17 @@ gates:
     reviewer:
     implementer:
     ran_at:
+    # Optional; browser_qa only. Fix 18-A: `evidence` above is truncated
+    # (see gate.py's _truncate) and e2e/test-results/ is overwritten by the
+    # next run, so a FAIL preserves the full untruncated stdout+stderr and
+    # the entire test-results/ tree under the gitignored
+    # .harness/evidence/<task_id>-<run_id>/ (see root .gitignore) and
+    # records where. Written ONLY when this gate FAILED and preserved
+    # something; omit entirely (do not write null) on a pass. Shape:
+    #   evidence_artifacts:
+    #     path: .harness/evidence/TASK-0007-abc12345
+    #     sha256_of_stdout: <hex>
+    #     file_count: 3
 
 # Git commit shas that implement this task, in order. Appended by the agent
 # as commits land; finalized at complete. The first entry here is what M5's

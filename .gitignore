@@ -41,3 +41,10 @@ e2e/test-results/
 test-results/
 .claude/settings.local.json
 docs/transcripts/
+
+# Fix 18-A: durable copies of full stdout+stderr and e2e/test-results/ that
+# gate.py preserves on a browser_qa FAIL (.harness/evidence/<task>-<run_id>/)
+# — must stay untracked so git status --porcelain never sees it, or every
+# preserved failure would make gate.py record tree_clean=false and refuse
+# the NEXT gate run.
+.harness/evidence/
