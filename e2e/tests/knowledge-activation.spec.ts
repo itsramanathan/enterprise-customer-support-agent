@@ -71,6 +71,13 @@ test("a transport failure injected mid-train surfaces as a failed job with a vis
     const injectedBody = (await injected.json()) as { job: { status: string; error: string | null } };
     expect(injectedBody.job.status).toBe("failed");
     expect(injectedBody.job.error).toBeTruthy();
+    // TASK-0008 (P2-037): the persisted error is a translated, closed-set
+    // sentence plus a support code — never the raw internal exception
+    // text (the injected failure's message used to name the env var that
+    // triggers it, KNOWLEDGE_INGESTION_FAILURE_INJECTION, directly).
+    expect(injectedBody.job.error).toContain("simulated failure for testing");
+    expect(injectedBody.job.error).toMatch(/Support code: [0-9a-f-]{8,}/);
+    expect(injectedBody.job.error).not.toContain("KNOWLEDGE_INGESTION_FAILURE_INJECTION");
   } finally {
     await api.dispose();
   }
@@ -82,6 +89,9 @@ test("a transport failure injected mid-train surfaces as a failed job with a vis
   await expect(reloadedRow.getByTestId("source-job-status")).toHaveText(/Job: failed/);
   await expect(reloadedRow.getByTestId("source-error")).toBeVisible();
   await expect(reloadedRow.getByTestId("source-error")).not.toBeEmpty();
+  await expect(reloadedRow.getByTestId("source-error")).toContainText("simulated failure for testing");
+  await expect(reloadedRow.getByTestId("source-error")).toContainText("Support code:");
+  await expect(reloadedRow.getByTestId("source-error")).not.toContainText("KNOWLEDGE_INGESTION_FAILURE_INJECTION");
   await expect(reloadedRow.getByTestId("source-active-version")).toContainText("v1");
 
   // --- previous answers still serving: preview still returns v1's content, not v2's edit ---
