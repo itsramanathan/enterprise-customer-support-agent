@@ -18,9 +18,9 @@ user_outcome: "A developer or CI job that points the browser suite at a database
   and an unreachable or mismatched target can never be silently replaced by a default or a
   stale value."
 contracts_touched:
-- readiness endpoint payload (additive: database identity, non-secret)
-- e2e preflight contract (refuses on identity mismatch)
-- gate.py browser_qa environment handoff
+- readiness endpoint payload — additive, non-secret database_identity
+- e2e preflight contract — refuses on identity mismatch
+- gate.py browser_qa environment handoff (E2E_DATABASE_URL, E2E_DATABASE_IDENTITY)
 predicted_files:      # derived by `analysis.py sync` from the analysis record's in-scope sites
 - tools/harness/gate.py
 - e2e/playwright.config.ts
@@ -232,4 +232,145 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-28T10:00:00Z"
+updated_at: "2026-08-28T07:03:25.984893+00:00"
+reconciliation:
+  predicted_files:
+  - tools/harness/gate.py
+  - e2e/playwright.config.ts
+  - e2e/global-setup.ts
+  - e2e/fixtures.ts
+  - src/enterprise_support_agent/api/routes/health.py
+  - src/enterprise_support_agent/api/config.py
+  - e2e/tests/environment-identity.spec.ts
+  - tests/api/test_ready_database_identity.py
+  - tests/harness/test_gate_browser_env_handoff.py
+  - tests/invariants/test_database_resolver_parity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - src/enterprise_support_agent/api/database_identity.py
+  - e2e/lib/databaseIdentity.ts
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_database_identity_parity.py
+  - tests/api/test_ready.py
+  - tests/harness/test_gate_e2e_run_namespace.py
+  actual_files:
+  - .env.example
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/sanctioned-exceptions.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0004.risk.yaml
+  - .harness/tasks/TASK-0004.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - .harness/tasks/TASK-0006.analysis.yaml
+  - .harness/tasks/TASK-0006.risk.yaml
+  - .harness/tasks/TASK-0006.yaml
+  - .harness/tasks/TASK-0007.analysis.yaml
+  - .harness/tasks/TASK-0007.risk.yaml
+  - .harness/tasks/TASK-0007.yaml
+  - .harness/tasks/TASK-0008.analysis.yaml
+  - .harness/tasks/TASK-0008.risk.yaml
+  - .harness/tasks/TASK-0008.yaml
+  - .harness/tasks/TASK-0009.analysis.yaml
+  - .harness/tasks/TASK-0009.risk.yaml
+  - .harness/tasks/TASK-0009.yaml
+  - docker-compose.yml
+  - docs/specs/phase2-contracts.md
+  - e2e/fixtures.ts
+  - e2e/global-setup.ts
+  - e2e/lib/databaseIdentity.ts
+  - e2e/tests/environment-identity.spec.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/database_identity.py
+  - src/enterprise_support_agent/api/logging_config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/request_context.py
+  - src/enterprise_support_agent/api/routes/health.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_logging_correlation.py
+  - tests/api/test_ready.py
+  - tests/api/test_ready_database_identity.py
+  - tests/harness/test_check.py
+  - tests/harness/test_gate_browser_env_handoff.py
+  - tests/harness/test_gate_e2e_run_namespace.py
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_compose_ports_bind_loopback.py
+  - tests/invariants/test_database_identity_parity.py
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - tools/harness/check.py
+  - tools/harness/gate.py
+  unpredicted:
+  - .env.example
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/sanctioned-exceptions.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0004.risk.yaml
+  - .harness/tasks/TASK-0004.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - .harness/tasks/TASK-0006.analysis.yaml
+  - .harness/tasks/TASK-0006.risk.yaml
+  - .harness/tasks/TASK-0006.yaml
+  - .harness/tasks/TASK-0007.analysis.yaml
+  - .harness/tasks/TASK-0007.risk.yaml
+  - .harness/tasks/TASK-0007.yaml
+  - .harness/tasks/TASK-0008.analysis.yaml
+  - .harness/tasks/TASK-0008.risk.yaml
+  - .harness/tasks/TASK-0008.yaml
+  - .harness/tasks/TASK-0009.analysis.yaml
+  - .harness/tasks/TASK-0009.risk.yaml
+  - .harness/tasks/TASK-0009.yaml
+  - docker-compose.yml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/logging_config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/request_context.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_logging_correlation.py
+  - tests/harness/test_check.py
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_compose_ports_bind_loopback.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - tools/harness/check.py
+  predicted_contracts:
+  - readiness endpoint payload — additive, non-secret database_identity
+  - e2e preflight contract — refuses on identity mismatch
+  - gate.py browser_qa environment handoff (E2E_DATABASE_URL, E2E_DATABASE_IDENTITY)
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-28T07:03:25.984893+00:00'
