@@ -135,7 +135,7 @@ discovery_categories:
   # Absent at HEAD, confirmed by actually running each discovery rule
   # (not guessed) — flips as later phases land the corresponding code:
   status_enums: {present: false}                 # agents.status is a plain str (domain/agents.py); the state-machine seed for TASK-0004
-  background_jobs: {present: false}              # flips when TASK-0004 lands ingestion_runner.py
+  background_jobs: {present: true}               # InlineIngestionRunner (adapters/knowledge/ingestion_runner.py), TASK-0004 group (c1); covers: INV-KNOW-0002
   scheduled_work: {present: false}
   queue_consumers: {present: false}
   cross_service_calls: {present: false}

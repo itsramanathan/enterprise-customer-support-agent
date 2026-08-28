@@ -65,6 +65,17 @@ evals:
     produced it, and that version's content is what was ingested — not something edited afterwards."
   location: tests/api/test_knowledge_migration_infra.py
   status: passing
+- invariant: INV-KNOW-0002
+  proves: "A background job that derives knowledge from content can never leave production
+    serving partial or failed work: `InlineIngestionRunner.run` catches every pipeline-stage
+    failure exactly once and converts it to `mark_job_failed` with a user-visible error (never
+    a traceback), and the ONLY write to `knowledge_sources.active_version_id` anywhere in
+    `src/` is `activate_version`'s compare-and-set (`disabled_at IS NULL AND active_version_id
+    IS NOT DISTINCT FROM expected`), so a job that fails, races another train, or races a
+    tombstone leaves the previously active version serving unchanged and its own staged chunks
+    unretrievable."
+  location: tests/invariants/test_knowledge_activation_atomicity.py
+  status: passing
 - invariant: INV-PROVIDER-0001
   proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
     satisfy its port's Protocol — not just by public-method-name superset (what discovery
