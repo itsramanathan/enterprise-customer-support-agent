@@ -172,6 +172,18 @@ commits:
 - 18e13e3
 - 2ade25e
 - fe85468
+# Group (b2) — queue column (0008 revised in place, MANIFEST re-pinned) +
+# seeded system actor. Fable review 2026-08-28: RED 7bdc678 proven red at
+# parent (2 collection errors; 3 infra UndefinedColumnError); GREEN 76c1bff
+# 1127 passed with the compose worker RUNNING, 58 infra, mypy clean, system
+# user seeded with zero memberships. Review defect (runner queue literal)
+# fixed RED-first: eccb895 / ab6d670 (1128 passed). Note: the implementer
+# ran `docker compose down -v` (dev volume destroyed and rebuilt from
+# 0001; dev database identity changed) — told not to repeat it.
+- 7bdc678
+- 76c1bff
+- eccb895
+- ab6d670
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
