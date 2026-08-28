@@ -146,7 +146,12 @@ def test_persistent_entities_discovery_is_non_vacuous_against_the_real_repo() ->
     assert discovered, "migrations create tables via raw SQL but discover_persistent_entities found none"
 
 
-def test_persistent_entities_finds_all_six_real_tables() -> None:
+def test_persistent_entities_finds_all_real_tables() -> None:
+    """TASK-0004 group (b): migrations 0006/0007 added four more real
+    tables (knowledge_sources, knowledge_source_versions, ingestion_jobs,
+    knowledge_chunks) — this pin grows with them rather than staying at
+    the six the name once literally counted (renamed off "...six_real_
+    tables" since that number is no longer accurate)."""
     repo_root = Path(__file__).resolve().parents[2]
     discovered = discover_persistent_entities(repo_root)
     identifiers = {d.identifier for d in discovered}
@@ -157,4 +162,8 @@ def test_persistent_entities_finds_all_six_real_tables() -> None:
         "users",
         "workspace_memberships",
         "workspaces",
+        "knowledge_sources",
+        "knowledge_source_versions",
+        "ingestion_jobs",
+        "knowledge_chunks",
     }

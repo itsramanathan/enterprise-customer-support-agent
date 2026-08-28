@@ -161,7 +161,12 @@ def test_knowledge_source_versions_and_ingestion_jobs_are_scoped_indirectly_via_
     sweep above — a future migration that renames `knowledge_sources` or
     drops its `workspace_id` column would still fail the general test, but
     this one documents exactly WHICH indirection is being trusted and
-    fails with a clearer message if that specific chain breaks."""
+    fails with a clearer message if that specific chain breaks.
+
+    structural-only: same reason as
+    test_discovery_of_create_table_statements_is_non_vacuous above — reads
+    migration SQL text via the same module-level `_iter_create_table_sql`/
+    `_fk_targets` helpers, calls no product-code behaviour."""
     tables = {name: sql for name, sql, _path in _iter_create_table_sql()}
     assert "knowledge_sources" in tables, "expected migration 0006 to create knowledge_sources"
     assert "knowledge_source_versions" in tables, "expected migration 0006 to create knowledge_source_versions"

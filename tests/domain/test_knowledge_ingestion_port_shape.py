@@ -26,14 +26,14 @@ from enterprise_support_agent.ports.knowledge_ingestion import (
 
 
 def test_knowledge_ingestion_is_a_protocol_with_run() -> None:
-    assert issubclass(KnowledgeIngestion, Protocol)  # type: ignore[misc]
+    assert issubclass(KnowledgeIngestion, Protocol)  # type: ignore[arg-type]
     assert hasattr(KnowledgeIngestion, "run")
     run_params = list(inspect.signature(KnowledgeIngestion.run).parameters)
     assert run_params == ["self", "job_id"]
 
 
 def test_embedding_provider_is_a_protocol_with_dimensions_and_embed() -> None:
-    assert issubclass(EmbeddingProvider, Protocol)  # type: ignore[misc]
+    assert issubclass(EmbeddingProvider, Protocol)  # type: ignore[arg-type]
     embed_params = list(inspect.signature(EmbeddingProvider.embed).parameters)
     assert embed_params == ["self", "texts"]
     hints = get_type_hints(EmbeddingProvider)
@@ -44,7 +44,7 @@ def test_chunking_strategy_is_a_protocol_with_chunk_text_options() -> None:
     """§8: `def chunk(self, text: str, options: ChunkingOptions) -> list[str]`
     — two positional params beyond self, options typed as the existing
     `ChunkingOptions` dataclass (not widened or replaced)."""
-    assert issubclass(ChunkingStrategy, Protocol)  # type: ignore[misc]
+    assert issubclass(ChunkingStrategy, Protocol)  # type: ignore[arg-type]
     sig = inspect.signature(ChunkingStrategy.chunk)
     params = list(sig.parameters)
     assert params == ["self", "text", "options"]
