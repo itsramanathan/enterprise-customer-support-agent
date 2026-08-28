@@ -122,6 +122,19 @@ Consequences the tests pin:
 Job status is read via `GET .../knowledge/jobs/{job_id}`; it is per-request
 state from the row, never from process memory (prerequisite in plan §4).
 
+### 2.1 Amendment (2026-08-28, TASK-0008 / P2-037): `IngestionJob.error` content policy
+
+**Decision, not an edit.** The field's shape is unchanged (nullable string).
+Its content is now a sentence from a closed translation table
+(`adapters/knowledge/errors.py`: simulated failure, provider unavailable,
+content unprocessable, activation lost, internal) followed by
+`Support code: <request_id>`. Raw exception text, exception class names,
+environment-variable names, DSNs and tracebacks never reach the field; the
+full diagnostic is logged server-side with the same `request_id` rendered in
+the line (`api/logging_config.py`). Enforced by
+`tests/invariants/test_job_errors_are_translated.py` over every
+`mark_job_failed` call site.
+
 ## 3. Embedding provider — DEC-04 open, no model IDs in source
 
 `EmbeddingProvider` is selected by `KNOWLEDGE_EMBEDDING_PROVIDER` (env, via
