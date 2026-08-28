@@ -124,12 +124,24 @@ def verify_session(raw: str, *, settings: Settings, now: Callable[[], "object"] 
     if not _is_session_payload(parsed):
         return None
 
-    session = Session(
-        user_id=uuid.UUID(parsed["user_id"]),
-        email=parsed["email"],
-        issued_at=parsed["issued_at"],
-        expires_at=parsed["expires_at"],
-    )
+    # `_is_session_payload` only checks that `user_id` is a `str` — it does
+    # not (and should not; that's `uuid.UUID`'s job) validate it parses as
+    # one. A validly-signed cookie can still carry a payload whose user_id
+    # is not a UUID (a forged/corrupted client, a future payload shape
+    # change, ...), and `uuid.UUID(...)` raises `ValueError` on anything
+    # that isn't. This must fail closed exactly like every other malformed
+    # shape above — 401 `unauthenticated`, never an uncaught exception that
+    # surfaces as a 500 (TASK-0004 prerequisite; every new knowledge route
+    # sits behind `require_session`).
+    try:
+        session = Session(
+            user_id=uuid.UUID(parsed["user_id"]),
+            email=parsed["email"],
+            issued_at=parsed["issued_at"],
+            expires_at=parsed["expires_at"],
+        )
+    except ValueError:
+        return None
     if session.expires_at <= _now_epoch(now):
         return None
     return session
