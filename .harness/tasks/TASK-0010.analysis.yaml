@@ -230,6 +230,12 @@ impact:
   - path: e2e/tests/helpers.ts
     role: sibling
     in_scope: true
+  # group (g): the suite drives one shared live stack and one spec restarts
+  # its API — parallel workers were never a valid assumption; the gate already
+  # pinned --workers=1, the invariant's bare command did not.
+  - path: e2e/playwright.config.ts
+    role: primary
+    in_scope: true
   # --- e2e ---
   - path: e2e/tests/knowledge-durable-jobs.spec.ts
     role: primary

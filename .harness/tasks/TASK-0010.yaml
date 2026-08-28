@@ -85,6 +85,7 @@ predicted_files:
 - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
 - e2e/tests/knowledge-sources-visual.spec.ts
 - e2e/tests/helpers.ts
+- e2e/playwright.config.ts
 - e2e/tests/knowledge-durable-jobs.spec.ts
 - e2e/tests/knowledge-activation.spec.ts
 - e2e/tests/knowledge-sources.spec.ts
