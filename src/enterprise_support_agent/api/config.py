@@ -145,6 +145,42 @@ Env vars:
                            read at runtime by anything — it exists for the drift test and for
                            the real-provider adapter group (c) introduces.
 
+  KNOWLEDGE_BLOB_ROOT      TASK-0011 (`docs/specs/phase2-contracts.md` §12.2/§12.8): filesystem root
+                           the local `BlobStore` adapter stores objects under (default:
+                           "./var/blobs"). No validation happens here — the adapter (out of this
+                           module's fence) creates the directory `0700` and refuses at ITS OWN
+                           construction if the root is or resolves through a symlink; `Settings`
+                           only carries the configured path string.
+  KNOWLEDGE_UPLOAD_MAX_BYTES     TASK-0011 (§12.3/§12.8): the largest `Content-Length`/streamed
+                           body an upload route accepts (default: 26_214_400 = 25 MiB). Must be
+                           positive (fail closed at construction, same discipline as every other
+                           limit in this module).
+  KNOWLEDGE_STORAGE_QUOTA_BYTES  TASK-0011 (§12.1/§12.8): the default `workspace_storage.quota_bytes`
+                           a workspace's row is created with on first reserve (default:
+                           1_073_741_824 = 1 GiB). Must be positive AND `>=`
+                           KNOWLEDGE_UPLOAD_MAX_BYTES (fail closed) — a quota smaller than the
+                           largest single upload could never be satisfied by any upload at all.
+  KNOWLEDGE_FILENAME_MAX_CHARS   TASK-0011 (§12.6/§12.8): the cap `adapters/knowledge/
+                           filenames.py::normalise_filename` (out of this module's fence) applies
+                           after stripping control characters and collapsing whitespace (default:
+                           200). Must be positive.
+  KNOWLEDGE_BLOB_RECONCILE_QUEUE  TASK-0011 (§12.4/§12.8): the queue name a `blob_reconcile` worker
+                           (compose service `reconciler`) is configured with — distinct from
+                           KNOWLEDGE_JOB_QUEUE so the train worker can never claim a reconcile row
+                           (default: "blob_reconcile"). Must be non-empty AND different from
+                           knowledge_job_queue (fail closed), same discipline as
+                           knowledge_job_queue's own emptiness check.
+  KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS  TASK-0011 (§12.4/§12.8): how often
+                           `knowledge.sync_scheduler` enqueues a `blob_reconcile` row (default:
+                           300). Must be positive.
+  KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS  TASK-0011 (§12.4/§12.8): how old a `reserved`/`written`
+                           `knowledge_blobs` row must be before the reconciler releases it
+                           (default: 3600). Must be strictly GREATER than
+                           knowledge_job_lease_seconds (fail closed) — an orphan age no longer
+                           than a worker's own lease could let the reconciler release an in-flight
+                           upload's reservation while a lease-holding worker (or the inline host)
+                           is still mid-stream.
+
 No other model identifiers live here: Phase 0 makes no model calls, so there
 is nothing else to route through config yet. When a phase adds one, it
 resolves the model id through this module — never a string literal at the
@@ -256,6 +292,14 @@ class Settings(BaseSettings):
     # TASK-0010 group (c) (§11.3/§11.4) — see module docstring above.
     knowledge_job_execution: str = "inline"
     knowledge_sync_due_at: str = "02:00"
+    # TASK-0011 (phase2-contracts.md §12.2/§12.8) — see module docstring above.
+    knowledge_blob_root: str = "./var/blobs"
+    knowledge_upload_max_bytes: int = 26_214_400
+    knowledge_storage_quota_bytes: int = 1_073_741_824
+    knowledge_filename_max_chars: int = 200
+    knowledge_blob_reconcile_queue: str = "blob_reconcile"
+    knowledge_blob_reconcile_interval_seconds: int = 300
+    knowledge_blob_orphan_age_seconds: int = 3600
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -378,6 +422,57 @@ class Settings(BaseSettings):
         if not _HH_MM_RE.match(self.knowledge_sync_due_at):
             raise ValueError(
                 f"knowledge_sync_due_at must be 'HH:MM' in UTC (00-23:00-59), got {self.knowledge_sync_due_at!r}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_knowledge_storage(self) -> "Settings":
+        """Fail closed at construction (TASK-0011, phase2-contracts.md
+        §12.8), same discipline as `_validate_knowledge_job_execution`:
+        a non-positive limit/interval has no safe upload/reconciler
+        behaviour to fall back to, a quota smaller than the largest
+        single upload could never be satisfied, a reconcile queue equal
+        to the train queue would let the train worker claim reconcile
+        rows (defeating §12.4's queue partition), and an orphan age no
+        longer than the job lease could let the reconciler release an
+        in-flight upload's reservation out from under a still-live
+        worker lease."""
+        if self.knowledge_upload_max_bytes <= 0:
+            raise ValueError(
+                f"knowledge_upload_max_bytes must be positive, got {self.knowledge_upload_max_bytes!r}"
+            )
+        if self.knowledge_storage_quota_bytes <= 0:
+            raise ValueError(
+                f"knowledge_storage_quota_bytes must be positive, got {self.knowledge_storage_quota_bytes!r}"
+            )
+        if self.knowledge_storage_quota_bytes < self.knowledge_upload_max_bytes:
+            raise ValueError(
+                f"knowledge_storage_quota_bytes ({self.knowledge_storage_quota_bytes!r}) must be >= "
+                f"knowledge_upload_max_bytes ({self.knowledge_upload_max_bytes!r})"
+            )
+        if self.knowledge_filename_max_chars <= 0:
+            raise ValueError(
+                f"knowledge_filename_max_chars must be positive, got {self.knowledge_filename_max_chars!r}"
+            )
+        if not self.knowledge_blob_reconcile_queue:
+            raise ValueError(
+                f"knowledge_blob_reconcile_queue must be non-empty, got {self.knowledge_blob_reconcile_queue!r}"
+            )
+        if self.knowledge_blob_reconcile_queue == self.knowledge_job_queue:
+            raise ValueError(
+                "knowledge_blob_reconcile_queue must differ from knowledge_job_queue "
+                f"(both are {self.knowledge_blob_reconcile_queue!r}) — a train worker must never be "
+                "able to claim a blob_reconcile row by sharing its queue"
+            )
+        if self.knowledge_blob_reconcile_interval_seconds <= 0:
+            raise ValueError(
+                "knowledge_blob_reconcile_interval_seconds must be positive, got "
+                f"{self.knowledge_blob_reconcile_interval_seconds!r}"
+            )
+        if self.knowledge_blob_orphan_age_seconds <= self.knowledge_job_lease_seconds:
+            raise ValueError(
+                f"knowledge_blob_orphan_age_seconds ({self.knowledge_blob_orphan_age_seconds!r}) must "
+                f"exceed knowledge_job_lease_seconds ({self.knowledge_job_lease_seconds!r})"
             )
         return self
 

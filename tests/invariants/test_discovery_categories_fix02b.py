@@ -209,7 +209,10 @@ def test_persistent_entities_finds_all_real_tables() -> None:
     tables (knowledge_sources, knowledge_source_versions, ingestion_jobs,
     knowledge_chunks) — this pin grows with them rather than staying at
     the six the name once literally counted (renamed off "...six_real_
-    tables" since that number is no longer accurate)."""
+    tables" since that number is no longer accurate).
+
+    TASK-0011 (migration 0009, `docs/specs/phase2-contracts.md` §12.1):
+    two more real tables, `knowledge_blobs` and `workspace_storage`."""
     repo_root = Path(__file__).resolve().parents[2]
     discovered = discover_persistent_entities(repo_root)
     identifiers = {d.identifier for d in discovered}
@@ -222,6 +225,8 @@ def test_persistent_entities_finds_all_real_tables() -> None:
         "workspaces",
         "knowledge_sources",
         "knowledge_source_versions",
+        "knowledge_blobs",
+        "workspace_storage",
         "ingestion_jobs",
         "knowledge_chunks",
     }

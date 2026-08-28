@@ -69,7 +69,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Protocol
+from typing import Protocol, cast
 
 from enterprise_support_agent.adapters.knowledge.errors import (
     IngestionFailureInjected,
@@ -198,6 +198,20 @@ async def run_claimed_job(
             lease_owner=lease_owner,
         )
         return
+
+    # TASK-0011 (`docs/specs/phase2-contracts.md` §12.4): ClaimedJob.
+    # workspace_id/agent_id widened to `| None` because the claim query's
+    # join to knowledge_sources became a LEFT JOIN — needed for a
+    # blob_reconcile row (source_id NULL), which is NOT one of
+    # SUPPORTED_JOB_KINDS above and so never reaches this point. Every
+    # kind this function actually runs always names a source (0006/0008's
+    # CHECKs), so workspace_id/agent_id are never actually None here — no
+    # behaviour change from before the widening, only the type-narrowing
+    # `cast` mypy now needs. If a future kind ever reached this point with
+    # a genuinely missing source, the None would surface immediately as a
+    # 404-shaped `ValueError` from `get_source` below, not silently.
+    workspace_id = cast(uuid.UUID, workspace_id)
+    agent_id = cast(uuid.UUID, agent_id)
 
     source_id = row.source_id
     source_version_id = row.source_version_id

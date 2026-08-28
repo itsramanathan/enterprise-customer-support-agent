@@ -39,6 +39,7 @@ MANIFEST: dict[str, str] = {
     # own docstring for why editing in place (rather than a new revision)
     # is correct here.
     "0008": "5f838c8f156ad00068e6dc8bfb80d7a234e5f5c76f0ab273f81983defb6034b1",
+    "0009": "6cd8a39be1308bd2d107d83d0ecb18d9c6a8b289161e7122013e5cc462d767b1",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)

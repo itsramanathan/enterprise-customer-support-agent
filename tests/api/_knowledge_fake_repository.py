@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from enterprise_support_agent.api.repository import (
     AgentRow,
+    BlobNotAvailableError,
     ClaimedJob,
+    FileSourceSummary,
     IngestionJobConflictError,
     IngestionJobRow,
     JobSummary,
@@ -33,7 +36,13 @@ from enterprise_support_agent.api.repository import (
     SourceDisabledError,
     SourceNotFoundError,
     SourceVersionRow,
+    StorageQuotaExceededError,
     VersionSummary,
+)
+from enterprise_support_agent.domain.knowledge import (
+    AgentStorageSummary,
+    BlobRow,
+    WorkspaceStorageSummary,
 )
 
 
@@ -73,6 +82,10 @@ class FakeKnowledgeRepository:
         self._sources: dict[uuid.UUID, _SourceState] = {}
         self._chunks: list[_Chunk] = []
         self.audit_events: list[dict[str, object]] = []
+        # TASK-0011: file storage foundation (§12).
+        self._blobs: dict[uuid.UUID, BlobRow] = {}
+        self._workspace_storage: dict[uuid.UUID, dict[str, int]] = {}
+        self._reconcile_jobs: dict[uuid.UUID, IngestionJobRow] = {}
         # TASK-0010 group (c): call log the worker-mode route tests assert
         # against — a worker-mode `POST .../train` must construct/run no
         # stage code, so `claim_job`/`stage_chunks`/`activate_version`
@@ -143,6 +156,22 @@ class FakeKnowledgeRepository:
                 if latest_job is not None
                 else None
             ),
+            file=self._file_summary(state, latest),
+        )
+
+    def _file_summary(self, state: "_SourceState", latest: SourceVersionRow | None) -> FileSourceSummary | None:
+        """Mirrors `api/repository.py::_file_summary` for the fake:
+        `null` unless the source is `file`-typed and its LATEST version
+        actually carries file columns."""
+        if state.source_type != "file" or latest is None or latest.file_name is None:
+            return None
+        blob = self._blobs.get(latest.blob_id) if latest.blob_id is not None else None
+        return FileSourceSummary(
+            name=latest.file_name,
+            mime_type=latest.mime_type or "",
+            byte_size=latest.byte_size or 0,
+            scan_status=latest.scan_status or "pending",
+            blob_state=blob.state if blob is not None else "",
         )
 
     # --- source CRUD (c2 surface 1) -------------------------------------
@@ -424,6 +453,239 @@ class FakeKnowledgeRepository:
                 )
         candidates.sort(key=lambda c: c.distance)
         return candidates[:limit]
+
+    # --- TASK-0011: file storage foundation (§12, ADR 0039) -------------
+
+    async def reserve_blob(
+        self, workspace_id, agent_id, *, expected_bytes: int, content_type: str, quota_bytes: int
+    ) -> BlobRow:
+        storage = self._workspace_storage.setdefault(
+            workspace_id, {"used_bytes": 0, "quota_bytes": quota_bytes}
+        )
+        if storage["used_bytes"] + expected_bytes > storage["quota_bytes"]:
+            raise StorageQuotaExceededError(f"workspace {workspace_id} over quota")
+        blob_id = uuid.uuid4()
+        storage["used_bytes"] += expected_bytes
+        blob = BlobRow(
+            id=blob_id,
+            workspace_id=workspace_id,
+            agent_id=agent_id,
+            source_version_id=None,
+            key=f"{blob_id.hex[:2]}/{blob_id}",
+            expected_bytes=expected_bytes,
+            actual_bytes=None,
+            sha256=None,
+            content_type=content_type,
+            state="reserved",
+            created_at=_now(),
+            finalized_at=None,
+        )
+        self._blobs[blob_id] = blob
+        return blob
+
+    async def mark_blob_written(self, blob_id, *, actual_bytes: int, sha256: str) -> BlobRow:
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.state != "reserved":
+            raise BlobNotAvailableError(f"blob {blob_id} is not reserved")
+        updated = BlobRow(
+            id=blob.id, workspace_id=blob.workspace_id, agent_id=blob.agent_id,
+            source_version_id=blob.source_version_id, key=blob.key, expected_bytes=blob.expected_bytes,
+            actual_bytes=actual_bytes, sha256=sha256, content_type=blob.content_type, state="written",
+            created_at=blob.created_at, finalized_at=blob.finalized_at,
+        )
+        self._blobs[blob_id] = updated
+        return updated
+
+    async def release_blob(
+        self, blob_id, *, reason_kind: str, byte_size: int, mime_declared: str, actor_user_id, request_id: str
+    ) -> None:
+        blob = self._blobs.get(blob_id)
+        if blob is None:
+            raise BlobNotAvailableError(f"blob {blob_id} not found")
+        storage = self._workspace_storage.setdefault(blob.workspace_id, {"used_bytes": 0, "quota_bytes": 0})
+        storage["used_bytes"] -= blob.expected_bytes
+        self._blobs[blob_id] = BlobRow(
+            id=blob.id, workspace_id=blob.workspace_id, agent_id=blob.agent_id,
+            source_version_id=blob.source_version_id, key=blob.key, expected_bytes=blob.expected_bytes,
+            actual_bytes=blob.actual_bytes, sha256=blob.sha256, content_type=blob.content_type, state="deleted",
+            created_at=blob.created_at, finalized_at=blob.finalized_at,
+        )
+        self._audit(
+            action="knowledge_source.upload_refused", resource_type="knowledge_blob", resource_id=blob_id,
+            actor_user_id=actor_user_id,
+        )
+
+    def _finalize_blob(self, blob_id, version_id) -> BlobRow:
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.state != "written":
+            raise BlobNotAvailableError(f"blob {blob_id} is not written")
+        storage = self._workspace_storage.setdefault(blob.workspace_id, {"used_bytes": 0, "quota_bytes": 0})
+        storage["used_bytes"] += (blob.actual_bytes or 0) - blob.expected_bytes
+        updated = BlobRow(
+            id=blob.id, workspace_id=blob.workspace_id, agent_id=blob.agent_id, source_version_id=version_id,
+            key=blob.key, expected_bytes=blob.expected_bytes, actual_bytes=blob.actual_bytes, sha256=blob.sha256,
+            content_type=blob.content_type, state="finalized", created_at=blob.created_at, finalized_at=_now(),
+        )
+        self._blobs[blob_id] = updated
+        return updated
+
+    async def finalize_file_source(
+        self, workspace_id, agent_id, *, blob_id, title: str, file_name: str, mime_type: str,
+        actor_user_id, reason, request_id: str, rename: "Callable[[], Awaitable[None]]",
+    ) -> KnowledgeSourceRow:
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.state != "written":
+            raise BlobNotAvailableError(f"blob {blob_id} is not written")
+        source_id = uuid.uuid4()
+        version_id = uuid.uuid4()
+        version = SourceVersionRow(
+            id=version_id, source_id=source_id, version=1, content_sha256=_EMPTY_SHA256, content="",
+            qa=None, status="staged", created_by=actor_user_id, created_at=_now(),
+            file_name=file_name, mime_type=mime_type, byte_size=blob.actual_bytes, blob_id=blob_id,
+            blob_sha256=blob.sha256, scan_status="pending", scan_engine=None,
+        )
+        state = _SourceState(
+            id=source_id, workspace_id=workspace_id, agent_id=agent_id, source_type="file", title=title,
+            versions=[version],
+        )
+        self._sources[source_id] = state
+        self._finalize_blob(blob_id, version_id)
+        self._audit(
+            action="knowledge_source.upload", resource_type="knowledge_source", resource_id=source_id,
+            actor_user_id=actor_user_id,
+        )
+        await rename()
+        return self._row(state)
+
+    async def finalize_file_version(
+        self, workspace_id, agent_id, source_id, *, blob_id, file_name: str, mime_type: str,
+        actor_user_id, reason, request_id: str, rename: "Callable[[], Awaitable[None]]",
+    ) -> SourceVersionRow | None:
+        state = self._get(workspace_id, agent_id, source_id)
+        if state is None:
+            return None
+        if state.disabled_at is not None:
+            raise SourceDisabledError(f"source {source_id} is disabled")
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.state != "written":
+            raise BlobNotAvailableError(f"blob {blob_id} is not written")
+        next_version = (state.versions[-1].version if state.versions else 0) + 1
+        version_id = uuid.uuid4()
+        version = SourceVersionRow(
+            id=version_id, source_id=source_id, version=next_version, content_sha256=_EMPTY_SHA256, content="",
+            qa=None, status="staged", created_by=actor_user_id, created_at=_now(),
+            file_name=file_name, mime_type=mime_type, byte_size=blob.actual_bytes, blob_id=blob_id,
+            blob_sha256=blob.sha256, scan_status="pending", scan_engine=None,
+        )
+        state.versions.append(version)
+        state.updated_at = _now()
+        self._finalize_blob(blob_id, version_id)
+        self._audit(
+            action="knowledge_source.upload", resource_type="knowledge_source", resource_id=source_id,
+            actor_user_id=actor_user_id,
+        )
+        await rename()
+        return version
+
+    async def get_blob(self, workspace_id, agent_id, blob_id) -> BlobRow | None:
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.workspace_id != workspace_id or blob.agent_id != agent_id:
+            return None
+        return blob
+
+    async def agent_storage_summary(self, workspace_id, agent_id) -> AgentStorageSummary:
+        finalized = [
+            b for b in self._blobs.values()
+            if b.workspace_id == workspace_id and b.agent_id == agent_id and b.state == "finalized"
+        ]
+        return AgentStorageSummary(
+            finalized_bytes=sum(b.actual_bytes or 0 for b in finalized), version_count=len(finalized)
+        )
+
+    async def workspace_storage_summary(self, workspace_id, *, readable_agent_ids: list[uuid.UUID]) -> WorkspaceStorageSummary:
+        storage = self._workspace_storage.get(workspace_id, {"used_bytes": 0, "quota_bytes": 0})
+        all_finalized = [b for b in self._blobs.values() if b.workspace_id == workspace_id and b.state == "finalized"]
+        finalized_bytes = sum(b.actual_bytes or 0 for b in all_finalized)
+        by_agent: list[AgentStorageSummary] = []
+        for agent_id in readable_agent_ids:
+            agent_blobs = [b for b in all_finalized if b.agent_id == agent_id]
+            if not agent_blobs:
+                continue
+            by_agent.append(
+                AgentStorageSummary(
+                    finalized_bytes=sum(b.actual_bytes or 0 for b in agent_blobs),
+                    version_count=len(agent_blobs),
+                    agent_id=agent_id,
+                )
+            )
+        return WorkspaceStorageSummary(
+            used_bytes=storage["used_bytes"], quota_bytes=storage["quota_bytes"],
+            finalized_bytes=finalized_bytes, by_agent=by_agent,
+        )
+
+    async def enqueue_blob_reconcile(self, *, requested_by, queue: str, max_attempts: int) -> uuid.UUID | None:
+        if any(j.status in ("queued", "running") for j in self._reconcile_jobs.values()):
+            return None
+        job_id = uuid.uuid4()
+        self._reconcile_jobs[job_id] = IngestionJobRow(
+            id=job_id,
+            # IngestionJobRow.source_id is deliberately left `uuid.UUID`
+            # (not widened to `| None`) in TASK-0011 — see that field's
+            # own docstring in api/repository.py for why. A real
+            # blob_reconcile row genuinely carries source_id=None at
+            # runtime (Python does not enforce dataclass field types).
+            source_id=None,  # type: ignore[arg-type]
+            source_version_id=None, status="queued", error=None, started_at=None,
+            finished_at=None, created_at=_now(), kind="blob_reconcile", requested_by=requested_by,
+            request_id=None, attempt=1, max_attempts=max_attempts, queue=queue,
+        )
+        return job_id
+
+    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]:
+        cutoff = _now().timestamp() - older_than_seconds
+        candidates = [
+            b for b in self._blobs.values()
+            if b.state in ("reserved", "written") and b.created_at.timestamp() < cutoff
+        ]
+        candidates.sort(key=lambda b: b.created_at)
+        return candidates[:limit]
+
+    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
+        candidates = sorted(
+            (b for b in self._blobs.values() if b.state == "finalized"), key=lambda b: str(b.id)
+        )
+        if after_id is not None:
+            candidates = [b for b in candidates if str(b.id) > str(after_id)]
+        return candidates[:limit]
+
+    async def mark_blob_deleted_and_release(self, blob_id) -> bool:
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.state not in ("reserved", "written"):
+            return False
+        storage = self._workspace_storage.setdefault(blob.workspace_id, {"used_bytes": 0, "quota_bytes": 0})
+        storage["used_bytes"] -= blob.expected_bytes
+        self._blobs[blob_id] = BlobRow(
+            id=blob.id, workspace_id=blob.workspace_id, agent_id=blob.agent_id,
+            source_version_id=blob.source_version_id, key=blob.key, expected_bytes=blob.expected_bytes,
+            actual_bytes=blob.actual_bytes, sha256=blob.sha256, content_type=blob.content_type, state="deleted",
+            created_at=blob.created_at, finalized_at=blob.finalized_at,
+        )
+        return True
+
+    async def mark_blob_orphaned(self, blob_id) -> bool:
+        blob = self._blobs.get(blob_id)
+        if blob is None or blob.state != "finalized":
+            return False
+        self._blobs[blob_id] = BlobRow(
+            id=blob.id, workspace_id=blob.workspace_id, agent_id=blob.agent_id,
+            source_version_id=blob.source_version_id, key=blob.key, expected_bytes=blob.expected_bytes,
+            actual_bytes=blob.actual_bytes, sha256=blob.sha256, content_type=blob.content_type, state="orphaned",
+            created_at=blob.created_at, finalized_at=blob.finalized_at,
+        )
+        return True
+
+
+_EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 
 def _cosine_distance(a: list[float], b: list[float]) -> float:

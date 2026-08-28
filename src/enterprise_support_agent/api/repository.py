@@ -37,6 +37,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
@@ -46,6 +47,11 @@ import asyncpg
 from enterprise_support_agent.adapters.governance.audit import write_audit_event
 from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureKind, translate
 from enterprise_support_agent.adapters.knowledge.sanitizer import sanitize
+from enterprise_support_agent.domain.knowledge import (
+    AgentStorageSummary,
+    BlobRow,
+    WorkspaceStorageSummary,
+)
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,19 @@ class JobSummary:
 
 
 @dataclass(frozen=True)
+class FileSourceSummary:
+    """TASK-0011 (§12.1): `Source.file` shape — `null` for `text`/`qa`
+    sources; populated from the LATEST version's file columns plus that
+    version's blob's ledger `state` for a `file` source."""
+
+    name: str
+    mime_type: str
+    byte_size: int
+    scan_status: str
+    blob_state: str
+
+
+@dataclass(frozen=True)
 class KnowledgeSourceRow:
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -125,12 +144,18 @@ class KnowledgeSourceRow:
     active_version: VersionSummary | None = None
     latest_version: VersionSummary | None = None
     latest_job: JobSummary | None = None
+    # TASK-0011 (§12.1) — see FileSourceSummary above.
+    file: FileSourceSummary | None = None
 
 
 @dataclass(frozen=True)
 class SourceVersionRow:
     """§1 `SourceVersion` — `content`/`qa` here ARE the sanitized values
-    (never raw request content, per §1 "Sanitize before persist")."""
+    (never raw request content, per §1 "Sanitize before persist").
+
+    The seven fields below (TASK-0011, §12.1) are `None` for `text`/`qa`
+    versions; defaulted so every pre-existing construction site (the fake
+    repository, `test_repository_asyncpg.py`) keeps compiling unchanged."""
 
     id: uuid.UUID
     source_id: uuid.UUID
@@ -141,11 +166,34 @@ class SourceVersionRow:
     status: str
     created_by: uuid.UUID
     created_at: datetime
+    file_name: str | None = None
+    mime_type: str | None = None
+    byte_size: int | None = None
+    blob_id: uuid.UUID | None = None
+    blob_sha256: str | None = None
+    scan_status: str | None = None
+    scan_engine: str | None = None
 
 
 @dataclass(frozen=True)
 class IngestionJobRow:
     id: uuid.UUID
+    # NOTE (TASK-0011, `docs/specs/phase2-contracts.md` §12.1): migration
+    # 0009 makes the underlying `ingestion_jobs.source_id` column
+    # NULLABLE for `kind='blob_reconcile'` rows
+    # (`ck_ingestion_jobs_reconcile_source_optional`). This field is
+    # deliberately LEFT as `uuid.UUID` (not widened to `| None`) in this
+    # task: widening it ripples mypy failures into
+    # `adapters/knowledge/ingestion_runner.py`, which is outside this
+    # task's scope fence (group (b)'s reconciler work owns that file).
+    # A real `blob_reconcile` `ClaimedJob`/`IngestionJobRow` DOES carry
+    # `source_id=None` at runtime (Python does not enforce dataclass
+    # field types) — `claim_next_job`/`claim_job` already return that
+    # correctly (proven by this task's own infra tests). Widen this field
+    # to `uuid.UUID | None` in the task that first needs
+    # `ingestion_runner.py`/`ingestion_pipeline.py` to dispatch on kind
+    # (TASK-0012+), the same way `ClaimedJob.workspace_id`/`agent_id`
+    # were widened here.
     source_id: uuid.UUID
     source_version_id: uuid.UUID | None
     status: str
@@ -199,11 +247,20 @@ class ClaimedJob:
     join across (`workspace_id`/`agent_id`, joined from `knowledge_sources`
     in the same claiming statement) — the executor (worker or inline host)
     needs tenancy to call `get_source`/`get_source_version`/
-    `activate_version`, none of which `ingestion_jobs` itself carries."""
+    `activate_version`, none of which `ingestion_jobs` itself carries.
+
+    TASK-0011 (§12.4): `workspace_id`/`agent_id` are `None` for a
+    `blob_reconcile` row (`source_id IS NULL`, so there is no
+    `knowledge_sources` row to join to) — the claiming statement's join
+    becomes a `LEFT JOIN` for exactly this reason. Every OTHER kind
+    (`train`/`source_sync`/`agent_sync`) still always names a source, so
+    these remain non-`None` in practice for those kinds; the type widens
+    to `| None` because the claim path itself cannot distinguish kinds
+    before the join runs."""
 
     job: IngestionJobRow
-    workspace_id: uuid.UUID
-    agent_id: uuid.UUID
+    workspace_id: uuid.UUID | None
+    agent_id: uuid.UUID | None
 
 
 @dataclass(frozen=True)
@@ -259,6 +316,31 @@ class _LeaseLostDuringActivation(Exception):
     made (including the CAS pointer flip that already ran), and the
     method's own `except` clause converts this to a plain `False`
     return, identical to the CAS-lost path's own `return False`."""
+
+
+class StorageQuotaExceededError(Exception):
+    """TASK-0011 (§12.3/§12.8): `reserve_blob` refuses, under the
+    `workspace_storage` row lock, when `used_bytes + expected_bytes >
+    quota_bytes` — no blob row is written. Raised (not `None`-returned),
+    same shape as `SourceNotFoundError`/`IngestionJobConflictError`:
+    `reserve_blob`'s return type (`BlobRow`, not `| None`) has no `None`
+    slot to signal 409 through. No existing generic `ConflictError`
+    class exists in this module to reuse (only the five error classes
+    above do), so this follows their own one-exception-per-condition
+    style rather than widening `IngestionJobConflictError` to a second,
+    unrelated meaning. The upload route (group c, out of scope here)
+    maps this to `409 storage_quota_exceeded`."""
+
+
+class BlobNotAvailableError(Exception):
+    """TASK-0011 (§12.1/§12.3/§12.5): raised when a blob is not in the
+    state a caller needs. `finalize_file_source`/`finalize_file_version`
+    raise this when the blob is not `written` at finalize time (the
+    `reconcile || finalize` race — ADR 0039 decision 4's "finalize locks
+    the blob row ... makes finalize fail closed with blob_not_available,
+    the temp object gone"); the download route (group c, out of scope
+    here) raises the same class for a non-`finalized` blob. Maps to
+    `409 blob_not_available`."""
 
 
 class DefaultModelIdMissingError(Exception):
@@ -785,6 +867,207 @@ class WorkspaceAgentRepository(Protocol):
         ascending. No rows written, no audit event."""
         ...
 
+    # --- TASK-0011: file storage foundation (§12, ADR 0039) --------------
+
+    async def reserve_blob(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, expected_bytes: int, content_type: str, quota_bytes: int
+    ) -> BlobRow:
+        """§12.3 step 2: one transaction — `INSERT ... workspace_storage
+        ON CONFLICT DO NOTHING` (creates the row with `quota_bytes` on
+        first use), `SELECT ... FOR UPDATE` on that row, refuse
+        `StorageQuotaExceededError` when `used_bytes + expected_bytes >
+        quota_bytes` (no blob row is written), else INSERT the blob row
+        `reserved` with a UUID-derived key (`<uuid[:2]>/<uuid>`, never
+        user text) and `used_bytes += expected_bytes`. Two concurrent
+        reserves on one workspace serialise on the row lock and cannot
+        both pass (§12.3/§12.9). `quota_bytes` is REQUIRED, no default —
+        the same "no literal limits" discipline `max_attempts`/`queue`
+        already follow: a caller that forgot to pass it would silently
+        fall back to a baked-in literal instead of
+        `Settings.knowledge_storage_quota_bytes`."""
+        ...
+
+    async def mark_blob_written(self, blob_id: uuid.UUID, *, actual_bytes: int, sha256: str) -> BlobRow:
+        """§12.3 step 4: `reserved -> written`, `actual_bytes`/`sha256`
+        recorded — no transaction needed (single-row UPDATE), no other
+        table touched. Raises `BlobNotAvailableError` if the row is not
+        currently `reserved`."""
+        ...
+
+    async def release_blob(
+        self,
+        blob_id: uuid.UUID,
+        *,
+        reason_kind: str,
+        byte_size: int,
+        mime_declared: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> None:
+        """§12.3 step 6 "release" path (any refusal after reserve): one
+        transaction — the blob row (locked `FOR UPDATE`) -> `deleted`,
+        `workspace_storage.used_bytes -= expected_bytes`, and the audit
+        event `knowledge_source.upload_refused` with EXACTLY
+        `{reason_kind, byte_size, mime_declared}` — never the filename or
+        any content (§12.3's own closing sentence). Deleting the temp
+        object itself is the CALLER's job (group c/the blob-store
+        adapter); this method only ever touches Postgres rows."""
+        ...
+
+    async def finalize_file_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        blob_id: uuid.UUID,
+        title: str,
+        file_name: str,
+        mime_type: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        rename: Callable[[], Awaitable[None]],
+    ) -> KnowledgeSourceRow:
+        """§12.3 step 6 "finalize" path, POST shape: creates the source
+        (`source_type='file'`) AND its version-1 row in the SAME
+        transaction `create_source` already uses for text/qa, plus the
+        blob-specific work §12.1/§12.3 add: the version's `content` is
+        `''` (its `content_sha256` the hash of that empty string) and
+        `status='staged'`, `scan_status='pending'`, `scan_engine=NULL`
+        until TASK-0012 feeds real processing in; the blob row (locked
+        `FOR UPDATE`, checked `written`) -> `finalized` with
+        `source_version_id`/`finalized_at`; `used_bytes` adjusted by
+        `actual_bytes - expected_bytes`; one audit event
+        `knowledge_source.upload` with sanitized metadata only. `rename`
+        is invoked INSIDE this transaction, immediately before commit
+        (§12.1/§12.3: "the rename to the final key and the state flip to
+        finalized are one finalize transaction"); if it raises, the whole
+        transaction rolls back and nothing is written — the caller (group
+        b/c) passes the blob-store rename, tests pass a stub. Raises
+        `BlobNotAvailableError` (no writes at all) if the blob is not
+        `written` (the `reconcile || finalize` race, ADR 0039 decision
+        4)."""
+        ...
+
+    async def finalize_file_version(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        blob_id: uuid.UUID,
+        file_name: str,
+        mime_type: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        rename: Callable[[], Awaitable[None]],
+    ) -> SourceVersionRow | None:
+        """§12.3 step 6 "finalize" path, PUT shape: the same transaction
+        as `finalize_file_source` above, but appends version N+1 under
+        the EXISTING source (`FOR UPDATE` on the source row, same
+        TOCTOU-closing shape as `append_source_version`) instead of
+        creating a new source. Returns `None` if no such source exists in
+        this workspace/agent (404, matching `append_source_version`'s own
+        shape). Raises `BlobNotAvailableError` under the identical
+        condition `finalize_file_source` does."""
+        ...
+
+    async def get_blob(self, workspace_id: uuid.UUID, agent_id: uuid.UUID, blob_id: uuid.UUID) -> BlobRow | None:
+        """A single blob row scoped to `(workspace_id, agent_id)` —
+        backs the download route's state check (group c, out of scope
+        here) and is used directly by this task's own tests."""
+        ...
+
+    async def agent_storage_summary(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentStorageSummary:
+        """§12.7 agent scope: `finalized_bytes`/`version_count` summed
+        over `finalized` `knowledge_blobs` rows only for this
+        `(workspace_id, agent_id)` — reserved/written/orphaned/deleted
+        rows never count as "stored files" (§12.7's own distinction).
+        Read-only, no audit event."""
+        ...
+
+    async def workspace_storage_summary(
+        self, workspace_id: uuid.UUID, *, readable_agent_ids: list[uuid.UUID]
+    ) -> WorkspaceStorageSummary:
+        """§12.7 workspace scope: `used_bytes`/`quota_bytes` from the
+        `workspace_storage` row (a workspace with no reservation yet has
+        no row — `used_bytes=0, quota_bytes=0` rather than a missing-row
+        error, since a read-only summary must never conjure a write just
+        to materialize a row `reserve_blob` would otherwise create on
+        first use); `finalized_bytes` summed over every
+        `finalized` blob in the workspace; `by_agent` restricted to
+        `readable_agent_ids` (the route's caller-visible-agents filter —
+        `readable_agent_ids` is REQUIRED, no default, same "no literal
+        scope" discipline as `queue`/`quota_bytes` above: a caller that
+        forgot to pass it would silently see every agent in the
+        workspace, not just the ones it can read). Read-only, no audit
+        event."""
+        ...
+
+    async def enqueue_blob_reconcile(
+        self, *, requested_by: uuid.UUID, queue: str, max_attempts: int
+    ) -> uuid.UUID | None:
+        """§12.4: `INSERT ... ingestion_jobs (kind='blob_reconcile',
+        source_id=NULL, status='queued', queue=queue, requested_by=
+        requested_by) ON CONFLICT DO NOTHING` under
+        `ux_ingestion_jobs_one_open_reconcile` — a targetless conflict
+        clause (the index is a partial expression index; matching a
+        conflict target to it is finicky, targetless catches the
+        violation the same way `create_ingestion_job`'s sibling paths
+        rely on `ON CONFLICT ... DO NOTHING` elsewhere in this module).
+        Returns the new job's id, or `None` when one is already open —
+        never raises for that case (this is an idempotent no-op enqueue,
+        not a conflict the caller needs to handle). `requested_by`/
+        `queue`/`max_attempts` are all REQUIRED, no default, same "no
+        literal identity/limits" discipline as `enqueue_due_source_syncs`
+        above."""
+        ...
+
+    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]:
+        """§12.4 reconciler stage 1's candidate set: every `reserved` or
+        `written` row with `created_at < now() - older_than_seconds`,
+        oldest first, capped at `limit`. Read-only — the reconciler locks
+        and re-checks each row itself (`mark_blob_deleted_and_release`
+        below) before acting, since age can change between this read and
+        that write."""
+        ...
+
+    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
+        """§12.4 reconciler stage 2's candidate set: every `finalized`
+        row, keyset-paginated by `id > after_id` (never offset — the
+        reconciler may run over more rows than fit one page), ordered by
+        `id`, capped at `limit`. Read-only; `stat()`-ing the object to
+        decide `orphaned` is the CALLER's job (the blob-store adapter),
+        this method only enumerates candidates."""
+        ...
+
+    async def mark_blob_deleted_and_release(self, blob_id: uuid.UUID) -> bool:
+        """§12.4 reconciler stage 1: one transaction — locks the blob row
+        `FOR UPDATE`, RE-CHECKS `state IN ('reserved', 'written')` (age is
+        the caller's job via `list_stale_unfinalized_blobs`; this method
+        re-verifies state only, since a blob can transition between that
+        read and this write — e.g. a concurrent finalize), and if still
+        eligible: `state='deleted'`, `workspace_storage.used_bytes -=
+        expected_bytes`. Idempotent: a row already `deleted` (or no
+        longer `reserved`/`written`) matches nothing and this returns
+        `False` — the caller (the reconciler, which already deleted the
+        filesystem objects before calling this) treats `False` as "already
+        handled", never an error. Returns whether it actually
+        transitioned the row."""
+        ...
+
+    async def mark_blob_orphaned(self, blob_id: uuid.UUID) -> bool:
+        """§12.4 reconciler stage 2: locks the blob row `FOR UPDATE`,
+        re-checks `state = 'finalized'`, and if so sets `state='orphaned'`.
+        Never touches `workspace_storage` (§12.1: "the reconciler never
+        deletes a finalized object; it only marks a missing one
+        orphaned" — the bytes this row accounted for are not released,
+        since the row itself is not deleted). Idempotent the same way
+        `mark_blob_deleted_and_release` is: a row no longer `finalized`
+        matches nothing and this returns `False`."""
+        ...
+
 
 _AGENT_SELECT_SQL = """
     SELECT a.id, a.workspace_id, a.name, a.status, a.created_at, a.updated_at,
@@ -840,16 +1123,20 @@ _SOURCE_SELECT_SQL = """
            av.status AS av_status, av.created_at AS av_created_at,
            lv.id AS lv_id, lv.version AS lv_version, lv.content_sha256 AS lv_sha,
            lv.status AS lv_status, lv.created_at AS lv_created_at,
+           lv.file_name AS lv_file_name, lv.mime_type AS lv_mime_type, lv.byte_size AS lv_byte_size,
+           lv.scan_status AS lv_scan_status, lvb.state AS lvb_state,
            lj.id AS lj_id, lj.status AS lj_status, lj.error AS lj_error, lj.finished_at AS lj_finished_at
     FROM knowledge_sources s
     LEFT JOIN knowledge_source_versions av ON av.id = s.active_version_id
     LEFT JOIN LATERAL (
-        SELECT v.id, v.version, v.content_sha256, v.status, v.created_at
+        SELECT v.id, v.version, v.content_sha256, v.status, v.created_at,
+               v.file_name, v.mime_type, v.byte_size, v.scan_status, v.blob_id
         FROM knowledge_source_versions v
         WHERE v.source_id = s.id
         ORDER BY v.version DESC
         LIMIT 1
     ) lv ON true
+    LEFT JOIN knowledge_blobs lvb ON lvb.id = lv.blob_id
     LEFT JOIN LATERAL (
         SELECT j.id, j.status, j.error, j.finished_at
         FROM ingestion_jobs j
@@ -870,7 +1157,19 @@ _SOURCE_PAGE_CLAUSE = (
     " WHERE s.workspace_id = $1 AND s.agent_id = $2 ORDER BY s.created_at, s.id LIMIT $3 OFFSET $4"
 )
 
-_VERSION_COLUMNS = "id, source_id, version, content_sha256, content, qa, status, created_by, created_at"
+_VERSION_COLUMNS = (
+    "id, source_id, version, content_sha256, content, qa, status, created_by, created_at, "
+    "file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine"
+)
+
+# TASK-0011 (§12.1): knowledge_blobs' full column list, one place, reused by
+# every method that reads a blob row (get_blob, reserve/mark_blob_written,
+# list_stale_unfinalized_blobs, list_finalized_blobs) — same discipline as
+# _JOB_COLUMNS/_VERSION_COLUMNS above.
+_BLOB_COLUMNS = (
+    "id, workspace_id, agent_id, source_version_id, key, expected_bytes, actual_bytes, sha256, "
+    "content_type, state, created_at, finalized_at"
+)
 
 _JOB_COLUMNS = (
     "id, source_id, source_version_id, status, error, started_at, finished_at, created_at, "
@@ -928,6 +1227,21 @@ def _job_summary(record: asyncpg.Record) -> "JobSummary | None":
     )
 
 
+def _file_summary(record: asyncpg.Record) -> FileSourceSummary | None:
+    """TASK-0011 (§12.1): `null` unless the LATEST version actually
+    carries file columns (a `text`/`qa` source, or a `file` source with
+    no version yet, both leave `lv_file_name` NULL)."""
+    if record["source_type"] != "file" or record["lv_file_name"] is None:
+        return None
+    return FileSourceSummary(
+        name=record["lv_file_name"],
+        mime_type=record["lv_mime_type"],
+        byte_size=record["lv_byte_size"],
+        scan_status=record["lv_scan_status"],
+        blob_state=record["lvb_state"],
+    )
+
+
 def _source_row(record: asyncpg.Record) -> KnowledgeSourceRow:
     return KnowledgeSourceRow(
         id=record["id"],
@@ -942,6 +1256,7 @@ def _source_row(record: asyncpg.Record) -> KnowledgeSourceRow:
         active_version=_version_summary(record, "av"),
         latest_version=_version_summary(record, "lv"),
         latest_job=_job_summary(record),
+        file=_file_summary(record),
     )
 
 
@@ -959,6 +1274,30 @@ def _version_row(record: asyncpg.Record) -> SourceVersionRow:
         status=record["status"],
         created_by=record["created_by"],
         created_at=record["created_at"],
+        file_name=record["file_name"],
+        mime_type=record["mime_type"],
+        byte_size=record["byte_size"],
+        blob_id=record["blob_id"],
+        blob_sha256=record["blob_sha256"],
+        scan_status=record["scan_status"],
+        scan_engine=record["scan_engine"],
+    )
+
+
+def _blob_row(record: asyncpg.Record) -> BlobRow:
+    return BlobRow(
+        id=record["id"],
+        workspace_id=record["workspace_id"],
+        agent_id=record["agent_id"],
+        source_version_id=record["source_version_id"],
+        key=record["key"],
+        expected_bytes=record["expected_bytes"],
+        actual_bytes=record["actual_bytes"],
+        sha256=record["sha256"],
+        content_type=record["content_type"],
+        state=record["state"],
+        created_at=record["created_at"],
+        finalized_at=record["finalized_at"],
     )
 
 
@@ -2031,7 +2370,7 @@ class AsyncpgWorkspaceAgentRepository:
                         )
                         SELECT claimed.*, s.workspace_id, s.agent_id
                         FROM claimed
-                        JOIN knowledge_sources s ON s.id = claimed.source_id
+                        LEFT JOIN knowledge_sources s ON s.id = claimed.source_id
                         """,
                         lease_owner,
                         lease_seconds,
@@ -2070,7 +2409,7 @@ class AsyncpgWorkspaceAgentRepository:
                     )
                     SELECT claimed.*, s.workspace_id, s.agent_id
                     FROM claimed
-                    JOIN knowledge_sources s ON s.id = claimed.source_id
+                    LEFT JOIN knowledge_sources s ON s.id = claimed.source_id
                     """,
                     job_id,
                     lease_owner,
@@ -2336,5 +2675,489 @@ class AsyncpgWorkspaceAgentRepository:
                 )
                 for r in rows
             ]
+        finally:
+            await self.pool.release(connection)
+
+    # --- TASK-0011: file storage foundation (§12, ADR 0039) --------------
+
+    async def reserve_blob(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, expected_bytes: int, content_type: str, quota_bytes: int
+    ) -> BlobRow:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                # Created with the caller's quota_bytes ONLY on first use
+                # (ON CONFLICT DO NOTHING) — an existing row keeps
+                # whatever quota it already has.
+                await connection.execute(
+                    "INSERT INTO workspace_storage (workspace_id, used_bytes, quota_bytes) "
+                    "VALUES ($1, 0, $2) ON CONFLICT (workspace_id) DO NOTHING",
+                    workspace_id,
+                    quota_bytes,
+                )
+                storage = await connection.fetchrow(
+                    "SELECT used_bytes, quota_bytes FROM workspace_storage WHERE workspace_id = $1 FOR UPDATE",
+                    workspace_id,
+                )
+                assert storage is not None, "the INSERT ... ON CONFLICT DO NOTHING above guarantees a row exists"
+                if storage["used_bytes"] + expected_bytes > storage["quota_bytes"]:
+                    raise StorageQuotaExceededError(str(workspace_id))
+
+                blob_id = uuid.uuid4()
+                # UUID-derived key, never user text (§12.2's local-adapter
+                # key shape) — the object under this key does not exist
+                # yet; the caller (group b/c) streams it after this
+                # method returns.
+                key = f"{blob_id.hex[:2]}/{blob_id}"
+                await connection.execute(
+                    "UPDATE workspace_storage SET used_bytes = used_bytes + $1, updated_at = now() "
+                    "WHERE workspace_id = $2",
+                    expected_bytes,
+                    workspace_id,
+                )
+                await connection.execute(
+                    "INSERT INTO knowledge_blobs "
+                    "(id, workspace_id, agent_id, key, expected_bytes, content_type, state) "
+                    "VALUES ($1, $2, $3, $4, $5, $6, 'reserved')",
+                    blob_id,
+                    workspace_id,
+                    agent_id,
+                    key,
+                    expected_bytes,
+                    content_type,
+                )
+                row = await connection.fetchrow(f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs WHERE id = $1", blob_id)
+            assert row is not None
+            return _blob_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def mark_blob_written(self, blob_id: uuid.UUID, *, actual_bytes: int, sha256: str) -> BlobRow:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                current = await connection.fetchrow(
+                    "SELECT state FROM knowledge_blobs WHERE id = $1 FOR UPDATE", blob_id
+                )
+                if current is None or current["state"] != "reserved":
+                    raise BlobNotAvailableError(str(blob_id))
+                await connection.execute(
+                    "UPDATE knowledge_blobs SET state = 'written', actual_bytes = $1, sha256 = $2 WHERE id = $3",
+                    actual_bytes,
+                    sha256,
+                    blob_id,
+                )
+                row = await connection.fetchrow(f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs WHERE id = $1", blob_id)
+            assert row is not None
+            return _blob_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def release_blob(
+        self,
+        blob_id: uuid.UUID,
+        *,
+        reason_kind: str,
+        byte_size: int,
+        mime_declared: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                blob = await connection.fetchrow(
+                    "SELECT workspace_id, expected_bytes FROM knowledge_blobs WHERE id = $1 FOR UPDATE",
+                    blob_id,
+                )
+                if blob is None:
+                    raise BlobNotAvailableError(str(blob_id))
+                await connection.execute("UPDATE knowledge_blobs SET state = 'deleted' WHERE id = $1", blob_id)
+                await connection.execute(
+                    "UPDATE workspace_storage SET used_bytes = used_bytes - $1, updated_at = now() "
+                    "WHERE workspace_id = $2",
+                    blob["expected_bytes"],
+                    blob["workspace_id"],
+                )
+                # EXACTLY {reason_kind, byte_size, mime_declared} — never the
+                # filename or any content (§12.3's own closing sentence,
+                # Protocol docstring above).
+                await write_audit_event(
+                    connection,
+                    workspace_id=blob["workspace_id"],
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.upload_refused",
+                    resource_type="knowledge_blob",
+                    resource_id=blob_id,
+                    request_id=request_id,
+                    after={"reason_kind": reason_kind, "byte_size": byte_size, "mime_declared": mime_declared},
+                )
+        finally:
+            await self.pool.release(connection)
+
+    async def finalize_file_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        blob_id: uuid.UUID,
+        title: str,
+        file_name: str,
+        mime_type: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        rename: Callable[[], Awaitable[None]],
+    ) -> KnowledgeSourceRow:
+        # Sanitized directly in this method's own body — same seam
+        # `create_source`/`append_source_version` use
+        # (tests/invariants/test_knowledge_pii_persistence_boundary.py's
+        # static check). The content itself is always empty until
+        # TASK-0012 feeds real extracted text into finalize (module
+        # docstring, ADR 0039 decision 5); sanitizing it is a no-op today
+        # but keeps every INSERT into knowledge_source_versions running
+        # through the one PII seam, with no special-cased exception for a
+        # file version.
+        content = sanitize("")
+        content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                blob = await connection.fetchrow(
+                    "SELECT expected_bytes, actual_bytes, sha256, state FROM knowledge_blobs "
+                    "WHERE id = $1 AND workspace_id = $2 AND agent_id = $3 FOR UPDATE",
+                    blob_id,
+                    workspace_id,
+                    agent_id,
+                )
+                if blob is None or blob["state"] != "written":
+                    raise BlobNotAvailableError(str(blob_id))
+
+                source_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title) "
+                    "VALUES ($1, $2, $3, 'file', $4)",
+                    source_id,
+                    workspace_id,
+                    agent_id,
+                    title,
+                )
+                version_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_source_versions "
+                    "(id, source_id, version, content_sha256, content, qa, status, created_by, "
+                    " file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine) "
+                    "VALUES ($1, $2, 1, $3, $4, NULL, 'staged', $5, $6, $7, $8, $9, $10, 'pending', NULL)",
+                    version_id,
+                    source_id,
+                    content_sha256,
+                    content,
+                    actor_user_id,
+                    file_name,
+                    mime_type,
+                    blob["actual_bytes"],
+                    blob_id,
+                    blob["sha256"],
+                )
+                await connection.execute(
+                    "UPDATE knowledge_blobs SET state = 'finalized', source_version_id = $1, finalized_at = now() "
+                    "WHERE id = $2",
+                    version_id,
+                    blob_id,
+                )
+                delta = blob["actual_bytes"] - blob["expected_bytes"]
+                await connection.execute(
+                    "UPDATE workspace_storage SET used_bytes = used_bytes + $1, updated_at = now() "
+                    "WHERE workspace_id = $2",
+                    delta,
+                    workspace_id,
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.upload",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"file_name": file_name, "mime_type": mime_type, "version": 1},
+                )
+                row = await connection.fetchrow(
+                    _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+                )
+                # Issued LAST, immediately before commit (§12.3 step 6) —
+                # a raise here rolls back every write above, including the
+                # blob's own state flip, leaving it `written` for the
+                # reconciler and no version/source/audit row behind.
+                await rename()
+            assert row is not None
+            return _source_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def finalize_file_version(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        blob_id: uuid.UUID,
+        file_name: str,
+        mime_type: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        rename: Callable[[], Awaitable[None]],
+    ) -> SourceVersionRow | None:
+        # Sanitized directly here too — see finalize_file_source's own
+        # comment; same static seam, same reason.
+        content = sanitize("")
+        content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT id, disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    return None
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                blob = await connection.fetchrow(
+                    "SELECT expected_bytes, actual_bytes, sha256, state FROM knowledge_blobs "
+                    "WHERE id = $1 AND workspace_id = $2 AND agent_id = $3 FOR UPDATE",
+                    blob_id,
+                    workspace_id,
+                    agent_id,
+                )
+                if blob is None or blob["state"] != "written":
+                    raise BlobNotAvailableError(str(blob_id))
+
+                highest = await connection.fetchrow(
+                    "SELECT version FROM knowledge_source_versions WHERE source_id = $1 "
+                    "ORDER BY version DESC LIMIT 1 FOR UPDATE",
+                    source_id,
+                )
+                next_version = (highest["version"] if highest is not None else 0) + 1
+                version_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_source_versions "
+                    "(id, source_id, version, content_sha256, content, qa, status, created_by, "
+                    " file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine) "
+                    "VALUES ($1, $2, $3, $4, $5, NULL, 'staged', $6, $7, $8, $9, $10, $11, 'pending', NULL)",
+                    version_id,
+                    source_id,
+                    next_version,
+                    content_sha256,
+                    content,
+                    actor_user_id,
+                    file_name,
+                    mime_type,
+                    blob["actual_bytes"],
+                    blob_id,
+                    blob["sha256"],
+                )
+                await connection.execute(
+                    "UPDATE knowledge_blobs SET state = 'finalized', source_version_id = $1, finalized_at = now() "
+                    "WHERE id = $2",
+                    version_id,
+                    blob_id,
+                )
+                delta = blob["actual_bytes"] - blob["expected_bytes"]
+                await connection.execute(
+                    "UPDATE workspace_storage SET used_bytes = used_bytes + $1, updated_at = now() "
+                    "WHERE workspace_id = $2",
+                    delta,
+                    workspace_id,
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.upload",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"file_name": file_name, "mime_type": mime_type, "version": next_version},
+                )
+                row = await connection.fetchrow(
+                    f"SELECT {_VERSION_COLUMNS} FROM knowledge_source_versions WHERE id = $1", version_id
+                )
+                await rename()
+            assert row is not None
+            return _version_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def get_blob(self, workspace_id: uuid.UUID, agent_id: uuid.UUID, blob_id: uuid.UUID) -> BlobRow | None:
+        connection = await self.pool.acquire()
+        try:
+            row = await connection.fetchrow(
+                f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs WHERE id = $1 AND workspace_id = $2 AND agent_id = $3",
+                blob_id,
+                workspace_id,
+                agent_id,
+            )
+            return _blob_row(row) if row is not None else None
+        finally:
+            await self.pool.release(connection)
+
+    async def agent_storage_summary(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentStorageSummary:
+        connection = await self.pool.acquire()
+        try:
+            row = await connection.fetchrow(
+                "SELECT COALESCE(SUM(actual_bytes), 0) AS finalized_bytes, COUNT(*) AS version_count "
+                "FROM knowledge_blobs WHERE workspace_id = $1 AND agent_id = $2 AND state = 'finalized'",
+                workspace_id,
+                agent_id,
+            )
+            assert row is not None
+            return AgentStorageSummary(
+                finalized_bytes=int(row["finalized_bytes"]), version_count=int(row["version_count"])
+            )
+        finally:
+            await self.pool.release(connection)
+
+    async def workspace_storage_summary(
+        self, workspace_id: uuid.UUID, *, readable_agent_ids: list[uuid.UUID]
+    ) -> WorkspaceStorageSummary:
+        connection = await self.pool.acquire()
+        try:
+            storage = await connection.fetchrow(
+                "SELECT used_bytes, quota_bytes FROM workspace_storage WHERE workspace_id = $1", workspace_id
+            )
+            used_bytes = int(storage["used_bytes"]) if storage is not None else 0
+            quota_bytes = int(storage["quota_bytes"]) if storage is not None else 0
+
+            total = await connection.fetchrow(
+                "SELECT COALESCE(SUM(actual_bytes), 0) AS finalized_bytes FROM knowledge_blobs "
+                "WHERE workspace_id = $1 AND state = 'finalized'",
+                workspace_id,
+            )
+            assert total is not None
+            finalized_bytes = int(total["finalized_bytes"])
+
+            by_agent: list[AgentStorageSummary] = []
+            if readable_agent_ids:
+                rows = await connection.fetch(
+                    "SELECT agent_id, COALESCE(SUM(actual_bytes), 0) AS finalized_bytes, COUNT(*) AS version_count "
+                    "FROM knowledge_blobs "
+                    "WHERE workspace_id = $1 AND state = 'finalized' AND agent_id = ANY($2::uuid[]) "
+                    "GROUP BY agent_id",
+                    workspace_id,
+                    readable_agent_ids,
+                )
+                by_agent = [
+                    AgentStorageSummary(
+                        agent_id=r["agent_id"],
+                        finalized_bytes=int(r["finalized_bytes"]),
+                        version_count=int(r["version_count"]),
+                    )
+                    for r in rows
+                ]
+            return WorkspaceStorageSummary(
+                used_bytes=used_bytes, quota_bytes=quota_bytes, finalized_bytes=finalized_bytes, by_agent=by_agent
+            )
+        finally:
+            await self.pool.release(connection)
+
+    async def enqueue_blob_reconcile(
+        self, *, requested_by: uuid.UUID, queue: str, max_attempts: int
+    ) -> uuid.UUID | None:
+        connection = await self.pool.acquire()
+        try:
+            job_id = uuid.uuid4()
+            # Targetless ON CONFLICT DO NOTHING: the arbiter is
+            # ux_ingestion_jobs_one_open_reconcile, a PARTIAL EXPRESSION
+            # index (`((kind))` WHERE kind='blob_reconcile' AND status IN
+            # ('queued','running')) — matching an explicit conflict target
+            # to that shape is finicky, and targetless catches the
+            # violation the same way this module's other ON CONFLICT ...
+            # DO NOTHING sites do.
+            row = await connection.fetchrow(
+                "INSERT INTO ingestion_jobs "
+                "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
+                "VALUES ($1, NULL, NULL, 'queued', 'blob_reconcile', 1, $2, $3, $4) "
+                "ON CONFLICT DO NOTHING RETURNING id",
+                job_id,
+                max_attempts,
+                queue,
+                requested_by,
+            )
+            return row["id"] if row is not None else None
+        finally:
+            await self.pool.release(connection)
+
+    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]:
+        connection = await self.pool.acquire()
+        try:
+            rows = await connection.fetch(
+                f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                "WHERE state IN ('reserved', 'written') "
+                "AND created_at < now() - make_interval(secs => $1::double precision) "
+                "ORDER BY created_at LIMIT $2",
+                older_than_seconds,
+                limit,
+            )
+            return [_blob_row(r) for r in rows]
+        finally:
+            await self.pool.release(connection)
+
+    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
+        connection = await self.pool.acquire()
+        try:
+            if after_id is None:
+                rows = await connection.fetch(
+                    f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs WHERE state = 'finalized' ORDER BY id LIMIT $1",
+                    limit,
+                )
+            else:
+                rows = await connection.fetch(
+                    f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                    "WHERE state = 'finalized' AND id > $1 ORDER BY id LIMIT $2",
+                    after_id,
+                    limit,
+                )
+            return [_blob_row(r) for r in rows]
+        finally:
+            await self.pool.release(connection)
+
+    async def mark_blob_deleted_and_release(self, blob_id: uuid.UUID) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                row = await connection.fetchrow(
+                    "SELECT workspace_id, expected_bytes, state FROM knowledge_blobs WHERE id = $1 FOR UPDATE",
+                    blob_id,
+                )
+                if row is None or row["state"] not in ("reserved", "written"):
+                    return False
+                await connection.execute("UPDATE knowledge_blobs SET state = 'deleted' WHERE id = $1", blob_id)
+                await connection.execute(
+                    "UPDATE workspace_storage SET used_bytes = used_bytes - $1, updated_at = now() "
+                    "WHERE workspace_id = $2",
+                    row["expected_bytes"],
+                    row["workspace_id"],
+                )
+            return True
+        finally:
+            await self.pool.release(connection)
+
+    async def mark_blob_orphaned(self, blob_id: uuid.UUID) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            result = await connection.execute(
+                "UPDATE knowledge_blobs SET state = 'orphaned' WHERE id = $1 AND state = 'finalized'", blob_id
+            )
+            return result != "UPDATE 0"
         finally:
             await self.pool.release(connection)

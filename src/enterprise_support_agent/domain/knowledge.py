@@ -51,7 +51,7 @@ class ConflictEvent:
 
 # --- TASK-0004 group (b) additions ------------------------------------------
 
-SourceType = Literal["text", "qa"]
+SourceType = Literal["text", "qa", "file"]
 SourceVersionStatus = Literal["staged", "active", "superseded", "failed"]
 # TASK-0010 (contracts §11.1): "superseded" is a terminal status — a
 # `queued` job replaced by a newer train on the same source, never
@@ -93,7 +93,15 @@ class SourceVersion:
     """§1 `SourceVersion` — immutable once written (migration 0006's
     trigger enforces this at the schema level; this dataclass enforces
     nothing itself, being frozen only prevents in-process mutation of a
-    Python object, not a second write to the row)."""
+    Python object, not a second write to the row).
+
+    The seven fields below (TASK-0011, `docs/specs/phase2-contracts.md`
+    §12.1) are NULL for `text`/`qa` versions and populated for a `file`
+    version's row; migration 0009's immutability trigger freezes
+    `file_name`/`mime_type`/`byte_size`/`blob_id`/`blob_sha256` the same
+    way it freezes `content`/`qa`, but deliberately leaves
+    `scan_status`/`scan_engine` mutable for TASK-0012's rescan job — see
+    that migration's docstring."""
 
     id: UUID
     source_id: UUID
@@ -104,6 +112,13 @@ class SourceVersion:
     status: SourceVersionStatus
     created_by: UUID
     created_at: datetime
+    file_name: str | None = None
+    mime_type: str | None = None
+    byte_size: int | None = None
+    blob_id: UUID | None = None
+    blob_sha256: str | None = None
+    scan_status: str | None = None
+    scan_engine: str | None = None
 
 
 @dataclass(frozen=True)
@@ -137,6 +152,89 @@ class ChunkProvenance:
     source_id: UUID
     source_version_id: UUID
     ordinal: int
+
+
+# --- TASK-0011: file storage foundation (§12, ADR 0039) ---------------------
+
+# Plain-class string constants, not `enum.Enum` — same convention this
+# module's own docstring already commits to for `SourceType`/
+# `SourceVersionStatus`/etc, and the same shape
+# `adapters/knowledge/errors.py`'s `IngestionFailureKind` uses for its own
+# closed-set namespace: a `Literal` alias for typing, plus a dotted-access
+# namespace class, without pulling `Enum` (and its `discover_status_enums`
+# trip-wire, module docstring above) into this closed lifecycle.
+BlobStateLiteral = Literal["reserved", "written", "finalized", "orphaned", "deleted"]
+
+
+class BlobState:
+    """§12.1's closed blob lifecycle: `reserved -> written -> finalized`
+    is the upload path; `reserved|written -> deleted` and
+    `finalized -> orphaned` are the reconciler's and only the
+    reconciler's. No transition out of `orphaned` or `deleted` exists in
+    this phase (ADR 0039 decision 1)."""
+
+    RESERVED: BlobStateLiteral = "reserved"
+    WRITTEN: BlobStateLiteral = "written"
+    FINALIZED: BlobStateLiteral = "finalized"
+    ORPHANED: BlobStateLiteral = "orphaned"
+    DELETED: BlobStateLiteral = "deleted"
+
+
+@dataclass(frozen=True)
+class BlobRow:
+    """Every `knowledge_blobs` column (§12.1) — the ledger row that is the
+    unit of truth for an object; the object itself is derived (ADR 0039
+    decision 1)."""
+
+    id: UUID
+    workspace_id: UUID
+    agent_id: UUID
+    source_version_id: UUID | None
+    key: str
+    expected_bytes: int
+    actual_bytes: int | None
+    sha256: str | None
+    content_type: str
+    state: BlobStateLiteral
+    created_at: datetime
+    finalized_at: datetime | None
+
+
+@dataclass(frozen=True)
+class WorkspaceStorageRow:
+    """The single `workspace_storage` row per workspace (§12.1) — the
+    quota counter, metered under its own row lock at reserve time."""
+
+    workspace_id: UUID
+    used_bytes: int
+    quota_bytes: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class AgentStorageSummary:
+    """§12.7 agent-scoped storage summary — finalized rows only, this
+    agent only (`GET .../knowledge/storage`, viewer+). `agent_id` is
+    `None` in that single-agent response (the agent is already named by
+    the URL) and populated when this same type is reused as one entry of
+    `WorkspaceStorageSummary.by_agent` below."""
+
+    finalized_bytes: int
+    version_count: int
+    agent_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class WorkspaceStorageSummary:
+    """§12.7 workspace-scoped storage summary — `used_bytes` includes
+    live reservations (labelled separately from `finalized_bytes`,
+    "stored files" in the UI); `by_agent` is restricted by the caller's
+    readable agents at the route layer (`GET .../storage`, admin+)."""
+
+    used_bytes: int
+    quota_bytes: int
+    finalized_bytes: int
+    by_agent: list[AgentStorageSummary] = field(default_factory=list)
 
 
 def derive_source_status(
