@@ -149,17 +149,28 @@ gates:
     implementer:
     ran_at:
   agentic_loop:
-    status: pending
-    base_sha:
-    head_sha:
-    tree_clean:
-    command:
-    evidence:
-    evidence_digest:
-    diff_sha256:
-    reviewer:
-    implementer:
-    ran_at:
+    status: pass
+    base_sha: ab5d8a07c57ab54946deb6492fe7bd6c1e296443
+    head_sha: 132649dcf4d5c3266d74875f59f6025c1910a39f
+    tree_clean: true
+    command: review.py TASK-0004 --verdict pass --range ab5d8a0..132649d --reviewer 
+      reviewer-fable (fable-5, session b237b9c3)
+    evidence: 'Phase 2 slice 1 review by the orchestrating Fable session, independent of the
+      Sonnet implementers recorded in agent. Every commit group (a,b,c1,c2,e,f) was reviewed
+      as an incremental diff against docs/specs/phase2-contracts.md with every claimed command
+      re-run by the reviewer (pytest 979 passed, mypy clean 217 files, tests/harness 600,
+      headed Playwright 25/25 with 0 leaked fixtures, risk verify 24/24 claims proven at HEAD).
+      Findings acted on: (1) pool sizes as literals -> Settings fields (2c3d5d6/eeacb63);
+      (2) hash short-circuit activated a chunkless version, emptying preview on identical-content
+      retrain -> RED 45f46c4, GREEN 3429a4d with copy_chunks; (3) contracts §3.1 amendment
+      recorded for the deterministic provider default. Process deviation recorded in TASK-0004.yaml:
+      9f4bca3 landed with no RED. Known limitation registered: LIM-knowledge-cross-tenant-reverse-leg.'
+    evidence_digest: 8dda77d7ca04edaa72b9a582163b43dd6ea917de6be4451c1e3d3891e368dc0d
+    diff_sha256: c552330b57d08a4574219e05f6071b4f1e8d876ad3b57642444afe38dd72d710
+    reviewer: reviewer-fable (fable-5, session b237b9c3)
+    implementer: 'sonnet implementers t4-group-a/b/c1/c2/e/f (session b237b9c3), orchestrated
+      by fable-5'
+    ran_at: '2026-08-28T04:01:13.390134+00:00'
   browser_qa:
     status: pending
     base_sha:
@@ -221,7 +232,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T03:56:46.375344+00:00"
+updated_at: "2026-08-28T04:01:13.390134+00:00"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
