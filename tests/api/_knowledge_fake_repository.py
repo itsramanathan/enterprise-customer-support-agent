@@ -73,6 +73,11 @@ class FakeKnowledgeRepository:
         self._sources: dict[uuid.UUID, _SourceState] = {}
         self._chunks: list[_Chunk] = []
         self.audit_events: list[dict[str, object]] = []
+        # TASK-0010 group (c): call log the worker-mode route tests assert
+        # against — a worker-mode `POST .../train` must construct/run no
+        # stage code, so `claim_job`/`stage_chunks`/`activate_version`
+        # (the pipeline's actual work) must never appear here.
+        self.calls: list[str] = []
 
     # --- tenancy plumbing every knowledge route depends on -----------------
 
@@ -303,6 +308,7 @@ class FakeKnowledgeRepository:
     async def claim_job(
         self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int, queue: str
     ) -> ClaimedJob | None:
+        self.calls.append("claim_job")
         for state in self._sources.values():
             for i, job in enumerate(state.jobs):
                 if job.id != job_id:
@@ -343,6 +349,7 @@ class FakeKnowledgeRepository:
         return False
 
     async def stage_chunks(self, source_version_id, chunks, *, workspace_id, agent_id, source_id) -> None:
+        self.calls.append("stage_chunks")
         for ordinal, text, embedding in chunks:
             self._chunks.append(
                 _Chunk(id=uuid.uuid4(), source_id=source_id, source_version_id=source_version_id, ordinal=ordinal, text=text, embedding=embedding)
@@ -357,6 +364,7 @@ class FakeKnowledgeRepository:
     async def activate_version(
         self, workspace_id, source_id, version_id, *, expected_previous, actor_user_id, request_id, job_id, lease_owner
     ) -> bool:
+        self.calls.append("activate_version")
         state = self._sources.get(source_id)
         if state is None or state.workspace_id != workspace_id:
             return False

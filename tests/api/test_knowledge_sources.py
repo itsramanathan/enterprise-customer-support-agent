@@ -91,11 +91,14 @@ def _memberships() -> list[MembershipRow]:
     ]
 
 
-def _app_and_repo() -> tuple[FastAPI, FakeKnowledgeRepository]:
+def _app_and_repo(settings: Settings = SETTINGS) -> tuple[FastAPI, FakeKnowledgeRepository]:
     repository = FakeKnowledgeRepository(agents=[DEMO_AGENT], memberships=_memberships())
-    app = create_app(SETTINGS)
+    app = create_app(settings)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
     return app, repository
+
+
+WORKER_SETTINGS = Settings(session_secret="a" * 32, knowledge_job_execution="worker")
 
 
 def _client_for(app: FastAPI, user_id: uuid.UUID) -> TestClient:
@@ -343,6 +346,66 @@ def test_train_on_a_disabled_source_is_rejected_409() -> None:
     resp = client.post(f"{_BASE}/sources/{source['id']}/train")
     assert resp.status_code == 409
     assert resp.json()["code"] == "conflict"
+
+
+# --- TASK-0010 group (c): execution-mode gating (contracts §11.3/§11.4) ---
+
+
+def test_train_in_worker_mode_returns_202_queued_and_runs_no_stage_code() -> None:
+    app, repo = _app_and_repo(WORKER_SETTINGS)
+    client = _editor(app)
+    source = _create_text_source(client)
+
+    train = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert train.status_code == 202, train.text
+    job = train.json()["job"]
+    assert job["status"] == "queued", job
+
+    assert repo.calls == [], repo.calls
+
+
+def test_train_twice_in_worker_mode_supersedes_the_first_queued_job() -> None:
+    app, repo = _app_and_repo(WORKER_SETTINGS)
+    client = _editor(app)
+    source = _create_text_source(client)
+
+    first = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert first.status_code == 202, first.text
+    first_job = first.json()["job"]
+
+    second = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert second.status_code == 202, second.text
+    second_job = second.json()["job"]
+    assert second_job["status"] == "queued"
+
+    polled_first = client.get(f"{_BASE}/jobs/{first_job['id']}")
+    assert polled_first.status_code == 200
+    assert polled_first.json()["job"]["status"] == "superseded"
+
+
+def test_train_while_running_in_worker_mode_is_rejected_409() -> None:
+    app, repo = _app_and_repo(WORKER_SETTINGS)
+    client = _editor(app)
+    source = _create_text_source(client)
+
+    first = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert first.status_code == 202, first.text
+    first_job_id = first.json()["job"]["id"]
+
+    # Claim the queued job out from under the route so it becomes
+    # `running`, matching the contract's "409 only while running" rule.
+    import asyncio
+    import uuid as _uuid
+
+    asyncio.run(
+        repo.claim_job(
+            _uuid.UUID(first_job_id), lease_owner="test", lease_seconds=60, queue=WORKER_SETTINGS.knowledge_job_queue
+        )
+    )
+
+    second = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert second.status_code == 409
+    assert second.json()["code"] == "conflict"
 
 
 def test_missing_cookie_401s_on_every_verb_including_train_and_preview() -> None:

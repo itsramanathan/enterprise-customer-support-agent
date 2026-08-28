@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.config import Environment, Settings
 
 
 def test_knowledge_field_defaults_match_the_contract() -> None:
@@ -298,3 +298,61 @@ def test_enqueue_due_source_syncs_has_no_default_for_queue_or_requested_by(
     impl = getattr(repository, impl_name)
     signature = inspect.signature(impl.enqueue_due_source_syncs)
     assert signature.parameters[param_name].default is inspect.Parameter.empty
+
+
+# ---------------------------------------------------------------------------
+# TASK-0010 group (c) (contracts §11.3): execution-mode gating —
+# `knowledge_job_execution` (inline|worker, inline refused outside
+# development|test) and `knowledge_sync_due_at` (HH:MM UTC) — same
+# fail-closed-at-construction discipline as every field above.
+# ---------------------------------------------------------------------------
+
+
+def test_knowledge_job_execution_default_is_inline() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_job_execution == "inline"
+
+
+def test_knowledge_job_execution_inline_is_accepted_in_development() -> None:
+    settings = Settings(
+        session_secret="a" * 32, environment=Environment.development, knowledge_job_execution="inline"
+    )
+    assert settings.knowledge_job_execution == "inline"
+
+
+def test_knowledge_job_execution_inline_is_accepted_in_test() -> None:
+    settings = Settings(session_secret="a" * 32, environment=Environment.test, knowledge_job_execution="inline")
+    assert settings.knowledge_job_execution == "inline"
+
+
+@pytest.mark.parametrize("environment", [Environment.staging, Environment.production])
+def test_knowledge_job_execution_inline_is_refused_outside_development_or_test(environment: Environment) -> None:
+    with pytest.raises(ValueError, match="knowledge_job_execution"):
+        Settings(session_secret="a" * 32, environment=environment, knowledge_job_execution="inline")
+
+
+@pytest.mark.parametrize(
+    "environment", [Environment.development, Environment.test, Environment.staging, Environment.production]
+)
+def test_knowledge_job_execution_worker_is_accepted_in_every_environment(environment: Environment) -> None:
+    settings = Settings(session_secret="a" * 32, environment=environment, knowledge_job_execution="worker")
+    assert settings.knowledge_job_execution == "worker"
+
+
+def test_knowledge_job_execution_unknown_value_is_refused() -> None:
+    with pytest.raises(ValueError, match="knowledge_job_execution"):
+        Settings(session_secret="a" * 32, knowledge_job_execution="bogus")
+
+
+def test_knowledge_sync_due_at_default_is_02_00() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_sync_due_at == "02:00"
+
+
+@pytest.mark.parametrize("value", ["25:00", "2:00", "0200", ""])
+def test_knowledge_sync_due_at_invalid_values_are_refused(value: str) -> None:
+    with pytest.raises(ValueError, match="knowledge_sync_due_at"):
+        Settings(session_secret="a" * 32, knowledge_sync_due_at=value)
+
+
+def test_knowledge_sync_due_at_23_59_is_accepted() -> None:
+    settings = Settings(session_secret="a" * 32, knowledge_sync_due_at="23:59")
+    assert settings.knowledge_sync_due_at == "23:59"
