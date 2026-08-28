@@ -5,7 +5,7 @@ id: TASK-0008
 phase: 2
 title: "P2-037 — ingestion and provider failures cross the service boundary as stable user
   messages with a support code; diagnostics stay in structured logs"
-status: in-progress
+status: complete
 user_outcome: "When training fails, a builder sees a short sentence saying what happened and
   what to do next, plus a support code they can quote. They never see an environment variable,
   an exception class, or a stack fragment. An operator can find the full diagnostic in the
@@ -220,7 +220,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:40:24.860639+00:00"
+updated_at: "2026-08-28T10:00:00Z"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py

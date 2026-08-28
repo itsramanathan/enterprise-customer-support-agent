@@ -6,7 +6,7 @@ id: TASK-0007
 phase: 2
 title: "P2-034 — every published compose port binds an explicit host interface, loopback by
   default"
-status: in-progress
+status: complete
 user_outcome: "A developer who runs `docker compose up` gets Postgres, Redis, the API and
   the frontend reachable from their own machine only. Exposing any of them to other devices
   on the network is an explicit, documented operator choice (one variable per service), never
@@ -206,7 +206,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:38:36.999111+00:00"
+updated_at: "2026-08-28T10:00:00Z"
 reconciliation:
   predicted_files:
   - docker-compose.yml

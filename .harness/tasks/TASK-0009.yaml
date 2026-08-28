@@ -6,7 +6,7 @@ id: TASK-0009
 phase: 2
 title: "P2-038 — every semantic classname in the frontend has an applied rule; Data sources
   gets its full state coverage on the shared design layer"
-status: in-progress
+status: complete
 user_outcome: "A builder opening Build → Data sources sees a finished, scannable interface
   — hierarchy between list, card, form and preview; readable status and error presentation;
   loading, empty, success, failure and disabled states; visible focus; usable on a narrow
@@ -221,7 +221,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:42:09.889993+00:00"
+updated_at: "2026-08-28T10:00:00Z"
 reconciliation:
   predicted_files:
   - frontend/src/app/globals.css
