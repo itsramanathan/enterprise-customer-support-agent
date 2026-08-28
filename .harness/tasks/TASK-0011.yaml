@@ -169,7 +169,24 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+# Group (a) — migration 0009 + domain/config/repository. Fable review
+# 2026-08-28: RED 7577b4b proven red at parent (collection error: repository
+# lacks the file-storage surface; 17 config-field failures) and the schema
+# RED reproduced with HEAD code against a `downgrade 0008` database (5x
+# UndefinedTable, CheckViolation, NotNull) before `upgrade head`; GREEN
+# c53b084: 9/9 new infra node ids, 1211 offline, 72 infra (compose worker
+# running), mypy clean (242 files). One offline failure seen only with a
+# DATABASE_URL export in the reviewer's shell (the e2e preflight test), green
+# without it — environment, not code. Deviations accepted: `typing.cast` on
+# the train path for the now-Optional ClaimedJob tenancy; IngestionJobRow.
+# source_id static type left non-Optional (documented for TASK-0012+); the
+# fix02b table-count pin and the inlined sanitize("") at both version
+# INSERT sites were forced by existing invariants. Claim-name note: the
+# brief's single `test_storage_settings_refuse_bad_values` landed as one
+# parametrised test per refusal in test_knowledge_config_fields.py.
+commits:
+- 7577b4b
+- c53b084
 pr:
 learned: []
 created_at: "2026-08-28T22:05:00Z"
