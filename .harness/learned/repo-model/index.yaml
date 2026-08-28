@@ -140,7 +140,7 @@ discovery_categories:
   queue_consumers: {present: false}
   cross_service_calls: {present: false}
   idempotency_boundaries: {present: false}         # identifier-seeded; flips when TASK-0004's 2PC idempotency work lands
-  provenance_flows: {present: false}               # identifier-seeded; flips when TASK-0004's provenance-producing flows land
+  provenance_flows: {present: true}                # ChunkProvenance (domain/knowledge.py), TASK-0004 group (b); covers: INV-KNOW-0001
 
 created_at: 2026-08-22
 last_verified: 2026-08-25

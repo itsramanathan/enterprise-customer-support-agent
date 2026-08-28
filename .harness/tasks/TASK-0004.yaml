@@ -80,6 +80,15 @@ predicted_files:
 - tests/api/test_repository_asyncpg.py
 - tests/api/test_seed.py
 - .env.example
+- tests/api/test_embedding_dimensions_drift.py
+- tests/api/test_knowledge_migration_infra.py
+- tests/domain/test_knowledge_domain_status.py
+- tests/domain/test_knowledge_ingestion_port_shape.py
+- tests/invariants/test_persistent_entities_workspace_scoped.py
+- tests/invariants/test_discovery_categories_fix02b.py
+- tests/harness/test_migration_immutability.py
+- .harness/learned/repo-model/index.yaml
+- .harness/learned/invariants/INV-KNOW-0001.yaml
 risk: TASK-0004.risk.yaml
 retrieval:
   experiences:
@@ -142,7 +151,13 @@ commits:
 - 638227c
 - 2c3d5d6
 - eeacb63
+- 8d104c7
+- 96e1ddf
+- ccb6eec
+- 4da37e1
+- 82a7a88
+- 43abc5b
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T02:05:00Z"
+updated_at: "2026-08-28T02:40:00Z"

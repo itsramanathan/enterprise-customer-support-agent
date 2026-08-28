@@ -54,6 +54,17 @@ evals:
     applied.\n"
   location: tests/harness/test_migration_immutability.py
   status: passing
+- invariant: INV-KNOW-0001
+  proves: "Every knowledge artefact derived from user content carries provenance back to the
+    immutable version it came from, and that lineage cannot be rewritten: `knowledge_chunks`
+    rows carry NOT NULL `workspace_id`, `agent_id`, `source_id`, `source_version_id` (all
+    FK-enforced, migration 0007), `knowledge_source_versions` rows are immutable on every
+    non-status column and may only move `staged -> active`, `active -> superseded`, `staged
+    -> failed` (trigger, migration 0006), and a version can never exist for a source that
+    does not (FK). A retrieval result therefore always names exactly which source version
+    produced it, and that version's content is what was ingested — not something edited afterwards."
+  location: tests/api/test_knowledge_migration_infra.py
+  status: passing
 - invariant: INV-PROVIDER-0001
   proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
     satisfy its port's Protocol — not just by public-method-name superset (what discovery
