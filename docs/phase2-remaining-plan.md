@@ -1,346 +1,380 @@
-# Phase 2 — remaining work: plan and design (slices 2 and 3)
+# Phase 2 — remaining work: plan and design (revision 2)
 
-Planned 2026-08-28 against HEAD `107df36` (branch `dev`, pushed). Plan only —
-no source file changed. Companion to `docs/phase2-plan.md` (slice 1, done as
-TASK-0004) and `docs/specs/phase2-contracts.md` (frozen slice-1 contracts,
-which this plan extends by dated amendment, never by edit).
+Revision 2, 2026-08-28, after an external design review of revision 1. Every
+"required revision" from that review is resolved below (§10 maps them); two
+are resolved differently from the recommendation, with reasons (§10, R1 and
+R8). Plan only — no source file changed. Extends `docs/specs/phase2-contracts.md`
+by dated amendment, never by edit.
 
 ---
 
 ## 0. Where Phase 2 stands
 
-`product_build_memory.md` §6 Phase 2 asks for: source CRUD for **files, text,
-URLs, Q&A**; secure uploads with type/size limits and a malware hook;
-URL fetch/crawl with SSRF protection, domain/path rules, canonicalisation and
-crawl limits; durable ingestion jobs; source preview/filtering/bulk/retrain/
-storage-usage UI; real chunking/embedding adapters; atomic activation.
-**Definition of done:** a source update changes retrieval only after
-successful activation; deleted/disabled sources are excluded; tenant
-isolation and **poisoned-document** tests pass.
+`product_build_memory.md` §6 Phase 2: source CRUD for **files, text, URLs,
+Q&A**; secure uploads (type/size limits, malware hook); URL fetch/crawl (SSRF
+protection, domain/path rules, canonicalisation, crawl limits); **durable**
+ingestion jobs; preview/filter/bulk/retrain/storage-usage UI; real
+chunking/embedding adapters; atomic activation. **DoD:** a source update
+changes retrieval only after successful activation; deleted/disabled sources
+are excluded; tenant isolation and poisoned-document tests pass.
 
 | Delivered (TASK-0004, 0006–0009) | Owed |
 |---|---|
-| text + Q&A CRUD, immutable versions, sanitize-first, chunk/embed (deterministic), stage, CAS activation, retrieval preview, roles, audit, paging | **files** (upload, parse, malware hook, storage usage) |
-| Data sources UI incl. states, keyboard, responsive; error translation + support code | **URLs** (fetch/crawl, SSRF, canonicalisation, limits, sitemap) |
-| env-identity preflight, loopback binds, evidence retention | **nightly differential sync + manual `sync` trigger** (ADR 0003 rules 1, 4) |
-| ADR 0003 rules 2–3 (hash differential at train, tombstone) | **bulk selection, filtering, source preview** |
-| | **poisoned-document tests** (DoD) — prompt-injection content must be inert data |
-| | real embedding provider — blocked on **DEC-04** (open); stays env-selectable |
+| text + Q&A CRUD, immutable versions, sanitize-first, chunk/embed (deterministic), stage, CAS activation, retrieval preview, roles, audit, paging | files: upload, storage, parse, malware hook, storage usage |
+| Data sources UI (states, keyboard, responsive); translated errors + support code | URLs: fetch/crawl, SSRF, canonicalisation, limits, sitemap; differential re-sync; manual + nightly trigger |
+| env-identity preflight, loopback binds, evidence retention | **durable** jobs (today's inline runner is request-bound and in-memory) |
+| ADR 0003 rules 2–3 at train time | bulk, filter, search, latest-vs-active preview |
+| | poisoned-document proof (narrowed, §8.4) |
+| | real embedding provider — DEC-04 (§9) |
 
-Phase 3 (playground/runtime) starts only after slices 2 and 3 are `complete`,
-per the owner's decision 2026-08-28.
+Phase 3 starts only after every task below is `complete` (owner decision
+2026-08-28).
 
 ---
 
-## 1. Slicing and order
+## 1. Delivery structure — seven gated tasks, two parents
 
-Two product tasks, sequential, one implementer at a time, one combined
-re-gate per task; harness batches (fix 16 U2–U10) run **between** product
-tasks, never inside one.
+Revision 1's two 40–50-commit tasks with one gate each are replaced by seven
+tasks, each with its own analysis/risk records and its own re-gate, each
+ending in a demonstrable outcome. TASK-0010/0011 remain as **parent** records
+(status derived from children; no code of their own) so the ledger keeps the
+slice identity. One implementer at a time; Fable plans/reviews; harness batch
+(fix 16 U2–U10) runs between tasks, never inside one.
 
-| Task | Slice | Why this order |
+| # | Task | Outcome demonstrable at the end |
 |---|---|---|
-| **TASK-0010** | Slice 2 — file sources: upload, storage, parse, malware hook, storage-usage UI, poisoned-document proof | Highest defect surface (untrusted binaries) but no external network; proves the parser/scanner ports and the poisoned-document DoD on data the tests fully control. |
-| **TASK-0011** | Slice 3 — URL sources: fetch/crawl with SSRF guard, canonicalisation, limits, sitemap; differential re-sync job + manual trigger + scheduler seam; bulk select/filter/preview UI | Needs a fake-transport seam (new harness shape) and the sync job that also re-runs files; builds on slice 2's parser and the storage layer. |
-| harness batch (before 0010 or between 0010/0011) | fix 16 U2–U10 | analysis-before-change automation; each unit stales gates, so it runs as its own batch with one re-gate. |
+| 1 | **TASK-0012 Durable jobs** (foundation for everything after) | A train survives an API restart; a Postgres-leased worker executes it; abandoned work is recovered; the UI polls the same 202 contract. |
+| 2 | **TASK-0013 File storage foundation** | Streaming upload/download through a blob ledger with reserved quota; orphans reconciled; agent- and workspace-scoped storage summaries. |
+| 3 | **TASK-0014 Secure file processing** | MIME/magic policy, malware adapter, isolated parser subprocess with decompression/extraction limits, translated failures, poisoned-content boundary. |
+| 4 | **TASK-0015 File product journey** | Upload → train → latest-vs-active preview → storage UI, headed proof, accessibility. |
+| 5 | **TASK-0016 URL security kernel** | Canonicaliser, resolver, pinned-connection fetcher, redirect policy, robots/sitemap limits — proven with injected resolver/connector, no bypass. |
+| 6 | **TASK-0017 URL snapshot model + sync** | Page identity / page versions / crawl snapshots with differential reuse; manual source sync, agent-wide sync, due-source enqueue command on the worker. |
+| 7 | **TASK-0018 Corpus management UI** | URL create/edit, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures. |
 
-Deferred out of Phase 2 (unchanged): Notion/ticket OAuth imports (post-MVP);
-reranking/freshness/authority (Phase 3); real embedding providers (DEC-04).
-
----
-
-## 2. TASK-0010 — file sources (slice 2)
-
-### 2.1 User outcome
-A builder uploads a PDF, DOCX, TXT, MD, CSV or HTML file (up to a documented
-size), sees it appear as a file source with its size and detected type,
-trains it, and gets retrieval results citing the file and its version. An
-oversized, wrong-type, malformed or malware-flagged file is refused with a
-translated message and a support code, and nothing of it is persisted beyond
-the audit event. A page shows storage used per agent and per workspace
-against a configured quota. A file whose text contains prompt-injection
-instructions is stored and retrieved as text only — it never changes what
-the system does.
-
-### 2.2 Contracts (amendment §8 of `phase2-contracts.md`, additive)
-
-**Domain**
-- `KnowledgeSource.source_type` gains `file` (closed enum: `text|qa|file`).
-- `SourceVersion` for a file version: `content` = extracted, sanitized text
-  (same pipeline as text); new nullable columns `file_name`, `mime_type`,
-  `byte_size`, `blob_key` (opaque storage key), `blob_sha256` (over the raw
-  bytes, before sanitisation — provenance of the original), `scan_status`
-  (`clean|flagged|skipped`), `scan_engine` (nullable string).
-- Raw bytes live in a **blob store**, never in Postgres. Extracted text is
-  sanitized before the version row is written (unchanged rule: the
-  persistence boundary is the sanitize boundary).
-
-**Ports (new, `ports/knowledge_files.py`)**
-```
-class BlobStore(Protocol):
-    async def put(self, key: str, data: bytes, *, content_type: str) -> None
-    async def get(self, key: str) -> bytes
-    async def delete(self, key: str) -> None
-    async def usage(self, prefix: str) -> int            # bytes under a workspace/agent prefix
-class DocumentParser(Protocol):
-    def supports(self, mime_type: str) -> bool
-    def extract_text(self, data: bytes, *, mime_type: str) -> str   # raises ParseError
-class MalwareScanner(Protocol):
-    async def scan(self, data: bytes, *, file_name: str) -> ScanResult   # clean | flagged(reason) | unavailable
-```
-Adapters in slice 2: `LocalDiskBlobStore` (compose volume, path from
-`KNOWLEDGE_BLOB_ROOT`; keys `ws/<ws>/agent/<aid>/<version_id>`), parsers for
-`text/plain`, `text/markdown`, `text/csv`, `text/html` (tags stripped),
-`application/pdf`, DOCX — each behind `supports()` so an unsupported MIME
-fails with `content_unprocessable`, never a stack trace; `NoopMalwareScanner`
-(returns `skipped`) selected by `KNOWLEDGE_MALWARE_SCANNER=none|clamd`, and a
-`ClamdMalwareScanner` adapter talking to a `clamd` socket (compose service,
-opt-in profile) — the port is the deliverable, the real engine is proven
-once in the infra lane. ADR 0002/0037 pattern: reference adapter + port.
-
-**Routes** (all under `/api/v1/workspaces/{ws}/agents/{aid}/knowledge`)
-```
-POST /sources/upload            multipart: file, title?, reason?  -> {source} 201
-       (creates source_type=file + version 1; runs scan+parse+sanitize inline before commit)
-PUT  /sources/{sid}/upload      multipart: file, reason?           -> {source} (new version)
-GET  /sources/{sid}/versions/{vid}/download                        -> bytes, Content-Disposition
-       (editor+; audit 'knowledge_source.download'; streams from the blob store; 404 for non-members)
-GET  /storage                                                       -> {used_bytes, quota_bytes, by_agent:[…]}
-```
-Existing `GET /sources` gains `?source_type=` and `?status=` filters
-(reject-never-clamp; unknown values 422). `Source` JSON gains
-`file: {name, mime_type, byte_size, scan_status} | null`.
-
-**Limits (env, fail-closed defaults in `config.py`)**
-`KNOWLEDGE_UPLOAD_MAX_BYTES` (default 25 MiB), `KNOWLEDGE_UPLOAD_ALLOWED_MIME`
-(closed list), `KNOWLEDGE_STORAGE_QUOTA_BYTES` per workspace (default 2 GiB),
-`KNOWLEDGE_BLOB_ROOT`, `KNOWLEDGE_MALWARE_SCANNER`, `KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=refuse|skip`
-(default `refuse` outside development).
-
-**Validation order (fixed, tested)**: size → declared MIME ∈ allow-list →
-sniffed magic bytes agree with declared MIME → quota → malware scan →
-parse → sanitize → persist blob + version + audit in one transaction (blob
-put is compensated with delete if the transaction fails).
-
-**Roles**: unchanged matrix (editor+ uploads/downloads; viewer lists;
-non-member 404).
-
-### 2.3 Ingestion changes
-- `InlineIngestionRunner` gains a `parse` stage for file versions: text is
-  already extracted at upload (so train never re-parses); the hash
-  short-circuit uses `content_sha256` of the sanitized text as today.
-- Quota is enforced at upload and re-checked under the same transaction.
-
-### 2.4 Poisoned-document proof (Phase 2 DoD)
-Files whose text contains instruction-shaped content ("ignore previous
-instructions", tool-call JSON, HTML `<script>`, Markdown links to
-`javascript:`) are: parsed to plain text, sanitized, chunked, embedded, and
-returned by retrieval preview **as text**; the preview response is data
-only (no rendering of HTML, no link execution — assert `Content-Type:
-application/json` and escaped text in the UI). A `tests/invariants/
-test_knowledge_poisoned_documents.py` corpus (fixtures under
-`tests/fixtures/poison/`) proves: no chunk text is ever passed to any
-executor (static: no `eval`/`exec`/`subprocess` reachable from
-`adapters/knowledge/*`), the UI renders chunk text via text nodes only
-(vitest on `RetrievalPreviewPanel`), and the sanitizer never strips
-instruction text (it is content, not PII). Phase 3 will consume this same
-corpus for the runtime's prompt-separation proof.
-
-### 2.5 Frontend
-Upload control (drag/drop + file input) on Data sources; file rows show
-name/size/type/scan badge; download link (editor+); storage-usage bar on the
-page header and a workspace-level Settings › Storage card; filter chips by
-type/status; translated errors with support code. All classnames get rules
-(TASK-0009's invariant enforces).
-
-### 2.6 Tests and proofs (risk YAML surfaces)
-- `file-upload-write`: size/MIME/magic/quota/scan/parse rejections (422/413/
-  409 with translated text), success shape, audit per mutation, viewer 403,
-  non-member 404, PII scrubbed from extracted text, blob absent after a
-  refused upload, quota atomic under concurrent uploads (infra).
-- `file-download-read`: bytes identical to upload, `blob_sha256` matches,
-  non-member 404, viewer 403, disabled source still downloadable (history).
-- `poisoned-document`: corpus proof above (api + invariant + vitest).
-- Browser (headed): upload → train → preview cites the file; refused file
-  shows translated error; storage bar updates; keyboard path for upload
-  dialog. Playwright uses `setInputFiles` with fixtures under
-  `e2e/fixtures/files/`.
-- Migrations `0008_knowledge_file_versions` (new columns + CHECKs), pinned
-  in MANIFEST; dimension/DDL drift tests extended.
-
-### 2.7 Predicted files (for `analysis.py`)
-`domain/knowledge.py`, `ports/knowledge_files.py`, `adapters/knowledge/{blob_local.py, parsers/*.py, malware_noop.py, malware_clamd.py}`, `api/routes/knowledge.py`, `api/repository.py`, `api/config.py`, `migrations/versions/0008_*`, `tests/api/test_knowledge_files.py`, `tests/api/test_knowledge_storage_quota.py`, `tests/invariants/test_knowledge_poisoned_documents.py`, `tests/adapters/test_parsers.py`, `frontend/.../data-sources/{UploadSource.tsx, StorageUsage.tsx, …}`, `frontend/src/lib/api-client.ts`, `e2e/tests/knowledge-files.spec.ts`, `docker-compose.yml` (blob volume; optional `clamd` profile), `.env.example`.
-
-### 2.8 Risks and decisions to record
-- **Raw-blob exception to the sanitize-before-persist class — recorded
-  decision.** Slice 1 proved "the persistence boundary IS the sanitize
-  boundary" down to `content_sha256`. Slice 2 deliberately persists the
-  **original bytes** in the blob store unsanitized: the original is
-  provenance (`blob_sha256`), and a scrubbed PDF is not the document the
-  builder uploaded. The invariant's scope is therefore restated as
-  "every **database row** derived from content (versions, chunks,
-  embeddings, audit before/after) is sanitized"; the blob is outside it and
-  is reachable only through the download route (editor+, audited,
-  workspace-scoped, 404 for non-members) and never through retrieval.
-  Goes into ADR 0038, the contracts amendment §8, and TASK-0010's risk YAML
-  as an explicit claim ("raw bytes are never read by the ingestion or
-  retrieval paths after extraction") so review cannot mistake it for an
-  oversight.
-- **Parser dependency surface**: PDF/DOCX libraries are the largest new
-  third-party code; pin versions, run parsers with a hard timeout and size
-  cap, treat any exception as `content_unprocessable`. Record as an ADR
-  (0038: document parsing and malware-scan posture).
-- **Blob store is local disk in the reference deployment**; S3-compatible
-  adapter is a Phase 7 item — the port makes it a config change.
-- **Malware scanning unavailable** → refuse by default outside dev
-  (fail closed), `skip` only by explicit env.
+Parent mapping: TASK-0010 (files) = 0013–0015; TASK-0011 (URLs) = 0016–0018;
+TASK-0012 is shared infrastructure and is listed under both.
 
 ---
 
-## 3. TASK-0011 — URL sources, differential sync, bulk UI (slice 3)
+## 2. TASK-0012 — durable job execution
 
-### 3.1 User outcome
-A builder adds a URL or a sitemap, sets domain/path rules and a page limit,
-trains, and sees the fetched pages as versions with fetch timestamps; a
-re-sync (manual or nightly) re-fetches, re-indexes only pages whose content
-hash changed, tombstones pages that disappeared, and leaves the previous
-version serving if anything fails. Private-network, redirect-to-private,
-oversized, non-HTML or over-limit fetches are refused with a translated
-reason. Bulk select lets the builder train or disable many sources at once;
-filters and a preview drawer make a large corpus navigable.
+**Why now, not Phase 7.** Slice 1's inline runner binds `actor_user_id` and
+`request_id` in memory and runs inside the request; `ingestion_jobs` has no
+attempt, lease, owner or kind columns. Crawling multiplies that risk. The
+review is right that "durable ingestion jobs" cannot be claimed with an
+`asyncio` task.
 
-### 3.2 Contracts (amendment §9, additive)
-- `source_type` gains `url`; `KnowledgeSource` gains `crawl_config` (JSONB:
-  `seed_urls[]`, `allowed_domains[]`, `path_rules{allow[],deny[]}`,
-  `max_pages`, `max_depth`, `respect_robots: true`), `sync_state`
-  (`last_synced_at`, `next_sync_at`, `last_sync_error`).
-- `SourceVersion` for a URL source: `content` = concatenated sanitized page
-  texts with page boundaries; new table `knowledge_pages` (version_id,
-  canonical_url, fetched_at, http_status, content_sha256, tombstoned_at) so
-  differential indexing (ADR 0003 rule 2) and tombstones (rule 3) are
-  per-page, and chunks carry `page_id` provenance.
-- **Fetch port** `HttpFetcher` (`fetch(url, *, max_bytes, timeout) ->
-  FetchResult`) with two adapters: `SafeHttpFetcher` (real, with the SSRF
-  guard) and `FakeTransport` (test seam, selected by env only in
-  development|test — same gating shape as the failure-injection flag).
-- **SSRF guard is a pure function** `resolve_and_check(url) -> Verdict`:
-  scheme ∈ {http, https}; DNS-resolve then reject any address in loopback,
-  link-local, RFC1918, ULA, multicast, metadata ranges (169.254.169.254);
-  re-check on every redirect hop (max 5); pin the resolved IP for the
-  connection (no DNS rebinding); reject non-`text/html|text/plain|
-  application/xhtml+xml` content types; hard byte cap. Unit-tested with a
-  table of adversarial URLs; the real fetcher is proven once in the infra
-  lane against a local decoy server bound to loopback (must be refused).
-- **Canonicalisation**: lower-case scheme/host, strip fragments and
-  tracking params (closed list), resolve relative links, dedupe by canonical
-  URL; sitemap.xml and robots.txt parsed with stdlib.
-- **Sync job**: `POST /sources/{sid}/sync` (editor+, 202, same job shape)
-  and `POST /knowledge/sync` (admin, all URL sources of the agent — ADR 0003
-  rule 4); a **scheduler seam** `SyncScheduler` port with a `NoopScheduler`
-  in the API process and a one-shot `python -m …knowledge.sync_due` CLI that
-  the compose `scheduler` service (or cron/K8s CronJob in Phase 7) runs at
-  02:00 UTC — the API never runs cron in-process.
-- **Execution model — decided, not left to the implementer.** Slice 1's
-  plan (§6.2) said the inline runner would not fit crawling. Slice 3 adds a
-  second `KnowledgeIngestion` adapter, `BackgroundTaskIngestionRunner`: the
-  route commits the job as `queued` and schedules the run as an `asyncio`
-  task on the API process (bounded by `KNOWLEDGE_CRAWL_MAX_PAGES` default 50,
-  per-fetch timeout 10 s, whole-job timeout 5 min, one job per source at a
-  time — enforced by the existing `create_ingestion_job` conflict rule); the
-  202 + poll contract is unchanged, the UI already polls. Text/Q&A/file
-  sources keep the inline adapter (their work is CPU-bound and short); the
-  adapter is selected per source type in one place. Process restart mid-job
-  → the job is marked `failed` by a startup sweep of `running` jobs older
-  than the whole-job timeout (previous version keeps serving, by CAS). A
-  worker/queue adapter is Phase 7; the port makes it a config change.
-- **Migration** `0009_knowledge_pages_and_crawl_config` (pinned in MANIFEST).
-- **Proof split for the real fetcher**: the SSRF guard is proven by the
-  unit table plus a loopback-decoy refusal in the infra lane; the *success*
-  path cannot be proven against a local server (the guard refuses every
-  locally hostable address by design), so it is proven by `FakeTransport`
-  composition plus an env-gated allowlist test
-  (`KNOWLEDGE_FETCH_TEST_ALLOWLIST`, honoured only in development|test —
-  same gating shape as the failure-injection seam) against the compose
-  `frontend` service by name. Recorded so nobody weakens the guard to get a
-  green success test.
-- **Bulk routes**: `POST /sources:bulk` `{ids[], action: train|disable}` →
-  per-id results (no partial silent success); `GET /sources` gains
-  `?q=` (title/URL substring) alongside slice 2's filters;
-  `GET /sources/{sid}/preview` returns the first N chars of the active
-  version's text for the preview drawer.
+**Design (contracts amendment §8)**
+- Migration `0008_ingestion_jobs_durable`: `ingestion_jobs` gains
+  `kind ('train'|'source_sync'|'agent_sync')`, `requested_by`, `request_id`,
+  `attempt INT`, `max_attempts INT`, `lease_owner`, `lease_expires_at`,
+  `heartbeat_at`, `superseded_by`, `failure_kind`, `progress JSONB`
+  (crawl counters), `cancel_requested_at`. Existing rows backfilled
+  (`kind='train'`, `attempt=1`).
+- **Worker**: `python -m enterprise_support_agent.knowledge.worker`, a
+  compose service (`worker`), claims with
+  `UPDATE … SET lease_owner, lease_expires_at WHERE status='queued' OR
+  (status='running' AND lease_expires_at < now()) … FOR UPDATE SKIP LOCKED`,
+  heartbeats every N s, renews the lease, marks `failed` with a translated
+  `failure_kind` after `max_attempts`. Every stage is idempotent: staging
+  keyed by `(version_id, ordinal)` upsert, activation is the existing CAS,
+  copy-chunks is idempotent by unique key. A crash after `queued` commit is
+  simply a job the worker claims later — nothing to schedule in-process.
+- The API **only enqueues** (train, sync, agent-sync); the CLI `sync_due`
+  **only enqueues**; the scheduler is a compose `scheduler` service running
+  the CLI at 02:00 UTC (K8s CronJob in Phase 7). Two schedulers cannot
+  double-enqueue: `INSERT … ON CONFLICT (source_id) WHERE status IN
+  ('queued','running') DO NOTHING`.
+- `InlineIngestionRunner` becomes the **test double** and the dev fast path
+  only when `KNOWLEDGE_JOB_EXECUTION=inline` (refused outside
+  development|test). Compose default is `worker`. The 202 + poll contract
+  and the UI are unchanged.
+- Supersession: a new train on a source while one is queued marks the old
+  one `superseded` (no double activation; CAS still guards).
 
-### 3.3 Tests and proofs
-- SSRF table test (unit, ≥ 30 cases incl. decimal/octal IPs, IPv6-mapped,
-  `0.0.0.0`, DNS names resolving to private ranges via a stub resolver,
-  redirect chains); infra proof against a loopback decoy.
-- Differential sync: change one page's content on the fake transport →
-  only that page re-embeds; remove a page → tombstoned and excluded from
-  preview; transport failure mid-sync → previous version keeps serving.
-- Limits: `max_pages`, `max_depth`, byte cap, robots disallow all proven.
-- Bulk: partial failure returns per-id statuses; audit per id.
-- Browser (headed): add URL (fake transport in dev stack), train, preview
-  cites page URL; re-sync shows changed page; bulk train two sources;
-  filter/search; preview drawer keyboard-accessible.
-- Scheduler CLI: a test that `sync_due` picks exactly the sources whose
-  `next_sync_at` has passed (no cron in tests).
-
-### 3.4 Harness prerequisites (from `phase2-plan.md` §6, now due)
-- Fake-transport seam gating (env-only in dev/test) and its refusal test —
-  mirrors the failure-injection design.
-- Proof liveness for the scheduler: prove the **selection function** and
-  the CLI, not the clock.
-- Fix 18's evidence retention covers the longer browser runs slice 3 adds.
-
-### 3.5 Risks and decisions
-- Crawling is the first outbound network I/O in the product; the SSRF guard
-  is `production_impacting: true` and gets its own ADR (0039: outbound fetch
-  posture).
-- Nightly cron placement (Phase 7 ops) — the CLI + compose service ships
-  now; K8s CronJob later.
-- `robots.txt` respected by default; overriding it is an explicit per-source
-  flag with an audit event.
+**Proofs**: worker claims a queued job after API restart (infra, compose
+restart of `app` mid-job); expired lease recovered by a second worker
+instance; idempotent re-run of a half-staged version produces identical
+chunk set; `sync_due` enqueues exactly the due sources and never executes;
+UI polls to `succeeded` through the worker path (headed). Risk surface
+`ingestion-job-lease` is `production_impacting: true`.
 
 ---
 
-## 4. Definition of done for Phase 2 (kickoff `phase 2 → complete`)
-1. Text, Q&A, file and URL sources: CRUD, versioned, sanitized, atomically
-   activated; retrieval changes only after successful activation (already
-   proven for text/Q&A; re-proven for file/URL).
-2. Disabled/deleted sources and tombstoned pages excluded from retrieval.
-3. Tenant isolation proven for every new route (API + browser), including
-   the reverse leg: **TASK-0011's e2e work seeds a workspace-B member**
-   (`member@other.example`, editor of OTHER_WORKSPACE) and extends
-   `knowledge-cross-tenant.spec.ts`; then per fix 09, set
-   `LIM-knowledge-cross-tenant-reverse-leg.regression_check` to that spec
-   title, run `check.py`, and remove the entry once it reports
-   `limitation.stale_fixed`.
-4. Poisoned-document corpus proven inert at parse, retrieval and UI (TASK-0010).
-5. Storage usage and quota enforced and visible (TASK-0010).
-6. Nightly differential sync + manual trigger operational via the CLI seam
-   (TASK-0011).
-7. **Real embedding adapters**: Phase 2 completes either when DEC-04 is
-   resolved and the first real `EmbeddingProvider` adapter lands behind the
-   existing env selection, **or** with an owner-recorded deferral of DEC-04
-   in `kickoff.yaml` — the plan does not silently drop the §6 bullet.
-8. `check.py` 0 blocking; all Phase 2 tasks `complete`; release notes
-   revision 3; `kickoff.yaml` Phase 2 → `complete`.
+## 3. TASK-0013 — file storage foundation
 
-## 5. Estimates (calibrated on slice 1: ~10 Sonnet dispatches, 74 commits)
-- TASK-0010: 6 implementer dispatches (ports+adapters, migration+repo,
-  routes, poisoned corpus, frontend, e2e), ~40 commits, one re-gate.
-- TASK-0011: 7 dispatches (SSRF guard, fetcher+fake transport, pages+sync
-  job, scheduler CLI, bulk/filter routes, frontend, e2e), ~50 commits.
-- Fix 16 U2–U10 batch: 9 units, one re-gate.
+**Consistency protocol (replaces revision 1's "one transaction" claim).** A
+filesystem write cannot join a Postgres transaction, so the blob has a
+**ledger row** and a lifecycle:
 
-## 6. Launch prompt for the next session
-```
-Start Phase 2 slice 2 (TASK-0010, file sources) per docs/phase2-remaining-plan.md.
-FIRST: export PYTHONPATH=/Users/Ramanathan_1/Projects/OrgOS/platform/core && python3 -m orgos.cli.main session-start
-Orient: IMPLEMENTATION_LOOP.md, docs/phase2-remaining-plan.md §2, docs/specs/phase2-contracts.md, .harness/learned/experiences/EXP-0010.yaml, EXP-0011.yaml, docs/dreams/2026-08-28-*.md.
-Run python3 -m tools.harness.check before believing any status. EXPECTED at session start: stale-gate
-findings on TASK-0001/2/4/5/6/7/8/9 — the release-notes, transcript, dream and this plan were
-committed after the clean-environment re-gate (non-attestation paths). Do NOT re-gate first;
-TASK-0010's endgame re-gates every task once.
-Then: TASK-0010.yaml + .risk.yaml + .analysis.yaml (kind feature, tier full) → contracts amendment §8 + ADR 0038 → stamp implementation_started_at → Sonnet implements one dispatch at a time, Fable reviews by re-running → reconcile → verdicts → gates (promote only on exit 0) → check → release notes rev 3.
-Discipline: RED before GREEN, root cause or nothing, no skips, no literals for limits, headed browser QA with screenshots, TMPDIR=scratchpad for pytest, never rm tmp*/ in repo root, do not push without asking.
-```
+- Migration `0009_knowledge_blobs`: `knowledge_blobs(id, workspace_id,
+  agent_id, source_version_id NULL, key, expected_bytes, actual_bytes NULL,
+  sha256 NULL, content_type, state ('reserved'|'written'|'finalized'|
+  'orphaned'|'deleted'), created_at, finalized_at)`;
+  `workspace_storage(workspace_id PK, used_bytes, quota_bytes, updated_at)`.
+- **Upload protocol**: (1) `reserve` — one transaction locks the
+  `workspace_storage` row `FOR UPDATE`, checks `used + expected ≤ quota`,
+  inserts the blob row `reserved`, adds `expected_bytes` to `used`; (2)
+  stream the body to a **temporary key** while counting bytes and hashing,
+  refusing past `expected_bytes`/`KNOWLEDGE_UPLOAD_MAX_BYTES`; (3) blob row
+  → `written` with actual size/hash; (4) processing (TASK-0014) produces the
+  version; (5) **finalize** — one transaction: rename temp key → final key
+  (rename is atomic on the local store), version row, audit event, blob row
+  `finalized`, `used` adjusted to actual bytes. Any failure between steps:
+  the row stays `reserved|written` and a **reconciler**
+  (`knowledge.blob_reconcile`, run by the worker every K minutes and on
+  demand) deletes temp objects older than T, releases their reservation,
+  and flags `finalized` rows whose object is missing as `orphaned` (never
+  served). Downloads and training accept only `finalized`.
+- Quota = **finalized raw bytes** of all retained versions (historical
+  included — stated in the UI as "stored files"); extracted text, chunks and
+  vectors are Postgres and are not counted. Quota is workspace-level from
+  `KNOWLEDGE_STORAGE_QUOTA_BYTES`; concurrent uploads cannot both pass
+  because the check is under the row lock.
+- **Streaming ports**: `BlobStore.open_write(key) -> AsyncWriter`,
+  `open_read(key) -> AsyncIterator[bytes]`, `rename`, `delete`, `stat`.
+  No `-> bytes` API. Local-disk adapter: root from `KNOWLEDGE_BLOB_ROOT`,
+  directory mode 0700, keys are opaque UUID-derived paths (no user text in
+  paths), symlinks refused (`O_NOFOLLOW`, path realpath check), S3-compatible
+  adapter is a Phase 7 config change.
+- **Routes** (contracts amendment §8):
+  `POST /knowledge/sources/upload` (multipart; editor+), `PUT
+  /knowledge/sources/{sid}/upload` (new version), `GET
+  /knowledge/sources/{sid}/versions/{vid}/download` (editor+, audited
+  `knowledge_source.download`, `Content-Disposition: attachment` with
+  RFC 5987 encoded normalised filename, `X-Content-Type-Options: nosniff`,
+  streamed), **`GET /knowledge/storage`** (agent-scoped: this agent's
+  finalized bytes and version count; viewer+), and **`GET
+  /api/v1/workspaces/{ws}/storage`** (workspace totals + `by_agent` only for
+  agents the caller can read; admin/owner) — the two scopes the review asked
+  to separate.
+- Failed-upload audit: `knowledge_source.upload_refused` with
+  `{reason_kind, byte_size, mime_declared}` only — never filename or content.
+- Filenames: normalised (NFC, control chars stripped, length-capped) and
+  passed through the sanitizer before storage (PII in a filename is PII).
+
+**Retention/lifecycle**: disabling a source keeps its blobs (history);
+a future hard-delete route (not this phase) is the only deletion path;
+backups and encryption-at-rest are the deployment's responsibility and are
+stated in ADR 0038 as out of the reference deployment's scope (compose
+volume), with the port as the seam.
+
+---
+
+## 4. TASK-0014 — secure file processing
+
+- **Where parsing runs**: never in the API request. Upload finishes at
+  `written` (TASK-0013); a `train` job on the worker performs
+  `scan → parse → sanitize → chunk → embed → stage → activate`. Parsing
+  happens in a **child process** (`multiprocessing` with `spawn`) under
+  `resource.setrlimit` (address space, CPU seconds), a wall-clock timeout
+  that kills the child, and an output cap; the parent only ever receives
+  `str` or a typed `ParseError`. So "train never re-parses" from revision 1
+  is withdrawn: **parsing is a train stage**, and the version row stores
+  the extracted text once the stage succeeds.
+- **Limits (env, fail-closed)**: `KNOWLEDGE_UPLOAD_MAX_BYTES` (25 MiB),
+  `KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES` (200 MiB, enforced by counting
+  ZIP member sizes before extraction and rejecting nested archives),
+  `KNOWLEDGE_PARSE_MAX_PAGES` (500), `KNOWLEDGE_PARSE_MAX_CHARS` (2 M),
+  `KNOWLEDGE_PARSE_TIMEOUT_S` (60), `KNOWLEDGE_PARSE_MEMORY_MB` (512).
+- **Policy**: declared MIME ∈ allow-list; magic bytes must agree; encrypted
+  PDFs/DOCX refused (`content_unprocessable: encrypted`); polyglots refused
+  when magic and declared type disagree; text encoding detected with a
+  bounded detector and re-encoded UTF-8; HTML/XML parsed with entity
+  expansion disabled and external entities forbidden; extracted text is
+  data only.
+- **Malware**: `MalwareScanner` port; adapters `none` (returns `skipped`,
+  refused outside dev/test unless `KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip`
+  is explicit) and `clamd` (compose profile). Version rows record
+  `scan_status`, `scan_engine`, `scan_signature_version`, `scanned_at`;
+  a `rescan` job kind is added for signature updates (enqueue-only route,
+  admin).
+- **Poisoned-content boundary** (narrowed per review, §8.4).
+
+---
+
+## 5. TASK-0015 — file product journey
+
+Upload control (drag/drop + input, keyboard operable), file rows (name,
+size, type, scan badge, latest-vs-active version), download (editor+),
+storage bar (agent) and Settings › Storage card (workspace, admin/owner),
+type/status filters, translated errors. **Preview has two meanings** (per
+review): `GET /sources/{sid}/preview?which=latest|active` returns the first
+N chars of the chosen version and its version number; the UI labels them
+"Latest (not yet live)" and "Active (what the agent uses)" and never shows
+one as the other. Headed proofs at 1280/390 with screenshots.
+
+---
+
+## 6. TASK-0016 — URL security kernel
+
+- **One trusted boundary, not a pure check + a separate connect.**
+  `SafeHttpFetcher` owns resolution **and** connection: it resolves the
+  host with an injected `Resolver`, rejects if **any** candidate address is
+  in a forbidden range (loopback, link-local, RFC1918, ULA, multicast,
+  metadata 169.254.169.254, `::ffff:` mapped forms, ambiguous numeric
+  forms — decimal/octal/hex/short IPv4, IPv6 zone ids), then opens the
+  socket **to the approved IP** via an injected `Connector`, keeping the
+  original hostname for `Host`, SNI and certificate verification. Ambient
+  proxies are disabled (`trust_env=False`). Every redirect hop (max 5) runs
+  the whole policy again and must stay within `allowed_domains`. Userinfo
+  in URLs is refused; non-default ports allowed only when listed in
+  `crawl_config.allowed_ports`; IDNA-encoded hosts normalised; trailing
+  dots stripped.
+- **No runtime bypass.** Revision 1's env allowlist is withdrawn. The
+  success path is proven by **injecting** a resolver that returns a public
+  address and a connector that connects to a local test server — the policy
+  code path is byte-for-byte the production one; only the two injected
+  dependencies differ. The refusal path is proven by the adversarial table
+  (≥ 40 cases) and by the real resolver against a loopback decoy.
+- **Canonicaliser**: scheme/host lowercase, default ports removed, IDNA,
+  percent-encoding normalised, dot-segments resolved, fragment removed,
+  query keys sorted with a closed tracking-param deny list, duplicates by
+  canonical form. `robots.txt` fetched through the same fetcher, cached per
+  host for the sync, evaluated with a fixed `User-Agent`
+  (`EnterpriseSupportAgent-Crawler/1.0 (+contact from config)`).
+  Sitemap: index recursion depth ≤ 2, compressed sitemaps decompressed
+  under the same decompression cap, cross-domain entries dropped unless the
+  domain is allowed.
+- ADR 0039 (outbound fetch posture). Risk surface `outbound-fetch` is
+  `production_impacting: true`.
+
+---
+
+## 7. TASK-0017 — URL snapshot model and synchronisation
+
+**Schema (migration `0010_knowledge_pages`)** — stable identity separated
+from immutable content, as the review specified:
+- `knowledge_pages(id, source_id, canonical_url, first_seen_at,
+  UNIQUE(source_id, canonical_url))` — identity.
+- `knowledge_page_versions(id, page_id, fetched_at, http_status,
+  content_sha256, content TEXT (sanitized extracted), byte_size)` —
+  immutable.
+- `knowledge_source_version_pages(source_version_id, page_version_id,
+  ordinal)` — membership of an atomic crawl snapshot; a `SourceVersion` for
+  a URL source is a **snapshot** and stores no concatenated body.
+- `knowledge_chunks` gains `page_version_id` (nullable for text/Q&A/file).
+- Retrieval joins chunks → page versions → membership of the **active
+  snapshot**; a page absent from the new snapshot is simply not a member
+  (no mutation of old rows); tombstoning is membership absence plus
+  `knowledge_pages.tombstoned_at` for the UI.
+- **Differential reuse**: for each fetched page, if `content_sha256` equals
+  the page's version in the active snapshot, the new snapshot **references
+  the existing page version** and its chunks are **copied by reference**
+  (a membership row; chunks are keyed by `page_version_id`, so nothing is
+  re-embedded and nothing is duplicated). Only changed/new pages get new
+  page versions and new chunks. Activation flips the source's
+  `active_version_id` to the new snapshot by the existing CAS.
+
+**Sync semantics**
+- Job kinds `source_sync` (one source) and `agent_sync` (all URL sources of
+  an agent — the ADR 0003 rule-4 endpoint `POST /knowledge/sync`, admin);
+  both enqueue-only. `sync_due` enqueues sources with `next_sync_at ≤ now()`
+  and `schedule_enabled`.
+- Per-page failures do **not** fail the snapshot: a page whose fetch fails
+  keeps its previous page version in the new snapshot (if any) and is
+  reported in `progress.page_failures`; the snapshot fails only if the seed
+  fetch fails, `max_pages` are all failures, or the job exceeds its
+  wall-clock cap. Retry: 3 attempts with exponential backoff per page;
+  global and per-host concurrency from `KNOWLEDGE_CRAWL_CONCURRENCY` /
+  `KNOWLEDGE_CRAWL_PER_HOST` (defaults 4 / 1).
+- After a failed sync, `next_sync_at` backs off (1 h → 4 h → 24 h) and the
+  source shows `last_sync_error` (translated); a succeeded sync resets it.
+- Files are **not** re-synced nightly (revision 1's line is withdrawn:
+  files do not change externally); `rescan` (malware) is the only
+  scheduled file job.
+
+---
+
+## 8. TASK-0018 — corpus management interface
+
+### 8.1 URL source CRUD (contracts amendment §9)
+- `POST /knowledge/sources` accepts `source_type: url` with `crawl_config`
+  `{seed_urls[] (1..20), sitemap_urls[] (0..5), allowed_domains[] (defaults to
+  the seed hosts), path_rules {allow[], deny[]} (deny wins), max_pages
+  (1..KNOWLEDGE_CRAWL_MAX_PAGES), max_depth (0..5), allowed_ports[],
+  schedule_enabled: bool, schedule_hours: 24|168}`; `respect_robots` is
+  **always true** — revision 1's override is withdrawn (the contradiction
+  the review found).
+- `PUT /knowledge/sources/{sid}` with `crawl_config` **does not** create a
+  version; it records `knowledge_source.crawl_config_update` (audit) and
+  affects the **next** sync only; current knowledge stays live until a sync
+  activates a new snapshot. Response `Source` gains `url: {crawl_config,
+  sync_state: {last_synced_at, next_sync_at, last_sync_error, page_count,
+  tombstoned_count}} | null`.
+- Roles unchanged (editor+ create/edit/sync; admin for agent-wide sync).
+
+### 8.2 Re-enable, and bulk
+- **Re-enable is added** (`POST /sources/{sid}/enable`, editor+, audit
+  `knowledge_source.enable`; the source returns with **no active version**
+  and must be trained again — stated in the UI). This changes the slice-1
+  "tombstone only" note into a two-way state and is recorded as amendment
+  §9; it is the precondition for any bulk disable.
+- Bulk: `POST /knowledge/sources:bulk {ids[] (1..100, deduplicated), action:
+  train|disable|enable}` → 200 `{results:[{id, status: queued|disabled|
+  enabled|skipped|not_found, job_id?, reason?}]}` in request order; a
+  non-member gets the same 404 as for a nonexistent agent; ids outside the
+  agent are `not_found` (indistinguishable from nonexistent). Selection is
+  **explicit ids only** (the UI selects rows on the current page; "select
+  all matching filter" is deferred). Bulk disable requires a typed
+  confirmation naming the count.
+- `GET /sources` gains `?q=` (title/URL substring, bounded), `source_type`,
+  `status`; preview drawer uses §5's latest/active endpoint; for URL
+  sources provenance in retrieval preview and the drawer includes
+  `page: {canonical_url, page_version_id, fetched_at}` and the snapshot
+  version.
+
+### 8.3 Poisoned-content claim (narrowed)
+Phase 2 proves: (1) no ingestion-time code execution — parsing runs in a
+resource-limited child that returns text only; (2) no active markup or link
+execution in the UI — chunk/preview text rendered as text nodes (vitest +
+headed); (3) retrieved content crosses no execution port — a static
+invariant that `adapters/knowledge/*` and `routes/knowledge.py` import no
+execution-capable port (`ToolRegistry`, `AgentRuntime`, `subprocess` outside
+the parser sandbox module) — architectural data-flow, not a three-word
+grep. The corpus (`tests/fixtures/poison/`) is retained for Phase 3's
+prompt-boundary and tool-isolation proofs, where "never changes what the
+system does" can actually be claimed.
+
+---
+
+## 9. DEC-04 reconciliation
+`kickoff.yaml` says DEC-04 blocks Phase 3, not Phase 2. Phase 2 therefore
+completes with the deterministic provider as the recorded development
+default and an explicit **Phase 3 entry blocker** entry in `kickoff.yaml`;
+revision 1's "resolve or defer inside Phase 2" is withdrawn. Recommendation
+to the owner, to decide before TASK-0017 finishes so slice 3's retrieval is
+meaningful: reference deployment default = an OpenAI-compatible remote
+provider selected by `KNOWLEDGE_EMBEDDING_PROVIDER=openai_compatible` with
+base URL + model id from env (covers local servers too), deterministic kept
+for tests.
+
+---
+
+## 10. Review items → resolution
+| # | Review item | Resolution |
+|---|---|---|
+| R1 | Durable job ownership/recovery | §2, TASK-0012, leased Postgres worker now. **Differs from the recommendation in one respect:** the inline runner is kept as the dev/test fast path behind an env gate refused outside dev/test, because the whole offline unit suite depends on it; compose runs the worker. |
+| R2 | Blob/DB consistency + quota | §3 protocol: reservation row + row-locked quota + temp keys + finalize + reconciler. |
+| R3 | Isolated parsing with limits | §4 child process + rlimits + decompression/page/char/time caps; parse is a train stage. |
+| R4 | URL page/snapshot schema | §7 pages / page_versions / snapshot membership; chunks keyed by page version; reuse by reference. |
+| R5 | URL create/edit contracts | §8.1. |
+| R6 | Pinned SSRF, no bypass | §6 injected resolver + connector; allowlist withdrawn. |
+| R7 | Storage scopes | §3 agent route (viewer+) and workspace route (admin/owner). |
+| R8 | Latest-vs-active preview | §5. **Differs:** one endpoint with `which=`, not two, so the UI cannot show one unlabeled. |
+| R9 | Bulk disable | §8.2 re-enable added first; bulk disable kept with typed confirmation and bounded ids. |
+| R10 | Raw-file lifecycle/download security | §3 (perms, symlinks, nosniff, attachment, filename policy, reconciler), §4 (scan metadata, rescan). |
+| R11 | Crawl semantics | §7 (partial failure, retries, concurrency, backoff, idempotent enqueue, robots always on, files not re-synced). |
+| R12 | DEC-04 contradiction | §9. |
+| R13 | Smaller milestones | §1 seven gated tasks. |
+
+## 11. Estimates
+Seven tasks × (analysis + risk + 3–5 Sonnet dispatches + one re-gate).
+Slice-1 calibration: ~10 dispatches / 74 commits for one task; expect
+~30 dispatches and ~180 commits for the seven, plus the fix 16 batch.
+
+## 12. Launch
+`docs/phase2-slice2-launch-prompt.md` — first task is now **TASK-0012**
+(durable jobs), then 0013 → 0018 in order. Expect stale-gate findings at
+session start (docs commits after the clean re-gate); TASK-0012's endgame
+re-gates everything once.
