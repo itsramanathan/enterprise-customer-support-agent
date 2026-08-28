@@ -115,7 +115,7 @@ component_to_files:
 # and add/extend a covering invariant in the SAME commit — see
 # IMPLEMENTATION_LOOP.md.
 discovery_categories:
-  api_routes: {present: true}                  # 17 APIRoutes; covers: INV-API-0001
+  api_routes: {present: true}                  # 25 APIRoutes (17 + 8 knowledge, TASK-0004 c2); covers: INV-API-0001
   page_routes: {present: true}                  # 33 page.tsx files; covers: INV-QA-0001
   repository_classes: {present: true}           # AsyncpgWorkspaceAgentRepository, PostgresReadinessCheck; covers: INV-DATA-0001
   migrations: {present: true}                   # 5 revisions under migrations/versions/; covers: INV-DB-0001
