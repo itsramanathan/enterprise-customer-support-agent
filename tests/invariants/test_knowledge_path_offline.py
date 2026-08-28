@@ -70,12 +70,26 @@ def _top_level_imports(source: str, path: Path) -> set[str]:
 
 def test_discovery_finds_knowledge_modules() -> None:
     """Non-vacuity floor (EXP-0006 pattern) — an empty enumeration would
-    make every check below pass vacuously."""
+    make every check below pass vacuously.
+
+    structural-only: enumerates files on disk and calls no behaviour; its
+    behavioural sibling in this module is
+    test_no_knowledge_module_imports_a_network_client, which relies on this
+    same discovery, but that test is ALSO structural (a source-shape scan),
+    so this floor has no non-structural sibling of its own — same posture
+    as test_e2e_fixture_disposal.py's test_discovery_finds_browser_specs.
+    """
     files = _knowledge_module_files()
     assert len(files) >= 5, f"expected at least 5 knowledge modules (adapters + routes), found {len(files)}: {files}"
 
 
 def test_no_knowledge_module_imports_a_network_client() -> None:
+    """structural-only: a source-shape scan (does a module's import list
+    intersect a known set of network-client package names) — its
+    behavioural sibling is test_the_default_deterministic_embedding_provider_performs_no_io
+    below, which actually calls the default-wired provider and proves NO
+    I/O at runtime rather than merely absence of an import statement; that
+    test is the real behavioural proof this static scan can't itself be."""
     offenders: list[str] = []
     for path in _knowledge_module_files():
         source = path.read_text(encoding="utf-8")
@@ -126,7 +140,13 @@ def test_the_default_deterministic_embedding_provider_performs_no_io() -> None:
 def test_a_module_that_imports_a_network_client_is_detected_red(tmp_path: Path) -> None:
     """RED fixture, proved on a throwaway file — never on the real
     package — so the detection mechanism itself is shown to actually
-    trigger, not merely to have never found anything."""
+    trigger, not merely to have never found anything.
+
+    structural-only: exercises the same pure source-parsing helper
+    (_top_level_imports) that test_no_knowledge_module_imports_a_network_client
+    calls on real files above; this is the RED-fixture proof that the
+    detection logic itself fires, not an additional behavioural claim
+    about running code."""
     offender = tmp_path / "fake_adapter.py"
     offender.write_text("import httpx\n\ndef f() -> None:\n    httpx.get('https://example.com')\n")
 
@@ -139,7 +159,11 @@ def test_a_relative_import_is_not_mistaken_for_a_network_client(tmp_path: Path) 
     """A local relative import (`from . import something`) must not be
     flagged — `ast.ImportFrom.level > 0` marks it relative, and the check
     above must skip it rather than resolving `node.module` (which is `None`
-    for a bare `from . import x`)."""
+    for a bare `from . import x`).
+
+    structural-only: same source-parsing helper as the RED fixture above —
+    the false-positive-avoidance counterpart to it, not a distinct
+    behavioural claim."""
     fixture = tmp_path / "pkg" / "fake_adapter.py"
     fixture.parent.mkdir(parents=True)
     (fixture.parent / "__init__.py").write_text("")
