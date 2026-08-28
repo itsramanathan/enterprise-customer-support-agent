@@ -121,10 +121,19 @@ def _parse(path: Path) -> ast.Module:
 
 
 def _is_repository_class(cls: ast.ClassDef) -> bool:
-    """A class has "repository shape" if some method's body opens a raw
-    asyncpg connection (`asyncpg.connect(...)`) — the one detail every
-    method in the repository-method family shares (see
-    test_read_then_write_atomicity.py's module docstring)."""
+    """A class has "repository shape" if some method's body either (a)
+    opens a raw asyncpg connection (`asyncpg.connect(...)`) — the Phase 0
+    shape — or (b) acquires from a connection pool held as a `pool`
+    attribute (`self.pool.acquire()`, `<anything>.pool.acquire()`) — the
+    TASK-0004 shape `AsyncpgWorkspaceAgentRepository` moved to
+    (`test_repository_py_is_discovered_at_head`'s docstring anticipated
+    exactly this: "a refactor to a pooled connection with no
+    `asyncpg.connect(...)` call site left" would otherwise silently zero
+    out discovery). Both shapes stay recognized rather than one replacing
+    the other: `test_discovery_categories.py`'s synthetic
+    `repository_classes` fixture still plants the literal
+    `asyncpg.connect(...)` shape and must keep matching it, and a future
+    module could legitimately use either."""
     for node in ast.walk(cls):
         if (
             isinstance(node, ast.Call)
@@ -132,6 +141,14 @@ def _is_repository_class(cls: ast.ClassDef) -> bool:
             and node.func.attr == "connect"
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "asyncpg"
+        ):
+            return True
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "acquire"
+            and isinstance(node.func.value, ast.Attribute)
+            and node.func.value.attr == "pool"
         ):
             return True
     return False
