@@ -150,6 +150,11 @@ impact:
   - path: tests/domain/test_knowledge_domain_status.py
     role: sibling
     in_scope: true
+  # group (a) fix (18e13e3): removing the literal defaults made this
+  # caller pass the Settings-sourced values explicitly.
+  - path: tests/api/test_knowledge_pii_boundary.py
+    role: sibling
+    in_scope: true
   # --- invariants and discovery ---
   - path: tests/invariants/test_knowledge_activation_atomicity.py
     role: primary

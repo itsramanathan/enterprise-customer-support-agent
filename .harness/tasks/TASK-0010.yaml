@@ -63,6 +63,7 @@ predicted_files:
 - tests/api/test_ingestion_activation.py
 - tests/harness/test_migration_immutability.py
 - tests/domain/test_knowledge_domain_status.py
+- tests/api/test_knowledge_pii_boundary.py
 - tests/invariants/test_knowledge_activation_atomicity.py
 - tests/invariants/test_knowledge_job_stages_idempotent.py
 - tests/invariants/test_knowledge_api_never_executes_jobs.py
@@ -148,7 +149,17 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+# Group (a) — migration 0008 + repository lease methods. Fable review
+# 2026-08-28: RED 4e1432b proven red at parent with the DB downgraded to
+# 0007 (18 infra failures + collection error); GREEN b2ab052 1084 passed,
+# 47 infra, mypy clean, DB at 0008. Review defect (literal defaults for
+# max_attempts/lease_seconds) fixed RED-first: cc84ac2 (4 static failures
+# proven at parent) / 18e13e3 (1089 passed, mypy clean).
+commits:
+- 4e1432b
+- b2ab052
+- cc84ac2
+- 18e13e3
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
