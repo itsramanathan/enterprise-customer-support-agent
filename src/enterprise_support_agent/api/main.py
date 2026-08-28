@@ -44,9 +44,17 @@ from enterprise_support_agent.adapters.knowledge.embedding_deterministic import 
 from enterprise_support_agent.adapters.platform.identity import select_identity_provider
 from enterprise_support_agent.api.config import Settings, get_settings
 from enterprise_support_agent.api.errors import install_error_handlers
+from enterprise_support_agent.api.logging_config import configure_logging
 from enterprise_support_agent.api.request_context import RequestIdMiddleware
 from enterprise_support_agent.api.routes import auth as auth_routes
 from enterprise_support_agent.api.routes import health, knowledge, v1
+
+# P2-037 follow-up (TASK-0008): configured once, at import time — not
+# inside create_app() itself, which the test suite calls per-test (see
+# logging_config.py's module docstring for why that distinction matters).
+# Both `uvicorn enterprise_support_agent.api.main:app` (docker/app.Dockerfile's
+# CMD) and every test that imports this module go through this same line.
+configure_logging()
 
 
 @asynccontextmanager
