@@ -200,3 +200,23 @@ limitations:
   recorded_at: '2026-08-28'
   identifiers:
   - e2e/tests/knowledge-cross-tenant.spec.ts
+- id: LIM-e2e-builder-journey-flake-2026-08-28
+  title: 'One unexplained browser_qa failure: e2e/tests/knowledge-sources.spec.ts builder
+    journey failed in 322ms (pre-assertion exception) during the TASK-0007 gate of the defect-batch
+    re-gate (ran_at 2026-08-28T06:38:36Z, head fb299f2), then passed 9 consecutive full-suite
+    runs and 3 standalone runs. App/postgres logs for the window show no 5xx and only expected
+    401/403/404 from other specs; the gate evidence block truncates Playwright output at ~4
+    KB and test-results were overwritten, so the exception text was lost.'
+  owner: 'repo-owner — closes when a recurrence is captured with artifacts (fix 18: gate preserves
+    full browser output + Playwright traces on failure) and root-caused, or when 30 further
+    gate runs pass without recurrence.'
+  disposition:
+    kind: accepted
+    reason: Cannot fix an unobserved cause without manufacturing one; the failure is 
+      preserved in ledger history (7369df2) rather than laundered, and fix 18 makes the 
+      next occurrence diagnosable.
+    review_by: '2026-11-30'
+  recorded_at: '2026-08-28'
+  identifiers:
+  - 'e2e/tests/knowledge-sources.spec.ts::builder: add, train, preview with provenance, edit-then-preview-unchanged-until-retrain,
+    and Q&A variant'
