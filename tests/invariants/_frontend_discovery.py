@@ -263,6 +263,45 @@ def extract_goto_targets(text: str) -> str:
 NavigableTargets = NewType("NavigableTargets", str)
 
 
+_LITERAL_CLASSNAME_RE = re.compile(r'className="([^"]*)"')
+_CSS_RULE_HEAD_RE = re.compile(r"([^{}]+)\{")
+_CSS_CLASS_TOKEN_RE = re.compile(r"\.([A-Za-z_][\w-]*)")
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+
+
+def iter_tsx_files(src_dir: Path) -> list[Path]:
+    """Every `.tsx` file under `src_dir`, for the classname-coverage scan
+    (TASK-0009). Sorted for deterministic failure-listing order."""
+    return sorted(src_dir.rglob("*.tsx"))
+
+
+def extract_literal_classnames(text: str) -> set[str]:
+    """Every token appearing in a LITERAL `className="..."` attribute value.
+    Deliberately excludes `className={...}` (clsx calls, template literals,
+    conditional expressions) — those are not the string-literal shape this
+    invariant reasons about; see TASK-0009.analysis.yaml's stated exclusion."""
+    tokens: set[str] = set()
+    for match in _LITERAL_CLASSNAME_RE.finditer(text):
+        tokens.update(match.group(1).split())
+    return tokens
+
+
+def extract_css_selector_classes(css_text: str) -> set[str]:
+    """Every `.token` appearing in SELECTOR position (the text preceding a
+    `{`) across `css_text` — never inside a declaration block (a `.token`-
+    looking string inside a property value, e.g. a url() or content string,
+    is not a rule and must not count as one). Comments are stripped first so
+    a commented-out selector can't satisfy resolution."""
+    cleaned = _CSS_COMMENT_RE.sub("", css_text)
+    classes: set[str] = set()
+    for head in _CSS_RULE_HEAD_RE.findall(cleaned):
+        # Skip at-rule bodies like `@keyframes spin` / `@media (...)` headers —
+        # they have no leading `.` token themselves, but harmless either way
+        # since _CSS_CLASS_TOKEN_RE only pulls text after a literal ".".
+        classes.update(_CSS_CLASS_TOKEN_RE.findall(head))
+    return classes
+
+
 def read_navigable_e2e_targets(e2e_dir: Path) -> NavigableTargets:
     """The concatenated `page.goto(...)` call arguments across every spec
     file — the ONLY corpus `_route_is_covered` accepts. See module
