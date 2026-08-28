@@ -110,3 +110,104 @@ export interface AgentConfigVersionSummary {
   created_at: string;
   published_at: string | null;
 }
+
+// --- Knowledge (docs/specs/phase2-contracts.md §1/§6) ------------------------------------
+// Field names mirror the frozen wire shapes in §6 exactly (src/enterprise_support_agent/api/
+// routes/knowledge.py's `_serialize_*` functions) — do not rename or restructure.
+
+export type KnowledgeSourceType = "text" | "qa";
+
+// Derived server-side, never stored (§6): disabled > active > failed > staged > empty.
+export type KnowledgeSourceStatus = "empty" | "staged" | "active" | "failed" | "disabled";
+
+export type SourceVersionStatus = "staged" | "active" | "superseded" | "failed";
+
+export type IngestionJobStatus = "queued" | "running" | "succeeded" | "failed";
+
+export interface QAPair {
+  question: string;
+  answer: string;
+}
+
+export interface ActiveVersionSummary {
+  id: string;
+  version: number;
+  content_sha256: string;
+  created_at: string;
+}
+
+export interface LatestVersionSummary {
+  id: string;
+  version: number;
+  content_sha256: string;
+  status: SourceVersionStatus;
+  created_at: string;
+}
+
+export interface LatestJobSummary {
+  id: string;
+  status: IngestionJobStatus;
+  error: string | null;
+  finished_at: string | null;
+}
+
+export interface KnowledgeSource {
+  id: string;
+  agent_id: string;
+  source_type: KnowledgeSourceType;
+  title: string;
+  status: KnowledgeSourceStatus;
+  active_version: ActiveVersionSummary | null;
+  latest_version: LatestVersionSummary | null;
+  latest_job: LatestJobSummary | null;
+  disabled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// GET .../sources/{sid} only echoes `content`/`qa` on the LATEST version (§6) — every other
+// version in the list is the metadata-only shape, hence both fields are optional here rather
+// than a separate type: a caller that reads `.content` off a non-latest version gets
+// `undefined`, not a fabricated empty string.
+export interface KnowledgeSourceVersion {
+  id: string;
+  version: number;
+  content_sha256: string;
+  status: SourceVersionStatus;
+  created_at: string;
+  content?: string;
+  qa?: QAPair[] | null;
+}
+
+export interface IngestionJob {
+  id: string;
+  source_id: string;
+  source_version_id: string;
+  status: IngestionJobStatus;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface RetrievalChunkSource {
+  id: string;
+  title: string | null;
+  source_type: KnowledgeSourceType | null;
+  version_id: string;
+  version: number | null;
+}
+
+export interface RetrievalChunk {
+  chunk_id: string;
+  text: string;
+  score: number;
+  source: RetrievalChunkSource;
+}
+
+// §6.1: mirrors PaginatedAgents' shape amendment — `total` only appears when the request
+// supplied `limit`/`offset`.
+export interface PaginatedSources {
+  sources: KnowledgeSource[];
+  total?: number;
+}

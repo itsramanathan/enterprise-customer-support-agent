@@ -8,7 +8,13 @@ import {
   AgentConfigVersionSummary,
   AuthMeResponse,
   DraftConfigDefaults,
+  IngestionJob,
+  KnowledgeSource,
+  KnowledgeSourceVersion,
   PaginatedAgents,
+  PaginatedSources,
+  QAPair,
+  RetrievalChunk,
 } from "./types";
 import { SESSION_COOKIE } from "./auth/session-cookie";
 
@@ -94,6 +100,25 @@ export interface DraftConfigInput {
   reason?: string;
 }
 
+// --- Knowledge (docs/specs/phase2-contracts.md §6) input shapes ----------------------------
+// Mirror CreateSourceBody/UpdateSourceBody in src/enterprise_support_agent/api/routes/
+// knowledge.py exactly: a text source carries `content`, a qa source carries `qa`, never both.
+
+export interface CreateSourceInput {
+  source_type: "text" | "qa";
+  title: string;
+  content?: string;
+  qa?: QAPair[];
+  reason?: string;
+}
+
+export interface UpdateSourceInput {
+  title?: string;
+  content?: string;
+  qa?: QAPair[];
+  reason?: string;
+}
+
 export const apiClient = {
   health: () => request<{ status: string }>("/health"),
 
@@ -176,5 +201,59 @@ export const apiClient = {
   listVersions: (workspaceId: string, agentId: string) =>
     request<{ versions: AgentConfigVersionSummary[] }>(
       `/api/v1/workspaces/${workspaceId}/agents/${agentId}/config/versions`,
+    ),
+
+  // --- Knowledge sources (phase2-contracts.md §6) ---
+  // Paging amendment (§6.1) mirrors listAgents verbatim: no params -> every row, no `total`;
+  // `limit`/`offset` -> a bounded window plus `total`.
+  listSources: (workspaceId: string, agentId: string, page?: { limit: number; offset: number }) => {
+    const query = page ? `?limit=${page.limit}&offset=${page.offset}` : "";
+    return request<PaginatedSources>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources${query}`,
+    );
+  },
+  createSource: (workspaceId: string, agentId: string, input: CreateSourceInput) =>
+    request<{ source: KnowledgeSource }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources`,
+      { method: "POST", ...json(input) },
+    ),
+  getSource: (workspaceId: string, agentId: string, sourceId: string) =>
+    request<{ source: KnowledgeSource; versions: KnowledgeSourceVersion[] }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}`,
+    ),
+  // §1 "Edit = new version": a non-empty `content`/`qa` here appends SourceVersion N+1 on the
+  // backend; a title-only call updates the row in place. Never both content and qa together —
+  // the backend 422s on that combination, this client does not pre-guard it (knowledge-form.ts
+  // is where the fail-fast client-side check lives, per its own docstring).
+  updateSource: (workspaceId: string, agentId: string, sourceId: string, input: UpdateSourceInput) =>
+    request<{ source: KnowledgeSource }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}`,
+      { method: "PUT", ...json(input) },
+    ),
+  // DELETE tombstones (disabled_at set), never a hard delete (§1). 409 if already disabled.
+  disableSource: (workspaceId: string, agentId: string, sourceId: string, reason?: string) =>
+    request<{ source: KnowledgeSource }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}`,
+      { method: "DELETE", ...json(reason ? { reason } : {}) },
+    ),
+  // §2: slice 1's inline runner executes synchronously inside this request — the response
+  // already carries the job's terminal status (succeeded/failed) even though the route
+  // returns 202. Callers still poll getJob() to terminal because the contract is 202+poll
+  // (a future async runner swaps the adapter, not this shape).
+  trainSource: (workspaceId: string, agentId: string, sourceId: string, reason?: string) =>
+    request<{ job: IngestionJob }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}/train`,
+      { method: "POST", ...json(reason ? { reason } : {}) },
+    ),
+  getJob: (workspaceId: string, agentId: string, jobId: string) =>
+    request<{ job: IngestionJob }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/jobs/${jobId}`,
+    ),
+  // §4: read-only, side-effect free. `limit` omitted -> backend default (10); out-of-range
+  // 1..KNOWLEDGE_PREVIEW_MAX_LIMIT rejects with 422, this client never clamps.
+  retrievalPreview: (workspaceId: string, agentId: string, query: string, limit?: number) =>
+    request<{ chunks: RetrievalChunk[] }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/retrieval-preview`,
+      { method: "POST", ...json(limit != null ? { query, limit } : { query }) },
     ),
 };
