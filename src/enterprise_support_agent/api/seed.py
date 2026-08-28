@@ -65,6 +65,11 @@ async def run_seed(settings: Settings) -> None:
             f"Refusing to seed: ENVIRONMENT={settings.environment.value!r}, not 'development'."
         )
 
+    # 1/1 stays a literal here, not Settings.database_pool_*: this is a
+    # standalone dev script with a deliberately bounded, single-connection
+    # footprint, independent of whatever the app's own pool is sized to —
+    # see tests/invariants/test_pool_size_config_boundary.py's explicit
+    # allowlist for this exact call site and why.
     pool = await asyncpg.create_pool(settings.database_url, min_size=1, max_size=1)
     connection = await pool.acquire()
     try:

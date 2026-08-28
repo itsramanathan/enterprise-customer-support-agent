@@ -10,9 +10,11 @@ lifespan-managed `asyncpg.Pool` the process uses — created here, on
 `app.state.pool`, and injected into `AsyncpgWorkspaceAgentRepository`
 via `api/tenancy.py`'s `get_repository_for_tenancy` (which reads it off
 `request.app.state.pool`) and into `routes/health.py`'s readiness check
-the same way. `min_size=0`: pool CREATION must never touch the network —
-liveness (`/health`) must never depend on anything external (module
-docstring, Phase 0 spec), and `create_app()` itself must stay safe to
+the same way. Bounds come from `Settings` (`DATABASE_POOL_MIN_SIZE`/
+`DATABASE_POOL_MAX_SIZE`, `api/config.py`), never a literal here; the
+default (`min_size=0`) exists because pool CREATION must never touch the
+network — liveness (`/health`) must never depend on anything external
+(module docstring, Phase 0 spec), and `create_app()` itself must stay safe to
 call offline (most of `tests/api/` constructs an app with a fake
 repository and never runs the lifespan at all). The FIRST real
 `pool.acquire()` call is where a DB-down failure actually surfaces —
@@ -47,9 +49,15 @@ from enterprise_support_agent.api.routes import health, v1
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
-    # min_size=0: see module docstring — pool construction must not touch
-    # the network, only the first real acquire() does.
-    app.state.pool = await asyncpg.create_pool(settings.database_url, min_size=0, max_size=10)
+    # Bounds come from Settings (TASK-0004 follow-up), never a literal here
+    # — see config.py's DATABASE_POOL_MIN_SIZE/MAX_SIZE docs. The default
+    # (0) still means pool construction must not touch the network, only
+    # the first real acquire() does (see module docstring above).
+    app.state.pool = await asyncpg.create_pool(
+        settings.database_url,
+        min_size=settings.database_pool_min_size,
+        max_size=settings.database_pool_max_size,
+    )
     try:
         yield
     finally:

@@ -65,6 +65,10 @@ def _iter_create_pool_calls(root: Path) -> list[CreatePoolCall]:
 
 
 def test_create_pool_call_sites_are_discovered_at_head() -> None:
+    """structural-only: universal-invariant AST discovery over product
+    source, non-vacuity guard for the behavioural check below (same class
+    as test_connection_pool_boundary.py's non-vacuity tests) — no runtime
+    path exercises "the scanner found these call sites" any other way."""
     calls = _iter_create_pool_calls(SRC_ROOT)
     modules = {c.module for c in calls}
     assert modules == {"api/main.py", "api/seed.py"}, (
@@ -86,6 +90,10 @@ _ALLOWED_LITERAL_SITES: frozenset[str] = frozenset({"api/seed.py"})
 
 
 def test_no_create_pool_call_passes_a_numeric_literal_for_pool_size() -> None:
+    """structural-only: the real check — universal-invariant AST scan over
+    product source under src/enterprise_support_agent, same class as
+    test_connection_pool_boundary.py's grep-based equivalent. No runtime
+    path exercises "no stray pool-size literals" any other way."""
     calls = _iter_create_pool_calls(SRC_ROOT)
     offenders = {
         f"{c.module}:{c.lineno}": c.literal_kwargs

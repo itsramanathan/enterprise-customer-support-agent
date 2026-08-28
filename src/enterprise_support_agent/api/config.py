@@ -42,6 +42,17 @@ Env vars:
                            materialization and the `defaults` payload refuse rather than
                            substitute a guess. Value must be a model id from
                            ClaudeReference/model-routing.md.
+  DATABASE_POOL_MIN_SIZE   Lower bound on `api/main.py`'s lifespan-managed `asyncpg.Pool`
+                           (default: 0 — pool CREATION must never touch the network; liveness
+                           must never depend on anything external, same reasoning as
+                           `main.py`'s module docstring). `asyncpg.create_pool(...)` call sites
+                           take this from `Settings`, never a literal (TASK-0004 follow-up;
+                           `tests/invariants/test_pool_size_config_boundary.py` enforces it).
+  DATABASE_POOL_MAX_SIZE   Upper bound on the same pool (default: 10). Must be a positive
+                           integer, and must be >= DATABASE_POOL_MIN_SIZE — both refused at
+                           construction (fail closed, same as SESSION_SECRET's shape, though
+                           this one raises rather than silently disabling a feature: a
+                           misconfigured pool size has no safe degraded mode to fall back to).
 
 No other model identifiers live here: Phase 0 makes no model calls, so there
 is nothing else to route through config yet. When a phase adds one, it
@@ -123,6 +134,11 @@ class Settings(BaseSettings):
     # would (as it briefly did) make the field unsettable by its own
     # keyword in tests, since extra="ignore" swallows the mismatch silently.
     default_agent_model_id: str | None = None
+    # api/main.py's lifespan-managed asyncpg.Pool bounds (TASK-0004 follow-up).
+    # 0/10 mirror the values that used to be literals at the create_pool(...)
+    # call site — module docstring above explains the min_size=0 default.
+    database_pool_min_size: int = 0
+    database_pool_max_size: int = 10
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -134,6 +150,26 @@ class Settings(BaseSettings):
         of them provided a value."""
         if not self.database_url:
             self.database_url = render_compose_database_url(self.postgres_port)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_pool_size(self) -> "Settings":
+        """Fail closed at construction, like every other misconfiguration
+        this module refuses rather than silently degrading (module
+        docstring): a non-positive max_size, a negative min_size, or
+        min_size exceeding max_size has no safe pool to build, so
+        Settings() itself must raise rather than let api/main.py's
+        lifespan hand asyncpg a value it will reject anyway with a less
+        legible error."""
+        if self.database_pool_max_size <= 0:
+            raise ValueError(f"database_pool_max_size must be positive, got {self.database_pool_max_size!r}")
+        if self.database_pool_min_size < 0:
+            raise ValueError(f"database_pool_min_size must not be negative, got {self.database_pool_min_size!r}")
+        if self.database_pool_min_size > self.database_pool_max_size:
+            raise ValueError(
+                f"database_pool_min_size ({self.database_pool_min_size!r}) must not exceed "
+                f"database_pool_max_size ({self.database_pool_max_size!r})"
+            )
         return self
 
     @property
