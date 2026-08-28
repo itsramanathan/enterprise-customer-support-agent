@@ -159,7 +159,8 @@ surfaces:
   - claim: "a builder gets 202 with a queued job from train and nothing executes in-request;
       a viewer gets 403; a non-member gets the identical 404 a nonexistent agent would return;
       a missing session cookie fails 401"
-    proof:
+    proof: 
+      tests/api/test_knowledge_sources.py::test_a_viewer_gets_403_on_train_a_non_member_gets_404
     kind: api
     disposition: blocking
     required_by: production
@@ -168,7 +169,8 @@ surfaces:
       queued, and the job stays queued until a worker claims it (queued job -> executed inside
       the API process is impossible by construction: the runner is not constructed on that
       path)"
-    proof:
+    proof: 
+      tests/api/test_knowledge_sources.py::test_train_in_worker_mode_returns_202_queued_and_runs_no_stage_code
     kind: api
     disposition: blocking
     required_by: production
@@ -178,28 +180,32 @@ surfaces:
       || claim between two workers never hands one row to both (ingestion_jobs.(source_id,
       status) and ingestion_jobs.(lease_owner, lease_expires_at) move under FOR UPDATE SKIP
       LOCKED)"
-    proof:
+    proof: 
+      tests/api/test_ingestion_worker.py::test_run_once_claims_a_queued_train_job_and_succeeds
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "second-worker: a live-lease running job is never claimed by second worker while
       the first heartbeats (heartbeat || recovery), and once the lease has expired without
       a heartbeat the second worker claims it with attempt incremented and completes it"
-    proof:
+    proof: 
+      tests/api/test_ingestion_worker.py::test_a_lost_lease_stops_the_first_worker_and_the_second_owner_completes
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "an attempts-exhausted job is never requeued: after KNOWLEDGE_JOB_MAX_ATTEMPTS
       expired leases the job is failed with a translated failure_kind and support code, the
       previous active version keeps serving, and knowledge_sources.active_version_id is untouched"
-    proof:
+    proof: 
+      tests/api/test_ingestion_worker.py::test_max_attempts_exhaustion_ends_failed_lease_expired
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "a half-staged version re-run (a worker that died after staging some chunks) produces
       the identical chunk set a clean run produces — no duplicate or divergent chunk set —
       and the job succeeds exactly once"
-    proof:
+    proof: 
+      tests/api/test_ingestion_worker.py::test_a_job_crashed_mid_stage_is_recovered_to_the_identical_chunk_set
     kind: infra
     disposition: blocking
     required_by: production
@@ -207,7 +213,8 @@ surfaces:
       job superseded and returns 202 with the new job, in one transaction; a superseded job
       is never activated (superseded job -> activated is excluded by the claim predicate);
       a running job is never superseded by a new train — that train is refused 409"
-    proof:
+    proof: 
+      tests/api/test_knowledge_sources.py::test_train_twice_in_worker_mode_supersedes_the_first_queued_job
     kind: api
     disposition: blocking
     required_by: production
@@ -216,22 +223,25 @@ surfaces:
       and therefore also refuses there; KNOWLEDGE_JOB_LEASE_SECONDS, KNOWLEDGE_JOB_HEARTBEAT_SECONDS,
       KNOWLEDGE_JOB_MAX_ATTEMPTS and KNOWLEDGE_WORKER_POLL_SECONDS are refused when non-positive
       and the lease must exceed the heartbeat"
-    proof:
+    proof: 
+      tests/api/test_knowledge_config_fields.py::test_knowledge_job_execution_inline_is_refused_outside_development_or_test
     kind: unit
     disposition: blocking
     required_by: production
   - claim: "inject_failure persisted on the job row is honoured by the worker: a train with
       inject_failure=true under the dev/test gate produces a failed job with the translated
       simulated-failure text from the worker path, and is refused 422 without the gate"
-    proof:
-    kind: api
+    proof: 
+      tests/adapters/test_ingestion_pipeline.py::test_inject_failure_flag_on_the_row_fails_with_injected_failure_kind
+    kind: unit
     disposition: blocking
     required_by: production
   - claim: "the only write to knowledge_sources.active_version_id under src/ is still activate_version's
       compare-and-set after the worker lands, and every stage function the worker runs is
       reachable from exactly one shared pipeline module used by both the inline runner and
       the worker"
-    proof:
+    proof: 
+      tests/invariants/test_knowledge_activation_atomicity.py::test_active_version_id_is_written_only_inside_activate_version
     kind: unit
     disposition: blocking
     required_by: production
@@ -343,7 +353,8 @@ surfaces:
       IS NULL) — a not-due source is never enqueued, and nothing executes: no stage runs,
       no chunk row appears, and every enqueued job is still queued afterwards (due source
       -> executed by the scheduler is impossible: the module imports no stage code)"
-    proof:
+    proof: 
+      tests/api/test_sync_due.py::test_enqueue_due_enqueues_only_the_due_source_with_system_actor
     kind: infra
     disposition: blocking
     required_by: production
@@ -351,7 +362,8 @@ surfaces:
       or scheduler || train, never creates a second open job for an already-queued source
       — ingestion_jobs.(source_id, status) stays one open row per source under the partial
       unique index"
-    proof:
+    proof: 
+      tests/api/test_ingestion_jobs_durable.py::test_enqueue_due_source_syncs_selects_exactly_the_due_set
     kind: infra
     disposition: blocking
     required_by: production
@@ -367,8 +379,8 @@ surfaces:
   - claim: "operator: the CLI exits 0 and prints the count enqueued; KNOWLEDGE_SYNC_DUE_AT
       is refused unless HH:MM; the scheduler module computes the next firing from that value
       and calls the same enqueue function the CLI does"
-    proof:
-    kind: unit
+    proof: tests/api/test_sync_due.py::test_main_prints_the_enqueued_count
+    kind: infra
     disposition: blocking
     required_by: production
 
