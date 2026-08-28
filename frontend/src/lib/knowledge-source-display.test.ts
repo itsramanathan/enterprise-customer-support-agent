@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   activeVersionIndicator,
+  describeJobStatus,
   describeSourceStatus,
+  isJobTerminal,
   needsTraining,
+  shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "./knowledge-source-display";
-import { KnowledgeSource } from "./types";
+import { IngestionJob, KnowledgeSource } from "./types";
 
 function makeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
   return {
@@ -135,5 +138,69 @@ describe("needsTraining", () => {
       },
     });
     expect(needsTraining(source)).toBe(false);
+  });
+});
+
+// TASK-0010 (e): the worker-mode contract (docs/specs/phase2-contracts.md §11.1/§11.4) widens
+// the terminal job-status set to include `superseded` — a queued job superseded by a newer
+// train must never leave the card polling forever. This module exports the terminal
+// predicate/set so SourceCard has a single source of truth instead of a component-local
+// constant that can drift from the contract.
+describe("isJobTerminal", () => {
+  it("is terminal for succeeded, failed, and superseded", () => {
+    expect(isJobTerminal("succeeded")).toBe(true);
+    expect(isJobTerminal("failed")).toBe(true);
+    expect(isJobTerminal("superseded")).toBe(true);
+  });
+
+  it("is not terminal for queued or running", () => {
+    expect(isJobTerminal("queued")).toBe(false);
+    expect(isJobTerminal("running")).toBe(false);
+  });
+});
+
+describe("describeJobStatus", () => {
+  // A superseded job is a normal outcome of a newer train winning a race, not a failure — the
+  // label/tone must read as neutral, not danger, so it is never confused with a failed job.
+  it("labels superseded as a neutral, non-error state", () => {
+    expect(describeJobStatus("superseded")).toEqual({ label: "Superseded", tone: "neutral" });
+  });
+
+  it("does not change the lowercase wording of the other statuses (e2e specs match on it)", () => {
+    expect(describeJobStatus("queued")).toEqual({ label: "queued", tone: "neutral" });
+    expect(describeJobStatus("running")).toEqual({ label: "running", tone: "info" });
+    expect(describeJobStatus("succeeded")).toEqual({ label: "succeeded", tone: "success" });
+    expect(describeJobStatus("failed")).toEqual({ label: "failed", tone: "danger" });
+  });
+});
+
+describe("shouldRefreshOnJobUpdate", () => {
+  // Extracted pure decision for "on terminal -> refresh exactly once" (no component-test
+  // tooling — jsdom/@testing-library are not in this project's devDependencies): the card
+  // calls this on every job update (initial train response and each poll tick) and only the
+  // first terminal observation of a given job id should trigger a refetch.
+  function makeJob(overrides: Partial<IngestionJob> = {}): Pick<IngestionJob, "id" | "status"> {
+    return { id: "job-1", status: "queued", ...overrides };
+  }
+
+  it("does not refresh while the job is still queued or running", () => {
+    expect(shouldRefreshOnJobUpdate(makeJob({ status: "queued" }), null)).toBe(false);
+    expect(shouldRefreshOnJobUpdate(makeJob({ status: "running" }), null)).toBe(false);
+  });
+
+  it("refreshes the first time a job is observed terminal", () => {
+    expect(shouldRefreshOnJobUpdate(makeJob({ status: "succeeded" }), null)).toBe(true);
+  });
+
+  it("does not refresh again for a job id already refreshed", () => {
+    expect(shouldRefreshOnJobUpdate(makeJob({ status: "succeeded" }), "job-1")).toBe(false);
+  });
+
+  it("still refreshes once for a different job id, even if a prior job was already refreshed", () => {
+    expect(shouldRefreshOnJobUpdate(makeJob({ id: "job-2", status: "failed" }), "job-1")).toBe(true);
+  });
+
+  it("treats a superseded job as terminal for refresh purposes", () => {
+    expect(shouldRefreshOnJobUpdate(makeJob({ status: "superseded" }), null)).toBe(true);
   });
 });

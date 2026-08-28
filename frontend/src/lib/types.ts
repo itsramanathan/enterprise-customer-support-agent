@@ -122,7 +122,9 @@ export type KnowledgeSourceStatus = "empty" | "staged" | "active" | "failed" | "
 
 export type SourceVersionStatus = "staged" | "active" | "superseded" | "failed";
 
-export type IngestionJobStatus = "queued" | "running" | "succeeded" | "failed";
+// §11.1/§11.4: `superseded` widens the terminal set — a queued job is marked superseded when
+// a new train supersedes it (never lost, never left polling forever).
+export type IngestionJobStatus = "queued" | "running" | "succeeded" | "failed" | "superseded";
 
 export interface QAPair {
   question: string;
