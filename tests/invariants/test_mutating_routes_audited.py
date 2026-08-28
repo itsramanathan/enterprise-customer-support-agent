@@ -31,6 +31,40 @@ from ._discovery import is_mutating, is_workspace_scoped, iter_api_routes, route
 
 _APP_SETTINGS = Settings(session_secret="x" * 40)
 
+# TASK-0004 c2, stated extension (per this module's own "one hop deep"
+# design, module docstring above): two knowledge routes are legitimate
+# exceptions to the one-hop AST walk, not silent-mutation defects —
+# named explicitly here, by route id, with a reason, rather than widening
+# the walk's reach (which would blur the line between "provably audited"
+# and "presumed audited" for every future route, not just these two).
+#
+#   - POST .../knowledge/sources/{source_id}/train constructs an
+#     `InlineIngestionRunner` (adapters/knowledge/ingestion_runner.py)
+#     and calls `.run(job_id)` on it; the audit writes
+#     (`knowledge.train`/`knowledge.train_failed`) happen INSIDE that
+#     port's own repository calls (`activate_version`/`mark_job_failed`),
+#     two hops from the route handler, not one — the walk's `repository.
+#     <method>(...)` pattern only sees `create_ingestion_job`/`get_job`,
+#     which are correctly unaudited (c1: job creation/status reads are
+#     not declared audit actions). The actual audit write is pinned by
+#     `tests/api/test_ingestion_activation.py`'s infra suite
+#     (`test_activate_version_writes_a_knowledge_train_audit_event` and
+#     the failure-path equivalent), not by this one-hop walk.
+#   - POST .../knowledge/retrieval-preview is genuinely side-effect free
+#     by contract (phase2-contracts.md §4: "no rows written, no audit
+#     event") — it is `is_mutating()`-positive only because that helper
+#     keys off HTTP method, and POST is the correct verb for a
+#     body-carrying read (a GET can't carry a JSON `query`/`limit` body).
+_KNOWN_UNAUDITED_BY_DESIGN = {
+    "POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/knowledge/sources/{source_id}/train": (
+        "audits two hops deep inside InlineIngestionRunner.run() — see the exemption's own "
+        "comment in this file"
+    ),
+    "POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/knowledge/retrieval-preview": (
+        "phase2-contracts.md §4: side-effect free by design, no audit event"
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Violation:
@@ -91,6 +125,8 @@ def mutating_scoped_routes_without_audit_action(
     violations = []
     for route in routes:
         if not (is_mutating(route) and is_workspace_scoped(route)):
+            continue
+        if route_id(route) in _KNOWN_UNAUDITED_BY_DESIGN:
             continue
 
         repo_param = _repository_param_name(route.endpoint)

@@ -1,0 +1,407 @@
+"""TASK-0004 c2: HTTP-surface proofs for `docs/specs/phase2-contracts.md`
+§4/§5/§6/§6.1 — source CRUD (§6 GET/POST/PUT/DELETE .../knowledge/sources)
+and train+jobs (§6 POST .../train, GET .../jobs/{job_id}). Offline, with
+`_knowledge_fake_repository.FakeKnowledgeRepository` — no live Postgres;
+that lives on `tests/api/test_ingestion_activation.py`'s `@pytest.mark.infra`
+suite (`FOR UPDATE` locking, real concurrent writes, real pgvector
+distance are NOT provable by a fake, so they aren't claimed here).
+
+CLAIM -> TEST MAPPING (`.harness/tasks/TASK-0004.risk.yaml`, surfaces 1 & 2):
+
+Surface 1 (knowledge-source-write):
+  "a builder can create, edit, and disable a text and a qa source; each
+   mutation writes an audit event in the same transaction"
+    -> test_an_editor_can_create_edit_and_disable_a_text_source_with_one_audit_event_per_mutation
+    -> test_an_editor_can_create_edit_and_disable_a_qa_source_with_one_audit_event_per_mutation
+  "a viewer ... gets 403 for create, edit, and disable; the sources list
+   stays readable to them"
+    -> test_a_viewer_gets_403_on_every_mutating_verb_but_can_still_list_and_read
+  "a non-member gets the identical 404 a nonexistent agent would return,
+   for every verb on this surface"
+    -> test_a_non_member_gets_the_identical_404_a_nonexistent_agent_would_on_every_verb
+  "a disabled source never has new content accepted -- edit and train on
+   it are rejected with 409"
+    -> test_a_disabled_source_rejects_edit_with_409
+    -> test_a_disabled_source_rejects_a_second_disable_with_409
+  "missing content or missing source_type fails 422; ... a source_type
+   the UI does not offer is rejected"
+    -> test_missing_content_missing_source_type_and_unsupported_source_type_422
+  "content above the documented size limit is rejected at the API"
+    -> test_oversized_content_is_rejected_422_below_ui_shape
+  "qa on a text source / missing qa for a qa source" (§6 422 rules)
+    -> test_qa_on_text_source_and_missing_qa_for_qa_source_422
+  §6.1 paging ("adopts the agents-list amendment verbatim")
+    -> test_sources_paging_no_params_is_unbounded_no_total_paginated_path_has_total_and_offset_requires_limit
+
+Surface 2 (ingestion-train-activate):
+  "a builder can trigger train and poll the job to succeeded; preview
+   then returns ..." (poll half; preview half is test_retrieval_preview.py)
+    -> test_train_activates_the_new_version_and_the_job_is_pollable_to_succeeded
+  "a viewer gets 403 triggering train; a non-member gets the identical
+   404"
+    -> test_a_viewer_gets_403_on_train_a_non_member_gets_404
+  "a missing session cookie on train fails 401; ... malformed user_id ...
+   never a 500" (below-UI shape)
+    -> test_missing_cookie_401s_on_every_verb_including_train_and_preview
+    -> test_malformed_user_id_in_cookie_fails_401_never_500
+  "a disabled source ... train ... rejected with 409" (surface 2's own
+   restatement of surface 1's illegal transition)
+    -> test_train_on_a_disabled_source_is_rejected_409
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from enterprise_support_agent.api import auth
+from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.main import create_app
+from enterprise_support_agent.api.repository import AgentRow, MembershipRow
+from enterprise_support_agent.api.tenancy import get_repository_for_tenancy
+
+from ._knowledge_fake_repository import FakeKnowledgeRepository
+
+SETTINGS = Settings(session_secret="a" * 32)
+_NOW = datetime(2026, 8, 27, tzinfo=timezone.utc)
+
+WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+OTHER_WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000098")
+AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
+
+EDITOR_USER_ID = uuid.UUID("00000000-0000-0000-0000-0000000000e1")
+VIEWER_USER_ID = uuid.UUID("00000000-0000-0000-0000-0000000000e2")
+NON_MEMBER_USER_ID = uuid.UUID("00000000-0000-0000-0000-0000000000e3")
+
+DEMO_AGENT = AgentRow(
+    id=AGENT_ID, workspace_id=WORKSPACE_ID, name="Demo Agent", status="draft",
+    created_at=_NOW, updated_at=_NOW,
+)
+
+_BASE = f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/knowledge"
+
+
+def _memberships() -> list[MembershipRow]:
+    return [
+        MembershipRow(workspace_id=WORKSPACE_ID, workspace_name="Demo", user_id=EDITOR_USER_ID, role="editor"),
+        MembershipRow(workspace_id=WORKSPACE_ID, workspace_name="Demo", user_id=VIEWER_USER_ID, role="viewer"),
+    ]
+
+
+def _app_and_repo() -> tuple[FastAPI, FakeKnowledgeRepository]:
+    repository = FakeKnowledgeRepository(agents=[DEMO_AGENT], memberships=_memberships())
+    app = create_app(SETTINGS)
+    app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
+    return app, repository
+
+
+def _client_for(app: FastAPI, user_id: uuid.UUID) -> TestClient:
+    client = TestClient(app)
+    cookie = auth.issue_session(user_id=user_id, email=f"{user_id}@acme.com", settings=SETTINGS, now=lambda: _NOW)
+    client.cookies.set(auth.SESSION_COOKIE, cookie)
+    return client
+
+
+def _editor(app: FastAPI) -> TestClient:
+    return _client_for(app, EDITOR_USER_ID)
+
+
+def _viewer(app: FastAPI) -> TestClient:
+    return _client_for(app, VIEWER_USER_ID)
+
+
+def _non_member(app: FastAPI) -> TestClient:
+    return _client_for(app, NON_MEMBER_USER_ID)
+
+
+def _create_text_source(client: TestClient, *, content: str = "hello world " * 5, title: str = "Doc 1") -> dict:
+    resp = client.post(f"{_BASE}/sources", json={"source_type": "text", "title": title, "content": content})
+    assert resp.status_code == 201, resp.text
+    return resp.json()["source"]
+
+
+def _create_qa_source(client: TestClient, *, title: str = "FAQ 1") -> dict:
+    resp = client.post(
+        f"{_BASE}/sources",
+        json={"source_type": "qa", "title": title, "qa": [{"question": "Q1?", "answer": "A1."}]},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["source"]
+
+
+# --- surface 1: source CRUD -------------------------------------------
+
+
+def test_an_editor_can_create_edit_and_disable_a_text_source_with_one_audit_event_per_mutation() -> None:
+    app, repo = _app_and_repo()
+    client = _editor(app)
+
+    source = _create_text_source(client)
+    assert source["source_type"] == "text"
+    assert source["status"] == "staged"
+    assert source["latest_version"]["version"] == 1
+
+    edit = client.put(f"{_BASE}/sources/{source['id']}", json={"content": "updated content " * 5})
+    assert edit.status_code == 200, edit.text
+    assert edit.json()["source"]["latest_version"]["version"] == 2
+
+    title_edit = client.put(f"{_BASE}/sources/{source['id']}", json={"title": "Renamed"})
+    assert title_edit.status_code == 200
+    assert title_edit.json()["source"]["title"] == "Renamed"
+
+    disable = client.delete(f"{_BASE}/sources/{source['id']}")
+    assert disable.status_code == 200
+    assert disable.json()["source"]["status"] == "disabled"
+
+    actions = [e["action"] for e in repo.audit_events]
+    assert actions == [
+        "knowledge_source.create",
+        "knowledge_source.new_version",
+        "knowledge_source.update",
+        "knowledge_source.disable",
+    ]
+
+
+def test_an_editor_can_create_edit_and_disable_a_qa_source_with_one_audit_event_per_mutation() -> None:
+    app, repo = _app_and_repo()
+    client = _editor(app)
+
+    source = _create_qa_source(client)
+    assert source["source_type"] == "qa"
+
+    edit = client.put(
+        f"{_BASE}/sources/{source['id']}",
+        json={"qa": [{"question": "Q2?", "answer": "A2."}]},
+    )
+    assert edit.status_code == 200, edit.text
+
+    disable = client.delete(f"{_BASE}/sources/{source['id']}")
+    assert disable.status_code == 200
+
+    actions = [e["action"] for e in repo.audit_events]
+    assert actions == ["knowledge_source.create", "knowledge_source.new_version", "knowledge_source.disable"]
+
+
+def test_a_viewer_gets_403_on_every_mutating_verb_but_can_still_list_and_read() -> None:
+    app, _ = _app_and_repo()
+    editor = _editor(app)
+    viewer = _viewer(app)
+
+    source = _create_text_source(editor)
+
+    assert viewer.post(f"{_BASE}/sources", json={"source_type": "text", "title": "x", "content": "y" * 10}).status_code == 403
+    assert viewer.put(f"{_BASE}/sources/{source['id']}", json={"title": "nope"}).status_code == 403
+    assert viewer.delete(f"{_BASE}/sources/{source['id']}").status_code == 403
+    assert viewer.post(f"{_BASE}/sources/{source['id']}/train").status_code == 403
+
+    assert viewer.get(f"{_BASE}/sources").status_code == 200
+    assert viewer.get(f"{_BASE}/sources/{source['id']}").status_code == 200
+
+
+def test_a_non_member_gets_the_identical_404_a_nonexistent_agent_would_on_every_verb() -> None:
+    app, _ = _app_and_repo()
+    editor = _editor(app)
+    non_member = _non_member(app)
+
+    source = _create_text_source(editor)
+    unknown_agent_base = f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{uuid.uuid4()}/knowledge"
+
+    baseline_404 = non_member.get(f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{uuid.uuid4()}")
+    assert baseline_404.status_code == 404
+
+    checks = [
+        ("GET", f"{_BASE}/sources", None),
+        ("POST", f"{_BASE}/sources", {"source_type": "text", "title": "x", "content": "y" * 10}),
+        ("GET", f"{_BASE}/sources/{source['id']}", None),
+        ("PUT", f"{_BASE}/sources/{source['id']}", {"title": "nope"}),
+        ("DELETE", f"{_BASE}/sources/{source['id']}", None),
+        ("POST", f"{_BASE}/sources/{source['id']}/train", None),
+        ("GET", f"{_BASE}/jobs/{uuid.uuid4()}", None),
+        ("POST", f"{_BASE}/retrieval-preview", {"query": "hi"}),
+    ]
+    for method, url, body in checks:
+        resp = non_member.request(method, url, json=body)
+        assert resp.status_code == 404, f"{method} {url} -> {resp.status_code}"
+        assert resp.json()["code"] == baseline_404.json()["code"] == "not_found"
+
+        # And the same shape via an agent id that genuinely doesn't exist
+        # in this workspace at all (cross-agent, not just cross-role).
+        cross_url = url.replace(_BASE, unknown_agent_base)
+        cross_resp = non_member.request(method, cross_url, json=body)
+        assert cross_resp.status_code == 404
+
+
+def test_a_disabled_source_rejects_edit_with_409() -> None:
+    app, _ = _app_and_repo()
+    client = _editor(app)
+    source = _create_text_source(client)
+    client.delete(f"{_BASE}/sources/{source['id']}")
+
+    edit = client.put(f"{_BASE}/sources/{source['id']}", json={"content": "new content " * 5})
+    assert edit.status_code == 409, edit.text
+    assert edit.json()["code"] == "conflict"
+
+
+def test_a_disabled_source_rejects_a_second_disable_with_409() -> None:
+    app, _ = _app_and_repo()
+    client = _editor(app)
+    source = _create_text_source(client)
+    client.delete(f"{_BASE}/sources/{source['id']}")
+
+    second = client.delete(f"{_BASE}/sources/{source['id']}")
+    assert second.status_code == 409
+    assert second.json()["code"] == "conflict"
+
+
+def test_missing_content_missing_source_type_and_unsupported_source_type_422() -> None:
+    app, _ = _app_and_repo()
+    client = _editor(app)
+
+    missing_content = client.post(f"{_BASE}/sources", json={"source_type": "text", "title": "x"})
+    assert missing_content.status_code == 422
+
+    missing_type = client.post(f"{_BASE}/sources", json={"title": "x", "content": "hello"})
+    assert missing_type.status_code == 422
+
+    unsupported_type = client.post(
+        f"{_BASE}/sources", json={"source_type": "url", "title": "x", "content": "hello"}
+    )
+    assert unsupported_type.status_code == 422
+
+
+def test_oversized_content_is_rejected_422_below_ui_shape() -> None:
+    """`trust.below_ui_reachable: true` (surface 1): the UI's textarea
+    never produces content this large; a raw API caller can."""
+    app, _ = _app_and_repo()
+    client = _editor(app)
+
+    oversized = "x" * (SETTINGS.knowledge_max_content_chars + 1)
+    resp = client.post(f"{_BASE}/sources", json={"source_type": "text", "title": "x", "content": oversized})
+    assert resp.status_code == 422, resp.text
+
+
+def test_qa_on_text_source_and_missing_qa_for_qa_source_422() -> None:
+    app, _ = _app_and_repo()
+    client = _editor(app)
+
+    qa_on_text = client.post(
+        f"{_BASE}/sources",
+        json={"source_type": "text", "title": "x", "content": "hello", "qa": [{"question": "q", "answer": "a"}]},
+    )
+    assert qa_on_text.status_code == 422
+
+    missing_qa = client.post(f"{_BASE}/sources", json={"source_type": "qa", "title": "x"})
+    assert missing_qa.status_code == 422
+
+
+# --- surface 2: ingestion job + atomic activation -----------------------
+
+
+def test_train_activates_the_new_version_and_the_job_is_pollable_to_succeeded() -> None:
+    app, repo = _app_and_repo()
+    client = _editor(app)
+    source = _create_text_source(client)
+
+    train = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert train.status_code == 202, train.text
+    job = train.json()["job"]
+    assert job["status"] == "succeeded", job
+
+    polled = client.get(f"{_BASE}/jobs/{job['id']}")
+    assert polled.status_code == 200
+    assert polled.json()["job"]["status"] == "succeeded"
+
+    refreshed = client.get(f"{_BASE}/sources/{source['id']}")
+    assert refreshed.json()["source"]["status"] == "active"
+    assert refreshed.json()["source"]["active_version"]["version"] == 1
+
+    assert "knowledge.train" in [e["action"] for e in repo.audit_events]
+
+
+def test_a_viewer_gets_403_on_train_a_non_member_gets_404() -> None:
+    app, _ = _app_and_repo()
+    editor = _editor(app)
+    viewer = _viewer(app)
+    non_member = _non_member(app)
+    source = _create_text_source(editor)
+
+    assert viewer.post(f"{_BASE}/sources/{source['id']}/train").status_code == 403
+    resp = non_member.post(f"{_BASE}/sources/{source['id']}/train")
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "not_found"
+
+
+def test_train_on_a_disabled_source_is_rejected_409() -> None:
+    app, _ = _app_and_repo()
+    client = _editor(app)
+    source = _create_text_source(client)
+    client.delete(f"{_BASE}/sources/{source['id']}")
+
+    resp = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "conflict"
+
+
+def test_missing_cookie_401s_on_every_verb_including_train_and_preview() -> None:
+    app, _ = _app_and_repo()
+    editor = _editor(app)
+    source = _create_text_source(editor)
+    anon = TestClient(app)
+
+    checks = [
+        ("GET", f"{_BASE}/sources", None),
+        ("POST", f"{_BASE}/sources", {"source_type": "text", "title": "x", "content": "y" * 10}),
+        ("GET", f"{_BASE}/sources/{source['id']}", None),
+        ("PUT", f"{_BASE}/sources/{source['id']}", {"title": "nope"}),
+        ("DELETE", f"{_BASE}/sources/{source['id']}", None),
+        ("POST", f"{_BASE}/sources/{source['id']}/train", None),
+        ("GET", f"{_BASE}/jobs/{uuid.uuid4()}", None),
+        ("POST", f"{_BASE}/retrieval-preview", {"query": "hi"}),
+    ]
+    for method, url, body in checks:
+        resp = anon.request(method, url, json=body)
+        assert resp.status_code == 401, f"{method} {url} -> {resp.status_code}"
+
+
+def test_malformed_user_id_in_cookie_fails_401_never_500() -> None:
+    """§6: "including a malformed `user_id` in the cookie (fail-closed
+    401, never a 500)" — below-UI shape a raw API caller can produce by
+    tampering with the cookie; the UI never constructs a session token by
+    hand."""
+    app, _ = _app_and_repo()
+    client = TestClient(app)
+    client.cookies.set(auth.SESSION_COOKIE, "not-a-valid-session-token")
+
+    resp = client.get(f"{_BASE}/sources")
+    assert resp.status_code == 401
+    assert resp.json()["code"] == "unauthenticated"
+
+
+# --- §6.1 paging (adopts the agents-list amendment verbatim) -----------
+
+
+def test_sources_paging_no_params_is_unbounded_no_total_paginated_path_has_total_and_offset_requires_limit() -> None:
+    app, _ = _app_and_repo()
+    client = _editor(app)
+    for i in range(3):
+        _create_text_source(client, title=f"Doc {i}")
+
+    unpaginated = client.get(f"{_BASE}/sources")
+    assert unpaginated.status_code == 200
+    assert len(unpaginated.json()["sources"]) == 3
+    assert "total" not in unpaginated.json()
+
+    paginated = client.get(f"{_BASE}/sources?limit=2")
+    assert paginated.status_code == 200
+    body = paginated.json()
+    assert len(body["sources"]) == 2
+    assert body["total"] == 3
+
+    offset_only = client.get(f"{_BASE}/sources?offset=1")
+    assert offset_only.status_code == 422
+
+    too_big = client.get(f"{_BASE}/sources?limit=999999")
+    assert too_big.status_code == 422

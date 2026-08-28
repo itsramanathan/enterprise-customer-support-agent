@@ -62,6 +62,14 @@ def test_reachable_provider_adapters_are_exactly_the_known_floor() -> None:
     assert identifiers == {
         "SeededIdentityProvider -> IdentityProvider",
         "DeterministicEmbeddingProvider -> EmbeddingProvider",
+        # TASK-0004 c2: routes/knowledge.py's train_source handler
+        # constructs both of these per request (InlineIngestionRunner
+        # wraps FixedWindowChunkingStrategy + the embedding provider),
+        # making them reachable from create_app() for the first time —
+        # see test_fixed_window_chunking_strategy_conforms_to_chunking_strategy_signatures
+        # and test_inline_ingestion_runner_conforms_to_knowledge_ingestion_signatures below.
+        "FixedWindowChunkingStrategy -> ChunkingStrategy",
+        "InlineIngestionRunner -> KnowledgeIngestion",
     }, (
         f"reachable provider_adapters set changed: {identifiers}. A new adapter is now "
         "wired into create_app() — extend this invariant's conformance check for it "
@@ -143,3 +151,84 @@ def test_deterministic_embedding_provider_conforms_to_embedding_provider_signatu
         if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
     }
     assert "dimensions" in adapter_field_names, "DeterministicEmbeddingProvider is missing the `dimensions` field"
+
+
+def test_fixed_window_chunking_strategy_conforms_to_chunking_strategy_signatures() -> None:
+    """TASK-0004 c2: `FixedWindowChunkingStrategy` became reachable from
+    `create_app()` via `routes/knowledge.py`'s `train_source` handler,
+    which constructs one per request — same pattern as the two checks
+    above, for this newly-wired adapter.
+
+    structural-only: same reason as
+    test_seeded_identity_provider_conforms_to_identity_provider_signatures
+    and test_deterministic_embedding_provider_conforms_to_embedding_provider_signatures
+    above — a signature-shape AST comparison against a Protocol, no
+    runtime call. The actual runtime behavior (chunk() actually
+    windowing text correctly) is exercised elsewhere
+    (adapters/knowledge/tests for FixedWindowChunkingStrategy and
+    tests/api/test_ingestion_activation.py's infra suite), this test's
+    only job is catching a signature drift the reachability floor above
+    would otherwise silently absorb."""
+    adapter_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "chunking_fixed_window.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "knowledge_ingestion.py"
+
+    adapter_tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(
+        n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "FixedWindowChunkingStrategy"
+    )
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "ChunkingStrategy")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "ChunkingStrategy Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"FixedWindowChunkingStrategy is missing {name}(...) from ChunkingStrategy"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"FixedWindowChunkingStrategy.{name} has a different parameter count than "
+            f"ChunkingStrategy.{name} — the name matches but the signature doesn't"
+        )
+
+
+def test_inline_ingestion_runner_conforms_to_knowledge_ingestion_signatures() -> None:
+    """TASK-0004 c2: `InlineIngestionRunner` became reachable from
+    `create_app()` the same way, via `routes/knowledge.py`'s
+    `train_source` handler.
+
+    structural-only: same reason as the chunking-strategy check directly
+    above — a signature-shape AST comparison, no runtime call. Runtime
+    behavior (the pipeline actually running end to end, the CAS actually
+    activating) is exercised by tests/api/test_knowledge_sources.py's
+    HTTP-level train tests and tests/api/test_ingestion_activation.py's
+    infra suite."""
+    adapter_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "ingestion_runner.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "knowledge_ingestion.py"
+
+    adapter_tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(
+        n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "InlineIngestionRunner"
+    )
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "KnowledgeIngestion")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "KnowledgeIngestion Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"InlineIngestionRunner is missing {name}(...) from KnowledgeIngestion"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"InlineIngestionRunner.{name} has a different parameter count than "
+            f"KnowledgeIngestion.{name} — the name matches but the signature doesn't"
+        )
