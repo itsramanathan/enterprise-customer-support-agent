@@ -33,7 +33,7 @@ surfaces:
     property_author: "phase2-remaining-planner (fable-5, session 013KFAVk, TASK-0011 proposal)"
     authored_at: "2026-08-28T22:05:00Z"
     independent_approver: {}
-    implementation_started_at:
+    implementation_started_at: "2026-08-28T22:17:00Z"
 
   actors:
     matrix:
@@ -282,7 +282,7 @@ surfaces:
     property_author: "phase2-remaining-planner (fable-5, session 013KFAVk, TASK-0011 proposal)"
     authored_at: "2026-08-28T22:05:00Z"
     independent_approver: {}
-    implementation_started_at:
+    implementation_started_at: "2026-08-28T22:17:00Z"
 
   actors:
     matrix:
@@ -386,7 +386,7 @@ surfaces:
     property_author: "phase2-remaining-planner (fable-5, session 013KFAVk, TASK-0011 proposal)"
     authored_at: "2026-08-28T22:05:00Z"
     independent_approver: {}
-    implementation_started_at:
+    implementation_started_at: "2026-08-28T22:17:00Z"
 
   actors:
     matrix:
@@ -546,7 +546,7 @@ surfaces:
     property_author: "phase2-remaining-planner (fable-5, session 013KFAVk, TASK-0011 proposal)"
     authored_at: "2026-08-28T22:05:00Z"
     independent_approver: {}
-    implementation_started_at:
+    implementation_started_at: "2026-08-28T22:17:00Z"
 
   actors:
     matrix:

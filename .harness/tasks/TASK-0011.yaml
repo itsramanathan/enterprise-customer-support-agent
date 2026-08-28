@@ -18,7 +18,7 @@ id: TASK-0011
 phase: 2
 title: "File storage foundation — blob ledger with row-locked reserved quota, streaming upload/download,
   worker-run blob reconciler on its own queue, agent- and workspace-scoped storage summaries"
-status: proposed
+status: in-progress
 user_outcome: "An editor uploads a file as a knowledge source (or as a new version of one)
   through a multipart request that is streamed to the blob store while it is counted and hashed
   — never buffered whole — and is refused mid-stream the moment it exceeds the declared size
@@ -132,7 +132,7 @@ retrieval:
   - add-api-route
   - verify-a-user-outcome
 worktree:
-agent:
+agent: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by fable-5
 gates:
   developer_loop:
     status: pending
@@ -173,4 +173,4 @@ commits: []
 pr:
 learned: []
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-28T22:05:00Z"
+updated_at: "2026-08-28T22:17:00Z"
