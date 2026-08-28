@@ -355,6 +355,13 @@ idempotent so a re-claim after a crash converges to the same end state. The
 - `status` CHECK widens to `('queued','running','succeeded','failed','superseded')`.
   `superseded` is **terminal**; the frontend's terminal set gains exactly this
   value.
+- `source_version_id` becomes **nullable** with `CHECK (kind <> 'train' OR
+  source_version_id IS NOT NULL)`: a `source_sync`/`agent_sync` row is
+  enqueued per *source* before any snapshot version exists (the sync produces
+  it, TASK-0015); a `train` row still always names its version.
+- `0008` ships a real `downgrade()` (drops the index and columns, restores the
+  0006 CHECKs) — the review recipe for migration-dependent RED tests is
+  `alembic downgrade 0007 → run RED → upgrade head`, and it dies without one.
 - Partial unique index `ux_ingestion_jobs_one_open_per_source ON
   ingestion_jobs (source_id) WHERE status IN ('queued','running')` — the
   one-open-job-per-source key that supersession and idempotent enqueue rely
@@ -389,9 +396,14 @@ service `worker` (same image as `app`, different command). Loop:
                        FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING <job columns>, <workspace_id, agent_id via knowledge_sources>
 
-   A row whose incremented `attempt` exceeds `max_attempts` is not run: the
-   same worker marks it `failed` with `failure_kind='lease_expired'` and the
-   translated error, pointer untouched.
+   (`RETURNING` cannot join; the real statement is `WITH claimed AS (UPDATE …
+   RETURNING *) SELECT claimed.*, s.workspace_id, s.agent_id FROM claimed JOIN
+   knowledge_sources s ON s.id = claimed.source_id`.) A row whose incremented
+   `attempt` exceeds `max_attempts` is not run: the same worker marks it
+   `failed` with `failure_kind='lease_expired'` and the translated error,
+   pointer untouched. The inline host (§11.3) claims **by id** with the same
+   guarded shape (`lease_owner = 'inline:<request_id>'`), so every post-claim
+   write is guarded identically on both hosts.
 2. **Heartbeat** — while the stages run, a companion task every
    `KNOWLEDGE_JOB_HEARTBEAT_SECONDS` sets `heartbeat_at = now(),
    lease_expires_at = now() + :lease WHERE id = :job AND lease_owner = :me
@@ -420,14 +432,18 @@ else re-schedules.
                                    Settings construction unless ENVIRONMENT is development|test —
                                    the knowledge_ingestion_failure_injection shape. Compose sets
                                    worker explicitly for app, worker and scheduler.)
-    KNOWLEDGE_JOB_LEASE_SECONDS    positive; must exceed KNOWLEDGE_JOB_HEARTBEAT_SECONDS
-    KNOWLEDGE_JOB_HEARTBEAT_SECONDS positive
-    KNOWLEDGE_JOB_MAX_ATTEMPTS     positive; stamped on each job at enqueue
-    KNOWLEDGE_WORKER_POLL_SECONDS  positive; idle sleep between empty claims
+    KNOWLEDGE_JOB_LEASE_SECONDS    positive; must exceed KNOWLEDGE_JOB_HEARTBEAT_SECONDS (default 60)
+    KNOWLEDGE_JOB_HEARTBEAT_SECONDS positive (default 10)
+    KNOWLEDGE_JOB_MAX_ATTEMPTS     positive; stamped on each job at enqueue (default 3)
+    KNOWLEDGE_WORKER_POLL_SECONDS  positive number; idle sleep between empty claims (default 1 —
+                                   in worker mode this is the UI's train latency floor, and the
+                                   browser suite asserts `Job: succeeded` within 15 s)
     KNOWLEDGE_SYNC_DUE_AT          HH:MM UTC (default 02:00); the scheduler's firing time
 
 Documented defaults live in `api/config.py`'s docstring and `.env.example`,
-never as literals at a call site. `POST .../train` inserts the queued row
+never as literals at a call site; `0008`'s `max_attempts` backfill constant
+is pinned equal to the Settings default by a drift test (the
+`EMBEDDING_DIMENSIONS` / `0007` precedent). `POST .../train` inserts the queued row
 and, **only when the mode is `inline`**, hosts the pipeline in-request before
 returning; when the mode is `worker` the route returns 202 with `status:
 queued` and constructs no runner (`tests/invariants/
