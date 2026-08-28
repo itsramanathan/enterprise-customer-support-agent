@@ -59,7 +59,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
   - claim: "an operator finds the full diagnostic in the log by the support code: the runner
       logs the exception with the request id at the moment it marks the job failed"
     proof: 
@@ -67,7 +67,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
   - claim: "every code path that calls mark_job_failed passes through the translator — a static
       check over src/ that discovers the call sites (asserted non-empty) and refuses a raw
       str(exc) argument"
@@ -76,7 +76,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
   - claim: "the browser shows the translated message and support code after an injected failure,
       previous version still serving (existing knowledge-activation journey re-proven against
       the new text)"
@@ -86,9 +86,9 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
 
 production_impacting: true
 
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:34:24.941627+00:00"

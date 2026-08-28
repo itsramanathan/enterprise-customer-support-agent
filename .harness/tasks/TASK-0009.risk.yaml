@@ -58,7 +58,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
   - claim: "a keyboard-user sees visible focus on every interactive element and can complete
       the disable journey; a viewer sees the same layout with mutating controls absent, not
       blank gaps"
@@ -67,7 +67,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
   - claim: "every literal className under frontend/src resolves to a rule in globals.css —
       a classname without rule never lets the invariant passes-check succeed, it fails; discovery
       asserted non-empty; clsx and template literals excluded by stated rule"
@@ -76,7 +76,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
   - claim: "the pre-existing unstyled classnames (InstructionsForm, AgentRowActions, CreateAgentForm,
       ConfirmDialog, EmptyState, agents list) are styled in the same task, not allowlisted"
     proof: 
@@ -84,9 +84,9 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: developer-preview
-    verified_sha:
+    verified_sha: d4761955933bdd6544b46e906029c5b8e2297ee5
 
 production_impacting: false
 
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:34:30.561980+00:00"
