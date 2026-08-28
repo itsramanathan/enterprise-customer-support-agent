@@ -1,0 +1,176 @@
+# TASK-0011 — Phase 2 remaining work, task 2 of 7 (docs/phase2-remaining-plan.md
+# revision 2, §1 table row 2, §3 spec). File storage foundation: streaming
+# upload/download through a blob ledger with row-locked reserved quota, a
+# worker-run reconciler job kind on its own queue, and the two storage
+# summary scopes. No parent record — slice identity lives in the plan's §1
+# table (files = TASK-0011–0013). Analysis in TASK-0011.analysis.yaml
+# (kind: feature, tier: full); risk in TASK-0011.risk.yaml
+# (production_impacting: true).
+#
+# Contract amendment lands in docs/specs/phase2-contracts.md as a NEW dated
+# top-level section §12 (the plan's ownership table says "§9"; §11 is
+# TASK-0010's amendment by the same next-free-number rule, and the heading
+# carries the plan mapping). ADR 0039 records the blob ledger and storage
+# posture; the plan's §6 SSRF ADR shifts to 0040. Migration is
+# 0009_knowledge_files_and_blobs (0008 is applied and immutable —
+# tests/harness/test_migration_immutability.py MANIFEST).
+id: TASK-0011
+phase: 2
+title: "File storage foundation — blob ledger with row-locked reserved quota, streaming upload/download,
+  worker-run blob reconciler on its own queue, agent- and workspace-scoped storage summaries"
+status: proposed
+user_outcome: "An editor uploads a file as a knowledge source (or as a new version of one)
+  through a multipart request that is streamed to the blob store while it is counted and hashed
+  — never buffered whole — and is refused mid-stream the moment it exceeds the declared size
+  or KNOWLEDGE_UPLOAD_MAX_BYTES, or before any byte is read when the workspace's reserved-plus-used
+  bytes would exceed its quota (two concurrent uploads cannot both pass, because the check
+  runs under a row lock). The source lists with its file name, MIME type, size, scan status
+  and blob state; an editor downloads the exact bytes back as an attachment with a safely
+  encoded filename and nosniff; a viewer or a non-member cannot (403 / the identical 404 a
+  nonexistent agent returns). A viewer sees this agent's stored-file bytes and version count;
+  an admin sees the workspace total with a per-agent breakdown limited to agents they can
+  read. A crash between the streamed write and the finalize leaves the ledger row reserved
+  or written, and a reconciler job — claimed by a worker from its own queue, enqueued every
+  K seconds by the scheduler or on demand by a CLI, every stage idempotent — deletes temp
+  objects older than T, releases their reservation, and marks finalized rows whose object
+  is missing as orphaned so they are never served. Raw bytes never enter Postgres; every database
+  row derived from content is sanitized first. The browser UI for uploads is TASK-0013; training
+  a file source is refused until TASK-0012 lands parsing."
+contracts_touched:
+- "docs/specs/phase2-contracts.md §12 (new dated amendment — file domain: source_type gains
+  file; version file columns; knowledge_blobs ledger and lifecycle; workspace_storage with
+  row-locked quota; streaming BlobStore port; upload protocol reserve -> temp key -> written
+  -> finalize; reconciler as a worker-run job kind on its own queue; upload/download/storage
+  routes; filename policy; refused-upload audit shape)"
+- "KnowledgeSource.source_type closed enum widens by one member: file (additive; text|qa behaviour
+  unchanged)"
+- "Source JSON gains file: {name, mime_type, byte_size, scan_status, blob_state} | null (additive;
+  null for text|qa)"
+- "ingestion_jobs.kind CHECK gains blob_reconcile; source_id becomes nullable for that kind
+  only (train|source_sync|agent_sync rows still always name a source)"
+- "POST /knowledge/sources/{sid}/train: 409 for a source_type=file source until TASK-0012
+  (a file version has no extracted text yet; activating it would serve a chunkless version
+  — EXP-0010)"
+predicted_files:
+- migrations/versions/0009_knowledge_files_and_blobs.py
+- tests/harness/test_migration_immutability.py
+- src/enterprise_support_agent/ports/blob_store.py
+- src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+- src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+- src/enterprise_support_agent/adapters/knowledge/filenames.py
+- src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
+- src/enterprise_support_agent/knowledge/blob_reconcile.py
+- src/enterprise_support_agent/knowledge/sync_scheduler.py
+- src/enterprise_support_agent/knowledge/ingestion_worker.py
+- src/enterprise_support_agent/api/repository.py
+- src/enterprise_support_agent/domain/knowledge.py
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/routes/v1.py
+- src/enterprise_support_agent/api/config.py
+- src/enterprise_support_agent/api/main.py
+- docker-compose.yml
+- pyproject.toml
+- .env.example
+- tests/api/test_knowledge_migration_infra.py
+- tests/api/test_knowledge_blobs.py
+- tests/api/test_knowledge_upload_download.py
+- tests/api/test_knowledge_storage.py
+- tests/api/test_blob_reconciler.py
+- tests/api/test_knowledge_sources.py
+- tests/api/test_knowledge_config_fields.py
+- tests/api/test_config_defaults_drift.py
+- tests/api/test_ingestion_worker.py
+- tests/api/_knowledge_fake_repository.py
+- tests/adapters/test_blob_store_local.py
+- tests/adapters/test_filenames.py
+- tests/invariants/_discovery.py
+- tests/invariants/test_knowledge_raw_bytes_boundary.py
+- tests/invariants/test_knowledge_pii_persistence_boundary.py
+- tests/invariants/test_knowledge_api_never_executes_jobs.py
+- .harness/learned/repo-model/index.yaml
+- frontend/src/lib/api-client.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- e2e/tests/knowledge-files.spec.ts
+- e2e/tests/helpers.ts
+risk: TASK-0011.risk.yaml
+# Filled from `python3 -m tools.harness.retrieve TASK-0011` (2026-08-28T22:06Z):
+# EXP-0012 scored 38 (a second process consuming rows needs an explicit
+# partition key — the reconciler gets its own queue by construction);
+# EXP-0006 17 (guards that discard their own signal); EXP-0004/0009/0010 14
+# (shared tree; fixture disposal; derived rows must exist for the pointer's
+# target — why train on a file source is 409 until TASK-0012); EXP-0007/0008
+# (verify by re-running; test doubles must not encode the defect); EXP-0011
+# (promote only on gate exit); EXP-0005 (migrations). Criticals printed
+# unconditionally: INV-AUTHZ/DATA/DB/KNOW-0002..0004/SEC. INV-QA-0002 is
+# stale at HEAD (withheld until re-verified by this task's re-gate).
+retrieval:
+  experiences:
+  - EXP-0012
+  - EXP-0006
+  - EXP-0004
+  - EXP-0009
+  - EXP-0010
+  - EXP-0007
+  - EXP-0008
+  - EXP-0011
+  - EXP-0005
+  invariants:
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-DB-0001
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DATA-0002
+  - INV-SEC-0001
+  - INV-QA-0001
+  - INV-QA-0002
+  skills:
+  - add-migration
+  - add-api-route
+  - verify-a-user-outcome
+worktree:
+agent:
+gates:
+  developer_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+    reason_code:
+  agentic_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
+  browser_qa:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+commits: []
+pr:
+learned: []
+created_at: "2026-08-28T22:05:00Z"
+updated_at: "2026-08-28T22:05:00Z"
