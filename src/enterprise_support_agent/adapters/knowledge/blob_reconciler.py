@@ -1,0 +1,140 @@
+"""Reconciler stages (TASK-0011, `docs/specs/phase2-contracts.md` §12.4,
+ADR 0039 decision 4). `run_blob_reconcile` is the pure stage logic
+dispatched by `adapters/knowledge/ingestion_pipeline.py::run_claimed_job`
+for `kind='blob_reconcile'` — this module never touches `ingestion_jobs`
+itself (the job-success/failure write is the pipeline's job, same
+separation `run_claimed_job` already keeps between "run the stage" and
+"record the outcome").
+
+Two idempotent, per-row-transactional stages, run in order:
+
+1. **Release stale reservations.** For every `reserved`/`written`
+   `knowledge_blobs` row older than `orphan_age_seconds`
+   (`list_stale_unfinalized_blobs` already applies the age filter, so a
+   row younger than that is never even a candidate — an in-flight
+   upload's reservation and temp object are untouched by construction,
+   not by a second check here): delete the temp object AND the final-key
+   object (a crash between a finalize's rename and its commit can leave
+   the object under either key), then transition the row via
+   `mark_blob_deleted_and_release`, which RE-CHECKS state under its own
+   row lock before writing — the object deletes happen first specifically
+   so a re-run after a lost lease/crash treats an already-missing object
+   as already-deleted (`delete` of a missing key is success), converging
+   either way.
+2. **Orphan missing finalized objects.** For every `finalized` row,
+   keyset-paginated: `stat` the final key; if absent, mark it `orphaned`.
+   A `finalized` object is never deleted by this stage (ADR 0039 decision
+   1: "no transition out of `orphaned` or `deleted` in this phase" and
+   "the reconciler never deletes a finalized object").
+
+Both stages tolerate a row that already changed state between the list
+read and the mark write (a concurrent finalize, a second reconciler run)
+by treating the repository's `False` return as "already handled", never
+an error — the counts below only increment on an ACTUAL transition.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+from typing import Protocol
+
+from enterprise_support_agent.domain.knowledge import BlobRow
+from enterprise_support_agent.ports.blob_store import BlobStore, temp_key_for
+
+__all__ = ["ReconcileCounts", "RepositoryForReconciler", "run_blob_reconcile"]
+
+logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
+
+
+@dataclass(frozen=True)
+class ReconcileCounts:
+    """The three counters `knowledge.blob_reconcile`'s audit `after`
+    carries (contracts §12.4/§12.9). `released`/`deleted` are always
+    equal in this implementation — `mark_blob_deleted_and_release`
+    performs both the reservation release and the state-to-`deleted`
+    transition as ONE atomic write per row (there is no repository path
+    that releases a reservation without also marking the row `deleted`,
+    or vice versa) — kept as two separate fields anyway because that is
+    the literal shape §12.4/the risk surface's evidence claims specify
+    for the audit event, not because they can diverge."""
+
+    released: int
+    deleted: int
+    orphaned: int
+
+    def as_dict(self) -> dict[str, int]:
+        return {"released": self.released, "deleted": self.deleted, "orphaned": self.orphaned}
+
+
+class RepositoryForReconciler(Protocol):
+    """The narrow, structural subset of `api.repository.
+    WorkspaceAgentRepository` this module depends on — same discipline
+    `ingestion_pipeline.py`'s own `_RepositoryForPipeline` already uses."""
+
+    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]: ...
+
+    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]: ...
+
+    async def mark_blob_deleted_and_release(self, blob_id: uuid.UUID) -> bool: ...
+
+    async def mark_blob_orphaned(self, blob_id: uuid.UUID) -> bool: ...
+
+
+async def run_blob_reconcile(
+    repository: RepositoryForReconciler,
+    store: BlobStore,
+    *,
+    orphan_age_seconds: int,
+    batch_limit: int,
+) -> ReconcileCounts:
+    """Runs both reconciler stages once and returns the counts of rows
+    actually transitioned. `orphan_age_seconds`/`batch_limit` are
+    REQUIRED, no default — same "no literal limits" discipline every
+    other Settings-derived bound in this codebase follows; the caller
+    (the pipeline dispatch, `ingestion_pipeline.py`) passes
+    `Settings.knowledge_blob_orphan_age_seconds` and a batch size."""
+    released = 0
+    deleted = 0
+    orphaned = 0
+
+    stale = await repository.list_stale_unfinalized_blobs(older_than_seconds=orphan_age_seconds, limit=batch_limit)
+    for blob in stale:
+        # Delete the objects BEFORE flipping the row's state: a crash or
+        # lost lease between here and the write below leaves the row
+        # still reserved|written with no object, which the next run's
+        # `delete` calls treat as already-gone (idempotent) and whose
+        # `mark_blob_deleted_and_release` re-check still transitions it.
+        await store.delete(temp_key_for(blob.key))
+        await store.delete(blob.key)
+        transitioned = await repository.mark_blob_deleted_and_release(blob.id)
+        if transitioned:
+            released += 1
+            deleted += 1
+        else:
+            logger.info(
+                "blob_reconcile: blob %s no longer reserved|written at write time (already handled)",
+                blob.id,
+            )
+
+    after_id: uuid.UUID | None = None
+    while True:
+        page = await repository.list_finalized_blobs(limit=batch_limit, after_id=after_id)
+        if not page:
+            break
+        for blob in page:
+            blob_stat = await store.stat(blob.key)
+            if blob_stat is None:
+                transitioned = await repository.mark_blob_orphaned(blob.id)
+                if transitioned:
+                    orphaned += 1
+                else:
+                    logger.info(
+                        "blob_reconcile: blob %s no longer finalized at write time (already handled)",
+                        blob.id,
+                    )
+        after_id = page[-1].id
+        if len(page) < batch_limit:
+            break
+
+    return ReconcileCounts(released=released, deleted=deleted, orphaned=orphaned)

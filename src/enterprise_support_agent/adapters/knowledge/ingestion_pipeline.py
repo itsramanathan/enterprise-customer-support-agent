@@ -71,6 +71,10 @@ import logging
 import uuid
 from typing import Protocol, cast
 
+from enterprise_support_agent.adapters.knowledge.blob_reconciler import (
+    RepositoryForReconciler,
+    run_blob_reconcile,
+)
 from enterprise_support_agent.adapters.knowledge.errors import (
     IngestionFailureInjected,
     IngestionFailureKind,
@@ -83,7 +87,8 @@ from enterprise_support_agent.api.repository import (
     KnowledgeSourceRow,
     SourceVersionRow,
 )
-from enterprise_support_agent.domain.knowledge import ChunkingOptions
+from enterprise_support_agent.domain.knowledge import BlobRow, ChunkingOptions
+from enterprise_support_agent.ports.blob_store import BlobStore
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
 
 __all__ = ["SUPPORTED_JOB_KINDS", "run_claimed_job"]
@@ -92,7 +97,12 @@ logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
 
 # TASK-0015/0016 add "source_sync"/"agent_sync" here once they implement
 # real execution for those kinds.
-SUPPORTED_JOB_KINDS = ("train",)
+# TASK-0011 (§12.4): "blob_reconcile" added — dispatched BEFORE the
+# source/version loading below (a blob_reconcile row's source_id is
+# NULL), through its own repository/blob-store/Settings-bound stage
+# module (adapters/knowledge/blob_reconciler.py), never the
+# train-shaped get_source/get_source_version/activate_version path.
+SUPPORTED_JOB_KINDS = ("train", "blob_reconcile")
 
 
 class _RepositoryForPipeline(Protocol):
@@ -153,6 +163,67 @@ class _RepositoryForPipeline(Protocol):
         lease_owner: str,
     ) -> bool: ...
 
+    # Deliberately NOT extended with blob_reconciler.py's
+    # `_RepositoryForReconciler` methods (list_stale_unfinalized_blobs /
+    # list_finalized_blobs / mark_blob_deleted_and_release /
+    # mark_blob_orphaned): widening THIS Protocol's structural surface
+    # would also widen what `ingestion_runner.py`'s own narrower
+    # `_RepositoryForIngestion` (out of this task's scope fence) must
+    # satisfy to keep passing its repository to `run_claimed_job` — every
+    # 'train' call site would need those four methods added too, purely
+    # for a kind it never claims. The dispatch below casts `repository`
+    # directly to `_RepositoryForReconciler` instead (imported from
+    # `blob_reconciler.py`, which already declares that exact narrow
+    # surface) — safe because the real `AsyncpgWorkspaceAgentRepository`
+    # DOES implement all four (group (a) delivered them); only
+    # `mark_blob_reconcile_job_succeeded` below is a genuine runtime gap.
+
+
+class _RepositoryForReconcileJobSuccess(Protocol):
+    """DEPENDENCY GAP, reported to the team lead 2026-08-28
+    (t11-group-b -> team-lead): `api/repository.py` (group (a)'s fence)
+    has no method yet that writes a non-`activate_version` job-success +
+    audit event in one lease-guarded transaction — every existing success
+    path is `activate_version`'s train-specific CAS. This Protocol names
+    the exact shape the blob_reconcile dispatch below needs: same lease
+    guard `activate_version`'s own job-success UPDATE uses (`id = job_id
+    AND lease_owner = lease_owner AND status = 'running'`), `status ->
+    'succeeded'`, and ONE audit event `knowledge.blob_reconcile` with
+    `after = {released, deleted, orphaned}` as `actor_user_id` (the
+    seeded system user for every real caller). Returns whether it
+    actually wrote (a lost lease returns `False`, mirroring every other
+    lease-guarded write `_RepositoryForPipeline` declares) — the dispatch
+    below then falls through to the same `mark_job_failed` path any other
+    stage failure uses, since "the job's success write lost the race" is
+    not a reconciler-logic failure.
+
+    Deliberately kept OUT of `_RepositoryForPipeline` above: that
+    Protocol is checked structurally against the real
+    `AsyncpgWorkspaceAgentRepository` at every OTHER call site
+    (`ingestion_runner.py`'s inline host, `ingestion_worker.py`'s worker
+    loop) that has nothing to do with `blob_reconcile` — folding this
+    not-yet-implemented method into it would fail mypy repo-wide for
+    'train' jobs too. `cast` at the one call site below is the narrow,
+    visible way to depend on a method that does not exist on the
+    concrete class yet, without lying about `_RepositoryForPipeline`'s
+    own completeness. A real `blob_reconcile` claim raises
+    `AttributeError` until group (a) adds the method;
+    `run_claimed_job`'s own `except Exception` catch converts that into a
+    translated `mark_job_failed` call rather than a bare traceback, so
+    this fails closed (never silently) in the meantime."""
+
+    async def mark_blob_reconcile_job_succeeded(
+        self,
+        job_id: uuid.UUID,
+        *,
+        lease_owner: str,
+        released: int,
+        deleted: int,
+        orphaned: int,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> bool: ...
+
 
 async def run_claimed_job(
     job: ClaimedJob,
@@ -162,6 +233,21 @@ async def run_claimed_job(
     chunker: ChunkingStrategy,
     chunk_options: ChunkingOptions,
     lease_owner: str,
+    # TASK-0011 (§12.4). Optional (default `None`), NOT because the
+    # reconciler stage is allowed a baked-in literal for any of these —
+    # it never uses one; each is required at the point it is actually
+    # read, just below the dispatch branch — but because widening these
+    # three params to non-optional would break `ingestion_runner.py`'s
+    # existing inline-host call site (out of this task's scope fence,
+    # §12.4's own "train worker never sees it" queue-partition also means
+    # the inline dev/test host is never legitimately handed a
+    # blob_reconcile row either). A caller that DOES dispatch a
+    # blob_reconcile row without supplying all three gets an immediate,
+    # explicit `RuntimeError` below — never a silently substituted
+    # default.
+    blob_store: BlobStore | None = None,
+    blob_reconcile_orphan_age_seconds: int | None = None,
+    blob_reconcile_batch_limit: int | None = None,
 ) -> None:
     row: IngestionJobRow = job.job
     workspace_id = job.workspace_id
@@ -197,6 +283,65 @@ async def run_claimed_job(
             request_id=request_id,
             lease_owner=lease_owner,
         )
+        return
+
+    if row.kind == "blob_reconcile":
+        # §12.4: dispatched BEFORE any source/version loading below — a
+        # blob_reconcile row's source_id is NULL (migration 0009's CHECK),
+        # so get_source/get_source_version would raise on it. Every
+        # exception in this branch (including the RuntimeError below for
+        # a mis-wired host) is caught by the SAME single `except
+        # Exception` this function already uses for every other stage
+        # failure, so a mis-wired host fails the job with a translated
+        # message rather than a bare traceback.
+        try:
+            if blob_store is None or blob_reconcile_orphan_age_seconds is None or blob_reconcile_batch_limit is None:
+                raise RuntimeError(
+                    "blob_reconcile job claimed but run_claimed_job was not given blob_store/"
+                    "blob_reconcile_orphan_age_seconds/blob_reconcile_batch_limit — the host "
+                    "(worker deps) must thread these through from Settings for this kind"
+                )
+            counts = await run_blob_reconcile(
+                cast(RepositoryForReconciler, repository),
+                blob_store,
+                orphan_age_seconds=blob_reconcile_orphan_age_seconds,
+                batch_limit=blob_reconcile_batch_limit,
+            )
+            # `cast`, not a structural Protocol member — see
+            # `_RepositoryForReconcileJobSuccess`'s docstring above for
+            # why (the method does not exist on the concrete repository
+            # class yet; a real claim raises AttributeError here, caught
+            # by this branch's own `except Exception` just below).
+            reconcile_repo = cast(_RepositoryForReconcileJobSuccess, repository)
+            succeeded = await reconcile_repo.mark_blob_reconcile_job_succeeded(
+                job_id,
+                lease_owner=lease_owner,
+                released=counts.released,
+                deleted=counts.deleted,
+                orphaned=counts.orphaned,
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+            )
+            if not succeeded:
+                logger.warning(
+                    "blob_reconcile job %s lost its lease before the success write — leaving it "
+                    "for a recovering claimant, writing nothing further",
+                    job_id,
+                    extra={"request_id": request_id},
+                )
+        except Exception as exc:  # noqa: BLE001 - identical discipline to the outer catch below
+            logger.exception(
+                "blob_reconcile job %s failed (%s)", job_id, type(exc).__name__,
+                extra={"request_id": request_id},
+            )
+            await repository.mark_job_failed(
+                job_id,
+                error=translate(exc, request_id),
+                failure_kind=classify(exc),
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+            )
         return
 
     # TASK-0011 (`docs/specs/phase2-contracts.md` §12.4): ClaimedJob.

@@ -39,6 +39,7 @@ from dataclasses import dataclass
 
 import asyncpg
 
+from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
 from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import FixedWindowChunkingStrategy
 from enterprise_support_agent.adapters.knowledge.embedding_deterministic import select_embedding_provider
 from enterprise_support_agent.adapters.knowledge.ingestion_pipeline import run_claimed_job
@@ -46,11 +47,23 @@ from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.logging_config import configure_logging
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 from enterprise_support_agent.domain.knowledge import ChunkingOptions
+from enterprise_support_agent.ports.blob_store import BlobStore
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
 
 __all__ = ["WorkerDeps", "main", "run_forever", "run_once"]
 
 logger = logging.getLogger("enterprise_support_agent.knowledge.ingestion_worker")
+
+# TASK-0011 (§12.4): the reconciler's per-run pagination page size — an
+# internal batching detail of how `run_blob_reconcile` walks its two
+# candidate lists, not a product limit (contracts §12.8 names no such
+# Settings field; the ones it does name —
+# KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS/KNOWLEDGE_BLOB_RECONCILE_QUEUE/
+# KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS — are all threaded through
+# from Settings above). Same "module-level IO/batching constant, not a
+# config knob" precedent `blob_store_local.py`'s `READ_CHUNK_BYTES`
+# already sets.
+_RECONCILE_BATCH_LIMIT = 200
 
 
 @dataclass
@@ -65,6 +78,15 @@ class WorkerDeps:
     repository: AsyncpgWorkspaceAgentRepository
     embedding_provider: EmbeddingProvider
     settings: Settings
+    # TASK-0011 (§12.4): threads the BlobStore through to
+    # ingestion_pipeline.run_claimed_job's blob_reconcile dispatch.
+    # Optional (default `None`) for the same "existing construction sites
+    # outside this fence keep compiling unchanged" reasoning
+    # `IngestionJobRow`'s own defaulted fields already use — a WorkerDeps
+    # built without one can still claim/run 'train' jobs; claiming a real
+    # 'blob_reconcile' row with `blob_store=None` fails closed inside
+    # run_claimed_job (see that module's docstring), never silently.
+    blob_store: BlobStore | None = None
 
 
 def _chunker_for(deps: WorkerDeps, job_request_id: str | None, job_id: object) -> ChunkingStrategy:
@@ -113,6 +135,15 @@ async def run_once(deps: WorkerDeps, *, lease_owner: str) -> bool:
             chunker=_chunker_for(deps, claimed.job.request_id, job_id),
             chunk_options=_chunk_options_for(deps),
             lease_owner=lease_owner,
+            # TASK-0011 (§12.4): only meaningful for a 'blob_reconcile'
+            # row, which only ever lands on a worker whose
+            # KNOWLEDGE_JOB_QUEUE is the reconcile queue — passed
+            # unconditionally (not gated on claimed.job.kind here) since
+            # run_claimed_job itself is the single place that decides
+            # whether a given kind needs them.
+            blob_store=deps.blob_store,
+            blob_reconcile_orphan_age_seconds=deps.settings.knowledge_blob_orphan_age_seconds,
+            blob_reconcile_batch_limit=_RECONCILE_BATCH_LIMIT,
         )
     )
 
@@ -180,7 +211,18 @@ async def _amain(settings: Settings) -> None:
     try:
         repository = AsyncpgWorkspaceAgentRepository(pool=pool)
         embedding_provider = select_embedding_provider(settings)
-        deps = WorkerDeps(repository=repository, embedding_provider=embedding_provider, settings=settings)
+        # TASK-0011 (§12.4): every worker process (train worker AND the
+        # compose `reconciler`, which is the same image/command with a
+        # different KNOWLEDGE_JOB_QUEUE) constructs the same local
+        # BlobStore from Settings — only the `reconciler` process will
+        # ever actually claim a row that reads it.
+        blob_store = LocalBlobStore(settings.knowledge_blob_root)
+        deps = WorkerDeps(
+            repository=repository,
+            embedding_provider=embedding_provider,
+            settings=settings,
+            blob_store=blob_store,
+        )
         lease_owner = f"worker:{socket.gethostname()}:{os.getpid()}"
 
         stop = asyncio.Event()
