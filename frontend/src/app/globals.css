@@ -441,3 +441,275 @@ a.agent-card:focus-visible {
   font-size: 0.85rem;
   margin-bottom: 12px;
 }
+
+/* --- Phase 1 gaps: agent card actions, create form, instructions editor,
+   confirm dialog, empty state (TASK-0009/P2-038) --- */
+
+.agent-card__version {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  margin-top: 4px;
+}
+
+.agent-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-family: system-ui, sans-serif;
+}
+
+.agent-card__actions button {
+  font-family: inherit;
+  font-size: 0.8rem;
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.agent-card__actions button:hover:not(:disabled) {
+  border-color: var(--accent-500);
+}
+
+.agent-card__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.agent-card__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.agent-card__rename-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-card__rename-form input {
+  font: inherit;
+  font-size: 0.8rem;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+}
+
+.agent-card__rename-form input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.agent-card__error {
+  color: var(--danger-500);
+  font-size: 0.8rem;
+  margin-top: 6px;
+}
+
+.create-agent-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.create-agent-form input {
+  flex: 1;
+  max-width: 320px;
+  font: inherit;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.create-agent-form input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.build-instructions {
+  max-width: 720px;
+}
+
+.instructions-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.instructions-form__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.instructions-form__badge {
+  font-family: system-ui, sans-serif;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+.instructions-form__badge--active {
+  background: var(--ink-900);
+  color: var(--paper-0);
+}
+
+.instructions-form__badge--dirty {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.instructions-form__badge--unpublished {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.instructions-form__badge--clean {
+  background: var(--ok-500);
+  color: var(--paper-0);
+}
+
+.instructions-form__error {
+  color: var(--danger-500);
+  font-size: 0.9rem;
+}
+
+.instructions-form__notice {
+  color: var(--ok-500);
+  font-size: 0.9rem;
+}
+
+.instructions-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.instructions-form__field textarea,
+.instructions-form__field input {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.instructions-form__field textarea:focus-visible,
+.instructions-form__field input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.instructions-form__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.instructions-form__actions button {
+  font-family: system-ui, sans-serif;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.instructions-form__actions button:first-child {
+  background: var(--accent-600);
+  border-color: var(--accent-600);
+  color: var(--paper-0);
+}
+
+.instructions-form__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.instructions-form__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.state-panel--empty {
+  border-style: dashed;
+}
+
+.confirm-dialog__backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 23, 31, 0.55);
+  padding: 16px;
+  z-index: 100;
+}
+
+.confirm-dialog {
+  width: 100%;
+  max-width: 420px;
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 24px;
+  font-family: system-ui, sans-serif;
+  box-shadow: 0 12px 32px rgba(20, 23, 31, 0.25);
+}
+
+.confirm-dialog:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.confirm-dialog__title {
+  font-weight: 600;
+  font-size: 1.05rem;
+  margin-bottom: 8px;
+}
+
+.confirm-dialog__description {
+  color: var(--ink-500);
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+.confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-dialog__actions button {
+  font: inherit;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.confirm-dialog__actions button:last-child {
+  background: var(--danger-500);
+  border-color: var(--danger-500);
+  color: var(--paper-0);
+}
+
+.confirm-dialog__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.confirm-dialog__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
