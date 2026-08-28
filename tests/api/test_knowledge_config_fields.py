@@ -210,6 +210,23 @@ def test_inline_ingestion_runner_lease_seconds_field_has_no_default() -> None:
     assert field.default_factory is dataclasses.MISSING  # type: ignore[comparison-overlap]
 
 
+def test_inline_ingestion_runner_queue_field_has_no_default() -> None:
+    """TASK-0010 group (b2) review fix: a runner that silently claims from
+    a baked-in "default" queue while `Settings.knowledge_job_queue` says
+    otherwise is exactly the config-drift class this "no literal
+    defaults" rule exists to close — `queue` is a routing identity that
+    changes correctness (which queue is actually claimed from), not a
+    cosmetic label, so it gets the same required-no-default treatment as
+    `lease_seconds` above."""
+    import dataclasses
+
+    from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
+
+    field = next(f for f in dataclasses.fields(InlineIngestionRunner) if f.name == "queue")
+    assert field.default is dataclasses.MISSING
+    assert field.default_factory is dataclasses.MISSING  # type: ignore[comparison-overlap]
+
+
 # ---------------------------------------------------------------------------
 # TASK-0010 group (b2): the SAME "no literals for limits" discipline,
 # extended to `queue` — a caller that forgot to pass it would silently
