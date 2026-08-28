@@ -109,22 +109,24 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8f07f5d4071244136c111d99a3048a266db8b6de
-    head_sha: f96593a61c84fe18a589d422d548c426647fd6bf
+    head_sha: 904d3fcebc1ff1718965f78d497d3a6858c4a007
     tree_clean: true
-    command: review.py TASK-0006 --verdict pass --range 8f07f5d..f96593a --reviewer 
-      reviewer-fable (fable-5, session b237b9c3)
-    evidence: "Defect-batch review by the orchestrating Fable session, independent of the
-      Sonnet implementer recorded in agent: every RED commit re-run at its parent and confirmed
-      red; every claimed command re-run (pytest, mypy, tests/harness, headed Playwright);
-      live proofs re-checked (/ready identity, loopback bindings, translated job error + rendered
-      support code, styled states). Findings acted on are recorded in the task record's process
-      notes."
-    evidence_digest: 3c8ce492d04f72249acbaa40df1177afc53bbe17b53f58252e97046989ff74d8
-    diff_sha256: 9bc8b956a16d0fb4e35208825a457804a0a3efa4c287e2a5a75f17baa2fcb8ea
-    reviewer: reviewer-fable (fable-5, session b237b9c3)
+    command: review.py TASK-0006 --verdict pass --range 
+      8f07f5d4071244136c111d99a3048a266db8b6de..904d3fcebc1ff1718965f78d497d3a6858c4a007
+      --reviewer reviewer-fable (fable-5, session 65e36f28)
+    evidence: Re-gate after TASK-0010 (durable job execution) landed on phase-2. This 
+      task's own files are unchanged in the range except shared test files amended 
+      additively (declared as strengthened in TASK-0010.risk.yaml) and ledger/invariant 
+      stamps; the full backend, frontend and browser suites were re-run at HEAD by the 
+      orchestrating Fable session (pytest 1182, mypy clean, vitest 83, Playwright 31/31 
+      headless via the invariant command and headed by the gate). Reviewer is 
+      independent of every task's recorded agent.
+    evidence_digest: 19d3a9a4858ad505c269b81951d4d87ca50038e472aff2cf0f2569c9aec29c9c
+    diff_sha256: 040bc5e9e7868f14294cf3af42e24a5ef256e7696496384e2a3fa38a4e916fbe
+    reviewer: reviewer-fable (fable-5, session 65e36f28)
     implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-28T07:31:46.622176+00:00'
+    ran_at: '2026-08-28T21:01:42.240003+00:00'
   browser_qa:
     status: pass
     base_sha: 598137814874360cfc84696cb05f0794c749c860
@@ -243,7 +245,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-28T12:00:00Z"
+updated_at: "2026-08-28T21:01:42.240003+00:00"
 reconciliation:
   predicted_files:
   - tools/harness/gate.py
