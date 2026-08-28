@@ -55,6 +55,24 @@ impact:
     in_scope: false
     reason: "already the correct pattern for HTTP errors (translated envelope + logged diagnostic);
       referenced as the model, not changed"
+  - path: src/enterprise_support_agent/api/logging_config.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/request_context.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/main.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_logging_correlation.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_ingestion_activation.py
+    role: sibling
+    in_scope: true
+  - path: docs/specs/phase2-contracts.md
+    role: sibling
+    in_scope: true
   contracts:
   - docs/specs/phase2-contracts.md §1 IngestionJob.error — shape unchanged; content 
     policy tightened (recorded as a dated amendment, no migration)
@@ -80,4 +98,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T08:40:00Z"

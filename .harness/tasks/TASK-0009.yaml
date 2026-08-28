@@ -6,7 +6,7 @@ id: TASK-0009
 phase: 2
 title: "P2-038 — every semantic classname in the frontend has an applied rule; Data sources
   gets its full state coverage on the shared design layer"
-status: proposed
+status: in-progress
 user_outcome: "A builder opening Build → Data sources sees a finished, scannable interface
   — hierarchy between list, card, form and preview; readable status and error presentation;
   loading, empty, success, failure and disabled states; visible focus; usable on a narrow
@@ -40,7 +40,7 @@ retrieval:
   skills:
   - verify-a-user-outcome
 worktree:
-agent:
+agent: sonnet implementer t9-p2-038 (session b237b9c3), orchestrated by fable-5
 gates:
   developer_loop:
     status: pending
