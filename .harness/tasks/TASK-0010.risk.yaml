@@ -251,8 +251,8 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-  - claim: "worker: claims only from its configured KNOWLEDGE_JOB_QUEUE — a queued job in another
-      queue is never claimed by a worker on a different queue, and the one-open-job-per-source
+  - claim: "worker: claims only from its configured KNOWLEDGE_JOB_QUEUE — a queued job in
+      another queue is never claimed by a worker on a different queue, and the one-open-job-per-source
       index still holds across queues (added 2026-08-28 after group (b) review: a live worker
       consumed the infra suite's fixture jobs from the shared compose database)"
     proof:
@@ -355,9 +355,9 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-  - claim: "scheduler: every job it enqueues carries requested_by = the seeded system user (zero
-      memberships, so every workspace-scoped route 404s it even with a forged session); a
-      source_sync row the worker claims before TASK-0015 is failed with unsupported_job_kind
+  - claim: "scheduler: every job it enqueues carries requested_by = the seeded system user
+      (zero memberships, so every workspace-scoped route 404s it even with a forged session);
+      a source_sync row the worker claims before TASK-0015 is failed with unsupported_job_kind
       and audited as that system actor — never left to burn max_attempts into lease_expired
       (added 2026-08-28 after group (b) review)"
     proof:
