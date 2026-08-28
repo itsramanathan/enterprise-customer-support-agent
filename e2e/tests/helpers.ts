@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { Page, expect } from "@playwright/test";
 import { SEEDS, DEMO_USER_EMAIL } from "../fixtures";
 
@@ -53,3 +55,49 @@ export async function signInAs(page: Page, email: string) {
 // the agent-creation UI, because it is also the only module that disposes of what it creates
 // (tests/invariants/test_e2e_fixture_disposal.py). Specs that need an agent should import
 // `test`/`expect` from "../fixtures" and use the `agents` fixture's `create(namePrefix)`.
+
+// TASK-0010 group (f) — durable-jobs e2e. This file lives at e2e/tests/helpers.ts; gate.py's
+// run_browser_qa launches Playwright with cwd=e2e (tools/harness/gate.py `run_browser_qa`), so
+// `process.cwd()` inside a spec resolves to e2e/, NOT the repo root docker-compose.yml lives in.
+// `__dirname` is stable regardless of which process launched the test, so the repo root is
+// always two levels up from this file (e2e/tests/../..).
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+
+const API_HEALTH_URL = `${process.env.E2E_API_BASE_URL ?? "http://localhost:8000"}/health`;
+
+/**
+ * Runs `docker compose <args>` against this repo's compose file, from the repo root resolved
+ * via `__dirname` (see REPO_ROOT above) rather than the current process's cwd. Synchronous and
+ * blocking on purpose for `restart app`: the durable-jobs spec needs the API process to actually
+ * be down before it starts polling `/health`, and a fire-and-forget `exec` would race that.
+ */
+export function runCompose(args: string[]): string {
+  return execFileSync("docker", ["compose", ...args], {
+    cwd: REPO_ROOT,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+/**
+ * Polls GET /health until it returns 200, or the timeout elapses. Used after
+ * `docker compose restart app` — during the restart window `fetch` throws (ECONNREFUSED / the
+ * old connection resetting), and `expect.poll`'s callback treats a THROW as an immediate
+ * failure rather than a retry, so every attempt is wrapped in try/catch and reduced to a status
+ * code (0 standing in for "unreachable") for `expect.poll` to keep retrying against.
+ */
+export async function waitForApiHealthy(timeoutMs = 45_000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        try {
+          const response = await fetch(API_HEALTH_URL);
+          return response.status;
+        } catch {
+          return 0;
+        }
+      },
+      { timeout: timeoutMs, message: `GET ${API_HEALTH_URL} never returned 200` },
+    )
+    .toBe(200);
+}
