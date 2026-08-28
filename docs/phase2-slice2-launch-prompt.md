@@ -5,7 +5,7 @@ Trigger in a new session with: `Read docs/phase2-slice2-launch-prompt.md and exe
 ---
 
 Start the Phase 2 remaining work per `docs/phase2-remaining-plan.md` (revision 2): seven gated tasks TASK-0010 → 0016 in order, beginning with **TASK-0010 durable job execution** (§2). No parent records; slice identity is in the plan's §1 table.
-Branch `dev`, tree clean, everything pushed (HEAD at or after `32c81f9`).
+Branch **`phase-2`** (checkout it first: `git checkout phase-2`; never commit Phase 2 work to `dev` — dev is the baseline at ab5d8a0). Tree clean, everything pushed (HEAD at or after `2012927`).
 
 ## Roles — non-negotiable
 - **Fable (you)**: plan, design, root-cause analysis, contract amendments, ADRs, ledger
