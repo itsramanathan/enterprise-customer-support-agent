@@ -244,7 +244,7 @@ class FakeKnowledgeRepository:
         *,
         request_id,
         actor_user_id: uuid.UUID | None = None,
-        max_attempts: int = 3,
+        max_attempts: int,
         inject_failure: bool = False,
     ) -> IngestionJobRow:
         state = self._get(workspace_id, agent_id, source_id)

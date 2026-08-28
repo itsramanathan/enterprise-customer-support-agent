@@ -121,13 +121,14 @@ class InlineIngestionRunner:
     agent_id: uuid.UUID
     actor_user_id: uuid.UUID
     request_id: str
+    # TASK-0010 (contracts §11.3). Required, no default — "no literals for
+    # limits" (review fix): every caller must supply
+    # `Settings.knowledge_job_lease_seconds` explicitly rather than
+    # silently falling back to a baked-in literal. Declared before
+    # `fail_injected` (which stays defaulted — it is a test/dev seam, not
+    # a limit) so the dataclass's own field-ordering rule enforces this.
+    lease_seconds: int
     fail_injected: bool = False
-    # TASK-0010 (contracts §11.3): defaulted to Settings' own default (60)
-    # so pre-existing construction sites across the test suite (none of
-    # them in this task's fence) keep compiling; the route is the one
-    # caller that always supplies `Settings.knowledge_job_lease_seconds`
-    # explicitly.
-    lease_seconds: int = 60
 
     async def run(self, job_id: uuid.UUID) -> IngestionJob:
         # TASK-0010 (§11.2): "the inline host claims by id ... lease_owner

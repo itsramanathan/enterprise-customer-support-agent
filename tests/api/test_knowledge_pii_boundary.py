@@ -73,7 +73,9 @@ def test_seeded_pii_absent_from_persisted_version_and_chunk_rows_and_hash_input(
                 reason=None,
                 request_id="r-create",
             )
-            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job")
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3
+            )
             runner = InlineIngestionRunner(
                 repository=repo,  # type: ignore[arg-type]
                 embedding_provider=DeterministicEmbeddingProvider(dimensions=64),
@@ -83,6 +85,7 @@ def test_seeded_pii_absent_from_persisted_version_and_chunk_rows_and_hash_input(
                 agent_id=agent_id,
                 actor_user_id=user_id,
                 request_id="r-run",
+                lease_seconds=60,
             )
             final_job = await runner.run(job.id)
             assert final_job.status == "succeeded", final_job.error
@@ -152,7 +155,9 @@ def test_cross_workspace_identical_corpus_is_isolated_at_retrieval(
                     workspace_a, agent_a, source_type="text", title="Doc", content=identical_content, qa=None,
                     actor_user_id=user_id, reason=None, request_id="r-a-create",
                 )
-                job_a = await repo.create_ingestion_job(workspace_a, agent_a, source_a.id, request_id="r-a-job")
+                job_a = await repo.create_ingestion_job(
+                    workspace_a, agent_a, source_a.id, request_id="r-a-job", actor_user_id=user_id, max_attempts=3
+                )
                 runner_a = InlineIngestionRunner(
                     repository=repo,  # type: ignore[arg-type]
                     embedding_provider=DeterministicEmbeddingProvider(dimensions=64),
@@ -162,6 +167,7 @@ def test_cross_workspace_identical_corpus_is_isolated_at_retrieval(
                     agent_id=agent_a,
                     actor_user_id=user_id,
                     request_id="r-a-run",
+                    lease_seconds=60,
                 )
                 final_a = await runner_a.run(job_a.id)
                 assert final_a.status == "succeeded"

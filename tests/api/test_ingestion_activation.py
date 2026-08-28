@@ -89,6 +89,7 @@ def _runner(
         agent_id=agent_id,
         actor_user_id=actor_user_id,
         request_id=request_id,
+        lease_seconds=60,
     )
 
 
@@ -122,7 +123,7 @@ def test_train_succeeds_and_chunks_retrievable_only_after_activation(
             pre = await repo.retrieve(workspace_id, agent_id, [0.0] * 64, limit=10)
             assert pre == []
 
-            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job")
+            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3)
             assert job.status == "queued"
 
             runner = _runner(
@@ -416,7 +417,7 @@ def test_failed_train_leaves_previous_version_serving_and_staged_chunks_unretrie
                 reason=None,
                 request_id="r-create",
             )
-            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1")
+            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1", actor_user_id=user_id, max_attempts=3)
             runner1 = _runner(
                 repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run1"
             )
@@ -435,7 +436,9 @@ def test_failed_train_leaves_previous_version_serving_and_staged_chunks_unretrie
                 workspace_id, agent_id, source.id, content="new content that should never go live", qa=None,
                 actor_user_id=user_id, reason=None, request_id="r-v2",
             )
-            job2 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job2")
+            job2 = await repo.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-job2", actor_user_id=user_id, max_attempts=3
+            )
             failing_runner = InlineIngestionRunner(
                 repository=repo,  # type: ignore[arg-type]
                 embedding_provider=DeterministicEmbeddingProvider(dimensions=64),
@@ -445,6 +448,7 @@ def test_failed_train_leaves_previous_version_serving_and_staged_chunks_unretrie
                 agent_id=agent_id,
                 actor_user_id=user_id,
                 request_id="r-run2",
+                lease_seconds=60,
                 fail_injected=True,
             )
             final2 = await failing_runner.run(job2.id)
@@ -492,7 +496,7 @@ def test_train_and_disable_race_activation_loses(
                 reason=None,
                 request_id="r-create",
             )
-            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job")
+            job = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job", actor_user_id=user_id, max_attempts=3)
 
             disabled = await repo.disable_source(
                 workspace_id, agent_id, source.id, actor_user_id=user_id, reason=None, request_id="r-disable"
@@ -546,7 +550,7 @@ def test_hash_short_circuit_retrain_still_serves_chunks_on_the_new_version(
                 workspace_id, agent_id, source_type="text", title="Doc", content=content, qa=None,
                 actor_user_id=user_id, reason=None, request_id="r-create",
             )
-            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1")
+            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1", actor_user_id=user_id, max_attempts=3)
             runner1 = _runner(
                 repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run1"
             )
@@ -570,7 +574,7 @@ def test_hash_short_circuit_retrain_still_serves_chunks_on_the_new_version(
             assert v2 is not None
             assert v2.content_sha256 == first_active.active_version.content_sha256  # type: ignore[union-attr]
 
-            job2 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job2")
+            job2 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job2", actor_user_id=user_id, max_attempts=3)
             runner2 = _runner(
                 repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run2"
             )

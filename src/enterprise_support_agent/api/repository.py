@@ -153,16 +153,24 @@ class IngestionJobRow:
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
-    # TASK-0010 (contracts §11.1). Defaulted rather than required so the
-    # handful of pre-existing construction sites outside this task's
-    # fence (a test double, a call site this task doesn't touch) keep
-    # compiling unchanged — every real repository row (`_job_row` below)
-    # always supplies every one of these explicitly.
+    # TASK-0010 (contracts §11.1). Required, no default — "no literals for
+    # limits" (review fix): a caller that forgot to pass this would
+    # otherwise silently fall back to a baked-in literal instead of the
+    # Settings-derived value, exactly the class of bug this rule exists to
+    # close. Declared here, before the defaulted fields below, so the
+    # dataclass's own field-ordering rule (non-default before default)
+    # forces every construction site to supply it explicitly.
+    max_attempts: int
+    # The remaining TASK-0010 columns ARE defaulted: none of them is a
+    # "limit" (kind/requested_by/request_id/lease_* are identity/state,
+    # not a bound), so the handful of pre-existing construction sites
+    # outside this task's fence (a test double, a call site this task
+    # doesn't touch) keep compiling unchanged — every real repository row
+    # (`_job_row` below) always supplies every one of these explicitly.
     kind: str = "train"
     requested_by: uuid.UUID | None = None
     request_id: str | None = None
     attempt: int = 1
-    max_attempts: int = 3
     lease_owner: str | None = None
     lease_expires_at: datetime | None = None
     heartbeat_at: datetime | None = None
@@ -522,7 +530,7 @@ class WorkspaceAgentRepository(Protocol):
         *,
         request_id: str,
         actor_user_id: uuid.UUID | None = None,
-        max_attempts: int = 3,
+        max_attempts: int,
         inject_failure: bool = False,
     ) -> IngestionJobRow:
         """§2/§11.4: `POST .../train` creates an `IngestionJob` for the
@@ -1834,7 +1842,7 @@ class AsyncpgWorkspaceAgentRepository:
         *,
         request_id: str,
         actor_user_id: uuid.UUID | None = None,
-        max_attempts: int = 3,
+        max_attempts: int,
         inject_failure: bool = False,
     ) -> IngestionJobRow:
         connection = await self.pool.acquire()
