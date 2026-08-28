@@ -6,25 +6,25 @@ phase2-contracts.md` §12.4, ADR 0039 decision 4) — same conventions as
 `infra_workspace` for readiness + throwaway rows, a test-local
 `_insert_agent` helper, fresh UUID rows per test, per-test queue names.
 
-Two of the ten node ids the team-lead brief asked for
-(`test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_
-and_the_default_worker_never_does`'s job-SUCCESS assertion, and part of
-`test_reconciler_releases_stale_reservations_...`'s "writes
-knowledge.blob_reconcile as system actor" claim) depend on a repository
-method (`mark_blob_reconcile_job_succeeded`) that does not exist yet on
-`AsyncpgWorkspaceAgentRepository` — reported to the team lead 2026-08-28
-(t11-group-b -> team-lead), see `adapters/knowledge/ingestion_pipeline.py`'s
-`_RepositoryForReconcileJobSuccess` docstring for the exact shape needed.
-Every test below proves everything ELSE those node ids claim (queue
-partition on the CLAIM itself, state transitions, quota deltas, young-row/
-finalized-object protection, idempotence, enqueue behaviour, no-stage-code
-import) against real Postgres and a real local blob store; the
-job-succeeded/audited-as-system-actor half is marked with a comment at
-its exact assertion point, not silently omitted.
+HISTORICAL NOTE: an earlier version of this suite reported (2026-08-28,
+t11-group-b -> team-lead) that two node ids depended on a repository
+method (originally guessed as `mark_blob_reconcile_job_succeeded`) that
+did not exist yet, and that `mark_job_failed` crashed on a `blob_reconcile`
+row's `source_id IS NULL`. The team lead resolved both same-session:
+`WorkspaceAgentRepository.mark_job_succeeded` (lease-guarded, one
+`audit_events` row per touched workspace via `AuditEventSpec`) now exists,
+and `mark_job_failed` now skips the `knowledge_sources` lookup/audit for a
+NULL-source row instead of asserting. Every claim this suite makes is now
+proven directly — `test_mark_job_succeeded_is_lease_guarded_and_writes_
+one_audit_row_per_workspace`, `test_reconcile_worker_run_once_claims_and_
+succeeds_a_real_blob_reconcile_job`, and `test_a_failing_blob_reconcile_
+job_is_marked_failed_with_a_translated_error_and_does_not_crash` cover the
+three gaps end to end.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from pathlib import Path
 
@@ -203,28 +203,46 @@ def test_reconciler_releases_stale_reservations_orphans_missing_objects_and_neve
             after_summary = await repo.workspace_storage_summary(workspace_id, readable_agent_ids=[agent_id])
             assert after_summary.used_bytes == before_summary.used_bytes - stale.expected_bytes
 
-            # NOTE (blocked, see module docstring): the audit event
-            # `knowledge.blob_reconcile {released, deleted, orphaned}` as
-            # `SYSTEM_USER_ID` is written by
-            # `mark_blob_reconcile_job_succeeded`, which does not exist on
-            # the repository yet — this assertion is deferred until group
-            # (a) delivers it, not silently dropped (see the audit_count
-            # assertion below, which documents the CURRENT state).
+            # The audit event `knowledge.blob_reconcile {released, deleted,
+            # orphaned}` as SYSTEM_USER_ID is written by
+            # `mark_job_succeeded`, not `run_blob_reconcile` itself (that
+            # separation is the same one `run_claimed_job` keeps between
+            # "run the stage" and "record the outcome") — exercised here
+            # directly, the same shape `ingestion_pipeline.py`'s dispatch
+            # uses, to prove the claim end to end without going through the
+            # full worker loop (that's `test_reconcile_worker_run_once_
+            # claims_and_succeeds_a_real_blob_reconcile_job` below).
+            queue = f"reconcile-audit-{uuid.uuid4().hex[:10]}"
+            job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
+            assert job_id is not None
+            claimed = await repo.claim_next_job(lease_owner="w-audit-proof", lease_seconds=60, queue=queue)
+            assert claimed is not None and claimed.job.id == job_id
+
+            succeeded = await repo.mark_job_succeeded(
+                job_id,
+                lease_owner="w-audit-proof",
+                actor_user_id=SYSTEM_USER_ID,
+                request_id="r-audit-proof",
+                audit_events=[
+                    AuditEventSpec(workspace_id=ws, action="knowledge.blob_reconcile", after=c.as_dict())
+                    for ws, c in counts_by_workspace.items()
+                ],
+            )
+            assert succeeded is True
 
         conn = await asyncpg.connect(infra_settings.database_url)
         try:
-            audit_count = await conn.fetchval(
-                "SELECT COUNT(*) FROM audit_events WHERE action = 'knowledge.blob_reconcile'"
+            rows = await conn.fetch(
+                "SELECT workspace_id, actor_user_id, action, after FROM audit_events WHERE resource_id = $1",
+                job_id,
             )
-            # Currently always 0 — the job-success write path is the
-            # missing dependency; this assertion documents the CURRENT
-            # state (not the target state) so it fails loudly, not
-            # silently, the moment the missing method lands and this
-            # comment/assertion pair is stale.
-            assert audit_count == 0, (
-                "if this now fails, mark_blob_reconcile_job_succeeded has landed — wire the full "
-                "pipeline-dispatch assertion back in and remove this pending-dependency note"
-            )
+            assert len(rows) == 1, "one workspace touched -> exactly one audit row"
+            row = rows[0]
+            assert row["workspace_id"] == workspace_id
+            assert row["actor_user_id"] == SYSTEM_USER_ID
+            assert row["action"] == "knowledge.blob_reconcile"
+            after = json.loads(row["after"])
+            assert after == {"released": 1, "deleted": 1, "orphaned": 1}
         finally:
             await conn.close()
 

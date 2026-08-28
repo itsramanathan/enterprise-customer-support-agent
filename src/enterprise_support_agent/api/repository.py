@@ -2500,8 +2500,8 @@ class AsyncpgWorkspaceAgentRepository:
         try:
             async with connection.transaction():
                 job = await connection.fetchrow(
-                    "SELECT source_id FROM ingestion_jobs WHERE id = $1 AND lease_owner = $2 AND status = 'running' "
-                    "FOR UPDATE",
+                    "SELECT source_id, kind FROM ingestion_jobs WHERE id = $1 AND lease_owner = $2 "
+                    "AND status = 'running' FOR UPDATE",
                     job_id,
                     lease_owner,
                 )
@@ -2515,6 +2515,23 @@ class AsyncpgWorkspaceAgentRepository:
                     failure_kind,
                     job_id,
                 )
+                # TASK-0011 (§12.4): a claimed row's source_id is NULL for
+                # kind='blob_reconcile' (migration 0009) — there is no
+                # knowledge_sources row to join to and therefore no single
+                # workspace to scope an audit event to. Recorded exception
+                # (see this method's Protocol docstring): the status/error
+                # write above still happens identically; only the
+                # knowledge_sources lookup and the audit event are skipped.
+                if job["source_id"] is None:
+                    logger.warning(
+                        "mark_job_failed: job %s (kind=%s) has no source_id — writing no audit event "
+                        "(no workspace to scope it to); request_id=%s failure_kind=%s",
+                        job_id,
+                        job["kind"],
+                        request_id,
+                        failure_kind,
+                    )
+                    return True
                 source = await connection.fetchrow(
                     "SELECT workspace_id FROM knowledge_sources WHERE id = $1", job["source_id"]
                 )
@@ -2529,6 +2546,42 @@ class AsyncpgWorkspaceAgentRepository:
                     request_id=request_id,
                     after={"error": error, "failure_kind": failure_kind},
                 )
+            return True
+        finally:
+            await self.pool.release(connection)
+
+    async def mark_job_succeeded(
+        self,
+        job_id: uuid.UUID,
+        *,
+        lease_owner: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        audit_events: list[AuditEventSpec],
+    ) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                result = await connection.execute(
+                    "UPDATE ingestion_jobs SET status = 'succeeded', finished_at = now(), "
+                    "lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL "
+                    "WHERE id = $1 AND lease_owner = $2 AND status = 'running'",
+                    job_id,
+                    lease_owner,
+                )
+                if result.rsplit(" ", 1)[-1] == "0":
+                    return False
+                for spec in audit_events:
+                    await write_audit_event(
+                        connection,
+                        workspace_id=spec.workspace_id,
+                        actor_user_id=actor_user_id,
+                        action=spec.action,
+                        resource_type="ingestion_job",
+                        resource_id=job_id,
+                        request_id=request_id,
+                        after=spec.after,
+                    )
             return True
         finally:
             await self.pool.release(connection)

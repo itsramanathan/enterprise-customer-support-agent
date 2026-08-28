@@ -72,7 +72,7 @@ class ReconcileCounts:
     deleted: int
     orphaned: int
 
-    def as_dict(self) -> dict[str, int]:
+    def as_dict(self) -> dict[str, object]:
         return {"released": self.released, "deleted": self.deleted, "orphaned": self.orphaned}
 
     def is_empty(self) -> bool:

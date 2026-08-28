@@ -377,6 +377,37 @@ class FakeKnowledgeRepository:
                     return True
         return False
 
+    async def mark_job_succeeded(
+        self, job_id, *, lease_owner, actor_user_id, request_id, audit_events
+    ) -> bool:
+        # TASK-0011 (§12.4): this fake's job storage is per-source
+        # (`_SourceState.jobs`) — a `blob_reconcile` row (`source_id
+        # NULL`) has no source to be stored under, so it is never
+        # tracked here at all. No route-level test in this suite
+        # dispatches a `blob_reconcile` job (there is no HTTP route for
+        # it), so `False` (not found -> lease not held) is the correct,
+        # never-exercised-for-real answer; the real lease-guarded
+        # transaction is proven against Postgres in
+        # tests/api/test_blob_reconciler.py.
+        for state in self._sources.values():
+            for i, job in enumerate(state.jobs):
+                if job.id == job_id:
+                    state.jobs[i] = IngestionJobRow(
+                        id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
+                        status="succeeded", error=job.error, started_at=job.started_at, finished_at=_now(),
+                        created_at=job.created_at, kind=job.kind, requested_by=job.requested_by,
+                        request_id=job.request_id, attempt=job.attempt, max_attempts=job.max_attempts,
+                        queue=job.queue, failure_kind=job.failure_kind, progress=job.progress,
+                        inject_failure=job.inject_failure,
+                    )
+                    for spec in audit_events:
+                        self._audit(
+                            action=spec.action, resource_type="ingestion_job", resource_id=job_id,
+                            actor_user_id=actor_user_id,
+                        )
+                    return True
+        return False
+
     async def stage_chunks(self, source_version_id, chunks, *, workspace_id, agent_id, source_id) -> None:
         self.calls.append("stage_chunks")
         for ordinal, text, embedding in chunks:
