@@ -31,16 +31,59 @@ worktree:
 agent: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by fable-5
 gates:
   developer_loop:
-    status: pending
-    base_sha:
-    head_sha:
-    tree_clean:
-    command:
-    evidence:
-    evidence_digest:
+    status: pass
+    base_sha: fb299f204f733b847cbb64430c4967592f6ec85e
+    head_sha: fb299f204f733b847cbb64430c4967592f6ec85e
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tests; npm run lint; npm run typecheck; npm run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  7%]\n........................................................................ [ 14%]\n\
+      ........................................................................ [ 21%]\n........................................................................
+      [ 28%]\n........................................................................ [ 35%]\n\
+      ........................................................................ [ 42%]\n........................................................................
+      [ 49%]\n........................................................................ [ 56%]\n\
+      ........................................................................ [ 63%]\n........................................................................
+      [ 70%]\n........................................................................ [ 77%]\n\
+      ........................................................................ [ 84%]\n........................................................................
+      [ 91%]\n........................................................................ [ 98%]\n\
+      ....................                                                     [100%]\n===============================
+      warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_knowledge_sources.py: 8 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      1028 passed, 38 warnings in 45.99s\n\n\n$ /opt/anaconda3/bin/python3 -m mypy src tools/harness
+      tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74: note:
+      By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 228 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  9 passed (9)\n      Tests  74 passed (74)\n   Start at  23:37:41\n\
+      \   Duration  140ms (transform 312ms, setup 0ms, import 392ms, tests 50ms, environment
+      0ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: ddec26e0d981d277a18fdb092f89c660e4a52210a6c7e55881821a2961ed1f69
+    conditions:
     reviewer:
-    implementer:
-    ran_at:
+    implementer: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by 
+      fable-5
+    ran_at: '2026-08-28T06:38:36.999111+00:00'
+    reason_code: proof_passed
   agentic_loop:
     status: pass
     base_sha: cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf
@@ -61,23 +104,109 @@ gates:
       fable-5
     ran_at: '2026-08-28T06:34:59.494740+00:00'
   browser_qa:
-    status: pending
-    base_sha:
-    head_sha:
-    tree_clean:
-    command:
-    evidence:
-    evidence_digest:
+    status: fail
+    base_sha: fb299f204f733b847cbb64430c4967592f6ec85e
+    head_sha: fb299f204f733b847cbb64430c4967592f6ec85e
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e,
+      E2E_RUN_ID=b85a7cec)
+    evidence: "◇ injected env (2) from ../.env // tip: ⌘ enable debugging { debug: true }\n\
+      e2e preflight: connected to localhost:55432/support_agent#b4e0c9c4 (DSN resolved via
+      E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-b85a7cec-*\ne2e preflight:
+      database identity 1579cc4beabdda8a matches the API's (resolved via E2E_DATABASE_URL)\n\
+      \nRunning 28 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ override
+      existing { override: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7
+      › adversarial: publish surface › publishing with an unsaved edit in the form publishes
+      the last-saved draft, not the dirty value (2.3s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (734ms)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (951ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (663ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (10.8s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (11.2s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (11.9s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (739ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (883ms)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (311ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (23ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (661ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (292ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (555ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (1.4s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (304ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (399ms)\n  ✓  18 [chromium] › tests/knowledge-sources-visual.spec.ts:32:5 ›
+      builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (1.6s)\n  ✓  19 [chromium] › tests/knowledge-sources-visual.spec.ts:149:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.4s)\n  ✘  20 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (322ms)\n◇ injected env (0) from ../.env // tip: ⌘ override existing { override:
+      true }\n  ✓  21 [chromium] › tests/knowledge-sources.spec.ts:88:5 › viewer: data-sources
+      renders read-only (no mutating controls), and a direct API POST is refused\n... [truncated,
+      2862 more chars]\n\n[conditions] row counts before -> after\n  tables observed: 11\n\
+      \  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n    audit_events:
+      27523 -> 27636"
+    evidence_digest: aabf2f170280135f67bbae6946919124cecbb72c60742e12899b053f3b1e9475
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 5
+          alembic_version: 1
+          audit_events: 27523
+          ingestion_jobs: 4
+          knowledge_chunks: 2
+          knowledge_source_versions: 4
+          knowledge_sources: 4
+          users: 2
+          workspace_memberships: 2
+          workspaces: 2
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 5
+          alembic_version: 1
+          audit_events: 27636
+          ingestion_jobs: 4
+          knowledge_chunks: 2
+          knowledge_source_versions: 4
+          knowledge_sources: 4
+          users: 2
+          workspace_memberships: 2
+          workspaces: 2
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      run_id: b85a7cec
+      api_base_url: http://localhost:8000
+      database_identity: 1579cc4beabdda8a
     reviewer:
-    implementer:
-    ran_at:
+    implementer: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by 
+      fable-5
+    ran_at: '2026-08-28T06:38:36.999111+00:00'
 commits:
 - 72a8b9d
 - '1522076'
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-28T06:34:59.494740+00:00"
+updated_at: "2026-08-28T06:38:36.999111+00:00"
 reconciliation:
   predicted_files:
   - docker-compose.yml
