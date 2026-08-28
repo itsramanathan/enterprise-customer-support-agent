@@ -57,6 +57,16 @@ class _RepositoryForIngestion(Protocol):
         source_id: uuid.UUID,
     ) -> None: ...
 
+    async def copy_chunks(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        from_version_id: uuid.UUID,
+        to_version_id: uuid.UUID,
+    ) -> None: ...
+
     async def activate_version(
         self,
         workspace_id: uuid.UUID,
@@ -136,7 +146,22 @@ class InlineIngestionRunner:
                 active_summary is not None
                 and version.content_sha256 == active_summary.content_sha256  # type: ignore[attr-defined]
             )
-            if not already_current:
+            if already_current:
+                # ADR 0003 rule 2 is "skip re-embedding", never "serve
+                # nothing": retrieval (§4) joins knowledge_chunks on the
+                # ACTIVE version id, so the new version needs its own
+                # chunk rows even when their content is byte-identical
+                # to the version it's replacing — copied, not
+                # re-embedded (c1 review defect fix).
+                assert expected_previous is not None  # already_current implies active_summary is not None
+                await self.repository.copy_chunks(
+                    self.workspace_id,
+                    self.agent_id,
+                    source_id,
+                    from_version_id=expected_previous,
+                    to_version_id=source_version_id,
+                )
+            else:
                 chunk_texts = self.chunker.chunk(version.content, self.chunk_options)  # type: ignore[attr-defined]
                 if chunk_texts:
                     embeddings = await self.embedding_provider.embed(chunk_texts)

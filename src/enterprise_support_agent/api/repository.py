@@ -534,6 +534,33 @@ class WorkspaceAgentRepository(Protocol):
         belong to)."""
         ...
 
+    async def copy_chunks(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        from_version_id: uuid.UUID,
+        to_version_id: uuid.UUID,
+    ) -> None:
+        """ADR 0003 rule 2's hash short-circuit (§2: identical
+        `content_sha256` as the currently-active version skips
+        re-embedding) is "skip re-embedding", never "serve nothing" —
+        `InlineIngestionRunner` calls this instead of `stage_chunks` when
+        the short-circuit fires, so the newly-activated version has its
+        own `knowledge_chunks` rows (retrieval, §4, joins on
+        `source_version_id = active_version_id`; a version with zero
+        chunk rows serves nothing regardless of what its predecessor
+        had). One `INSERT ... SELECT` statement, not a read followed by
+        a separate write — `tests/invariants/
+        test_read_then_write_atomicity.py`'s static resolver only flags
+        two SEPARATE SQL calls against the same table in one
+        transaction; a single INSERT whose source is a SELECT is one
+        call, and copying rows nobody is concurrently mutating (a prior
+        version's already-staged/active chunks are never touched by any
+        other write path) needs no lock for this to be correct."""
+        ...
+
     async def activate_version(
         self,
         workspace_id: uuid.UUID,
@@ -1777,6 +1804,38 @@ class AsyncpgWorkspaceAgentRepository:
                     )
                     for ordinal, text, embedding in chunks
                 ],
+            )
+        finally:
+            await self.pool.release(connection)
+
+    async def copy_chunks(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        from_version_id: uuid.UUID,
+        to_version_id: uuid.UUID,
+    ) -> None:
+        connection = await self.pool.acquire()
+        try:
+            # gen_random_uuid() is a Postgres 13+ built-in (no pgcrypto
+            # extension needed) — one INSERT...SELECT statement, not a
+            # separate read then write (see Protocol docstring for why
+            # that matters to the read-then-write-atomicity invariant).
+            await connection.execute(
+                """
+                INSERT INTO knowledge_chunks
+                    (id, workspace_id, agent_id, source_id, source_version_id, ordinal, text, embedding)
+                SELECT gen_random_uuid(), workspace_id, agent_id, source_id, $1, ordinal, text, embedding
+                FROM knowledge_chunks
+                WHERE source_version_id = $2 AND workspace_id = $3 AND agent_id = $4 AND source_id = $5
+                """,
+                to_version_id,
+                from_version_id,
+                workspace_id,
+                agent_id,
+                source_id,
             )
         finally:
             await self.pool.release(connection)

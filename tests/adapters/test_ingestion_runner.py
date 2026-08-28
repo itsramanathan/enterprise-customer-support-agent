@@ -73,6 +73,7 @@ class _FakeRepository:
     version: _FakeVersion
     activate_result: bool = True
     staged_chunks: list = field(default_factory=list)
+    copy_calls: list = field(default_factory=list)
     failed_calls: list = field(default_factory=list)
     activate_calls: list = field(default_factory=list)
     marked_running: bool = False
@@ -101,6 +102,17 @@ class _FakeRepository:
         self, source_version_id: object, chunks: list, *, workspace_id: object, agent_id: object, source_id: object
     ) -> None:
         self.staged_chunks.extend(chunks)
+
+    async def copy_chunks(
+        self,
+        workspace_id: object,
+        agent_id: object,
+        source_id: object,
+        *,
+        from_version_id: object,
+        to_version_id: object,
+    ) -> None:
+        self.copy_calls.append((from_version_id, to_version_id))
 
     async def activate_version(
         self,
@@ -174,7 +186,10 @@ def test_successful_run_marks_job_running_stages_chunks_and_activates() -> None:
     assert not repo.failed_calls
 
 
-def test_hash_short_circuit_skips_embed_when_content_matches_active() -> None:
+def test_hash_short_circuit_skips_embed_but_copies_chunks_from_the_active_version() -> None:
+    """c1 review defect: the short-circuit must copy the active
+    version's chunk rows to the new version, never leave it chunkless —
+    ADR 0003 rule 2 is "skip re-embedding", not "serve nothing"."""
     repo = _fresh_repo(active=True)
     repo.version.content_sha256 = repo.source.active_version.content_sha256  # type: ignore[union-attr]
     embedder = _FakeEmbeddingProvider()
@@ -184,6 +199,7 @@ def test_hash_short_circuit_skips_embed_when_content_matches_active() -> None:
 
     assert embedder.embed_calls == []
     assert repo.staged_chunks == []
+    assert repo.copy_calls == [(repo.source.active_version_id, repo.version.id)]
     assert len(repo.activate_calls) == 1
     assert repo.job.status == "succeeded"
 
