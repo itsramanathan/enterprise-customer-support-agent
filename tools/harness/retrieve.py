@@ -60,6 +60,35 @@ from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtri
 
 _TASK_ID_RE = re.compile(r"^TASK-\d{4}$")
 
+
+class MalformedFieldError(Exception):
+    """Fix 18-B: a ledger field whose declared SCHEMA.yaml shape is
+    violated in a way `reconcile()` cannot safely proceed past.
+
+    The real crash this exists to prevent: `retrieve reconcile TASK-0006
+    --range ...` raised `TypeError: cannot use
+    'ruamel.yaml.comments.CommentedMap' as a set element` because a
+    `contracts_touched` list item written as an unquoted `- key: value`
+    parses as a one-key YAML mapping, not a string — SCHEMA.yaml declares
+    `contracts_touched` as a list of strings, but nothing checked that
+    shape before `set(predicted_contracts)` tried to hash the unhashable
+    element. `reconcile()` now validates the shape up front and raises
+    this instead, naming the task, the field, and the offending element —
+    the same "raise a stable, catchable object at the refuse boundary"
+    pattern `DuplicateKeyError` (tools/harness/_yaml.py) already uses.
+    `run_reconcile()` catches it and prints a `refuse:` line, never a
+    traceback."""
+
+    def __init__(self, *, task_id: str, field: str, element: Any) -> None:
+        self.task_id = task_id
+        self.field = field
+        self.element = element
+        super().__init__(
+            f"{task_id}: {field} contains a non-string element {element!r} — SCHEMA.yaml "
+            f"declares {field} as a list of strings; an unquoted '- key: value' list item "
+            "parses as a one-key mapping, not a string"
+        )
+
 MAX_HITS = 15
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _STOPWORDS = {
@@ -417,6 +446,13 @@ def reconcile(
     `main()` catches it, prints `refuse: ...`, and exits non-zero WITHOUT
     reaching the write below.
 
+    Fix 18-B: also raises `MalformedFieldError` (uncaught here, same
+    pattern) if `contracts_touched` contains a non-string element — an
+    unquoted `- key: value` list item parses as a one-key YAML mapping,
+    which crashes `set(predicted_contracts)` below with an unhashable-type
+    TypeError if not caught first. `run_reconcile()` catches it the same
+    way it catches `DuplicateKeyError`.
+
     Fix 06 §2/§3: the whole reconciliation block is computed FIRST; the
     task record is written exactly once, at the very end, via
     `dump_roundtrip` — an exception raised anywhere before that single
@@ -435,6 +471,14 @@ def reconcile(
 
     predicted_files = list(task.get("predicted_files", []) or [])
     predicted_contracts = list(task.get("contracts_touched", []) or [])
+
+    # Fix 18-B: validate the shape BEFORE anything downstream (in
+    # particular `set(predicted_contracts)`) tries to hash an element that
+    # turned out not to be a string — see MalformedFieldError's docstring
+    # for the crash this prevents.
+    for element in predicted_contracts:
+        if not isinstance(element, str):
+            raise MalformedFieldError(task_id=task_id, field="contracts_touched", element=element)
 
     base, _, head = range_spec.partition("..")
     actual_files = _changed_files(repo_root, base, head)
@@ -575,6 +619,9 @@ def run_reconcile(args: argparse.Namespace) -> int:
         block = reconcile(args.harness_dir, args.repo, args.task_id, args.range, dry_run=args.dry_run)
     except DuplicateKeyError as exc:
         print(f"refuse: {exc.path}:{exc.line}: key {exc.key!r} repeated", file=sys.stderr)
+        return 1
+    except MalformedFieldError as exc:
+        print(f"refuse: {exc}", file=sys.stderr)
         return 1
     print(f"## Reconciliation for {args.task_id}" + (" (dry run, not written)" if args.dry_run else ""))
     print(f"  unpredicted files: {block['unpredicted'] or 'none'}")

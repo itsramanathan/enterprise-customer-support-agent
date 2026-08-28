@@ -920,6 +920,27 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                         f"{sorted(gate_status_vocab)}",
                     )
                 )
+        # Fix 18-B: SCHEMA.yaml declares contracts_touched as a list of
+        # strings. An unquoted "- key: value" list item parses as a
+        # one-key YAML mapping, not a string — exactly the shape that
+        # crashed retrieve.py reconcile with `TypeError: cannot use
+        # 'ruamel.yaml.comments.CommentedMap' as a set element`
+        # (TASK-0006, this session). Catching it here means a lint failure
+        # here, before reconcile ever runs on the record.
+        contracts_touched = task.get("contracts_touched")
+        if contracts_touched is not None and (
+            not isinstance(contracts_touched, list)
+            or any(not isinstance(element, str) for element in contracts_touched)
+        ):
+            findings.append(
+                Finding(
+                    True,
+                    "schema.contracts_touched_shape",
+                    tid,
+                    f"contracts_touched must be a list of strings, got {contracts_touched!r} — an "
+                    "unquoted '- key: value' list item parses as a one-key mapping, not a string",
+                )
+            )
     return findings
 
 
