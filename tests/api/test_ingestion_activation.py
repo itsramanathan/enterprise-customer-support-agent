@@ -89,7 +89,7 @@ def _runner(
         agent_id=agent_id,
         actor_user_id=actor_user_id,
         request_id=request_id,
-        lease_seconds=60,
+        lease_seconds=60, queue="default",
     )
 
 
@@ -449,7 +449,7 @@ def test_failed_train_leaves_previous_version_serving_and_staged_chunks_unretrie
                 actor_user_id=user_id,
                 request_id="r-run2",
                 lease_seconds=60,
-                fail_injected=True,
+                fail_injected=True, queue="default",
             )
             final2 = await failing_runner.run(job2.id)
             assert final2.status == "failed"

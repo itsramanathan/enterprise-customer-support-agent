@@ -204,7 +204,7 @@ def _runner(repo: _FakeRepository, embedder: _FakeEmbeddingProvider, *, fail_inj
         actor_user_id=ACTOR_ID,
         request_id="req-1",
         lease_seconds=60,
-        fail_injected=fail_injected,
+        fail_injected=fail_injected, queue="default",
     )
 
 
@@ -315,7 +315,7 @@ def test_unprocessable_content_marks_job_failed_with_content_unprocessable_messa
         agent_id=AGENT_ID,
         actor_user_id=ACTOR_ID,
         request_id="req-1",
-        lease_seconds=60,
+        lease_seconds=60, queue="default",
     )
 
     asyncio.run(runner.run(repo.job.id))
@@ -390,7 +390,7 @@ def test_failed_job_error_is_a_translated_message_with_support_code_never_raw_ex
             agent_id=AGENT_ID,
             actor_user_id=ACTOR_ID,
             request_id="req-1",
-            lease_seconds=60,
+            lease_seconds=60, queue="default",
         )
     else:
         runner = _runner(repo, _FakeEmbeddingProvider(), fail_injected=fail_injected)

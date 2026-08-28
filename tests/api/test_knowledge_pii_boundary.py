@@ -85,7 +85,7 @@ def test_seeded_pii_absent_from_persisted_version_and_chunk_rows_and_hash_input(
                 agent_id=agent_id,
                 actor_user_id=user_id,
                 request_id="r-run",
-                lease_seconds=60,
+                lease_seconds=60, queue="default",
             )
             final_job = await runner.run(job.id)
             assert final_job.status == "succeeded", final_job.error
@@ -167,7 +167,7 @@ def test_cross_workspace_identical_corpus_is_isolated_at_retrieval(
                     agent_id=agent_a,
                     actor_user_id=user_id,
                     request_id="r-a-run",
-                    lease_seconds=60,
+                    lease_seconds=60, queue="default",
                 )
                 final_a = await runner_a.run(job_a.id)
                 assert final_a.status == "succeeded"

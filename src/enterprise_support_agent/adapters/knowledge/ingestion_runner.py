@@ -122,16 +122,16 @@ class InlineIngestionRunner:
     # No default — "no literals for limits" (review fix): every caller
     # must supply `Settings.knowledge_job_lease_seconds` explicitly.
     lease_seconds: int
+    # TASK-0010 group (b2) review fix: REQUIRED, no default — same "no
+    # literal defaults" discipline as `lease_seconds` above. A runner
+    # that silently claimed from a baked-in "default" queue while
+    # `Settings.knowledge_job_queue` said otherwise would be exactly the
+    # config-drift class this rule exists to close: `queue` decides
+    # which queue is actually claimed from, not a cosmetic label. Every
+    # caller — `routes/knowledge.py` (real production) and every test
+    # construction site — supplies it explicitly.
+    queue: str
     fail_injected: bool = False
-    # TASK-0010 group (b2), in-task revision of migration 0008 (§11.1/
-    # §11.3): defaulted to "default" (unlike lease_seconds above) —
-    # this is a routing identity, not a limit, and out-of-fence callers
-    # of this runner (tests/adapters/test_ingestion_runner.py's unit
-    # tests against a fake repository) never filter by it, so a literal
-    # default here keeps them compiling. `routes/knowledge.py`, the one
-    # real production caller, always supplies
-    # `Settings.knowledge_job_queue` explicitly.
-    queue: str = "default"
 
     async def run(self, job_id: uuid.UUID) -> IngestionJob:
         # §11.2 step 1: "the inline host claims by id ... lease_owner =
