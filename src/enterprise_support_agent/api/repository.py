@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -49,9 +50,12 @@ from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureK
 from enterprise_support_agent.adapters.knowledge.sanitizer import sanitize
 from enterprise_support_agent.domain.knowledge import (
     AgentStorageSummary,
+    AuditEventSpec,
     BlobRow,
     WorkspaceStorageSummary,
 )
+
+logger = logging.getLogger("enterprise_support_agent.api.repository")
 
 
 @dataclass(frozen=True)
@@ -741,7 +745,52 @@ class WorkspaceAgentRepository(Protocol):
         guarded ... so a worker that lost its lease can never overwrite a
         successor's work") — returns whether it actually wrote, so a
         caller that lost its lease mid-pipeline can tell it wrote
-        nothing."""
+        nothing.
+
+        TASK-0011 (§12.4): a claimed row's `source_id` is `NULL` for
+        `kind='blob_reconcile'` (migration 0009's CHECK widening) — there
+        is no `knowledge_sources` row to join to and therefore no single
+        workspace to scope an audit event to. For such a row this method
+        performs the SAME lease-guarded status/error write but SKIPS the
+        `knowledge_sources` lookup and the audit event entirely (logged
+        at WARNING with the job id, kind, request_id and failure_kind
+        instead) — a recorded exception, not an oversight: a
+        `blob_reconcile` failure's own success-shaped counterpart
+        (`mark_job_succeeded` below) is exactly where per-workspace audit
+        events belong; a failed reconcile run touched nothing worth
+        auditing per-workspace by definition (it never got as far as
+        computing counts)."""
+        ...
+
+    async def mark_job_succeeded(
+        self,
+        job_id: uuid.UUID,
+        *,
+        lease_owner: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        audit_events: list[AuditEventSpec],
+    ) -> bool:
+        """TASK-0011 (§12.4, in-task revision 2026-08-28): the
+        lease-guarded job-success write for a kind that has no
+        domain-specific combined write of its own (`activate_version`
+        remains the ONLY success path for `train`; this method exists
+        because `blob_reconcile` has nothing analogous to "activate a
+        version" to piggyback the job-success write onto). One
+        transaction: the guarded `UPDATE ingestion_jobs SET status =
+        'succeeded', finished_at = now(), lease_owner = NULL,
+        lease_expires_at = NULL, heartbeat_at = NULL WHERE id = job_id
+        AND lease_owner = lease_owner AND status = 'running'` — 0 rows
+        means the lease was already lost to a recovering claimant, and
+        this method returns `False` having written NOTHING further (no
+        audit event either); 1 row means the write landed, and in the
+        SAME transaction, one `audit_events` row is written per entry in
+        `audit_events` (`AuditEventSpec.workspace_id`/`action`/`after`),
+        all sharing this call's `actor_user_id`/`request_id` and
+        `resource_type='ingestion_job'`/`resource_id=job_id`. An empty
+        `audit_events` list is valid (a run that touched nothing still
+        succeeds the job, just writes zero audit rows) — the job-success
+        write and "how many audit rows, if any" are independent."""
         ...
 
     async def stage_chunks(

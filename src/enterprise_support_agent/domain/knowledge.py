@@ -181,6 +181,26 @@ class BlobState:
 
 
 @dataclass(frozen=True)
+class AuditEventSpec:
+    """TASK-0011 (§12.4, in-task revision 2026-08-28): one row of
+    `WorkspaceAgentRepository.mark_job_succeeded`'s `audit_events`
+    argument — a job whose success has no single tenancy scope (a
+    `blob_reconcile` run touches multiple workspaces) writes one
+    `audit_events` row PER WORKSPACE it actually touched, all in the same
+    lease-guarded transaction, rather than one aggregate event.
+    `workspace_id` scopes the row (`audit_events.workspace_id` is `NOT
+    NULL`, migration 0003); `action`/`after` are that workspace's own
+    audit action name and JSON payload — everything else about the event
+    (`actor_user_id`, `request_id`, `resource_type`/`resource_id`) is
+    shared across every spec in one call, since they all describe the
+    same job."""
+
+    workspace_id: UUID
+    action: str
+    after: dict[str, object]
+
+
+@dataclass(frozen=True)
 class BlobRow:
     """Every `knowledge_blobs` column (§12.1) — the ledger row that is the
     unit of truth for an object; the object itself is derived (ADR 0039

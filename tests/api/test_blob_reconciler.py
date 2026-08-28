@@ -37,6 +37,8 @@ from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.repository import BlobNotAvailableError
 from enterprise_support_agent.api.seed import SYSTEM_USER_ID
 from enterprise_support_agent.knowledge.blob_reconcile import enqueue_blob_reconcile, main as blob_reconcile_main
+from enterprise_support_agent.domain.knowledge import AuditEventSpec
+from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
 
 from .conftest import infra_repository
 
@@ -315,6 +317,137 @@ def test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_n
 
 
 # ---------------------------------------------------------------------------
+# mark_job_succeeded: lease-guarded, one audit row per touched workspace
+# ---------------------------------------------------------------------------
+
+
+async def _insert_workspace(connection: asyncpg.Connection, name: str) -> uuid.UUID:
+    workspace_id = uuid.uuid4()
+    await connection.execute("INSERT INTO workspaces (id, name) VALUES ($1, $2)", workspace_id, name)
+    return workspace_id
+
+
+def test_mark_job_succeeded_is_lease_guarded_and_writes_one_audit_row_per_workspace(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_a = infra_workspace["workspace_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            workspace_b = await _insert_workspace(setup, f"reconcile-mark-succeeded-b-{uuid.uuid4()}")
+        finally:
+            await setup.close()
+
+        try:
+            queue = f"reconcile-mark-{uuid.uuid4().hex[:10]}"
+            async with infra_repository(infra_settings) as repo:
+                # --- lost-lease case: wrong lease_owner writes nothing ---
+                job_id = await repo.enqueue_blob_reconcile(
+                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3
+                )
+                assert job_id is not None
+                claimed = await repo.claim_next_job(lease_owner="owner-a", lease_seconds=60, queue=queue)
+                assert claimed is not None and claimed.job.id == job_id
+
+                lost = await repo.mark_job_succeeded(
+                    job_id,
+                    lease_owner="owner-b",  # wrong owner — lease not held
+                    actor_user_id=SYSTEM_USER_ID,
+                    request_id="r-lost-lease",
+                    audit_events=[AuditEventSpec(workspace_id=workspace_a, action="knowledge.blob_reconcile", after={"released": 1})],
+                )
+                assert lost is False
+
+                conn = await asyncpg.connect(infra_settings.database_url)
+                try:
+                    status = await conn.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id)
+                    assert status == "running", "a lost-lease call must write nothing — status stays running"
+                    audit_count = await conn.fetchval(
+                        "SELECT COUNT(*) FROM audit_events WHERE resource_id = $1", job_id
+                    )
+                    assert audit_count == 0
+                finally:
+                    await conn.close()
+
+                # --- real success, two workspaces touched ---
+                succeeded = await repo.mark_job_succeeded(
+                    job_id,
+                    lease_owner="owner-a",
+                    actor_user_id=SYSTEM_USER_ID,
+                    request_id="r-two-workspaces",
+                    audit_events=[
+                        AuditEventSpec(
+                            workspace_id=workspace_a,
+                            action="knowledge.blob_reconcile",
+                            after={"released": 1, "deleted": 1, "orphaned": 0},
+                        ),
+                        AuditEventSpec(
+                            workspace_id=workspace_b,
+                            action="knowledge.blob_reconcile",
+                            after={"released": 0, "deleted": 0, "orphaned": 2},
+                        ),
+                    ],
+                )
+                assert succeeded is True
+
+                conn = await asyncpg.connect(infra_settings.database_url)
+                try:
+                    status = await conn.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id)
+                    assert status == "succeeded"
+                    rows = await conn.fetch(
+                        "SELECT workspace_id, actor_user_id, action, after, resource_type, resource_id, "
+                        "request_id FROM audit_events WHERE resource_id = $1 ORDER BY workspace_id",
+                        job_id,
+                    )
+                    assert len(rows) == 2, "exactly one audit row per touched workspace"
+                    seen_workspaces = {row["workspace_id"] for row in rows}
+                    assert seen_workspaces == {workspace_a, workspace_b}
+                    for row in rows:
+                        assert row["actor_user_id"] == SYSTEM_USER_ID
+                        assert row["action"] == "knowledge.blob_reconcile"
+                        assert row["resource_type"] == "ingestion_job"
+                        assert row["resource_id"] == job_id
+                        assert row["request_id"] == "r-two-workspaces"
+                finally:
+                    await conn.close()
+
+                # --- empty audit_events: still succeeds, writes zero rows ---
+                job_id_2 = await repo.enqueue_blob_reconcile(
+                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3
+                )
+                assert job_id_2 is not None
+                claimed_2 = await repo.claim_next_job(lease_owner="owner-c", lease_seconds=60, queue=queue)
+                assert claimed_2 is not None and claimed_2.job.id == job_id_2
+                succeeded_2 = await repo.mark_job_succeeded(
+                    job_id_2,
+                    lease_owner="owner-c",
+                    actor_user_id=SYSTEM_USER_ID,
+                    request_id="r-empty",
+                    audit_events=[],
+                )
+                assert succeeded_2 is True
+                conn = await asyncpg.connect(infra_settings.database_url)
+                try:
+                    status_2 = await conn.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id_2)
+                    assert status_2 == "succeeded"
+                    audit_count_2 = await conn.fetchval(
+                        "SELECT COUNT(*) FROM audit_events WHERE resource_id = $1", job_id_2
+                    )
+                    assert audit_count_2 == 0
+                finally:
+                    await conn.close()
+        finally:
+            teardown = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await teardown.execute("DELETE FROM workspaces WHERE id = $1", workspace_b)
+            finally:
+                await teardown.close()
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
 # claim shape: the reconcile queue partition (queue-level claim, not the
 # job-success write — see module docstring)
 # ---------------------------------------------------------------------------
@@ -377,6 +510,169 @@ def test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the
             await conn.close()
 
         await _clear_open_blob_reconcile_jobs(infra_settings.database_url)
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# full path: run_once claims and SUCCEEDS a real blob_reconcile job; and a
+# failing one is marked failed without crashing (source_id IS NULL)
+# ---------------------------------------------------------------------------
+
+
+class _UnusedEmbeddingProvider:
+    """blob_reconcile never embeds anything — this fake exists only to
+    satisfy WorkerDeps' required field; calling it is itself a test
+    failure (a blob_reconcile dispatch that reached embedding would be a
+    real bug)."""
+
+    dimensions = 64
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        raise AssertionError("blob_reconcile must never call the embedding provider")
+
+
+class _BoomBlobStore:
+    """A `BlobStore` whose every method raises — forces `run_blob_reconcile`
+    to fail mid-stage so the failure path (`mark_job_failed` on a
+    `source_id IS NULL` row) is exercised end to end, not just at the
+    dispatch's own defensive RuntimeError."""
+
+    async def delete(self, key: str) -> None:
+        raise RuntimeError("boom: store unavailable")
+
+    async def stat(self, key: str) -> None:
+        raise RuntimeError("boom: store unavailable")
+
+    def open_write(self, key: str):  # pragma: no cover - never reached in this test
+        raise NotImplementedError
+
+    def open_read(self, key: str):  # pragma: no cover - never reached in this test
+        raise NotImplementedError
+
+    async def rename(self, src: str, dst: str) -> None:  # pragma: no cover - never reached in this test
+        raise NotImplementedError
+
+
+def _blob_reconcile_worker_settings(*, queue: str) -> Settings:
+    return Settings(
+        session_secret="a" * 32,
+        environment="test",  # type: ignore[arg-type]
+        knowledge_job_queue=queue,
+        knowledge_job_lease_seconds=3,
+        knowledge_job_heartbeat_seconds=1,
+        knowledge_worker_poll_seconds=0.1,
+        knowledge_blob_orphan_age_seconds=3600,
+    )
+
+
+def test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path: Path
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+    store = LocalBlobStore(str(tmp_path / "blobs"))
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "reconcile-full-path")
+        finally:
+            await setup.close()
+
+        queue = f"reconcile-full-{uuid.uuid4().hex[:10]}"
+
+        async with infra_repository(infra_settings) as repo:
+            stale = await repo.reserve_blob(
+                workspace_id, agent_id, expected_bytes=5, content_type="text/plain", quota_bytes=1_000_000
+            )
+            async with store.open_write(f"{stale.key}.tmp") as writer:
+                await writer.write(b"hello")
+            backdate = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await _backdate_blob(backdate, stale.id, seconds_ago=7200)
+            finally:
+                await backdate.close()
+
+            job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
+            assert job_id is not None
+
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_UnusedEmbeddingProvider(),
+                settings=_blob_reconcile_worker_settings(queue=queue),
+                blob_store=store,
+            )
+            claimed_something = await run_once(deps, lease_owner="w-full-path")
+            assert claimed_something is True
+
+        conn = await asyncpg.connect(infra_settings.database_url)
+        try:
+            status = await conn.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id)
+            assert status == "succeeded"
+            audit_row = await conn.fetchrow(
+                "SELECT workspace_id, actor_user_id, action, after FROM audit_events WHERE resource_id = $1",
+                job_id,
+            )
+            assert audit_row is not None
+            assert audit_row["workspace_id"] == workspace_id
+            assert audit_row["actor_user_id"] == SYSTEM_USER_ID
+            assert audit_row["action"] == "knowledge.blob_reconcile"
+        finally:
+            await conn.close()
+
+    asyncio.run(_run())
+
+
+def test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_and_does_not_crash(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    workspace_id = infra_workspace["workspace_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "reconcile-failure-path")
+        finally:
+            await setup.close()
+
+        queue = f"reconcile-fail-{uuid.uuid4().hex[:10]}"
+
+        async with infra_repository(infra_settings) as repo:
+            stale = await repo.reserve_blob(
+                workspace_id, agent_id, expected_bytes=5, content_type="text/plain", quota_bytes=1_000_000
+            )
+            backdate = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await _backdate_blob(backdate, stale.id, seconds_ago=7200)
+            finally:
+                await backdate.close()
+
+            job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
+            assert job_id is not None
+
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_UnusedEmbeddingProvider(),
+                settings=_blob_reconcile_worker_settings(queue=queue),
+                blob_store=_BoomBlobStore(),  # type: ignore[arg-type]
+            )
+            claimed_something = await run_once(deps, lease_owner="w-boom")
+            assert claimed_something is True, "run_once must return True — a row WAS claimed, even though it failed"
+
+        conn = await asyncpg.connect(infra_settings.database_url)
+        try:
+            status = await conn.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id)
+            assert status == "failed"
+            error = await conn.fetchval("SELECT error FROM ingestion_jobs WHERE id = $1", job_id)
+            failure_kind = await conn.fetchval("SELECT failure_kind FROM ingestion_jobs WHERE id = $1", job_id)
+            assert error is not None
+            assert "boom" not in error, "the persisted error must be the translated message, never raw exception text"
+            assert "Support code:" in error
+            assert failure_kind == "internal"
+            audit_count = await conn.fetchval("SELECT COUNT(*) FROM audit_events WHERE resource_id = $1", job_id)
+            assert audit_count == 0, "a NULL-source failure writes no audit row (no workspace to scope it to)"
+        finally:
+            await conn.close()
 
     asyncio.run(_run())
 
