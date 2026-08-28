@@ -89,6 +89,15 @@ predicted_files:
 - tests/harness/test_migration_immutability.py
 - .harness/learned/repo-model/index.yaml
 - .harness/learned/invariants/INV-KNOW-0001.yaml
+- tests/adapters/test_sanitizer.py
+- tests/adapters/test_chunking_fixed_window.py
+- tests/adapters/test_embedding_deterministic.py
+- tests/adapters/test_ingestion_runner.py
+- tests/api/test_knowledge_config_fields.py
+- tests/api/test_knowledge_failure_injection_config.py
+- tests/invariants/test_provider_adapters_reachable_conform.py
+- src/enterprise_support_agent/adapters/knowledge/__init__.py
+- .harness/learned/invariants/INV-KNOW-0002.yaml
 risk: TASK-0004.risk.yaml
 retrieval:
   experiences:
@@ -143,6 +152,10 @@ gates:
     reviewer:
     implementer:
     ran_at:
+# PROCESS DEVIATION (2026-08-28, group c1): 9f4bca3 (repository.py knowledge
+# methods) landed as one GREEN with no preceding RED commit; its behaviour was
+# proven afterwards by 5a7ce3d's live-DB tests. Recorded, not laundered.
+# Every later repository change in this task gets its RED first.
 commits:
 - 39a5672
 - add9b3f
@@ -157,7 +170,21 @@ commits:
 - 4da37e1
 - 82a7a88
 - 43abc5b
+- e2abbf3
+- 1804d67
+- '9671414'
+- 6c0af28
+- b13ead4
+- da43c97
+- 9f4bca3
+- 166677e
+- 2ba42ac
+- 5a7ce3d
+- 3ce9a0d
+- 45f46c4
+- 3429a4d
+- 44b756e
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T02:40:00Z"
+updated_at: "2026-08-28T03:05:00Z"
