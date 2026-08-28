@@ -420,7 +420,8 @@ surfaces:
     - "knowledge_blobs.state: reserved|written -> deleted; finalized -> orphaned"
     - "workspace_storage.used_bytes -= expected_bytes for each released reservation"
     - "audit_events — knowledge.blob_reconcile {released, deleted, orphaned counts} as the
-      system actor, once per run, in the job-success transaction"
+      system actor, one row per touched workspace (workspace_id is NOT NULL there), in the
+      lease-guarded mark_job_succeeded transaction"
     before: "reserved|written rows of any age; finalized rows with or without their object"
     after: "no reserved|written row older than T keeps a temp object or a reservation; every
       finalized row whose object is missing is orphaned; a second run right after changes

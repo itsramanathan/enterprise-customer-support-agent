@@ -691,7 +691,12 @@ queue partition); the claim statement's join to `knowledge_sources` becomes a
      `orphaned` (the object is never deleted by the reconciler — a
      `finalized` object → deleted is not a transition it owns);
   3. write `knowledge.blob_reconcile` `{released, deleted, orphaned}` as the
-     system actor in the job-success transaction.
+     system actor in the job-success transaction — **one event per touched
+     workspace** (`audit_events.workspace_id` is `NOT NULL`, migration
+     0003; a reconcile spans workspaces), none when nothing was touched.
+     The job-success write is `mark_job_succeeded` (lease-guarded like
+     `mark_job_failed`; `activate_version` remains the only success path
+     for `train`).
   A row younger than the orphan age is never touched, so an in-flight upload
   cannot lose its temp object; `KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS` must
   exceed `KNOWLEDGE_JOB_LEASE_SECONDS` (Settings refuses otherwise).
