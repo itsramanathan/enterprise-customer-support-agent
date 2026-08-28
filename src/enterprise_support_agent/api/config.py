@@ -164,12 +164,16 @@ Env vars:
                            filenames.py::normalise_filename` (out of this module's fence) applies
                            after stripping control characters and collapsing whitespace (default:
                            200). Must be positive.
-  KNOWLEDGE_BLOB_RECONCILE_QUEUE  TASK-0011 (§12.4/§12.8): the queue name a `blob_reconcile` worker
-                           (compose service `reconciler`) is configured with — distinct from
-                           KNOWLEDGE_JOB_QUEUE so the train worker can never claim a reconcile row
-                           (default: "blob_reconcile"). Must be non-empty AND different from
-                           knowledge_job_queue (fail closed), same discipline as
-                           knowledge_job_queue's own emptiness check.
+  KNOWLEDGE_BLOB_RECONCILE_QUEUE  TASK-0011 (§12.4/§12.8): read by ENQUEUERS ONLY (app, scheduler,
+                           the CLI) — the queue name they insert a `blob_reconcile` row into (default:
+                           "blob_reconcile"). A worker process claims from KNOWLEDGE_JOB_QUEUE, never
+                           from this field; the compose `reconciler` service is a plain worker whose
+                           KNOWLEDGE_JOB_QUEUE is set to this value, so the two legitimately coincide
+                           in that one process. Must be non-empty (fail closed), same discipline as
+                           knowledge_job_queue's own emptiness check. (In-task revision 2026-08-28: an
+                           earlier "!= knowledge_job_queue" rule was withdrawn — it made the
+                           reconciler itself unsatisfiable, since ITS OWN KNOWLEDGE_JOB_QUEUE is this
+                           value by design.)
   KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS  TASK-0011 (§12.4/§12.8): how often
                            `knowledge.sync_scheduler` enqueues a `blob_reconcile` row (default:
                            300). Must be positive.
@@ -431,12 +435,15 @@ class Settings(BaseSettings):
         §12.8), same discipline as `_validate_knowledge_job_execution`:
         a non-positive limit/interval has no safe upload/reconciler
         behaviour to fall back to, a quota smaller than the largest
-        single upload could never be satisfied, a reconcile queue equal
-        to the train queue would let the train worker claim reconcile
-        rows (defeating §12.4's queue partition), and an orphan age no
+        single upload could never be satisfied, and an orphan age no
         longer than the job lease could let the reconciler release an
         in-flight upload's reservation out from under a still-live
-        worker lease."""
+        worker lease. (§12.4's queue partition — a train worker never
+        claiming a reconcile row — is enforced by workers claiming from
+        KNOWLEDGE_JOB_QUEUE only, not by any relationship between
+        KNOWLEDGE_JOB_QUEUE and KNOWLEDGE_BLOB_RECONCILE_QUEUE; an
+        earlier equality refusal here was withdrawn 2026-08-28, see
+        KNOWLEDGE_BLOB_RECONCILE_QUEUE's own docstring entry above.)"""
         if self.knowledge_upload_max_bytes <= 0:
             raise ValueError(
                 f"knowledge_upload_max_bytes must be positive, got {self.knowledge_upload_max_bytes!r}"
@@ -458,12 +465,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"knowledge_blob_reconcile_queue must be non-empty, got {self.knowledge_blob_reconcile_queue!r}"
             )
-        if self.knowledge_blob_reconcile_queue == self.knowledge_job_queue:
-            raise ValueError(
-                "knowledge_blob_reconcile_queue must differ from knowledge_job_queue "
-                f"(both are {self.knowledge_blob_reconcile_queue!r}) — a train worker must never be "
-                "able to claim a blob_reconcile row by sharing its queue"
-            )
+        # §12.8 in-task revision (2026-08-28): the original "!=
+        # knowledge_job_queue" rule here was a design error, withdrawn by
+        # the team lead — KNOWLEDGE_BLOB_RECONCILE_QUEUE is read by
+        # ENQUEUERS only (app, scheduler, CLI); a worker process claims
+        # from KNOWLEDGE_JOB_QUEUE, never from this field. The compose
+        # `reconciler` service is a plain worker whose KNOWLEDGE_JOB_QUEUE
+        # happens to equal the reconcile queue value — the two
+        # legitimately coincide in that one process, so refusing equality
+        # here made the reconciler itself unsatisfiable. See
+        # docstring above (KNOWLEDGE_BLOB_RECONCILE_QUEUE) for the current
+        # text.
         if self.knowledge_blob_reconcile_interval_seconds <= 0:
             raise ValueError(
                 "knowledge_blob_reconcile_interval_seconds must be positive, got "
