@@ -18,7 +18,7 @@ id: TASK-0004
 phase: 2
 title: "Knowledge slice 1 — text & Q&A sources, versioned ingestion, atomic activation, retrieval
   preview"
-status: proposed
+status: in-progress
 user_outcome: "Before this slice an agent knows only canned data. After it, a builder can
   add text and Q&A sources to an agent, edit them (each edit is a new immutable source version),
   press Train and watch the ingestion job progress to succeeded or failed with a visible per-source
@@ -70,6 +70,16 @@ predicted_files:
 - e2e/tests/knowledge-cross-tenant.spec.ts
 - docs/specs/phase2-contracts.md
 - ADR/0037-pgvector-reference-retrieval-store-and-ingestion-port.md
+- src/enterprise_support_agent/api/tenancy.py
+- tests/invariants/_discovery.py
+- tests/api/test_auth_malformed_session_payload.py
+- tests/invariants/test_connection_pool_boundary.py
+- tests/api/test_config_pool_size.py
+- tests/invariants/test_pool_size_config_boundary.py
+- tests/api/test_infra_semantics.py
+- tests/api/test_repository_asyncpg.py
+- tests/api/test_seed.py
+- .env.example
 risk: TASK-0004.risk.yaml
 retrieval:
   experiences:
@@ -124,8 +134,15 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+commits:
+- 39a5672
+- add9b3f
+- 247534a
+- 4497b8b
+- 638227c
+- 2c3d5d6
+- eeacb63
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T01:30:00Z"
+updated_at: "2026-08-28T02:05:00Z"
