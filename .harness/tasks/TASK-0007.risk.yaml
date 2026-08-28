@@ -1,0 +1,96 @@
+# TASK-0007.risk.yaml — P2-034 remediation, written at proposal time
+# (2026-08-28). Every proof is null until the RED/GREEN pairs land.
+task: TASK-0007
+
+surfaces:
+- id: compose-published-ports
+  route: "INFRASTRUCTURE — docker-compose.yml `ports:` entries for postgres, redis, app, frontend;
+    .env.example bind-address variables"
+
+  property_framing:
+    property_author: "phase2-defects-planner (fable-5, session b237b9c3)"
+    authored_at: "2026-08-28T06:30:00Z"
+    independent_approver: {}
+    implementation_started_at:
+
+  actors:
+    matrix:
+    - role: local-developer
+      allowed: true
+      expect: "reaches every service on 127.0.0.1 with no configuration"
+    - role: lan-peer
+      allowed: false
+      expect: "cannot reach postgres, redis, the api or the frontend by default"
+    - role: operator-opt-in
+      allowed: true
+      expect: "sets a documented per-service bind variable to widen exposure deliberately"
+    equivalent_verbs: []
+
+  state:
+    persists: []
+    before: "four services published on 0.0.0.0 by omission"
+    after: "four services published on 127.0.0.1 by default; a bind variable per service widens
+      it"
+    illegal_transitions:
+    - published port without host interface -> invariant passes (an interface-less 
+      publish must fail)
+  atomicity:
+    mechanism: "none"
+    midway_failure: "compose validation is static; nothing partial"
+
+  concurrency:
+    contended: []
+    interleavings: []
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: POSTGRES_BIND
+      required: false
+      supplied_by: "operator"
+      on_missing: "127.0.0.1"
+    - env: REDIS_BIND
+      required: false
+      supplied_by: "operator"
+      on_missing: "127.0.0.1"
+    - env: APP_BIND
+      required: false
+      supplied_by: "operator"
+      on_missing: "127.0.0.1"
+    - env: FRONTEND_BIND
+      required: false
+      supplied_by: "operator"
+      on_missing: "127.0.0.1"
+    below_ui_reachable: false
+
+  evidence:
+  - claim: "a local-developer reaches every service on 127.0.0.1 with no configuration: the
+      compose stack comes up and the readiness probe, the e2e preflight and the frontend all
+      answer on loopback"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "a lan-peer cannot reach postgres, redis, the api or the frontend by default —
+      every `ports:` entry in docker-compose.yml names a host interface and the default renders
+      to 127.0.0.1"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "an operator-opt-in bind variable per service widens exposure deliberately and
+      is documented in .env.example; a published port without host interface never lets the
+      invariant passes-check succeed — it fails, with discovery of `ports:` entries asserted
+      non-empty first"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+
+production_impacting: false
+
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"

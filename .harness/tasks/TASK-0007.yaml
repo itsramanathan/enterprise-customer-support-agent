@@ -1,0 +1,71 @@
+# TASK-0007 — P2-034 (release handoff 2026-08-28, "Database and cache ports
+# are exposed on all host interfaces"). Analysis in TASK-0007.analysis.yaml
+# (kind: defect). Siblings: TASK-0006 (P2-033), TASK-0008 (P2-037),
+# TASK-0009 (P2-038). Combined re-gate of all eight tasks at the end.
+id: TASK-0007
+phase: 2
+title: "P2-034 — every published compose port binds an explicit host interface, loopback by
+  default"
+status: proposed
+user_outcome: "A developer who runs `docker compose up` gets Postgres, Redis, the API and
+  the frontend reachable from their own machine only. Exposing any of them to other devices
+  on the network is an explicit, documented operator choice (one variable per service), never
+  the default, and a compose file that publishes a port without naming a host interface fails
+  the test suite."
+contracts_touched:
+- docker-compose.yml published ports (host interface)
+- .env.example (bind-address variables)
+predicted_files:
+- docker-compose.yml
+- .env.example
+- tests/invariants/test_compose_ports_bind_loopback.py
+risk: TASK-0007.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0004
+  - EXP-0006
+  invariants:
+  - INV-QA-0002
+  skills: []
+worktree:
+agent:
+gates:
+  developer_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+  agentic_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
+  browser_qa:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+commits: []
+pr:
+learned: []
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"

@@ -1,0 +1,114 @@
+# Analysis-before-change for TASK-0009 (P2-038). kind: defect -> tier full.
+# Authored 2026-08-28 by the orchestrator (fable-5, session b237b9c3).
+id: TASK-0009
+tier: full
+kind: defect
+why:
+  statement: "The frontend's design layer is a single hand-written BEM stylesheet (frontend/src/app/globals.css,
+    56 selectors) with no mechanism tying a component's classnames to it. Components were
+    written with semantic classnames first and the rules were expected to follow; for the
+    Data sources page (7 components, 31 classnames) none followed, so the page renders as
+    bare list and inputs. The same gap already existed in Phase 1: InstructionsForm (11 classnames),
+    AgentRowActions (3), CreateAgentForm (1), ConfirmDialog (5), EmptyState (1) and the agents
+    list (1) all carry classnames with no rule — 12 files in total. Nothing in lint, typecheck,
+    vitest or the browser suite notices a classname with no selector, because functionality
+    is unaffected."
+  evidence:
+  - "release handoff 2026-08-28, P2-038"
+  - "static scan 2026-08-28: 12 .tsx files under frontend/src with literal className tokens
+    absent from globals.css (data-sources ×5, InstructionsForm, AgentRowActions, CreateAgentForm,
+    ConfirmDialog, EmptyState, agents/page.tsx, build/instructions/page.tsx)"
+  - "frontend/src/app/globals.css: 0 selectors matching data-sources|source-card|sources-board|retrieval-preview|source-form"
+  reproduction: "tests/invariants/test_frontend_classnames_have_rules.py::test_every_literal_classname_resolves_to_a_globals_css_rule"
+class: "Names without implementations: an identifier that a consumer relies on (a classname
+  the markup wears) can be introduced without the definition it refers to (a rule in the stylesheet),
+  and no check binds the two. Instances today: 12 files of unstyled classnames. The same shape
+  as fix 16's placeholder detection and the discovery-vs-declaration invariants — a reference
+  is only as real as the thing that resolves it."
+impact:
+  sites:
+  - path: frontend/src/app/globals.css
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/components/states/ConfirmDialog.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/components/states/EmptyState.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/InstructionsForm.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/page.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/AgentRowActions.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/CreateAgentForm.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/page.tsx
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_frontend_classnames_have_rules.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/_frontend_discovery.py
+    role: sibling
+    in_scope: true
+  - path: e2e/tests/knowledge-sources.spec.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/components/states/LoadingState.tsx
+    role: sibling
+    in_scope: false
+    reason: "already styled (state-panel rules exist); listed because the data sources page
+      must reuse it for its loading state rather than invent a new one"
+  contracts: []
+  invariants_affected:
+  - INV-QA-0001 (browser coverage of data-rendering pages — the styled states are proven
+    headed)
+  adrs:
+  - none governs the frontend design layer — recorded as a decision, not an omission; 
+    ADR 0036 (reproducible deployment) referenced only for the compose frontend image 
+    rebuild step
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Bind names to implementations mechanically and then fill every gap: (1) RED — an
+  invariant that discovers every literal `className=\"...\"` token under frontend/src (asserts
+  non-empty; clsx/template-literal classnames excluded by stated rule), parses globals.css
+  selectors, and fails listing every unresolved token — 12 files today; (2) GREEN — rules
+  for the Data sources components covering hierarchy, spacing, loading/empty/success/failure/
+  disabled states, visible focus, and a narrow-viewport layout, plus rules for the pre-existing
+  unstyled Phase 1 classnames, all on the existing BEM/state-panel vocabulary (no new UI library);
+  (3) headed proof with screenshots at 1280px and 390px for each state, keyboard focus visible,
+  viewer layout intact. No allowlist: the invariant passes because the gaps are filled, not
+  because they are excused."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"

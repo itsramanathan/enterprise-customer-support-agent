@@ -1,0 +1,88 @@
+# TASK-0009.risk.yaml — P2-038 remediation, written at proposal time
+# (2026-08-28). Every proof is null until the RED/GREEN pairs land.
+task: TASK-0009
+
+surfaces:
+- id: frontend-design-layer-coverage
+  route: "UI — frontend/src/app/globals.css rules for every className used under frontend/src;
+    Build > Data sources components (SourcesBoard, SourceCard, SourceForm, RetrievalPreviewPanel,
+    ConfirmDialog) and the pre-existing unstyled Phase 1 components"
+
+  property_framing:
+    property_author: "phase2-defects-planner (fable-5, session b237b9c3)"
+    authored_at: "2026-08-28T06:30:00Z"
+    independent_approver: {}
+    implementation_started_at:
+
+  actors:
+    matrix:
+    - role: builder
+      allowed: true
+      expect: "sees a finished data sources interface in every state on desktop and narrow
+        viewports"
+    - role: keyboard-user
+      allowed: true
+      expect: "sees visible focus on every interactive element and can complete the disable
+        journey"
+    - role: viewer
+      allowed: true
+      expect: "sees the same layout with mutating controls absent, not blank gaps"
+    equivalent_verbs: []
+
+  state:
+    persists: []
+    before: "12 files carry classnames with no rule; the data sources page renders unstyled"
+    after: "every literal className under frontend/src resolves to a rule; states covered"
+    illegal_transitions:
+    - classname without rule -> invariant passes (a literal className with no selector 
+      must fail)
+  atomicity:
+    mechanism: "none"
+    midway_failure: "CSS is static; nothing partial"
+
+  concurrency:
+    contended: []
+    interleavings: []
+    accepted_race:
+
+  trust:
+    inputs: []
+    below_ui_reachable: false
+
+  evidence:
+  - claim: "a builder sees a finished data sources interface in every state on desktop and
+      narrow viewports — loading, empty, staged, active, failed (readable error + support
+      code), disabled — proven headed with screenshots at 1280px and 390px"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "a keyboard-user sees visible focus on every interactive element and can complete
+      the disable journey; a viewer sees the same layout with mutating controls absent, not
+      blank gaps"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "every literal className under frontend/src resolves to a rule in globals.css —
+      a classname without rule never lets the invariant passes-check succeed, it fails; discovery
+      asserted non-empty; clsx and template literals excluded by stated rule"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "the pre-existing unstyled classnames (InstructionsForm, AgentRowActions, CreateAgentForm,
+      ConfirmDialog, EmptyState, agents list) are styled in the same task, not allowlisted"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+
+production_impacting: false
+
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"

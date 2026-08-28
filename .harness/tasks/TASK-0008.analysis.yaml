@@ -1,0 +1,83 @@
+# Analysis-before-change for TASK-0008 (P2-037). kind: defect -> tier full.
+# Authored 2026-08-28 by the orchestrator (fable-5, session b237b9c3).
+id: TASK-0008
+tier: full
+kind: defect
+why:
+  statement: "InlineIngestionRunner converts any pipeline exception to the job's user-visible
+    error with `_user_visible_error(exc)` = str(exc)[:500]. That satisfies the contract's
+    'never a traceback' rule but passes raw internal text through the service boundary: the
+    injected-failure exception was constructed with the message 'KNOWLEDGE_INGESTION_FAILURE_INJECTION=true',
+    so the env-var name reached the UI; a provider or database exception would surface its
+    own internals the same way. There is no translation table, no support code, and the exception
+    is not logged with the request id, so the user gets the diagnostic and the operator gets
+    nothing."
+  evidence:
+  - "release handoff 2026-08-28, P2-037"
+  - "adapters/knowledge/ingestion_runner.py:101 _user_visible_error returns str(exc).strip()[:500]"
+  - "adapters/knowledge/ingestion_runner.py:125 IngestionFailureInjected('KNOWLEDGE_INGESTION_FAILURE_INJECTION=true')"
+  - "api/errors.py logs unhandled HTTP exceptions with the request id; the runner's caught
+    exceptions are never logged"
+  reproduction: "tests/adapters/test_ingestion_runner.py::test_failed_job_error_is_a_translated_message_with_support_code_never_raw_exception_text"
+class: "Raw exception text crossing a user-facing boundary. Any place that stores or returns
+  str(exc) to a client is an instance: the ingestion runner today; the HTTP error envelope
+  is the existing correct counter-example (api/errors.py translates and logs), which this
+  task extends to persisted job errors. The fix is a closed translation table at the boundary
+  plus structured logging keyed by request id, enforced by a static check over every mark_job_failed
+  call site — not a filter for the one string that was observed."
+impact:
+  sites:
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/errors.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: sibling
+    in_scope: true
+  - path: tests/adapters/test_ingestion_runner.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_job_errors_are_translated.py
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-activation.spec.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.ts
+    role: sibling
+    in_scope: false
+    reason: "the frontend renders latest_job.error verbatim by design; the boundary that must
+      translate is the service, not the client — no client-side filtering (handoff guardrail)"
+  - path: src/enterprise_support_agent/api/errors.py
+    role: sibling
+    in_scope: false
+    reason: "already the correct pattern for HTTP errors (translated envelope + logged diagnostic);
+      referenced as the model, not changed"
+  contracts:
+  - docs/specs/phase2-contracts.md §1 IngestionJob.error — shape unchanged; content 
+    policy tightened (recorded as a dated amendment, no migration)
+  invariants_affected:
+  - INV-KNOW-0002 (runner failure handling — the translator sits inside the single 
+    catch)
+  - INV-SEC-0001 (no secrets/internals in user-facing output)
+  adrs:
+  - ADR 0037 (inline runner) — referenced, not edited
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Introduce adapters/knowledge/errors.py: a closed enum of failure kinds (injected_failure,
+  provider_unavailable, content_unprocessable, activation_lost, internal) each with a fixed
+  user sentence + next step, and `translate(exc, request_id) -> str` that maps exception types
+  to kinds (default: internal) and appends 'Support code: <request_id>'. The runner logs `logger.exception`
+  with the request id at the single catch and persists only the translated text. A static
+  invariant discovers every `mark_job_failed(` call site in src/ (non-empty), refuses any
+  whose `error=` argument is not a `translate(...)` call. The e2e transport-failure journey
+  re-asserts against the translated text. RED first for each."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"

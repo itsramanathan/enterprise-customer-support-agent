@@ -1,0 +1,83 @@
+# TASK-0009 — P2-038 (release handoff 2026-08-28, "Data Sources functionality
+# lacks an applied visual styling layer"). Analysis in TASK-0009.analysis.yaml
+# (kind: defect). The blast radius is wider than the handoff names: 12 files
+# carry classnames with no rule (see analysis.why). Siblings: TASK-0006/7/8.
+id: TASK-0009
+phase: 2
+title: "P2-038 — every semantic classname in the frontend has an applied rule; Data sources
+  gets its full state coverage on the shared design layer"
+status: proposed
+user_outcome: "A builder opening Build → Data sources sees a finished, scannable interface
+  — hierarchy between list, card, form and preview; readable status and error presentation;
+  loading, empty, success, failure and disabled states; visible focus; usable on a narrow
+  window. No page in the app can ship a classname that has no style, because the suite fails
+  on it."
+contracts_touched:
+- frontend design layer (globals.css) — additive
+predicted_files:
+- frontend/src/app/globals.css
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+- frontend/src/components/states/ConfirmDialog.tsx
+- frontend/src/components/states/EmptyState.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/InstructionsForm.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/instructions/page.tsx
+- frontend/src/app/(dashboard)/agents/AgentRowActions.tsx
+- frontend/src/app/(dashboard)/agents/CreateAgentForm.tsx
+- frontend/src/app/(dashboard)/agents/page.tsx
+- tests/invariants/test_frontend_classnames_have_rules.py
+- tests/invariants/_frontend_discovery.py
+- e2e/tests/knowledge-sources.spec.ts
+risk: TASK-0009.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0006
+  invariants:
+  - INV-QA-0001
+  skills:
+  - verify-a-user-outcome
+worktree:
+agent:
+gates:
+  developer_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+  agentic_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
+  browser_qa:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+commits: []
+pr:
+learned: []
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"
