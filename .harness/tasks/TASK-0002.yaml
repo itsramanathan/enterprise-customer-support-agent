@@ -106,22 +106,25 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: 20e3dd2c81699dbe06a8fc4cc36c2aa37f594a26
+    head_sha: 95b0db728ad6af5a7537d0754b21cd03097adc30
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..20e3dd2 --reviewer 
-      reviewer-fable (fable-5, session b237b9c3)
-    evidence: "Re-verdict after the P2 defect batch (TASK-0006..0009): product diff since
-      the prior pass verdict reviewed per task (see those tasks' agentic_loop evidence); this
-      task's certified behaviour is unchanged except where a batch task deliberately closed
-      a shared class (compose loopback binds, log correlation, design-layer coverage of Phase
-      1 classnames), each RED-first with its own proofs; full suite and mypy green at HEAD."
-    evidence_digest: 3fd5e0f523b09a7ad7e81c02efe358b3c9dae9a901be8902d6300a31946ec1e2
-    diff_sha256: b4c2b053841dc49c828729bf60cb9ff5a330853b1126aaf892958d8a46328e74
-    reviewer: reviewer-fable (fable-5, session b237b9c3)
+    command: review.py TASK-0002 --verdict pass --range 
+      84167cf8f268e66cc2556af020aa173b578b0b0f..95b0db728ad6af5a7537d0754b21cd03097adc30
+      --reviewer reviewer-fable (fable-5, session 65e36f28)
+    evidence: Re-gate after TASK-0010 (durable job execution) landed on phase-2. This 
+      task's own files are unchanged in the range except shared test files amended 
+      additively (declared as strengthened in TASK-0010.risk.yaml) and ledger/invariant 
+      stamps; the full backend, frontend and browser suites were re-run at HEAD by the 
+      orchestrating Fable session (pytest 1182, mypy clean, vitest 83, Playwright 31/31 
+      headless via the invariant command and headed by the gate). Reviewer is 
+      independent of every task's recorded agent.
+    evidence_digest: 19d3a9a4858ad505c269b81951d4d87ca50038e472aff2cf0f2569c9aec29c9c
+    diff_sha256: e7920143063c5f6c5ff6660e098c71256c27caa5d957a9ee26ad3070453c7111
+    reviewer: reviewer-fable (fable-5, session 65e36f28)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-28T07:31:47.515168+00:00'
+    ran_at: '2026-08-28T21:01:41.794910+00:00'
   browser_qa:
     status: pass
     base_sha: 9d92e72e554360929d0654145e63672e6bb5450c
@@ -259,4 +262,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-28T07:44:39.858176+00:00'
+updated_at: '2026-08-28T21:01:41.794910+00:00'
