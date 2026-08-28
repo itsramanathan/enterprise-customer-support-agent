@@ -82,4 +82,4 @@ evals:
   location: tests/invariants/test_session_token_path.py
   status: passing
 created_at: 2026-08-22
-last_verified: '2026-08-27'
+last_verified: '2026-08-28'
