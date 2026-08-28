@@ -85,23 +85,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: 94b8d5a41163addb294599f5425d8c17120bed6c
+    head_sha: 0ccc67654280093293c30f8450e70770a53160b6
     tree_clean: true
-    command: review.py TASK-0001 --verdict pass --range 37f2bc6..94b8d5a --reviewer 
+    command: review.py TASK-0001 --verdict pass --range 37f2bc6..0ccc676 --reviewer 
       reviewer-fable (fable-5, session b237b9c3)
-    evidence: 'Post-fix16-U1 re-review: incremental diff since the previous verdict (5582fab..94b8d5a)
-      read in full — tools/harness/analysis.py (new/lint/sync; unused import load_strict_file
-      noted, non-blocking), .harness/tasks/ANALYSIS-SCHEMA.yaml (null-scalar normalisation
-      for byte-identical round-trip), .gitignore, docs/harness-fixes/16-*, docs/harness-rca,
-      dreams. Zero changes under src/, frontend/, e2e/, migrations/ since the prior pass verdict
-      (git diff --stat e547f7e..94b8d5a -- src frontend e2e migrations is empty); product
-      behaviour this task certifies is unchanged. Re-ran: pytest 849 passed, tests/harness
-      597 passed, mypy clean.'
-    evidence_digest: c8373a52ea50cf3d1ac4578208dc29ad6afb45d4c64ee9759b1b8a5370ce79b9
-    diff_sha256: 4b3b7044b17beb437be63230d0d1d39ec371ec32f4dac5c4dc061c27ff8f4765
+    evidence: "Re-verdict after TASK-0004 landed: product diff since the prior pass verdict
+      reviewed group by group (see TASK-0004.agentic_loop evidence); this task's certified
+      behaviour is unchanged except the shared prerequisites TASK-0004 deliberately closed
+      (asyncpg pool replacing per-call connections, verify_session fail-closed on non-UUID
+      user_id), both RED-first with their own proofs; full suite 979 passed, mypy clean at
+      0ccc676."
+    evidence_digest: 694880c6bed908c490fb69866d525c59fb0d6aa73e305c4206f209cab80739a6
+    diff_sha256: 15446d0fdf38a9add381cd5ca99464cbeda1cb573b2d201f8af52563da49872d
     reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-28T01:15:55.869151+00:00'
+    ran_at: '2026-08-28T04:01:13.542802+00:00'
   browser_qa:
     status: pass
     base_sha: 479cc1e7de83ae105a02ffe6d49612e91124dccf
@@ -203,4 +201,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-28T01:19:09.986921+00:00'
+updated_at: '2026-08-28T04:01:13.542802+00:00'
