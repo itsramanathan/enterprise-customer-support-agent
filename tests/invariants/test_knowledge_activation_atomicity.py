@@ -105,6 +105,67 @@ def _literal_used_only_by_activate_version(literal: str) -> bool:
     return referencing_methods == ["activate_version"]
 
 
+# --- TASK-0010 group (d): both hosts reach stages ONLY through run_claimed_job ---
+#
+# `activate_version` being the sole writer (above) is necessary but not
+# sufficient: a host could still call `stage_chunks`/`copy_chunks`/
+# `activate_version`/`embed`/`chunk` directly, bypassing
+# `ingestion_pipeline.run_claimed_job` entirely, and this file's own
+# discovery walks all of `src/` (including `knowledge/` and
+# `adapters/knowledge/ingestion_pipeline.py`) so such a call would still
+# be found by the scan above if it touched `active_version_id` — but a
+# direct `stage_chunks`/`embed`/`chunk` call wouldn't necessarily touch
+# that column at all. `tests/adapters/test_ingestion_runner.py::
+# test_runner_module_hosts_no_stage_logic_directly` already proves this
+# for `ingestion_runner.py`; the check below extends the SAME rule to
+# `ingestion_worker.py`, the durable worker's own host module.
+
+_INGESTION_WORKER_PATH = SRC_ROOT / "enterprise_support_agent" / "knowledge" / "ingestion_worker.py"
+_FORBIDDEN_STAGE_CALL_NAMES = {"stage_chunks", "copy_chunks", "activate_version", "embed", "chunk"}
+
+
+def _forbidden_stage_calls(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return [
+        f"{path.name}:{node.lineno}: .{node.func.attr}(...)"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _FORBIDDEN_STAGE_CALL_NAMES
+    ]
+
+
+def test_ingestion_worker_hosts_no_stage_logic_directly() -> None:
+    """structural-only: an AST walk over ingestion_worker.py, mirroring
+    tests/adapters/test_ingestion_runner.py's identical check for
+    ingestion_runner.py — `run_claimed_job(...)` itself IS the allowed
+    call; every stage call belongs in ingestion_pipeline.py alone."""
+    violations = _forbidden_stage_calls(_INGESTION_WORKER_PATH)
+    assert not violations, (
+        "ingestion_worker.py must host no stage logic directly — every stage call belongs in "
+        f"ingestion_pipeline.py; violations: {violations}"
+    )
+
+
+def test_a_direct_stage_call_in_a_host_module_is_detected_red() -> None:
+    """RED-case fixture — a synthetic host module, never the real
+    ingestion_worker.py."""
+    source = (
+        "class _FixtureWorker:\n"
+        "    async def run_once(self, deps):\n"
+        "        await deps.repository.stage_chunks(1, [])\n"
+    )
+    tree = ast.parse(source)
+    hits = [
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _FORBIDDEN_STAGE_CALL_NAMES
+    ]
+    assert hits, "fixture must actually contain a forbidden stage call for this test to mean anything"
+
+
 def test_a_second_writer_of_active_version_id_is_detected_red() -> None:
     """RED-case fixture — a synthetic file, never the real repository."""
     source = '''

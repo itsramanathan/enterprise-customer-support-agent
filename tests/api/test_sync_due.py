@@ -4,13 +4,12 @@ enqueue-only CLI/scheduler pair that turns "what's due" into a queued
 `ingestion_jobs` row without ever importing, let alone running, stage
 code.
 
-Offline (static + pure-function): neither module imports
-`ingestion_pipeline`, `ingestion_runner`, or any `embedding_*`/
-`chunking_*` module (AST over import statements — the same "no stage
-code" claim §11.4 makes for `enqueue_due_source_syncs` itself, now
-checked at the CLI/scheduler layer too); `sync_scheduler.seconds_until_next`
-covers the four shapes a daily due-at check needs (later today, already
-passed, exact-second coincidence, midnight wrap).
+Offline (pure-function): `sync_scheduler.seconds_until_next` covers the
+four shapes a daily due-at check needs (later today, already passed,
+exact-second coincidence, midnight wrap). The "neither module imports
+stage code" claim itself moved to `tests/invariants/
+test_knowledge_api_never_executes_jobs.py` (TASK-0010 group (d)) — one
+home for that check, not a copy in each layer.
 
 Infra (`@pytest.mark.infra`, real compose Postgres): `sync_due.enqueue_due`
 against fixture sources (due / not due / disabled source / schedule
@@ -23,7 +22,6 @@ default queue) can never consume this test's fixture rows.
 """
 from __future__ import annotations
 
-import ast
 import os
 import subprocess
 import sys
@@ -43,36 +41,6 @@ from enterprise_support_agent.knowledge.sync_scheduler import seconds_until_next
 from .conftest import infra_repository
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FORBIDDEN_MODULE_PREFIXES = ("ingestion_pipeline", "ingestion_runner", "embedding_", "chunking_")
-
-
-def _imported_module_names(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                names.add(alias.name.split(".")[-1])
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.add(node.module.split(".")[-1])
-            for alias in node.names:
-                names.add(alias.name)
-    return names
-
-
-@pytest.mark.parametrize(
-    "module_path",
-    [
-        "src/enterprise_support_agent/knowledge/sync_due.py",
-        "src/enterprise_support_agent/knowledge/sync_scheduler.py",
-    ],
-)
-def test_module_imports_no_stage_code(module_path: str) -> None:
-    imported = _imported_module_names(REPO_ROOT / module_path)
-    for name in imported:
-        assert not name.startswith(FORBIDDEN_MODULE_PREFIXES), (
-            f"{module_path} imports {name!r} — sync_due/sync_scheduler must never import stage code"
-        )
 
 
 # --- seconds_until_next --------------------------------------------------

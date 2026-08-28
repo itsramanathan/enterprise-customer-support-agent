@@ -14,7 +14,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.invariants._discovery import discover_persistent_entities, discover_provider_adapters
+from tests.invariants._discovery import (
+    discover_persistent_entities,
+    discover_provider_adapters,
+    discover_queue_consumers,
+)
 
 
 def _write(root: Path, rel: str, content: str) -> None:
@@ -144,6 +148,60 @@ def test_persistent_entities_discovery_is_non_vacuous_against_the_real_repo() ->
     repo_root = Path(__file__).resolve().parents[2]
     discovered = discover_persistent_entities(repo_root)
     assert discovered, "migrations create tables via raw SQL but discover_persistent_entities found none"
+
+
+# --- queue_consumers: Postgres-table consumer (fix 10d) ---------------------
+#
+# TASK-0010 group (d): `claim_next_job`'s `FOR UPDATE SKIP LOCKED` (`api/
+# repository.py`) is a queue consumer that uses a table as the queue
+# instead of a broker — the rule was blind to it the same way fix 02b's
+# two rules above were blind to this repo's actual shape.
+
+
+def test_skip_locked_call_site_is_discovered_as_a_queue_consumer(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/api/repository.py",
+        "async def claim(self, connection):\n"
+        "    await connection.fetchrow(\n"
+        "        'SELECT id FROM ingestion_jobs FOR UPDATE SKIP LOCKED LIMIT 1'\n"
+        "    )\n",
+    )
+    discovered = discover_queue_consumers(tmp_path)
+    assert any(d.category == "queue_consumers" and "SKIP LOCKED" in d.identifier for d in discovered)
+
+
+def test_skip_locked_mentioned_only_in_a_module_docstring_is_not_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/api/repository.py",
+        '"""This module claims rows using FOR UPDATE SKIP LOCKED."""\n'
+        "async def claim(self, connection):\n"
+        "    pass\n",
+    )
+    discovered = discover_queue_consumers(tmp_path)
+    assert not any("SKIP LOCKED" in d.identifier for d in discovered)
+
+
+def test_skip_locked_mentioned_only_in_a_function_docstring_is_not_discovered(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/enterprise_support_agent/api/repository.py",
+        "async def claim(self, connection):\n"
+        '    """Claims a row via FOR UPDATE SKIP LOCKED."""\n'
+        "    pass\n",
+    )
+    discovered = discover_queue_consumers(tmp_path)
+    assert not any("SKIP LOCKED" in d.identifier for d in discovered)
+
+
+def test_queue_consumers_discovery_is_non_vacuous_against_the_real_repo() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    discovered = discover_queue_consumers(repo_root)
+    assert discovered, (
+        "api/repository.py's claim_next_job uses FOR UPDATE SKIP LOCKED but "
+        "discover_queue_consumers found none"
+    )
 
 
 def test_persistent_entities_finds_all_real_tables() -> None:
