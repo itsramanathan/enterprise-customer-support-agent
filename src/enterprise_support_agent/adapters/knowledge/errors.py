@@ -1,0 +1,134 @@
+"""Closed error-translation table for ingestion failures (P2-037 /
+TASK-0008; `.harness/tasks/TASK-0008.analysis.yaml`). Extends the pattern
+`api/errors.py` already uses for HTTP errors (translated envelope kept
+separate from the diagnostic, which goes only to the logger) to the
+persisted `IngestionJob.error` field: `InlineIngestionRunner.run()`'s
+single catch (`adapters/knowledge/ingestion_runner.py`) must never store
+`str(exc)` — an internal message (an env var name, an exception class, a
+DSN, a traceback) reaching a builder's screen is exactly the class of bug
+this closes (docs/specs/phase2-contracts.md §1/§2: `IngestionJob.error`
+is "user-visible; never a stack trace").
+
+`classify` maps an exception to one of a CLOSED set of `IngestionFailureKind`s by type,
+defaulting to `internal` for anything unrecognized — never by inspecting
+`str(exc)`, which is exactly the raw text this module exists to keep out
+of the persisted error. The activation-lost path does not raise an
+exception at all (it is a `bool` return from `activate_version`'s CAS),
+so the runner passes its `IngestionFailureKind` directly to `translate`
+rather than an exception to guess from.
+
+`translate` is the ONE entry point every `mark_job_failed(error=...)`
+call site must use — `tests/invariants/test_job_errors_are_translated.py`
+statically enforces this over every call site in `src/`, so a future
+pipeline stage that stores `str(exc)` directly fails the build rather
+than reintroducing this class of bug.
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+# Plain string tags, not `enum.Enum` — same convention `api/errors.py`
+# already uses for `AppError.code` ("bad_request", "forbidden", ...):
+# a closed, typed set of stable identifiers without pulling in Enum
+# machinery this codebase doesn't otherwise use for this kind of value.
+_Kind = Literal["injected_failure", "provider_unavailable", "content_unprocessable", "activation_lost", "internal"]
+
+
+class IngestionFailureKind:
+    """Namespace of the closed set of `_Kind` string tags, for dotted
+    access (`IngestionFailureKind.ACTIVATION_LOST`) the same way callers
+    already reach for `AppError` subclasses' `.code`."""
+
+    INJECTED_FAILURE: _Kind = "injected_failure"
+    PROVIDER_UNAVAILABLE: _Kind = "provider_unavailable"
+    CONTENT_UNPROCESSABLE: _Kind = "content_unprocessable"
+    ACTIVATION_LOST: _Kind = "activation_lost"
+    INTERNAL: _Kind = "internal"
+
+
+class IngestionFailureInjected(RuntimeError):
+    """Raised deliberately when `InlineIngestionRunner` is constructed
+    with `fail_injected=True` (wired from `Settings.
+    knowledge_ingestion_failure_injection`, refused outside
+    `ENVIRONMENT=development|test` at `Settings` construction — see
+    `api/config.py`'s module docstring). Caught by `run()` the same as
+    any other pipeline-stage failure: this is the injectable seam a
+    transport-failure journey (§10) selects, not a special code path.
+    Lives here (not in `ingestion_runner.py`) so `errors.classify` can
+    `isinstance`-check it without an import cycle; re-exported from
+    `ingestion_runner` for the existing call sites that raise it."""
+
+
+class EmbeddingProviderError(RuntimeError):
+    """Raised by an `EmbeddingProvider` adapter (or its selection) when
+    the embedding backend itself is unreachable or fails — distinct from
+    a programming error in this codebase, so `classify` can map it to
+    `provider_unavailable` instead of falling through to the generic
+    `internal` message. Adapters that can genuinely fail against a real
+    backend should raise this (or a subclass) rather than a bare
+    `RuntimeError`."""
+
+
+class ContentUnprocessableError(ValueError):
+    """Raised by a `ChunkingStrategy` (or another content-parsing stage)
+    when the source content itself cannot be turned into chunks —
+    distinct from an internal `ValueError` (e.g. "no such source", "no
+    such source version"), which is a program/data-integrity bug rather
+    than a content problem, so `classify` does not treat `ValueError`
+    itself as a signal."""
+
+
+# One "what happened" sentence + one "what to do next" sentence, written
+# for a builder (no jargon: no exception names, no env var names, no
+# internal component names). CLOSED set — every kind above has exactly
+# one entry; `translate`/`translate_kind` append "Support code: <request
+# id>" so an operator can find the matching log line (§8).
+USER_MESSAGES: dict[_Kind, str] = {
+    IngestionFailureKind.INJECTED_FAILURE: (
+        "This training run was stopped by a simulated failure for testing. "
+        "No changes were made — you can try training again."
+    ),
+    IngestionFailureKind.PROVIDER_UNAVAILABLE: (
+        "The service that turns your content into searchable knowledge was unavailable "
+        "during training. Wait a moment and try training again."
+    ),
+    IngestionFailureKind.CONTENT_UNPROCESSABLE: (
+        "This source's content could not be processed for training. "
+        "Check the content, then edit it and try training again."
+    ),
+    IngestionFailureKind.ACTIVATION_LOST: (
+        "Training finished, but the previous version changed before this one could take over. "
+        "Try training again."
+    ),
+    IngestionFailureKind.INTERNAL: (
+        "Something went wrong while training this source. "
+        "Try again, and contact support if it keeps happening."
+    ),
+}
+
+
+def classify(exc: BaseException) -> _Kind:
+    """Type-based dispatch only — never inspects `str(exc)`. Anything not
+    recognized here is `internal`, which is always safe (it names
+    nothing about the failure)."""
+    if isinstance(exc, IngestionFailureInjected):
+        return IngestionFailureKind.INJECTED_FAILURE
+    if isinstance(exc, EmbeddingProviderError):
+        return IngestionFailureKind.PROVIDER_UNAVAILABLE
+    if isinstance(exc, ContentUnprocessableError):
+        return IngestionFailureKind.CONTENT_UNPROCESSABLE
+    return IngestionFailureKind.INTERNAL
+
+
+def translate(exc_or_kind: BaseException | _Kind, request_id: str) -> str:
+    """The persisted `IngestionJob.error` text — the ONE function every
+    `mark_job_failed(error=...)` call site must route through (enforced
+    statically, see module docstring). Accepts either an exception
+    (classified via `classify`, for the runner's single catch) or one of
+    `IngestionFailureKind`'s string tags directly (for the
+    activation-lost branch, which has no exception to classify). Always
+    ends with "Support code: <request_id>" so an operator can find the
+    matching `logger.exception(..., extra={"request_id": request_id})`
+    line."""
+    kind = exc_or_kind if isinstance(exc_or_kind, str) else classify(exc_or_kind)
+    return f"{USER_MESSAGES[kind]} Support code: {request_id}"

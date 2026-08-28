@@ -26,6 +26,7 @@ from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import (
 from enterprise_support_agent.adapters.knowledge.embedding_deterministic import (
     DeterministicEmbeddingProvider,
 )
+from enterprise_support_agent.adapters.knowledge.errors import USER_MESSAGES, IngestionFailureKind
 from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
@@ -226,7 +227,12 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
             assert statuses == ["failed", "succeeded"], f"expected one winner one loser, got {results!r}"
 
             loser = next(r for r in results if r.status == "failed")
-            assert loser.error == "activation lost"
+            # TASK-0008 (P2-037): persisted error is now the translated
+            # activation-lost sentence + support code (the loser's own
+            # request id, "r-x" or "r-y" — whichever runner lost the race).
+            assert loser.error is not None
+            assert loser.error.startswith(USER_MESSAGES[IngestionFailureKind.ACTIVATION_LOST])
+            assert loser.error.endswith("Support code: r-x") or loser.error.endswith("Support code: r-y")
 
             winner_version_id = version_x.id if next(r for r in results if r.status == "succeeded").source_version_id == version_x.id else version_y.id
 
@@ -419,7 +425,7 @@ def test_train_and_disable_race_activation_loses(
             )
             final = await runner.run(job.id)
             assert final.status == "failed"
-            assert final.error == "activation lost"
+            assert final.error == f"{USER_MESSAGES[IngestionFailureKind.ACTIVATION_LOST]} Support code: r-run"
 
             after = await repo.get_source(workspace_id, agent_id, source.id)
             assert after is not None

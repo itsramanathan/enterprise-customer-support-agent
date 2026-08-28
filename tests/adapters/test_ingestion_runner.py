@@ -13,15 +13,27 @@ made to do on demand.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass, field
 
 import pytest
 
+from enterprise_support_agent.adapters.knowledge.errors import (
+    USER_MESSAGES,
+    ContentUnprocessableError,
+    EmbeddingProviderError,
+    IngestionFailureKind,
+)
 from enterprise_support_agent.adapters.knowledge.ingestion_runner import (
     InlineIngestionRunner,
 )
 from enterprise_support_agent.domain.knowledge import ChunkingOptions
+
+# Never allowed in a persisted job error, regardless of failure class —
+# the class of bug this task closes (raw internal text crossing the
+# service boundary).
+_FORBIDDEN_SUBSTRINGS = ("KNOWLEDGE_", "Traceback", "postgresql://")
 
 WORKSPACE_ID = uuid.uuid4()
 AGENT_ID = uuid.uuid4()
@@ -211,7 +223,9 @@ def test_activation_lost_marks_job_failed_with_activation_lost_message() -> None
 
     asyncio.run(runner.run(repo.job.id))
 
-    assert repo.failed_calls == ["activation lost"]
+    assert repo.failed_calls == [
+        f"{USER_MESSAGES[IngestionFailureKind.ACTIVATION_LOST]} Support code: req-1"
+    ]
     assert repo.job.status == "failed"
 
 
@@ -222,13 +236,15 @@ def test_embedding_provider_failure_marks_job_failed_with_user_visible_message()
         dimensions = 4
 
         async def embed(self, texts: list[str]) -> list[list[float]]:
-            raise RuntimeError("embedding backend unreachable")
+            raise EmbeddingProviderError("embedding backend unreachable: connection refused")
 
     runner = _runner(repo, _RaisingEmbedder())  # type: ignore[arg-type]
 
     asyncio.run(runner.run(repo.job.id))
 
-    assert repo.failed_calls == ["embedding backend unreachable"]
+    assert repo.failed_calls == [
+        f"{USER_MESSAGES[IngestionFailureKind.PROVIDER_UNAVAILABLE]} Support code: req-1"
+    ]
     assert repo.job.status == "failed"
     assert not repo.activate_calls
 
@@ -239,13 +255,42 @@ def test_failure_injected_flag_fails_the_job_without_touching_activation() -> No
 
     asyncio.run(runner.run(repo.job.id))
 
-    assert repo.failed_calls
+    assert repo.failed_calls == [
+        f"{USER_MESSAGES[IngestionFailureKind.INJECTED_FAILURE]} Support code: req-1"
+    ]
     assert repo.job.status == "failed"
     assert not repo.activate_calls
     assert not repo.staged_chunks
 
 
-def test_error_message_is_never_empty_even_for_a_blank_exception_message() -> None:
+def test_unprocessable_content_marks_job_failed_with_content_unprocessable_message() -> None:
+    repo = _fresh_repo()
+
+    class _RaisingChunker:
+        def chunk(self, text: str, options: ChunkingOptions) -> list[str]:
+            raise ContentUnprocessableError("could not parse content: unsupported encoding")
+
+    runner = InlineIngestionRunner(
+        repository=repo,  # type: ignore[arg-type]
+        embedding_provider=_FakeEmbeddingProvider(),  # type: ignore[arg-type]
+        chunker=_RaisingChunker(),
+        chunk_options=ChunkingOptions(strategy_name="fixed_window", window_size=800, overlap=100),
+        workspace_id=WORKSPACE_ID,
+        agent_id=AGENT_ID,
+        actor_user_id=ACTOR_ID,
+        request_id="req-1",
+    )
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.failed_calls == [
+        f"{USER_MESSAGES[IngestionFailureKind.CONTENT_UNPROCESSABLE]} Support code: req-1"
+    ]
+    assert repo.job.status == "failed"
+    assert not repo.activate_calls
+
+
+def test_unknown_exception_marks_job_failed_with_the_generic_internal_message() -> None:
     repo = _fresh_repo()
 
     class _RaisingEmbedder:
@@ -258,4 +303,86 @@ def test_error_message_is_never_empty_even_for_a_blank_exception_message() -> No
 
     asyncio.run(runner.run(repo.job.id))
 
-    assert repo.failed_calls == ["RuntimeError"]
+    assert repo.failed_calls == [
+        f"{USER_MESSAGES[IngestionFailureKind.INTERNAL]} Support code: req-1"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failure_kind", "exc_factory"),
+    [
+        ("injected_failure", None),  # constructed via fail_injected=True below
+        ("provider_unavailable", lambda: EmbeddingProviderError("dsn=postgresql://user:pw@host/db")),
+        ("content_unprocessable", lambda: ContentUnprocessableError("Traceback (most recent call last)")),
+        ("activation_lost", None),  # no exception; the CAS-lost branch
+        ("unknown_exception", lambda: KeyError("KNOWLEDGE_INGESTION_FAILURE_INJECTION=true")),
+    ],
+)
+def test_failed_job_error_is_a_translated_message_with_support_code_never_raw_exception_text(
+    failure_kind: str, exc_factory: object
+) -> None:
+    repo = _fresh_repo()
+    fail_injected = failure_kind == "injected_failure"
+
+    if failure_kind == "activation_lost":
+        repo.activate_result = False
+        runner = _runner(repo, _FakeEmbeddingProvider())
+    elif failure_kind in ("provider_unavailable", "unknown_exception"):
+        exc = exc_factory()  # type: ignore[operator]
+
+        class _RaisingEmbedder:
+            dimensions = 4
+
+            async def embed(self, texts: list[str]) -> list[list[float]]:
+                raise exc
+
+        runner = _runner(repo, _RaisingEmbedder())  # type: ignore[arg-type]
+    elif failure_kind == "content_unprocessable":
+        exc = exc_factory()  # type: ignore[operator]
+
+        class _RaisingChunker:
+            def chunk(self, text: str, options: ChunkingOptions) -> list[str]:
+                raise exc
+
+        runner = InlineIngestionRunner(
+            repository=repo,  # type: ignore[arg-type]
+            embedding_provider=_FakeEmbeddingProvider(),  # type: ignore[arg-type]
+            chunker=_RaisingChunker(),
+            chunk_options=ChunkingOptions(strategy_name="fixed_window", window_size=800, overlap=100),
+            workspace_id=WORKSPACE_ID,
+            agent_id=AGENT_ID,
+            actor_user_id=ACTOR_ID,
+            request_id="req-1",
+        )
+    else:
+        runner = _runner(repo, _FakeEmbeddingProvider(), fail_injected=fail_injected)
+
+    asyncio.run(runner.run(repo.job.id))
+
+    assert repo.job.status == "failed"
+    [error] = repo.failed_calls
+
+    # (a) matches one of a closed set of sentences
+    assert error in {f"{sentence} Support code: req-1" for sentence in USER_MESSAGES.values()}
+    # (b) ends with "Support code: <request_id>"
+    assert error.endswith("Support code: req-1")
+    # (c) contains none of: the exception's str, its class name, and the
+    # other forbidden substrings — the injected-failure/activation-lost
+    # cases have no exception instance to check against.
+    if failure_kind not in ("injected_failure", "activation_lost"):
+        assert str(exc) not in error  # type: ignore[possibly-undefined]
+        assert type(exc).__name__ not in error  # type: ignore[possibly-undefined]
+    for forbidden in _FORBIDDEN_SUBSTRINGS:
+        assert forbidden not in error
+
+
+def test_ingestion_failure_is_logged_with_the_request_id(caplog: pytest.LogCaptureFixture) -> None:
+    repo = _fresh_repo()
+    runner = _runner(repo, _FakeEmbeddingProvider(), fail_injected=True)
+
+    with caplog.at_level(logging.ERROR, logger="enterprise_support_agent.adapters.knowledge"):
+        asyncio.run(runner.run(repo.job.id))
+
+    matching = [r for r in caplog.records if getattr(r, "request_id", None) == "req-1"]
+    assert matching, "expected a log record carrying request_id=req-1"
+    assert matching[0].exc_info is not None  # logger.exception, not logger.error
