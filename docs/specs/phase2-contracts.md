@@ -362,6 +362,31 @@ idempotent so a re-claim after a crash converges to the same end state. The
 - `0008` ships a real `downgrade()` (drops the index and columns, restores the
   0006 CHECKs) — the review recipe for migration-dependent RED tests is
   `alembic downgrade 0007 → run RED → upgrade head`, and it dies without one.
+- **In-task revision of `0008` (2026-08-28, after group (b) review)**:
+  `queue TEXT NOT NULL DEFAULT 'default'`. A job belongs to exactly one
+  queue; a worker claims only from its configured queue
+  (`KNOWLEDGE_JOB_QUEUE`, §11.3); the API and `sync_due` enqueue into the
+  configured queue. The one-open-job-per-source index stays
+  **queue-agnostic** (a product invariant across queues). Motivation: a
+  live worker consumed the infra suite's fixture jobs from the shared
+  compose database — the standard multi-consumer job-table shape fixes
+  that for any developer running `pytest` with the stack up, and TASK-0012
+  (parse pool) / TASK-0015 (crawl) are the next legitimate consumers. `0008`
+  had passed no gate and existed only on this task's compose database, so
+  it is edited in place (downgrade → edit → upgrade; the immutability
+  MANIFEST hash is bumped in the same commit) rather than minting `0009`,
+  which the plan's ownership table already assigns to TASK-0011.
+- **System actor for scheduler-enqueued rows.** `audit_events.actor_user_id`
+  stays `NOT NULL` (INV-AUDIT-0001's meaning is kept). `seed.py` seeds one
+  fixed-UUID **system user** (`DEFAULT_SEEDED_USERS` pattern, non-routable
+  email, **zero memberships** — every workspace-scoped route 404s it, so it
+  cannot act even with a forged session). `enqueue_due_source_syncs` takes a
+  required `requested_by`; `sync_due` passes the seeded constant. The
+  pipeline's refusal to run a row with `requested_by IS NULL` remains as the
+  fail-closed guard and becomes unreachable by construction for scheduler
+  rows; a claimed `source_sync` row is therefore failed with
+  `unsupported_job_kind` and audited as the system actor, never left to
+  burn `max_attempts` into `lease_expired`.
 - Partial unique index `ux_ingestion_jobs_one_open_per_source ON
   ingestion_jobs (source_id) WHERE status IN ('queued','running')` — the
   one-open-job-per-source key that supersession and idempotent enqueue rely
@@ -439,6 +464,8 @@ else re-schedules.
                                    in worker mode this is the UI's train latency floor, and the
                                    browser suite asserts `Job: succeeded` within 15 s)
     KNOWLEDGE_SYNC_DUE_AT          HH:MM UTC (default 02:00); the scheduler's firing time
+    KNOWLEDGE_JOB_QUEUE            non-empty; the queue this process enqueues into / claims from
+                                   (default "default"; infra tests use a per-test queue name)
 
 Documented defaults live in `api/config.py`'s docstring and `.env.example`,
 never as literals at a call site; `0008`'s `max_attempts` backfill constant
