@@ -161,6 +161,17 @@ class IngestionJobRow:
     # dataclass's own field-ordering rule (non-default before default)
     # forces every construction site to supply it explicitly.
     max_attempts: int
+    # TASK-0010 group (b2) (contracts §11.1, in-task 0008 revision): same
+    # "no literal defaults" discipline as `max_attempts` above — a queue
+    # is the isolation boundary a live worker's claim predicate relies on
+    # (`AND queue = :queue`), so a caller that forgot to pass it would
+    # silently fall back to a baked-in literal instead of the
+    # Settings-derived `knowledge_job_queue`, exactly the bug this
+    # revision exists to close (a live compose worker consumed the infra
+    # suite's fixture jobs from the shared database). Required, no
+    # default, same reasoning and same field-ordering trick as
+    # `max_attempts`.
+    queue: str
     # The remaining TASK-0010 columns ARE defaulted: none of them is a
     # "limit" (kind/requested_by/request_id/lease_* are identity/state,
     # not a bound), so the handful of pre-existing construction sites
@@ -531,6 +542,7 @@ class WorkspaceAgentRepository(Protocol):
         request_id: str,
         actor_user_id: uuid.UUID | None = None,
         max_attempts: int,
+        queue: str,
         inject_failure: bool = False,
     ) -> IngestionJobRow:
         """§2/§11.4: `POST .../train` creates an `IngestionJob` for the
@@ -557,7 +569,15 @@ class WorkspaceAgentRepository(Protocol):
         `actor_user_id`/`max_attempts`/`inject_failure` are defaulted so
         callers that predate this amendment keep compiling; the route is
         the one caller that always supplies them explicitly (from the
-        request's membership and `Settings.knowledge_job_max_attempts`)."""
+        request's membership and `Settings.knowledge_job_max_attempts`).
+
+        TASK-0010 group (b2) (§11.1's in-task 0008 revision): `queue` is
+        REQUIRED, no default — same "no literal limits" discipline as
+        `max_attempts`. The conflict/supersession check above stays
+        queue-agnostic ON PURPOSE (checked against ALL open jobs for the
+        source, not just this queue's): "one open job per source" is a
+        product invariant across every queue, not per-queue isolation —
+        only claiming is queue-scoped."""
         ...
 
     async def get_job(
@@ -568,7 +588,7 @@ class WorkspaceAgentRepository(Protocol):
         has no direct tenancy columns (migration 0006's docstring)."""
         ...
 
-    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int, queue: str) -> ClaimedJob | None:
         """§11.2 step 1, the worker's own claim: one statement,
         `FOR UPDATE SKIP LOCKED LIMIT 1` over the predicate `status =
         'queued' OR (status = 'running' AND lease_expires_at < now())`,
@@ -581,10 +601,18 @@ class WorkspaceAgentRepository(Protocol):
         and the translated error (pointer untouched, no further stage
         runs) and the method tries the NEXT claimable row instead of
         returning it — `None` means no claimable, non-exhausted row
-        remains, never "the only candidate was exhausted"."""
+        remains, never "the only candidate was exhausted".
+
+        TASK-0010 group (b2): `queue` is REQUIRED (no default) and
+        narrows the claim predicate with `AND queue = :queue` — a worker
+        never claims a row outside its own configured queue, which is
+        the fix for a live worker consuming another consumer's (or a
+        test's) fixture jobs from the shared job table."""
         ...
 
-    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+    async def claim_job(
+        self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int, queue: str
+    ) -> ClaimedJob | None:
         """§11.2 step 1's inline-host variant: the identical guarded
         UPDATE, restricted to `id = job_id` rather than the oldest
         claimable row overall — `InlineIngestionRunner` claims the ONE
@@ -594,7 +622,12 @@ class WorkspaceAgentRepository(Protocol):
         is not currently claimable (already running under a live lease,
         or terminal) — the caller has no next-row fallback, unlike
         `claim_next_job`. Attempts-exhausted handling is identical to
-        `claim_next_job`'s."""
+        `claim_next_job`'s.
+
+        TASK-0010 group (b2): `queue` is REQUIRED (no default) and is
+        checked alongside `id = job_id` — an inline host never claims
+        across queues either, even by id, same discipline as
+        `claim_next_job`."""
         ...
 
     async def heartbeat_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> bool:
@@ -716,7 +749,9 @@ class WorkspaceAgentRepository(Protocol):
         `lease_owner` only gate the job-success write alongside it."""
         ...
 
-    async def enqueue_due_source_syncs(self, *, now: datetime, max_attempts: int) -> int:
+    async def enqueue_due_source_syncs(
+        self, *, now: datetime, max_attempts: int, queue: str, requested_by: uuid.UUID
+    ) -> int:
         """§11.4: `python -m enterprise_support_agent.knowledge.sync_due`'s
         one statement — `INSERT ... SELECT ... FROM knowledge_sources
         WHERE schedule_enabled AND next_sync_at <= :now AND disabled_at
@@ -725,7 +760,19 @@ class WorkspaceAgentRepository(Protocol):
         `create_ingestion_job` supersedes through. Every inserted row is
         `kind='source_sync'`, `status='queued'`, `source_version_id
         NULL` — this method imports no stage code and never executes
-        anything. Returns the number of rows actually inserted."""
+        anything. Returns the number of rows actually inserted.
+
+        `queue`/`requested_by` are both REQUIRED (no default), same "no
+        literal limits/identity" discipline as `max_attempts`:
+        `queue` is the configured queue this enqueuer writes into
+        (§11.3's `KNOWLEDGE_JOB_QUEUE`); `requested_by` is the seeded
+        SYSTEM user (`api/seed.py`'s `SYSTEM_USER_ID`) — §11.1's "System
+        actor for scheduler-enqueued rows": `audit_events.actor_user_id`
+        stays `NOT NULL`, so a scheduler-enqueued row now always carries
+        a real (if privilege-less) actor rather than `NULL`, and
+        `adapters/knowledge/ingestion_pipeline.py`'s actor-null refusal
+        becomes unreachable by construction for rows this method
+        inserts."""
         ...
 
     async def retrieve(
@@ -827,7 +874,7 @@ _VERSION_COLUMNS = "id, source_id, version, content_sha256, content, qa, status,
 
 _JOB_COLUMNS = (
     "id, source_id, source_version_id, status, error, started_at, finished_at, created_at, "
-    "kind, requested_by, request_id, attempt, max_attempts, lease_owner, lease_expires_at, "
+    "kind, requested_by, request_id, attempt, max_attempts, queue, lease_owner, lease_expires_at, "
     "heartbeat_at, superseded_by, failure_kind, progress, cancel_requested_at, inject_failure"
 )
 
@@ -933,6 +980,7 @@ def _job_row(record: asyncpg.Record) -> IngestionJobRow:
         request_id=record["request_id"],
         attempt=record["attempt"],
         max_attempts=record["max_attempts"],
+        queue=record["queue"],
         lease_owner=record["lease_owner"],
         lease_expires_at=record["lease_expires_at"],
         heartbeat_at=record["heartbeat_at"],
@@ -1843,6 +1891,7 @@ class AsyncpgWorkspaceAgentRepository:
         request_id: str,
         actor_user_id: uuid.UUID | None = None,
         max_attempts: int,
+        queue: str,
         inject_failure: bool = False,
     ) -> IngestionJobRow:
         connection = await self.pool.acquire()
@@ -1891,8 +1940,8 @@ class AsyncpgWorkspaceAgentRepository:
                 await connection.execute(
                     "INSERT INTO ingestion_jobs "
                     "(id, source_id, source_version_id, status, kind, requested_by, request_id, "
-                    "attempt, max_attempts, inject_failure) "
-                    "VALUES ($1, $2, $3, 'queued', 'train', $4, $5, 1, $6, $7)",
+                    "attempt, max_attempts, inject_failure, queue) "
+                    "VALUES ($1, $2, $3, 'queued', 'train', $4, $5, 1, $6, $7, $8)",
                     job_id,
                     source_id,
                     latest_version_id,
@@ -1900,6 +1949,7 @@ class AsyncpgWorkspaceAgentRepository:
                     request_id,
                     max_attempts,
                     inject_failure,
+                    queue,
                 )
                 if existing_job is not None:
                     await connection.execute(
@@ -1953,7 +2003,7 @@ class AsyncpgWorkspaceAgentRepository:
             return None
         return _claimed_job_row(row)
 
-    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int, queue: str) -> ClaimedJob | None:
         connection = await self.pool.acquire()
         try:
             while True:
@@ -1970,8 +2020,9 @@ class AsyncpgWorkspaceAgentRepository:
                                    attempt = CASE WHEN j.status = 'running' THEN j.attempt + 1 ELSE j.attempt END
                              WHERE j.id = (
                                  SELECT id FROM ingestion_jobs
-                                  WHERE status = 'queued'
-                                     OR (status = 'running' AND lease_expires_at < now())
+                                  WHERE queue = $3
+                                    AND (status = 'queued'
+                                         OR (status = 'running' AND lease_expires_at < now()))
                                   ORDER BY created_at
                                   FOR UPDATE SKIP LOCKED
                                   LIMIT 1
@@ -1984,6 +2035,7 @@ class AsyncpgWorkspaceAgentRepository:
                         """,
                         lease_owner,
                         lease_seconds,
+                        queue,
                     )
                     if row is None:
                         return None
@@ -1995,7 +2047,9 @@ class AsyncpgWorkspaceAgentRepository:
         finally:
             await self.pool.release(connection)
 
-    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+    async def claim_job(
+        self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int, queue: str
+    ) -> ClaimedJob | None:
         connection = await self.pool.acquire()
         try:
             async with connection.transaction():
@@ -2010,6 +2064,7 @@ class AsyncpgWorkspaceAgentRepository:
                                started_at = COALESCE(started_at, now()),
                                attempt = CASE WHEN j.status = 'running' THEN j.attempt + 1 ELSE j.attempt END
                          WHERE j.id = $1
+                           AND j.queue = $4
                            AND (j.status = 'queued' OR (j.status = 'running' AND j.lease_expires_at < now()))
                         RETURNING j.*
                     )
@@ -2020,6 +2075,7 @@ class AsyncpgWorkspaceAgentRepository:
                     job_id,
                     lease_owner,
                     lease_seconds,
+                    queue,
                 )
                 if row is None:
                     return None
@@ -2089,19 +2145,24 @@ class AsyncpgWorkspaceAgentRepository:
         finally:
             await self.pool.release(connection)
 
-    async def enqueue_due_source_syncs(self, *, now: datetime, max_attempts: int) -> int:
+    async def enqueue_due_source_syncs(
+        self, *, now: datetime, max_attempts: int, queue: str, requested_by: uuid.UUID
+    ) -> int:
         connection = await self.pool.acquire()
         try:
             result = await connection.execute(
                 """
-                INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, kind, attempt, max_attempts)
-                SELECT gen_random_uuid(), id, NULL, 'queued', 'source_sync', 1, $2
+                INSERT INTO ingestion_jobs
+                    (id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by)
+                SELECT gen_random_uuid(), id, NULL, 'queued', 'source_sync', 1, $2, $3, $4
                 FROM knowledge_sources
                 WHERE schedule_enabled AND next_sync_at <= $1 AND disabled_at IS NULL
                 ON CONFLICT (source_id) WHERE status IN ('queued', 'running') DO NOTHING
                 """,
                 now,
                 max_attempts,
+                queue,
+                requested_by,
             )
             # asyncpg's execute() returns "INSERT 0 N" for an INSERT.
             return int(result.rsplit(" ", 1)[-1])

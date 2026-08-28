@@ -483,6 +483,7 @@ async def train_source(
             request_id=get_request_id(),
             actor_user_id=membership.user_id,
             max_attempts=settings.knowledge_job_max_attempts,
+            queue=settings.knowledge_job_queue,
             inject_failure=body.inject_failure,
         )
     except SourceNotFoundError as exc:
@@ -507,6 +508,7 @@ async def train_source(
         request_id=get_request_id(),
         fail_injected=body.inject_failure,
         lease_seconds=settings.knowledge_job_lease_seconds,
+        queue=settings.knowledge_job_queue,
     )
     await runner.run(job.id)
 

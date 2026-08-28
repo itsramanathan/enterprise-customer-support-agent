@@ -33,20 +33,37 @@ logs and returns, leaving the row's lease to expire on its own.
 via a raw `UPDATE`, with NO audit write required — the only path that
 exists today for an actor-less row to ever reach a terminal state.
 
-This is a real, intentional deviation from contracts §11.4's "a worker
+TASK-0010 group (b2) update (contracts §11.1's "System actor for
+scheduler-enqueued rows"): the deviation described in the paragraph
+below, as originally written by group (b), no longer applies.
+`enqueue_due_source_syncs` (`api/repository.py`) now takes a REQUIRED
+`requested_by` and `sync_due` (group (c)) passes `api/seed.py`'s seeded
+`SYSTEM_USER_ID` — every scheduler-enqueued row therefore carries a real
+(if privilege-less, zero-membership) actor. The actor-null guard just
+below stays as written (a claimed row can still reach it defensively, and
+removing a fail-closed guard because a caller currently always satisfies
+it is exactly the kind of "trust the caller" reasoning this codebase
+avoids elsewhere), but it is UNREACHABLE BY CONSTRUCTION for any row
+`enqueue_due_source_syncs` inserts: such a row now hits the kind guard
+next and is failed with `unsupported_job_kind`, audited as the system
+actor, exactly as §11.4 originally specified — never left to burn
+`max_attempts` into `lease_expired`. The original paragraph is kept below
+for the historical record of why the deviation existed between groups
+(b) and (b2):
+
+This was a real, intentional deviation from contracts §11.4's "a worker
 that claims a `source_sync`/`agent_sync` row before TASK-0015/0016 land
 fails it with `unsupported_job_kind`": `enqueue_due_source_syncs`
-(`api/repository.py`) inserts every `source_sync` row with `requested_by`
-left NULL (no enqueuing actor — the nightly scheduler has none), so ALL
-such rows hit the actor guard first and never reach the kind guard to
-receive that specific, audited failure. They still terminate, just via
+(`api/repository.py`) inserted every `source_sync` row with `requested_by`
+left NULL (no enqueuing actor — the nightly scheduler had none), so ALL
+such rows hit the actor guard first and never reached the kind guard to
+receive that specific, audited failure. They still terminated, just via
 `lease_expired` after `max_attempts` rather than immediately via
 `unsupported_job_kind` — recorded here, not silently patched around,
-because fixing it requires either giving `mark_job_failed` an optional
+because fixing it required either giving `mark_job_failed` an optional
 actor or giving the scheduler a system-actor identity, and
-`api/repository.py` is outside this group's scope fence. TASK-0015/0016
-(which actually implements sync execution) is the right place to revisit
-this.
+`api/repository.py` was outside group (b)'s scope fence. Group (b2)
+above is where that got revisited.
 """
 from __future__ import annotations
 

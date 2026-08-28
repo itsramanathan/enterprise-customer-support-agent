@@ -11,9 +11,12 @@ compose process.
 Structure, per the brief:
 - `WorkerDeps` bundles the repository/embedding-provider/settings a
   claim needs — constructed once in `main()`, passed to every call.
-- `run_once(deps, *, lease_owner)` claims at most one job, runs it, and
-  returns whether it claimed anything — the unit `run_forever` loops and
-  `tests/api/test_ingestion_worker.py` exercises directly.
+- `run_once(deps, *, lease_owner)` claims at most one job — from
+  `deps.settings.knowledge_job_queue` only (TASK-0010 group (b2), the
+  in-task revision of migration 0008 adding `ingestion_jobs.queue`; a
+  worker never claims a row outside its own configured queue) — runs it,
+  and returns whether it claimed anything — the unit `run_forever` loops
+  and `tests/api/test_ingestion_worker.py` exercises directly.
 - `run_forever(deps, *, lease_owner, stop)` polls `run_once` until `stop`
   is set, sleeping `knowledge_worker_poll_seconds` between empty claims
   (`asyncio.wait_for(stop.wait(), ...)`-shaped so a SIGTERM during the
@@ -85,7 +88,9 @@ async def run_once(deps: WorkerDeps, *, lease_owner: str) -> bool:
     or every claimable row was exhausted-and-failed by `claim_next_job`
     itself — see `api/repository.py::_finalize_claim`)."""
     claimed = await deps.repository.claim_next_job(
-        lease_owner=lease_owner, lease_seconds=deps.settings.knowledge_job_lease_seconds
+        lease_owner=lease_owner,
+        lease_seconds=deps.settings.knowledge_job_lease_seconds,
+        queue=deps.settings.knowledge_job_queue,
     )
     if claimed is None:
         return False

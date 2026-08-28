@@ -49,6 +49,22 @@ the column with), so it is left to fail loudly rather than deleting rows
 or inventing a placeholder version, and is documented here as the one
 condition under which this downgrade cannot run.
 
+**In-task revision (2026-08-28, after group (b) review, contracts §11.1):
+`queue TEXT NOT NULL DEFAULT 'default' CHECK (queue <> '')`.** A live
+compose `worker` was found consuming the infra suite's fixture jobs from
+the shared compose database mid-review — the standard fix for a
+multi-consumer job table is a queue column: a worker (and, later, the
+parse pool / crawl workers) claims only from its own configured queue,
+and infra tests use a per-test queue name so a live worker can never
+race them again. `0008` had passed no gate and existed only on this
+task's own compose database when this was found, so it is edited in
+place (downgrade -> edit -> upgrade, MANIFEST hash re-pinned in the same
+commit) rather than minting a new revision, which the plan's ownership
+table already reserves for TASK-0011. The one-open-job-per-source
+partial unique index stays queue-agnostic — see `api/repository.py`'s
+`create_ingestion_job` docstring for why (a product invariant, not an
+oversight): at most one open job per source, across every queue.
+
 `migrations/versions/0001`-`0007` are applied and immutable (INV-DB-0001)
 — nothing here touches them.
 
@@ -100,6 +116,11 @@ def upgrade() -> None:
     op.execute("ALTER TABLE ingestion_jobs ADD COLUMN cancel_requested_at TIMESTAMPTZ NULL")
     op.execute("ALTER TABLE ingestion_jobs ADD COLUMN inject_failure BOOLEAN NOT NULL DEFAULT false")
 
+    # --- queue: a job belongs to exactly one queue (in-task revision) -----
+    op.execute(
+        "ALTER TABLE ingestion_jobs ADD COLUMN queue TEXT NOT NULL DEFAULT 'default' CHECK (queue <> '')"
+    )
+
     # --- status CHECK widens to include 'superseded' (terminal) ----------
     op.execute("ALTER TABLE ingestion_jobs DROP CONSTRAINT ingestion_jobs_status_check")
     op.execute(
@@ -130,6 +151,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("ALTER TABLE knowledge_sources DROP COLUMN schedule_enabled")
     op.execute("ALTER TABLE knowledge_sources DROP COLUMN next_sync_at")
+
+    op.execute("ALTER TABLE ingestion_jobs DROP COLUMN queue")
 
     op.execute("DROP INDEX IF EXISTS ux_ingestion_jobs_one_open_per_source")
 

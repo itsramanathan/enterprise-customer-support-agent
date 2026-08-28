@@ -105,6 +105,15 @@ Env vars:
                            (default: 1.0). A float, unlike the three integers above — sub-second
                            polling is a legitimate choice at this deployment's volume. Must be
                            positive.
+  KNOWLEDGE_JOB_QUEUE      TASK-0010 group (b2), in-task revision of migration 0008
+                           (`docs/specs/phase2-contracts.md` §11.1/§11.3): the queue this
+                           process enqueues into / claims from (default: "default"). Must be
+                           non-empty (fail closed at construction, same discipline as the other
+                           `_validate_knowledge_job_execution` fields) — an empty queue name
+                           could otherwise silently match Postgres's `''` and defeat the
+                           isolation this column exists for. Infra tests use a per-test queue
+                           name so a live compose `worker` can never claim a test's fixture
+                           jobs out from under it (the defect this revision fixes).
   EMBEDDING_DIMENSIONS     Width of the `knowledge_chunks.embedding` vector column (default:
                            64, TASK-0004, `docs/specs/phase2-contracts.md` §3). A migration
                            cannot import this module (dependency-direction rule, migration
@@ -219,6 +228,9 @@ class Settings(BaseSettings):
     knowledge_job_heartbeat_seconds: int = 10
     knowledge_job_max_attempts: int = 3
     knowledge_worker_poll_seconds: float = 1.0
+    # TASK-0010 group (b2) (in-task revision of migration 0008, §11.1/§11.3)
+    # — see module docstring above.
+    knowledge_job_queue: str = "default"
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -320,6 +332,10 @@ class Settings(BaseSettings):
         if self.knowledge_worker_poll_seconds <= 0:
             raise ValueError(
                 f"knowledge_worker_poll_seconds must be positive, got {self.knowledge_worker_poll_seconds!r}"
+            )
+        if not self.knowledge_job_queue:
+            raise ValueError(
+                f"knowledge_job_queue must be non-empty, got {self.knowledge_job_queue!r}"
             )
         return self
 

@@ -18,6 +18,12 @@ user must never be a member of it. Nothing here publishes a config
 version: "nothing published yet" is the more useful demo starting state
 and matches what GET .../config already returns for a fresh agent.
 
+TASK-0010 group (b2) also seeds `SYSTEM_USER_ID`/`SYSTEM_USER_EMAIL` — a
+`users` row with zero memberships, the actor `enqueue_due_source_syncs`
+stamps on scheduler-enqueued rows (contracts §11.1). See that constant's
+own docstring below for why it lives here rather than in `adapters/
+platform/identity.py`'s `DEFAULT_SEEDED_USERS`.
+
 The environment check runs before any connection is opened, so refusal
 never depends on database reachability and is safe to test offline.
 
@@ -62,6 +68,24 @@ OTHER_WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000003")
 OTHER_WORKSPACE_NAME = "Other Workspace"
 OTHER_AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000004")
 OTHER_AGENT_NAME = "Other Agent"
+
+# TASK-0010 group (b2) (contracts §11.1's "System actor for scheduler-
+# enqueued rows"): a fixed-UUID system user, seeded with ZERO memberships
+# — every workspace-scoped route 404s it via `require_membership`, even
+# with a validly-signed session, so it cannot act as a human despite
+# `audit_events.actor_user_id` requiring it to be a real row. Deliberately
+# NOT added to `adapters/platform/identity.py`'s `DEFAULT_SEEDED_USERS`
+# (that dict is for interactive login; this user never logs in) — a
+# session for it, where a test needs one, is built directly with
+# `api/auth.issue_session(user_id=SYSTEM_USER_ID, ...)`, bypassing the
+# identity provider entirely, same as this file's own DEMO/VIEWER users
+# are looked up by id rather than by authenticating. `sync_due`
+# (TASK-0010 group (c)) imports this constant as `enqueue_due_source_
+# syncs`'s required `requested_by`. The email is a non-routable
+# `.invalid` address (RFC 2606) — this identity never sends or receives
+# mail.
+SYSTEM_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000007")
+SYSTEM_USER_EMAIL = "system@support-agent.invalid"
 
 
 class SeedRefusedError(Exception):
@@ -166,6 +190,20 @@ async def run_seed(settings: Settings) -> None:
             OTHER_AGENT_ID,
             OTHER_WORKSPACE_ID,
             OTHER_AGENT_NAME,
+        )
+
+        # TASK-0010 group (b2): the system actor — a `users` row and
+        # NOTHING else. No workspace_memberships row is ever inserted for
+        # it (module docstring above): that absence is the whole safety
+        # property.
+        await connection.execute(
+            """
+            INSERT INTO users (id, email)
+            VALUES ($1, $2)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            SYSTEM_USER_ID,
+            SYSTEM_USER_EMAIL,
         )
     finally:
         await pool.release(connection)

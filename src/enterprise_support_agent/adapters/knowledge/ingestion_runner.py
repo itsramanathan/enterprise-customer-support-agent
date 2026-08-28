@@ -50,7 +50,9 @@ class _RepositoryForIngestion(Protocol):
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID, job_id: uuid.UUID
     ) -> IngestionJobRow | None: ...
 
-    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None: ...
+    async def claim_job(
+        self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int, queue: str
+    ) -> ClaimedJob | None: ...
 
     # --- everything run_claimed_job needs from the same repository object ---
 
@@ -121,12 +123,23 @@ class InlineIngestionRunner:
     # must supply `Settings.knowledge_job_lease_seconds` explicitly.
     lease_seconds: int
     fail_injected: bool = False
+    # TASK-0010 group (b2), in-task revision of migration 0008 (§11.1/
+    # §11.3): defaulted to "default" (unlike lease_seconds above) —
+    # this is a routing identity, not a limit, and out-of-fence callers
+    # of this runner (tests/adapters/test_ingestion_runner.py's unit
+    # tests against a fake repository) never filter by it, so a literal
+    # default here keeps them compiling. `routes/knowledge.py`, the one
+    # real production caller, always supplies
+    # `Settings.knowledge_job_queue` explicitly.
+    queue: str = "default"
 
     async def run(self, job_id: uuid.UUID) -> IngestionJob:
         # §11.2 step 1: "the inline host claims by id ... lease_owner =
         # 'inline:<request_id>'" — computed once, up front.
         lease_owner = f"inline:{self.request_id}"
-        claimed = await self.repository.claim_job(job_id, lease_owner=lease_owner, lease_seconds=self.lease_seconds)
+        claimed = await self.repository.claim_job(
+            job_id, lease_owner=lease_owner, lease_seconds=self.lease_seconds, queue=self.queue
+        )
         if claimed is not None:
             if self.fail_injected and not claimed.job.inject_failure:
                 # Fold the pre-TASK-0010 constructor seam into the row's
