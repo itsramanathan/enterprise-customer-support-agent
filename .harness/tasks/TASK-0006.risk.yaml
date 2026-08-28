@@ -83,7 +83,7 @@ surfaces:
       instance identity"
     proof: 
       tests/invariants/test_e2e_environment_identity.py::test_preflight_refuses_a_reachable_schema_shaped_wrong_database_instance
-    kind: e2e
+    kind: infra
     disposition: blocking
     required_by: developer-preview
     verified_sha:
@@ -92,7 +92,7 @@ surfaces:
       (the reported startup-succeeds behaviour) before the fix"
     proof: 
       tests/invariants/test_e2e_environment_identity.py::test_preflight_refuses_a_reachable_schema_shaped_wrong_database_instance
-    kind: e2e
+    kind: infra
     disposition: blocking
     required_by: developer-preview
     verified_sha:
