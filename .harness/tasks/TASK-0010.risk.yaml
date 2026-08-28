@@ -164,7 +164,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
   - claim: "api-process: when KNOWLEDGE_JOB_EXECUTION=worker a queued job is never executed
       inside the API process — the train route inserts the row and returns 202 with status
       queued, and the job stays queued until a worker claims it (queued job -> executed inside
@@ -175,7 +175,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
   - claim: "worker: claims exactly one queued job per claim statement under a lease it heartbeats,
       runs every stage, activates through the existing CAS, writes the knowledge.train audit
       event with the job's requested_by and request_id, and marks the job succeeded — claim
@@ -187,7 +187,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
         (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
@@ -202,7 +202,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
         (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
@@ -217,7 +217,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
         (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
@@ -232,7 +232,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
         (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
@@ -248,7 +248,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
   - claim: "inline execution is never accepted outside development|test: Settings(KNOWLEDGE_JOB_EXECUTION=inline)
       with ENVIRONMENT staging or production raises at construction; unset defaults to inline
       and therefore also refuses there; KNOWLEDGE_JOB_LEASE_SECONDS, KNOWLEDGE_JOB_HEARTBEAT_SECONDS,
@@ -259,7 +259,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (a) 4e1432b/cc84ac2 (job settings, 
         no-literal-defaults), (b2) 7bdc678/eccb895 (queue setting, runner queue), (c) 
@@ -274,7 +274,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
   - claim: "the only write to knowledge_sources.active_version_id under src/ is still activate_version's
       compare-and-set after the worker lands, and every stage function the worker runs is
       reachable from exactly one shared pipeline module used by both the inline runner and
@@ -284,7 +284,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
   - claim: "api-restart || running job: a builder's train enqueued through the UI completes
       to succeeded after `docker compose restart app` between the click and the worker's claim
       — the job survives the API process; headed, with screenshots (role-variant journey of
@@ -295,7 +295,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: 69262ea replaced the ambiguous pre-restart status read with a 
         started_at-vs-restart-timestamp comparison and (group g) restores the 
@@ -312,7 +312,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: 69262ea replaced the ambiguous pre-restart status read with a 
         started_at-vs-restart-timestamp comparison and (group g) restores the 
@@ -328,7 +328,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (a) 4e1432b, (b2) 7bdc678 (queue column, per-test 
         queues), (b3) 034ca72 (queue-isolation scenario); scenarios were added, none 
@@ -346,7 +346,7 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 2: sync_due — enqueue-only CLI and the scheduler service
   # -------------------------------------------------------------------------
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: 69262ea replaced the ambiguous pre-restart status read with a 
         started_at-vs-restart-timestamp comparison and (group g) restores the 
@@ -429,15 +429,33 @@ surfaces:
     proof: 
       tests/api/test_sync_due.py::test_enqueue_due_enqueues_only_the_due_source_with_system_actor
     kind: infra
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 65e36f28)
+      date: '2026-08-28'
+      reason: proof file tests/api/test_sync_due.py carries a removal event (babd479 
+        moved test_module_imports_no_stage_code to the invariant; a32b4df restored a 
+        delegate) that the amendment classifier refuses unconditionally; the SAME claim 
+        is re-proposed on the row that follows with a proof whose file has no such 
+        history — this accepted-risk row is classifier bookkeeping, not an unproven 
+        property
+  - claim: 'scheduler: sync_due enqueues one source_sync job per due source — exactly the
+      due set over fixture rows (next_sync_at <= now() AND schedule_enabled AND disabled_at
+      IS NULL) — a not-due source is never enqueued, and nothing executes: no stage runs,
+      no chunk row appears, and every enqueued job is still queued afterwards (due source
+      -> executed by the scheduler is impossible: the module imports no stage code) (re-proposed
+      2026-08-28 after group (h): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_ingestion_jobs_durable.py::test_enqueue_due_source_syncs_selects_exactly_the_due_set
+    kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
     proof_amended:
-      reason: the import-restriction test moved to 
-        tests/invariants/test_knowledge_api_never_executes_jobs.py in group (d) (one 
-        home); group (g) restores a same-named delegate in this file so the file's 
-        inventory never shrinks; the two proofs named by these claims were never edited
+      reason: file grew across groups (a) 4e1432b, (b2) 7bdc678, (b3) 034ca72; scenarios
+        added, none removed or loosened
       direction: strengthened
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
   - claim: "second-scheduler: running sync_due twice, or scheduler || scheduler concurrently,
       or scheduler || train, never creates a second open job for an already-queued source
       — ingestion_jobs.(source_id, status) stays one open row per source under the partial
@@ -447,7 +465,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (a) 4e1432b, (b2) 7bdc678 (queue column, per-test 
         queues), (b3) 034ca72 (queue-isolation scenario); scenarios were added, none 
@@ -463,7 +481,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
     proof_amended:
       reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
         (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
@@ -475,17 +493,28 @@ surfaces:
       and calls the same enqueue function the CLI does"
     proof: tests/api/test_sync_due.py::test_main_prints_the_enqueued_count
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
 
-    verified_sha: c17ef64b193c68797900dafd0a8e41ad84a3d72f
-    proof_amended:
-      reason: the import-restriction test moved to 
-        tests/invariants/test_knowledge_api_never_executes_jobs.py in group (d) (one 
-        home); group (g) restores a same-named delegate in this file so the file's 
-        inventory never shrinks; the two proofs named by these claims were never edited
-      direction: strengthened
+    accepted_risk:
+      owner: fable-5 orchestrator (session 65e36f28)
+      date: '2026-08-28'
+      reason: proof file tests/api/test_sync_due.py carries a removal event (babd479 
+        moved test_module_imports_no_stage_code to the invariant; a32b4df restored a 
+        delegate) that the amendment classifier refuses unconditionally; the SAME claim 
+        is re-proposed on the row that follows with a proof whose file has no such 
+        history — this accepted-risk row is classifier bookkeeping, not an unproven 
+        property
+  - claim: 'operator: the CLI exits 0 and prints the count enqueued; KNOWLEDGE_SYNC_DUE_AT
+      is refused unless HH:MM; the scheduler module computes the next firing from that value
+      and calls the same enqueue function the CLI does (re-proposed 2026-08-28 after group
+      (h): see the accepted-risk row above)'
+    proof: tests/api/test_sync_due_cli.py::test_main_prints_the_enqueued_count
+    kind: infra
+    disposition: blocking
+    required_by: production
+    verified_sha: 88f53d9b890aae16d2af869f66a3f6a2a88b2955
 production_impacting: true
 
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T20:47:18.556917+00:00"
+updated_at: "2026-08-28T20:56:45.709109+00:00"

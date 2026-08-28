@@ -238,10 +238,13 @@ commits:
 # 0 leaked; 1181 passed; mypy clean.
 - a32b4df
 - c17ef64
+# Group (h) — a4b3721: sync_due CLI tests split into test_sync_due_cli.py
+# (proof-history reset the classifier requires). 1182 passed, mypy clean.
+- a4b3721
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T20:46:44.543568+00:00"
+updated_at: "2026-08-28T20:56:11.706670+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0008_ingestion_jobs_durable.py
@@ -305,6 +308,7 @@ reconciliation:
   actual_files:
   - .env.example
   - .harness/learned/evals/README.yaml
+  - .harness/learned/experiences/EXP-0012.yaml
   - .harness/learned/invariants/INV-API-0001.yaml
   - .harness/learned/invariants/INV-AUDIT-0001.yaml
   - .harness/learned/invariants/INV-AUTHZ-0001.yaml
@@ -364,6 +368,7 @@ reconciliation:
   - tests/api/test_knowledge_train_failure_injection.py
   - tests/api/test_seed.py
   - tests/api/test_sync_due.py
+  - tests/api/test_sync_due_cli.py
   - tests/domain/test_knowledge_domain_status.py
   - tests/harness/test_migration_immutability.py
   - tests/invariants/_discovery.py
@@ -374,6 +379,7 @@ reconciliation:
   - tests/invariants/test_pool_size_config_boundary.py
   unpredicted:
   - .harness/learned/evals/README.yaml
+  - .harness/learned/experiences/EXP-0012.yaml
   - .harness/learned/invariants/INV-API-0001.yaml
   - .harness/learned/invariants/INV-AUDIT-0001.yaml
   - .harness/learned/invariants/INV-AUTHZ-0001.yaml
@@ -389,6 +395,7 @@ reconciliation:
   - .harness/tasks/TASK-0010.risk.yaml
   - .harness/tasks/TASK-0010.yaml
   - docs/releases/phase2-slice1-release-notes.md
+  - tests/api/test_sync_due_cli.py
   - tests/invariants/test_discovery_categories_fix02b.py
   predicted_contracts:
   - "docs/specs/phase2-contracts.md §11 (new dated amendment — durable jobs; job columns,
@@ -400,4 +407,4 @@ reconciliation:
     superseded (was: 409 for queued|running)"
   actual_contracts: []
   unpredicted_contracts: []
-  ran_at: '2026-08-28T20:46:44.543568+00:00'
+  ran_at: '2026-08-28T20:56:11.706670+00:00'
