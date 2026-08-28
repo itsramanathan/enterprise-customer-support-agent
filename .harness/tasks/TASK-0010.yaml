@@ -222,6 +222,13 @@ commits:
 # AFTER the restart; no skip/fixme/waitForTimeout in the spec.
 - 6a8852a
 - '69262ea'
+# Group (b3) — the two infra proofs (b2)'s mapping required but never
+# wrote (found by Fable auditing test names against the risk claims):
+# queue isolation across queues; a source_sync row fails
+# unsupported_job_kind audited as the system actor. 034ca72, tests only,
+# no product change needed; Fable re-ran both (2 passed) and a negative
+# flip (FAILED, reverted); 1180 passed, mypy clean.
+- 034ca72
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"

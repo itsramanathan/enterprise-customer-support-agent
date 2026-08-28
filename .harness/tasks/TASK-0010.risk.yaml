@@ -269,7 +269,8 @@ surfaces:
       another queue is never claimed by a worker on a different queue, and the one-open-job-per-source
       index still holds across queues (added 2026-08-28 after group (b) review: a live worker
       consumed the infra suite's fixture jobs from the shared compose database)"
-    proof:
+    proof: 
+      tests/api/test_ingestion_jobs_durable.py::test_claim_next_job_never_claims_a_job_from_another_queue
     kind: infra
     disposition: blocking
     required_by: production
@@ -377,7 +378,8 @@ surfaces:
       a source_sync row the worker claims before TASK-0015 is failed with unsupported_job_kind
       and audited as that system actor — never left to burn max_attempts into lease_expired
       (added 2026-08-28 after group (b) review)"
-    proof:
+    proof: 
+      tests/api/test_ingestion_worker.py::test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_system_actor
     kind: infra
     disposition: blocking
     required_by: production
