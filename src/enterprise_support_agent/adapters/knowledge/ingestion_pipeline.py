@@ -1,0 +1,288 @@
+"""`run_claimed_job` — the ONE ingestion-pipeline stage implementation
+(TASK-0010, `docs/specs/phase2-contracts.md` §11.2 step 3, ADR 0038 §2.3:
+"One stage implementation, two hosts"). Both `InlineIngestionRunner`
+(`adapters/knowledge/ingestion_runner.py`, the dev/test fast path) and
+the worker (`knowledge/ingestion_worker.py`, the compose `worker`
+service) call this module and host no stage logic of their own — see
+`tests/adapters/test_ingestion_runner.py`'s static AST check.
+
+Pipeline, in order (§2/§11.2): actor guard -> unsupported-kind guard ->
+[inject_failure -> chunk -> embed -> stage chunks, OR the ADR 0003 rule 2
+hash short-circuit -> copy chunks] -> activate. Any exception in that
+span is caught ONCE and converted to `mark_job_failed` with a
+user-visible message (never a traceback) via
+`adapters/knowledge/errors.py`'s closed translation table — identical
+discipline to the pre-TASK-0010 `InlineIngestionRunner.run()` this was
+extracted from (see git history).
+
+The actor/correlation id are read off the CLAIMED JOB ROW
+(`job.job.requested_by`/`job.job.request_id`), not from a per-caller
+constructor argument: durable jobs carry their own audit identity
+(§11.1), since the worker that eventually executes a row is a different
+process, possibly a different run, from whatever enqueued it.
+
+Decision, not a gap left open (TASK-0010 group (b)): `mark_job_failed`
+requires a real `actor_user_id` (not `Optional`) because it writes an
+audited `knowledge.train_failed` event — there is no "system" actor to
+substitute (inventing one would misattribute the audit trail, which is
+worse than not writing one). A claimed row with `requested_by IS NULL`
+is therefore refused up front, before any repository write: the pipeline
+logs and returns, leaving the row's lease to expire on its own.
+`claim_next_job`'s own attempts-exhaustion branch (`_finalize_claim` in
+`api/repository.py`) then fails the row with `failure_kind='lease_expired'`
+via a raw `UPDATE`, with NO audit write required — the only path that
+exists today for an actor-less row to ever reach a terminal state.
+
+This is a real, intentional deviation from contracts §11.4's "a worker
+that claims a `source_sync`/`agent_sync` row before TASK-0015/0016 land
+fails it with `unsupported_job_kind`": `enqueue_due_source_syncs`
+(`api/repository.py`) inserts every `source_sync` row with `requested_by`
+left NULL (no enqueuing actor — the nightly scheduler has none), so ALL
+such rows hit the actor guard first and never reach the kind guard to
+receive that specific, audited failure. They still terminate, just via
+`lease_expired` after `max_attempts` rather than immediately via
+`unsupported_job_kind` — recorded here, not silently patched around,
+because fixing it requires either giving `mark_job_failed` an optional
+actor or giving the scheduler a system-actor identity, and
+`api/repository.py` is outside this group's scope fence. TASK-0015/0016
+(which actually implements sync execution) is the right place to revisit
+this.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Protocol
+
+from enterprise_support_agent.adapters.knowledge.errors import (
+    IngestionFailureInjected,
+    IngestionFailureKind,
+    classify,
+    translate,
+)
+from enterprise_support_agent.api.repository import (
+    ClaimedJob,
+    IngestionJobRow,
+    KnowledgeSourceRow,
+    SourceVersionRow,
+)
+from enterprise_support_agent.domain.knowledge import ChunkingOptions
+from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
+
+__all__ = ["SUPPORTED_JOB_KINDS", "run_claimed_job"]
+
+logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
+
+# TASK-0015/0016 add "source_sync"/"agent_sync" here once they implement
+# real execution for those kinds.
+SUPPORTED_JOB_KINDS = ("train",)
+
+
+class _RepositoryForPipeline(Protocol):
+    """The exact subset of `api.repository.WorkspaceAgentRepository` this
+    module depends on — narrow, structural, mirrors the discipline
+    `ingestion_runner.py`'s own `_RepositoryForIngestion` already used
+    pre-TASK-0010 (see that module's docstring for the reasoning)."""
+
+    async def get_source(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
+    ) -> KnowledgeSourceRow | None: ...
+
+    async def get_source_version(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID, version_id: uuid.UUID
+    ) -> SourceVersionRow | None: ...
+
+    async def mark_job_failed(
+        self,
+        job_id: uuid.UUID,
+        *,
+        error: str,
+        failure_kind: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        lease_owner: str,
+    ) -> bool: ...
+
+    async def stage_chunks(
+        self,
+        source_version_id: uuid.UUID,
+        chunks: list[tuple[int, str, list[float]]],
+        *,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+    ) -> None: ...
+
+    async def copy_chunks(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        from_version_id: uuid.UUID,
+        to_version_id: uuid.UUID,
+    ) -> None: ...
+
+    async def activate_version(
+        self,
+        workspace_id: uuid.UUID,
+        source_id: uuid.UUID,
+        version_id: uuid.UUID,
+        *,
+        expected_previous: uuid.UUID | None,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
+    ) -> bool: ...
+
+
+async def run_claimed_job(
+    job: ClaimedJob,
+    *,
+    repository: _RepositoryForPipeline,
+    embedding_provider: EmbeddingProvider,
+    chunker: ChunkingStrategy,
+    chunk_options: ChunkingOptions,
+    lease_owner: str,
+) -> None:
+    row: IngestionJobRow = job.job
+    workspace_id = job.workspace_id
+    agent_id = job.agent_id
+    job_id = row.id
+    actor_user_id = row.requested_by
+    # `request_id` is nullable at the row level (module docstring above);
+    # `translate`/logging still need a support code, so this falls back
+    # to the job id — same fallback `_finalize_claim` uses in
+    # api/repository.py for the identical reason.
+    request_id = row.request_id or str(job_id)
+
+    if actor_user_id is None:
+        logger.error(
+            "ingestion job %s has no requested_by (kind=%s) — refusing to run; leaving the lease "
+            "to expire so claim_next_job's own attempts-exhaustion path fails it without an audit actor",
+            job_id,
+            row.kind,
+            extra={"request_id": request_id},
+        )
+        return
+
+    if row.kind not in SUPPORTED_JOB_KINDS:
+        logger.error(
+            "ingestion job %s has unsupported kind %r for this deployment", job_id, row.kind,
+            extra={"request_id": request_id},
+        )
+        await repository.mark_job_failed(
+            job_id,
+            error=translate(IngestionFailureKind.UNSUPPORTED_JOB_KIND, request_id),
+            failure_kind=IngestionFailureKind.UNSUPPORTED_JOB_KIND,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            lease_owner=lease_owner,
+        )
+        return
+
+    source_id = row.source_id
+    source_version_id = row.source_version_id
+
+    try:
+        # §11.2 step 4 / §10: the persisted flag (arms via a job the
+        # enqueuing caller inserted with inject_failure=True) — caught the
+        # same as any other pipeline-stage failure below.
+        if row.inject_failure:
+            raise IngestionFailureInjected("KNOWLEDGE_INGESTION_FAILURE_INJECTION=true")
+
+        if source_version_id is None:
+            # A 'train' job always carries one (migration 0008's CHECK);
+            # defensive only — SUPPORTED_JOB_KINDS already excludes the
+            # kinds that can legitimately have none.
+            raise ValueError(f"ingestion job {job_id} has no source_version_id (kind={row.kind!r})")
+
+        source = await repository.get_source(workspace_id, agent_id, source_id)
+        if source is None:
+            raise ValueError(f"no such source {source_id}")
+        # Read BEFORE any mutation — this is exactly the CAS's
+        # `expected_previous` (§2): the version that was active when this
+        # run started, not whatever's active by the time
+        # activate_version's own transaction runs.
+        expected_previous = source.active_version_id
+        active_summary = source.active_version
+
+        version = await repository.get_source_version(workspace_id, agent_id, source_id, source_version_id)
+        if version is None:
+            raise ValueError(f"no such source version {source_version_id}")
+
+        # ADR 0003 rule 2 hash short-circuit: identical sanitized content
+        # as the currently-active version skips straight to activation
+        # without re-chunking/re-embedding.
+        already_current = (
+            active_summary is not None and version.content_sha256 == active_summary.content_sha256
+        )
+        if already_current:
+            # "skip re-embedding", never "serve nothing": retrieval (§4)
+            # joins knowledge_chunks on the ACTIVE version id, so the new
+            # version needs its own chunk rows even when their content is
+            # byte-identical to the version it's replacing.
+            assert expected_previous is not None  # already_current implies active_summary is not None
+            await repository.copy_chunks(
+                workspace_id,
+                agent_id,
+                source_id,
+                from_version_id=expected_previous,
+                to_version_id=source_version_id,
+            )
+        else:
+            chunk_texts = chunker.chunk(version.content, chunk_options)
+            if chunk_texts:
+                embeddings = await embedding_provider.embed(chunk_texts)
+                await repository.stage_chunks(
+                    source_version_id,
+                    [
+                        (ordinal, text, embedding)
+                        for ordinal, (text, embedding) in enumerate(zip(chunk_texts, embeddings))
+                    ],
+                    workspace_id=workspace_id,
+                    agent_id=agent_id,
+                    source_id=source_id,
+                )
+
+        activated = await repository.activate_version(
+            workspace_id,
+            source_id,
+            source_version_id,
+            expected_previous=expected_previous,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            job_id=job_id,
+            lease_owner=lease_owner,
+        )
+        if not activated:
+            await repository.mark_job_failed(
+                job_id,
+                error=translate(IngestionFailureKind.ACTIVATION_LOST, request_id),
+                failure_kind=IngestionFailureKind.ACTIVATION_LOST,
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+            )
+    except Exception as exc:  # noqa: BLE001 - every pipeline-stage failure marks the job failed
+        # Deliberately `Exception`, not `BaseException`: `asyncio.CancelledError`
+        # (raised into this coroutine by the worker when its heartbeat
+        # detects a lost lease, §11.2 step 2) must propagate PAST this
+        # catch so nothing here writes anything further — "the worker
+        # abandons the job without writing anything further" falls out of
+        # ordinary cancellation semantics rather than a special case.
+        logger.exception(
+            "ingestion job %s failed (%s)",
+            job_id,
+            type(exc).__name__,
+            extra={"request_id": request_id},
+        )
+        await repository.mark_job_failed(
+            job_id,
+            error=translate(exc, request_id),
+            failure_kind=classify(exc),
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            lease_owner=lease_owner,
+        )

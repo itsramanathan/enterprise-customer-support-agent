@@ -165,7 +165,7 @@ def test_success_path_stages_chunks_and_activates_with_lease_owner() -> None:
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=embedder,
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -194,7 +194,7 @@ def test_hash_short_circuit_copies_chunks_instead_of_embedding() -> None:
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=embedder,
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -224,7 +224,7 @@ def test_provider_failure_calls_mark_job_failed_with_lease_owner_and_translated_
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=_Raising(),  # type: ignore[arg-type]
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -251,7 +251,7 @@ def test_inject_failure_flag_on_the_row_fails_with_injected_failure_kind() -> No
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=_FakeEmbeddingProvider(),
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -275,7 +275,7 @@ def test_unsupported_job_kind_fails_immediately_without_touching_the_source() ->
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=_FakeEmbeddingProvider(),
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -302,7 +302,7 @@ def test_activation_lost_marks_job_failed_with_activation_lost_kind() -> None:
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=_FakeEmbeddingProvider(),
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -337,7 +337,7 @@ def test_null_actor_row_is_refused_without_any_repository_write() -> None:
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=_FakeEmbeddingProvider(),
             chunker=_FakeChunker(),
             chunk_options=_options(),
@@ -361,7 +361,7 @@ def test_null_actor_row_with_non_train_kind_is_also_refused() -> None:
     asyncio.run(
         run_claimed_job(
             _claimed(job),
-            repository=repo,
+            repository=repo,  # type: ignore[arg-type]
             embedding_provider=_FakeEmbeddingProvider(),
             chunker=_FakeChunker(),
             chunk_options=_options(),

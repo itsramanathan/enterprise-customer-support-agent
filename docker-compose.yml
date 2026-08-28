@@ -107,6 +107,35 @@ services:
       retries: 10
       start_period: 10s
 
+  # TASK-0010 (ADR 0038, docs/specs/phase2-contracts.md §11.2): claims
+  # ingestion_jobs rows under a lease and executes them. Same image/env
+  # block as `app` (never a divergent copy) — only `command` differs.
+  # `KNOWLEDGE_JOB_EXECUTION` is not yet wired into the API route (group
+  # (c) of this task); with the API route still hosting the inline
+  # runner, this service claims and finishes nothing today — it is
+  # proven directly, against jobs enqueued through the repository, not
+  # through the still-inline `POST .../train` route.
+  worker:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-support_agent}:${POSTGRES_PASSWORD:-support_agent_dev_only}@postgres:5432/${POSTGRES_DB:-support_agent}
+      REDIS_URL: redis://redis:6379/0
+      ENVIRONMENT: development
+      SESSION_SECRET: ${SESSION_SECRET:-local-development-only-session-secret-not-for-deployment}
+      DEFAULT_AGENT_MODEL_ID: ${DEFAULT_AGENT_MODEL_ID:-claude-sonnet-4-6-20260401}
+      KNOWLEDGE_INGESTION_FAILURE_INJECTION: ${KNOWLEDGE_INGESTION_FAILURE_INJECTION:-true}
+    command: ["python", "-m", "enterprise_support_agent.knowledge.ingestion_worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   frontend:
     build:
       context: ./frontend

@@ -197,11 +197,18 @@ def test_a_lost_lease_stops_the_first_worker_and_the_second_owner_completes(
                 actor_user_id=user_id, max_attempts=3,
             )
 
-            # Worker A claims with a short lease and a slow stage (longer
-            # than the lease, heartbeat disabled by making the heartbeat
-            # interval longer than the stage so it never renews) — its
-            # lease expires mid-flight.
-            settings_a = _worker_settings(knowledge_job_lease_seconds=2, knowledge_job_heartbeat_seconds=5)
+            # Worker A claims with a long-enough lease and a slow stage —
+            # under normal operation its heartbeat would keep renewing.
+            # To make it demonstrably LOSE the lease to a recovering
+            # claimant (rather than simply outlasting it, which the
+            # heartbeat-renewal test already proves), we force the lease
+            # stale directly on the row mid-flight — the same effect a
+            # GC pause or a network partition would have — then let
+            # worker B recover it exactly as `claim_next_job`'s expired-
+            # lease predicate is designed to. Worker A's own next
+            # heartbeat tick then sees `lease_owner` no longer matches
+            # and cancels its in-flight stage, per §11.2 step 2.
+            settings_a = _worker_settings(knowledge_job_lease_seconds=5, knowledge_job_heartbeat_seconds=1)
             deps_a = WorkerDeps(repository=repo_a, embedding_provider=_FakeEmbeddingProvider(delay=3.0), settings=settings_a)
 
             async def _run_worker_a() -> bool:
@@ -209,9 +216,17 @@ def test_a_lost_lease_stops_the_first_worker_and_the_second_owner_completes(
 
             task_a = asyncio.ensure_future(_run_worker_a())
 
-            # Let worker A claim and start its slow embed, then let its
-            # lease expire while worker B recovers the row.
-            await asyncio.sleep(2.3)
+            # Let worker A claim and start its slow embed.
+            await asyncio.sleep(0.3)
+            stale_conn = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await stale_conn.execute(
+                    "UPDATE ingestion_jobs SET lease_expires_at = now() - interval '1 second' WHERE id = $1",
+                    job.id,
+                )
+            finally:
+                await stale_conn.close()
+
             settings_b = _worker_settings()
             deps_b = WorkerDeps(repository=repo_b, embedding_provider=_FakeEmbeddingProvider(), settings=settings_b)
             claimed_b = await run_once(deps_b, lease_owner="worker-b")

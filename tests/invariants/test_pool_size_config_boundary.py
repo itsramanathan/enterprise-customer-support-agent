@@ -12,8 +12,9 @@ AST, not grep: a literal `min_size=0` has to be distinguished from a
 syntactically, which a text search can't do reliably.
 
 Non-vacuity first (EXP-0006): `test_create_pool_call_sites_are_discovered_at_head`
-anchors discovery to the two known call sites (`api/main.py`,
-`api/seed.py`) before the no-literals check is trusted to mean anything.
+anchors discovery to the three known call sites (`api/main.py`,
+`api/seed.py`, and TASK-0010's `knowledge/ingestion_worker.py`) before
+the no-literals check is trusted to mean anything.
 """
 from __future__ import annotations
 
@@ -71,8 +72,8 @@ def test_create_pool_call_sites_are_discovered_at_head() -> None:
     path exercises "the scanner found these call sites" any other way."""
     calls = _iter_create_pool_calls(SRC_ROOT)
     modules = {c.module for c in calls}
-    assert modules == {"api/main.py", "api/seed.py"}, (
-        f"expected exactly the two known asyncpg.create_pool(...) call sites, found {modules} — "
+    assert modules == {"api/main.py", "api/seed.py", "knowledge/ingestion_worker.py"}, (
+        f"expected exactly the three known asyncpg.create_pool(...) call sites, found {modules} — "
         "discovery broken (or a new call site landed and needs the same review), not proof nothing "
         "needs checking"
     )

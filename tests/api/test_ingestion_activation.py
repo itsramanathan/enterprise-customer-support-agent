@@ -509,7 +509,14 @@ def test_train_and_disable_race_activation_loses(
             )
             final = await runner.run(job.id)
             assert final.status == "failed"
-            assert final.error == f"{USER_MESSAGES[IngestionFailureKind.ACTIVATION_LOST]} Support code: r-run"
+            # TASK-0010 group (b): the pipeline's translated error uses the
+            # CLAIMED JOB's own persisted `request_id` (set at enqueue,
+            # "r-job" here) as its Support code, not the runner
+            # constructor's own `request_id` ("r-run") — durable jobs
+            # carry their own audit/correlation identity (contracts
+            # §11.1/§11.2) because the process that eventually executes a
+            # row may be a different one from whatever enqueued it.
+            assert final.error == f"{USER_MESSAGES[IngestionFailureKind.ACTIVATION_LOST]} Support code: r-job"
 
             after = await repo.get_source(workspace_id, agent_id, source.id)
             assert after is not None

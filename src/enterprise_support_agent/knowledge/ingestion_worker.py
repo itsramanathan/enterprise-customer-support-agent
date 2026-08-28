@@ -1,0 +1,200 @@
+"""`python -m enterprise_support_agent.knowledge.ingestion_worker` — the
+compose `worker` service (TASK-0010, `docs/specs/phase2-contracts.md`
+§11.2, ADR 0038). Claims one `ingestion_jobs` row under a lease, runs it
+through the shared pipeline (`adapters/knowledge/ingestion_pipeline.py`),
+heartbeats while it runs, and abandons the job (writing nothing further)
+if the lease is lost. No FastAPI import — this composes the same pieces
+`api/main.py`'s `create_app`/`_lifespan` do (settings, pool, embedding
+provider), but stands entirely on its own so it can run as a separate
+compose process.
+
+Structure, per the brief:
+- `WorkerDeps` bundles the repository/embedding-provider/settings a
+  claim needs — constructed once in `main()`, passed to every call.
+- `run_once(deps, *, lease_owner)` claims at most one job, runs it, and
+  returns whether it claimed anything — the unit `run_forever` loops and
+  `tests/api/test_ingestion_worker.py` exercises directly.
+- `run_forever(deps, *, lease_owner, stop)` polls `run_once` until `stop`
+  is set, sleeping `knowledge_worker_poll_seconds` between empty claims
+  (`asyncio.wait_for(stop.wait(), ...)`-shaped so a SIGTERM during the
+  idle sleep doesn't wait out the full interval).
+- `main()` wires `Settings()`, an asyncpg pool (bounds from Settings,
+  same as `api/main.py`'s lifespan — never a literal), the real
+  repository/embedding provider, a `lease_owner` identifying this
+  process (`worker:<hostname>:<pid>`), and SIGTERM/SIGINT handlers that
+  set the stop event so the current job finishes and no new one is
+  claimed before exit.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+import socket
+from dataclasses import dataclass
+
+import asyncpg
+
+from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import FixedWindowChunkingStrategy
+from enterprise_support_agent.adapters.knowledge.embedding_deterministic import select_embedding_provider
+from enterprise_support_agent.adapters.knowledge.ingestion_pipeline import run_claimed_job
+from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.logging_config import configure_logging
+from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
+from enterprise_support_agent.domain.knowledge import ChunkingOptions
+from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
+
+__all__ = ["WorkerDeps", "main", "run_forever", "run_once"]
+
+logger = logging.getLogger("enterprise_support_agent.knowledge.ingestion_worker")
+
+
+@dataclass
+class WorkerDeps:
+    """Everything one claim needs. A plain dataclass (not a Protocol) —
+    `main()` constructs one real instance; tests construct their own with
+    a fake `embedding_provider` (a real repository is still required,
+    since these are `@pytest.mark.infra` proofs, per the team-lead
+    brief's own split between fake-repository logic tests and real-
+    Postgres claim/lease proofs)."""
+
+    repository: AsyncpgWorkspaceAgentRepository
+    embedding_provider: EmbeddingProvider
+    settings: Settings
+
+
+def _chunker_for(deps: WorkerDeps, job_request_id: str | None, job_id: object) -> ChunkingStrategy:
+    # Mirrors routes/knowledge.py's construction of the inline host's own
+    # chunker (trace_id=the request's own id) — the worker's equivalent
+    # of "the request" is the claimed job itself.
+    return FixedWindowChunkingStrategy(trace_id=job_request_id or str(job_id), session_id=str(job_id))
+
+
+def _chunk_options_for(deps: WorkerDeps) -> ChunkingOptions:
+    return ChunkingOptions(
+        strategy_name="fixed_window",
+        window_size=deps.settings.knowledge_chunk_window_chars,
+        overlap=deps.settings.knowledge_chunk_overlap_chars,
+    )
+
+
+async def run_once(deps: WorkerDeps, *, lease_owner: str) -> bool:
+    """Claims at most one job and runs it to a terminal state, returning
+    whether a job was claimed at all (`False` means the queue was empty
+    or every claimable row was exhausted-and-failed by `claim_next_job`
+    itself — see `api/repository.py::_finalize_claim`)."""
+    claimed = await deps.repository.claim_next_job(
+        lease_owner=lease_owner, lease_seconds=deps.settings.knowledge_job_lease_seconds
+    )
+    if claimed is None:
+        return False
+
+    job_id = claimed.job.id
+    logger.info(
+        "worker claimed job=%s attempt=%s kind=%s request_id=%s",
+        job_id,
+        claimed.job.attempt,
+        claimed.job.kind,
+        claimed.job.request_id,
+        extra={"request_id": claimed.job.request_id or str(job_id)},
+    )
+
+    stage_task: asyncio.Task[None] = asyncio.ensure_future(
+        run_claimed_job(
+            claimed,
+            repository=deps.repository,
+            embedding_provider=deps.embedding_provider,
+            chunker=_chunker_for(deps, claimed.job.request_id, job_id),
+            chunk_options=_chunk_options_for(deps),
+            lease_owner=lease_owner,
+        )
+    )
+
+    async def _heartbeat_loop() -> None:
+        # §11.2 step 2: renew the lease every knowledge_job_heartbeat_seconds
+        # while the stage task runs. A `False` return means the lease was
+        # already lost to a recovering claimant — cancel the stage task so
+        # it writes nothing further (run_claimed_job's own single catch is
+        # `except Exception`, never `BaseException`, so the resulting
+        # CancelledError propagates out instead of being converted into a
+        # mark_job_failed call).
+        while True:
+            await asyncio.sleep(deps.settings.knowledge_job_heartbeat_seconds)
+            alive = await deps.repository.heartbeat_job(
+                job_id, lease_owner=lease_owner, lease_seconds=deps.settings.knowledge_job_lease_seconds
+            )
+            if not alive:
+                logger.warning(
+                    "worker lost its lease on job=%s — cancelling the in-flight stage", job_id,
+                    extra={"request_id": claimed.job.request_id or str(job_id)},
+                )
+                stage_task.cancel()
+                return
+
+    heartbeat_task: asyncio.Task[None] = asyncio.ensure_future(_heartbeat_loop())
+    try:
+        await stage_task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+
+    logger.info("worker finished job=%s", job_id, extra={"request_id": claimed.job.request_id or str(job_id)})
+    return True
+
+
+async def run_forever(deps: WorkerDeps, *, lease_owner: str, stop: asyncio.Event) -> None:
+    """Loops `run_once` until `stop` is set. On SIGTERM/SIGINT (`main()`
+    sets `stop` from the signal handler), the CURRENT job (if any) is
+    allowed to finish — `run_once` is never interrupted mid-flight by
+    `stop` alone — and no new job is claimed once `stop` is set."""
+    while not stop.is_set():
+        claimed_something = await run_once(deps, lease_owner=lease_owner)
+        if stop.is_set():
+            return
+        if not claimed_something:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=deps.settings.knowledge_worker_poll_seconds)
+            except asyncio.TimeoutError:
+                pass
+
+
+async def _amain(settings: Settings) -> None:
+    # Bounds from Settings, never a literal — same discipline as
+    # api/main.py's lifespan-managed pool.
+    pool = await asyncpg.create_pool(
+        settings.database_url,
+        min_size=settings.database_pool_min_size,
+        max_size=settings.database_pool_max_size,
+    )
+    try:
+        repository = AsyncpgWorkspaceAgentRepository(pool=pool)
+        embedding_provider = select_embedding_provider(settings)
+        deps = WorkerDeps(repository=repository, embedding_provider=embedding_provider, settings=settings)
+        lease_owner = f"worker:{socket.gethostname()}:{os.getpid()}"
+
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, stop.set)
+
+        logger.info("ingestion worker starting lease_owner=%s", lease_owner)
+        await run_forever(deps, lease_owner=lease_owner, stop=stop)
+        logger.info("ingestion worker stopped lease_owner=%s", lease_owner)
+    finally:
+        await pool.close()
+
+
+def main() -> None:
+    configure_logging()
+    settings = Settings()
+    asyncio.run(_amain(settings))
+
+
+if __name__ == "__main__":
+    main()
