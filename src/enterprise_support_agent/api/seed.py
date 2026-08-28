@@ -49,6 +49,15 @@ DEMO_AGENT_NAME = "Demo Agent"
 DEMO_USER_EMAIL = "demo@acme.com"
 DEMO_MEMBERSHIP_ID = uuid.UUID("00000000-0000-0000-0000-000000000005")
 
+# TASK-0004 group (f): a VIEWER member of the demo workspace — every seeded
+# identity before this was `owner`. Needed for the browser-level
+# role-variant journey (viewer sees the data-sources page read-only; a
+# direct POST from a viewer session gets 403). Deliberately a member of
+# the DEMO workspace only, never OTHER_WORKSPACE_ID — the cross-tenant
+# 404 path is what OTHER_* already exists to prove.
+VIEWER_USER_EMAIL = "viewer@acme.com"
+VIEWER_MEMBERSHIP_ID = uuid.UUID("00000000-0000-0000-0000-000000000006")
+
 OTHER_WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000003")
 OTHER_WORKSPACE_NAME = "Other Workspace"
 OTHER_AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000004")
@@ -113,6 +122,28 @@ async def run_seed(settings: Settings) -> None:
             DEMO_WORKSPACE_ID,
             demo_user_id,
             "owner",
+        )
+
+        viewer_user_id = DEFAULT_SEEDED_USERS[VIEWER_USER_EMAIL]
+        await connection.execute(
+            """
+            INSERT INTO users (id, email)
+            VALUES ($1, $2)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            viewer_user_id,
+            VIEWER_USER_EMAIL,
+        )
+        await connection.execute(
+            """
+            INSERT INTO workspace_memberships (id, workspace_id, user_id, role)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (workspace_id, user_id) DO NOTHING
+            """,
+            VIEWER_MEMBERSHIP_ID,
+            DEMO_WORKSPACE_ID,
+            viewer_user_id,
+            "viewer",
         )
 
         # Cross-tenant target: the demo user is deliberately NOT a member

@@ -17,6 +17,11 @@ from enterprise_support_agent.ports.identity_provider import IdentityProvider, U
 # against in development without a real credential backend.
 DEFAULT_SEEDED_USERS: dict[str, uuid.UUID] = {
     "demo@acme.com": uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+    # TASK-0004 group (f): a VIEWER member of the demo workspace, seeded so
+    # the browser-level role-variant journey (a viewer cannot see or reach
+    # mutating knowledge-source controls) has a real second identity to
+    # sign in as, distinct from the demo user who is `owner` everywhere.
+    "viewer@acme.com": uuid.UUID("00000000-0000-0000-0000-0000000000bb"),
 }
 
 
