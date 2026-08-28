@@ -930,10 +930,16 @@ def check_status_gate_entailment(
     tasks: list[dict[str, Any]], current_head: str | None, repo_root: Path = REPO_ROOT
 ) -> list[Finding]:
     """Status is derived from gate reality — see SCHEMA.yaml's entailment
-    rule. Only `verified` is checked here: `gated` is the honest
-    intermediate state SCHEMA.yaml defines for "ran but not all pass", and
-    `complete`'s additional reconciliation requirement belongs to M6
-    (retrieve.py --reconcile), not this unit.
+    rule. `verified` and `complete` are both checked here: SCHEMA.yaml says
+    `complete` requires everything `verified` requires PLUS a
+    `reconciliation` block, so `complete` is a strict superset of
+    `verified`'s obligations, not a separately-deferred concern. (An
+    earlier version of this docstring deferred `complete`'s reconciliation
+    requirement to "M6" — M6, retrieve.py --reconcile, landed long ago, so
+    that deferral had gone stale and left every `complete` task's gates and
+    reconciliation block unchecked. `gated` is still the honest
+    intermediate state SCHEMA.yaml defines for "ran but not all pass", so
+    it is still skipped here.)
 
     Delegates the actual pass/freshness judgment to
     tools/harness/_gate_provenance.gate_is_valid_pass (U2's shared module,
@@ -946,21 +952,34 @@ def check_status_gate_entailment(
     scrutinize as hard. One implementation, imported twice, closes that."""
     findings: list[Finding] = []
     for task in tasks:
-        if task.get("status") != "verified":
+        status = task.get("status")
+        if status not in ("verified", "complete"):
             continue
         tid = task.get("id", "?")
         gates = task.get("gates") or {}
+        check_id = "entailment.verified" if status == "verified" else "entailment.complete"
         for gate_name in REQUIRED_GATES:
             ok, reason = gate_is_valid_pass(gate_name, gates.get(gate_name) or {}, current_head, repo_root)
             if not ok:
                 findings.append(
                     Finding(
                         True,
-                        "entailment.verified",
+                        check_id,
                         f"{tid}.{gate_name}",
-                        f"status=verified requires a provenance-complete pass, but: {reason}",
+                        f"status={status} requires a provenance-complete pass, but: {reason}",
                     )
                 )
+        if status == "complete" and not task.get("reconciliation"):
+            findings.append(
+                Finding(
+                    True,
+                    "entailment.complete_reconciliation",
+                    tid,
+                    "status=complete requires a reconciliation block (SCHEMA.yaml: "
+                    "'check.py exits 1 on a complete task with no reconciliation block'), "
+                    "but none is present",
+                )
+            )
     return findings
 
 
