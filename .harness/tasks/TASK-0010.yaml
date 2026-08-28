@@ -232,4 +232,161 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T17:06:00Z"
+updated_at: "2026-08-28T20:31:18.403722+00:00"
+reconciliation:
+  predicted_files:
+  - migrations/versions/0008_ingestion_jobs_durable.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/knowledge/__init__.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/knowledge/sync_due.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/ports/knowledge_ingestion.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/main.py
+  - docker-compose.yml
+  - .env.example
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_ingestion_jobs_durable.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/conftest.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/harness/test_migration_immutability.py
+  - tests/domain/test_knowledge_domain_status.py
+  - tests/api/test_knowledge_pii_boundary.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - src/enterprise_support_agent/api/seed.py
+  - tests/api/test_seed.py
+  - tests/api/test_identity_provider.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_api_never_executes_jobs.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - tests/invariants/_discovery.py
+  - .harness/learned/repo-model/index.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - frontend/src/lib/types.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - e2e/tests/helpers.ts
+  - e2e/tests/knowledge-durable-jobs.spec.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources.spec.ts
+  - docs/specs/phase2-contracts.md
+  - ADR/0038-durable-job-execution-and-worker-posture.md
+  actual_files:
+  - .env.example
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0010.analysis.yaml
+  - .harness/tasks/TASK-0010.risk.yaml
+  - .harness/tasks/TASK-0010.yaml
+  - docker-compose.yml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/helpers.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-durable-jobs.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/types.ts
+  - migrations/versions/0008_ingestion_jobs_durable.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/seed.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/knowledge/__init__.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/knowledge/sync_due.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_ingestion_jobs_durable.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_knowledge_pii_boundary.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_seed.py
+  - tests/api/test_sync_due.py
+  - tests/domain/test_knowledge_domain_status.py
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/_discovery.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_knowledge_api_never_executes_jobs.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  unpredicted:
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/tasks/TASK-0010.analysis.yaml
+  - .harness/tasks/TASK-0010.risk.yaml
+  - .harness/tasks/TASK-0010.yaml
+  - docs/releases/phase2-slice1-release-notes.md
+  - tests/invariants/test_discovery_categories_fix02b.py
+  predicted_contracts:
+  - "docs/specs/phase2-contracts.md §11 (new dated amendment — durable jobs; job columns,
+    worker lease protocol, enqueue-only API/CLI, execution-mode gating, supersession, sync-due
+    enqueue)"
+  - "Job.status vocabulary widens by one terminal value: superseded (additive; the frontend
+    treats it as terminal)"
+  - "POST /knowledge/sources/{sid}/train: 409 only while a job is running; a queued job is
+    superseded (was: 409 for queued|running)"
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-28T20:31:18.403722+00:00'

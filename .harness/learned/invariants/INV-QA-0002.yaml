@@ -40,4 +40,7 @@ last_verified: 2026-08-25
 superseded_by:
 state: ACTIVE
 last_verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
-stale: false
+stale: true
+stale_reason: e2e/tests changed since 
+  last_verified_sha=ca5168741363365059d810ba6687ef0dd0eba467; stale, withheld from 
+  retrieval until re-verified

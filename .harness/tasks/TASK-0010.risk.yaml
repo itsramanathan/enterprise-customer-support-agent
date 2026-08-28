@@ -164,6 +164,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
   - claim: "api-process: when KNOWLEDGE_JOB_EXECUTION=worker a queued job is never executed
       inside the API process — the train route inserts the row and returns 202 with status
       queued, and the job stays queued until a worker claims it (queued job -> executed inside
@@ -174,6 +175,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
   - claim: "worker: claims exactly one queued job per claim statement under a lease it heartbeats,
       runs every stage, activates through the existing CAS, writes the knowledge.train audit
       event with the job's requested_by and request_id, and marks the job succeeded — claim
@@ -185,6 +187,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
+        (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
+        (system-actor unsupported-kind scenario); scenarios were added, none removed or 
+        loosened
+      direction: strengthened
   - claim: "second-worker: a live-lease running job is never claimed by second worker while
       the first heartbeats (heartbeat || recovery), and once the lease has expired without
       a heartbeat the second worker claims it with attempt incremented and completes it"
@@ -193,6 +202,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
+        (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
+        (system-actor unsupported-kind scenario); scenarios were added, none removed or 
+        loosened
+      direction: strengthened
   - claim: "an attempts-exhausted job is never requeued: after KNOWLEDGE_JOB_MAX_ATTEMPTS
       expired leases the job is failed with a translated failure_kind and support code, the
       previous active version keeps serving, and knowledge_sources.active_version_id is untouched"
@@ -201,6 +217,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
+        (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
+        (system-actor unsupported-kind scenario); scenarios were added, none removed or 
+        loosened
+      direction: strengthened
   - claim: "a half-staged version re-run (a worker that died after staging some chunks) produces
       the identical chunk set a clean run produces — no duplicate or divergent chunk set —
       and the job succeeds exactly once"
@@ -209,6 +232,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
+        (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
+        (system-actor unsupported-kind scenario); scenarios were added, none removed or 
+        loosened
+      direction: strengthened
   - claim: "train || train: a second train while the first job is queued marks the queued
       job superseded and returns 202 with the new job, in one transaction; a superseded job
       is never activated (superseded job -> activated is excluded by the claim predicate);
@@ -218,6 +248,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
   - claim: "inline execution is never accepted outside development|test: Settings(KNOWLEDGE_JOB_EXECUTION=inline)
       with ENVIRONMENT staging or production raises at construction; unset defaults to inline
       and therefore also refuses there; KNOWLEDGE_JOB_LEASE_SECONDS, KNOWLEDGE_JOB_HEARTBEAT_SECONDS,
@@ -228,6 +259,13 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (a) 4e1432b/cc84ac2 (job settings, 
+        no-literal-defaults), (b2) 7bdc678/eccb895 (queue setting, runner queue), (c) 
+        21102b0 (execution mode, sync_due_at); assertions were added, none removed or 
+        loosened
+      direction: strengthened
   - claim: "inject_failure persisted on the job row is honoured by the worker: a train with
       inject_failure=true under the dev/test gate produces a failed job with the translated
       simulated-failure text from the worker path, and is refused 422 without the gate"
@@ -236,6 +274,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
   - claim: "the only write to knowledge_sources.active_version_id under src/ is still activate_version's
       compare-and-set after the worker lands, and every stage function the worker runs is
       reachable from exactly one shared pipeline module used by both the inline runner and
@@ -245,6 +284,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
   - claim: "api-restart || running job: a builder's train enqueued through the UI completes
       to succeeded after `docker compose restart app` between the click and the worker's claim
       — the job survives the API process; headed, with screenshots (role-variant journey of
@@ -255,6 +295,13 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: 69262ea replaced the ambiguous pre-restart status read with a 
+        started_at-vs-restart-timestamp comparison and (group g) restores the 
+        pre-restart existence assertion the classifier saw removed; the 
+        restart-interleaving evidence is stronger, nothing loosened
+      direction: strengthened
   - claim: "a transport failure injected mid-train (inject_failure on the job row, executed
       by the worker) surfaces in the UI as a failed job with a visible error and support code;
       the previous version keeps serving (M8 trio: transport-failure injection, now proven
@@ -265,6 +312,13 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: 69262ea replaced the ambiguous pre-restart status read with a 
+        started_at-vs-restart-timestamp comparison and (group g) restores the 
+        pre-restart existence assertion the classifier saw removed; the 
+        restart-interleaving evidence is stronger, nothing loosened
+      direction: strengthened
   - claim: "worker: claims only from its configured KNOWLEDGE_JOB_QUEUE — a queued job in
       another queue is never claimed by a worker on a different queue, and the one-open-job-per-source
       index still holds across queues (added 2026-08-28 after group (b) review: a live worker
@@ -274,6 +328,12 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (a) 4e1432b, (b2) 7bdc678 (queue column, per-test 
+        queues), (b3) 034ca72 (queue-isolation scenario); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "keyboard-user: Train is reachable and activatable by keyboard alone and the job
       polls to succeeded through the worker; a job that was superseded renders as terminal,
       never as an endless spinner (M8 trio: keyboard path)"
@@ -286,6 +346,13 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 2: sync_due — enqueue-only CLI and the scheduler service
   # -------------------------------------------------------------------------
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: 69262ea replaced the ambiguous pre-restart status read with a 
+        started_at-vs-restart-timestamp comparison and (group g) restores the 
+        pre-restart existence assertion the classifier saw removed; the 
+        restart-interleaving evidence is stronger, nothing loosened
+      direction: strengthened
 - id: sync-due-enqueue
   route: "CLI python -m enterprise_support_agent.knowledge.sync_due + compose `scheduler`
     service (python -m enterprise_support_agent.knowledge.sync_scheduler, fires at KNOWLEDGE_SYNC_DUE_AT
@@ -364,6 +431,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: the import-restriction test moved to 
+        tests/invariants/test_knowledge_api_never_executes_jobs.py in group (d) (one 
+        home); group (g) restores a same-named delegate in this file so the file's 
+        inventory never shrinks; the two proofs named by these claims were never edited
+      direction: strengthened
   - claim: "second-scheduler: running sync_due twice, or scheduler || scheduler concurrently,
       or scheduler || train, never creates a second open job for an already-queued source
       — ingestion_jobs.(source_id, status) stays one open row per source under the partial
@@ -373,6 +447,12 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (a) 4e1432b, (b2) 7bdc678 (queue column, per-test 
+        queues), (b3) 034ca72 (queue-isolation scenario); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "scheduler: every job it enqueues carries requested_by = the seeded system user
       (zero memberships, so every workspace-scoped route 404s it even with a forged session);
       a source_sync row the worker claims before TASK-0015 is failed with unsupported_job_kind
@@ -383,6 +463,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: file grew across groups (b) 2ade25e, fe85468 (worker tests), (b2) 7bdc678 
+        (per-test queues so a live worker cannot claim fixtures), (b3) 034ca72 
+        (system-actor unsupported-kind scenario); scenarios were added, none removed or 
+        loosened
+      direction: strengthened
   - claim: "operator: the CLI exits 0 and prints the count enqueued; KNOWLEDGE_SYNC_DUE_AT
       is refused unless HH:MM; the scheduler module computes the next firing from that value
       and calls the same enqueue function the CLI does"
@@ -391,7 +478,14 @@ surfaces:
     disposition: blocking
     required_by: production
 
+    verified_sha: 8b705b34d13cc2da0c331bd162d2f10a2dffd27b
+    proof_amended:
+      reason: the import-restriction test moved to 
+        tests/invariants/test_knowledge_api_never_executes_jobs.py in group (d) (one 
+        home); group (g) restores a same-named delegate in this file so the file's 
+        inventory never shrinks; the two proofs named by these claims were never edited
+      direction: strengthened
 production_impacting: true
 
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T16:59:11.415868+00:00"
+updated_at: "2026-08-28T20:31:50.761818+00:00"
