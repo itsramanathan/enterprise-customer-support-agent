@@ -38,9 +38,9 @@ surfaces:
     after: "suite refuses to start unless its own connection and the API's /ready report the
       same instance identity (sha256 over pg_control_system().system_identifier + current_database)"
     illegal_transitions:
-    - "unreachable supplied DSN -> suite starts against another database (fallback substitution)"
-    - "API on instance X, suite on instance Y -> specs execute (silent wrong-environment run)"
-
+    - unreachable supplied target -> suite starts (fallback substitution of a default or
+      stale connection)
+    - mismatched instance identity -> specs execute (silent wrong-environment run)
   atomicity:
     mechanism: "none"
     midway_failure: "preflight failure aborts before the first spec; nothing is created"
@@ -76,16 +76,17 @@ surfaces:
     disposition: blocking
     required_by: developer-preview
     verified_sha:
-  - claim: "the e2e preflight computes the same identity over its own connection and refuses,
-      naming both identities and the precedence level that produced its DSN, when they differ"
+  - claim: "the e2e preflight computes the same identity over its own connection and refuses
+      when it differs from the API's, naming both identities and the precedence level that
+      produced its DSN — specs never execute against a mismatched instance identity"
     proof:
     kind: e2e
     disposition: blocking
     required_by: developer-preview
     verified_sha:
-  - claim: "a supplied but unreachable database target is refused, not replaced by a default
-      — reproduced first as the P2-033 shape (the reported startup-succeeds behaviour) before
-      the fix"
+  - claim: "an unreachable supplied target is refused, not replaced by a default — the suite
+      never starts; reproduced first as the P2-033 shape (the reported startup-succeeds behaviour)
+      before the fix"
     proof:
     kind: e2e
     disposition: blocking
