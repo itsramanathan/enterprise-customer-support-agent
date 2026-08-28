@@ -1,10 +1,10 @@
-# Phase 2 remaining-work launch prompt (start at TASK-0012, durable jobs)
+# Phase 2 remaining-work launch prompt (start at TASK-0010, durable jobs)
 
 Trigger in a new session with: `Read docs/phase2-slice2-launch-prompt.md and execute it exactly.`
 
 ---
 
-Start the Phase 2 remaining work per `docs/phase2-remaining-plan.md` (revision 2): seven gated tasks TASK-0012 → 0018 in order, beginning with **TASK-0012 durable job execution** (§2). Parents TASK-0010/0011 are records only.
+Start the Phase 2 remaining work per `docs/phase2-remaining-plan.md` (revision 2): seven gated tasks TASK-0010 → 0016 in order, beginning with **TASK-0010 durable job execution** (§2). No parent records; slice identity is in the plan's §1 table.
 Branch `dev`, tree clean, everything pushed (HEAD at or after `32c81f9`).
 
 ## Roles — non-negotiable
@@ -28,7 +28,7 @@ Never `rm -rf tmp*/` there; `tmp/` is tracked.
 
 ## Orient (in order)
 1. `IMPLEMENTATION_LOOP.md`
-2. `docs/phase2-remaining-plan.md` — §1 sequence, §2 spec for TASK-0012, §10 review resolutions, §12 notes
+2. `docs/phase2-remaining-plan.md` — §1 sequence, §2 spec for TASK-0010, §10 review resolutions, §12 notes
 3. `docs/specs/phase2-contracts.md` — frozen; extend by dated amendment §8 only
 4. `docs/dreams/2026-08-28-phase2-slice1-and-defect-batch-dream.md`
 5. `.harness/learned/experiences/EXP-0010.yaml`, `EXP-0011.yaml`
@@ -38,14 +38,14 @@ Never `rm -rf tmp*/` there; `tmp/` is tracked.
 
 Run `python3 -m tools.harness.check` before believing any status. **Expected:**
 stale-gate findings on TASK-0001/2/4/5/6/7/8/9, caused by the docs commits after the
-clean-environment re-gate. Do NOT re-gate first; TASK-0012's endgame re-gates every task
+clean-environment re-gate. Do NOT re-gate first; TASK-0010's endgame re-gates every task
 once.
 
 ## Plan & design (Fable, before any implementation commit)
-1. `.harness/tasks/TASK-0012.yaml` (status `proposed`), `TASK-0012.risk.yaml` (lint
+1. `.harness/tasks/TASK-0010.yaml` (status `proposed`), `TASK-0010.risk.yaml` (lint
    clean; `verify` must honestly FAIL with `proof: null`; every actor role and
    illegal-transition head token must appear in one evidence claim),
-   `TASK-0012.analysis.yaml` (kind `feature`, tier `full`; `analysis.py lint` clean;
+   `TASK-0010.analysis.yaml` (kind `feature`, tier `full`; `analysis.py lint` clean;
    `analysis.py sync` fills `predicted_files`). Ledger commit.
 2. `docs/specs/phase2-contracts.md` amendment §8 (durable jobs: job columns, worker lease
    protocol, enqueue-only API/CLI, execution-mode gating) + `ADR/0038` (job execution and
@@ -71,7 +71,7 @@ defects RED-first before accepting.
 
 ## Endgame (in this order)
 All analysis/site edits land BEFORE gate evidence (`*.analysis.yaml` is not an
-attestation path) → `retrieve reconcile TASK-0012 --range <parent-of-first-commit>..HEAD`
+attestation path) → `retrieve reconcile TASK-0010 --range <parent-of-first-commit>..HEAD`
 → `check --write` + `risk verify` → ledger commit → verdicts for all nine tasks
 (`reviewer-fable` ≠ `agent` string; range ends at HEAD; commit after each) → gates ×9 —
 **promote status only on gate exit 0, never from a script unconditionally** → `check`

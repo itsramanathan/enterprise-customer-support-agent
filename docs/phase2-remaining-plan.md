@@ -36,27 +36,30 @@ Phase 3 starts only after every task below is `complete` (owner decision
 
 Revision 1's two 40–50-commit tasks with one gate each are replaced by seven
 tasks, each with its own analysis/risk records and its own re-gate, each
-ending in a demonstrable outcome. TASK-0010/0011 remain as **parent** records
-(status derived from children; no code of their own) so the ledger keeps the
-slice identity. One implementer at a time; Fable plans/reviews; harness batch
-(fix 16 U2–U10) runs between tasks, never inside one.
+ending in a demonstrable outcome. There are no parent records — the harness
+has no parent/child semantics and a gateless record can never be
+`complete` (fix 17); slice identity lives in this table. Ids are assigned
+here consecutively (TASK-0010..0016); revision 1's TASK-0010/0011 were never
+created in the ledger, so nothing is consumed. One implementer at a time;
+Fable plans/reviews; harness batch (fix 16 U2–U10) runs between tasks, never
+inside one.
 
 | # | Task | Outcome demonstrable at the end |
 |---|---|---|
-| 1 | **TASK-0012 Durable jobs** (foundation for everything after) | A train survives an API restart; a Postgres-leased worker executes it; abandoned work is recovered; the UI polls the same 202 contract. |
-| 2 | **TASK-0013 File storage foundation** | Streaming upload/download through a blob ledger with reserved quota; orphans reconciled; agent- and workspace-scoped storage summaries. |
-| 3 | **TASK-0014 Secure file processing** | MIME/magic policy, malware adapter, isolated parser subprocess with decompression/extraction limits, translated failures, poisoned-content boundary. |
-| 4 | **TASK-0015 File product journey** | Upload → train → latest-vs-active preview → storage UI, headed proof, accessibility. |
-| 5 | **TASK-0016 URL security kernel** | Canonicaliser, resolver, pinned-connection fetcher, redirect policy, robots/sitemap limits — proven with injected resolver/connector, no bypass. |
-| 6 | **TASK-0017 URL snapshot model + sync** | Page identity / page versions / crawl snapshots with differential reuse; manual source sync, agent-wide sync, due-source enqueue command on the worker. |
-| 7 | **TASK-0018 Corpus management UI** | URL create/edit, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures. |
+| 1 | **TASK-0010 Durable jobs** (foundation for everything after) | A train survives an API restart; a Postgres-leased worker executes it; abandoned work is recovered; the UI polls the same 202 contract. |
+| 2 | **TASK-0011 File storage foundation** | Streaming upload/download through a blob ledger with reserved quota; orphans reconciled; agent- and workspace-scoped storage summaries. |
+| 3 | **TASK-0012 Secure file processing** | MIME/magic policy, malware adapter, isolated parser subprocess with decompression/extraction limits, translated failures, poisoned-content boundary. |
+| 4 | **TASK-0013 File product journey** | Upload → train → latest-vs-active preview → storage UI, headed proof, accessibility. |
+| 5 | **TASK-0014 URL security kernel** | Canonicaliser, resolver, pinned-connection fetcher, redirect policy, robots/sitemap limits — proven with injected resolver/connector, no bypass. |
+| 6 | **TASK-0015 URL snapshot model + sync** | Page identity / page versions / crawl snapshots with differential reuse; manual source sync, agent-wide sync, due-source enqueue command on the worker. |
+| 7 | **TASK-0016 Corpus management UI** | URL create/edit, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures. |
 
 Parent mapping: TASK-0010 (files) = 0013–0015; TASK-0011 (URLs) = 0016–0018;
-TASK-0012 is shared infrastructure and is listed under both.
+TASK-0010 is shared infrastructure and is listed under both.
 
 ---
 
-## 2. TASK-0012 — durable job execution
+## 2. TASK-0010 — durable job execution
 
 **Why now, not Phase 7.** Slice 1's inline runner binds `actor_user_id` and
 `request_id` in memory and runs inside the request; `ingestion_jobs` has no
@@ -64,7 +67,7 @@ attempt, lease, owner or kind columns. Crawling multiplies that risk. The
 review is right that "durable ingestion jobs" cannot be claimed with an
 `asyncio` task.
 
-**Design (contracts amendment §8)**
+**Design (contracts amendment §8, migration `0008`)**
 - Migration `0008_ingestion_jobs_durable`: `ingestion_jobs` gains
   `kind ('train'|'source_sync'|'agent_sync')`, `requested_by`, `request_id`,
   `attempt INT`, `max_attempts INT`, `lease_owner`, `lease_expires_at`,
@@ -81,7 +84,9 @@ review is right that "durable ingestion jobs" cannot be claimed with an
   copy-chunks is idempotent by unique key. A crash after `queued` commit is
   simply a job the worker claims later — nothing to schedule in-process.
 - The API **only enqueues** (train, sync, agent-sync); the CLI `sync_due`
-  **only enqueues**; the scheduler is a compose `scheduler` service running
+  **only enqueues** — in TASK-0010 this is the enqueue path only: no due
+  sources exist until TASK-0015 lands, so its proof is "selects exactly the
+  due set" over fixture rows, not a vacuous zero; the scheduler is a compose `scheduler` service running
   the CLI at 02:00 UTC (K8s CronJob in Phase 7). Two schedulers cannot
   double-enqueue: `INSERT … ON CONFLICT (source_id) WHERE status IN
   ('queued','running') DO NOTHING`.
@@ -101,13 +106,30 @@ UI polls to `succeeded` through the worker path (headed). Risk surface
 
 ---
 
-## 3. TASK-0013 — file storage foundation
+## 3. TASK-0011 — file storage foundation
+
+**Domain (amendment §9, migration `0009`)**
+- `KnowledgeSource.source_type` gains `file` — closed enum `text|qa|file`
+  (URL is added by §13; every enum widening is an amendment).
+- `SourceVersion` for a file version: `content` = extracted, sanitized text
+  (written by TASK-0012's parse stage; empty until then, status `staged`);
+  new nullable columns `file_name` (normalised, sanitized), `mime_type`,
+  `byte_size`, `blob_id` (FK → `knowledge_blobs`), `blob_sha256` (over the
+  raw bytes — provenance of the original), `scan_status
+  ('pending'|'clean'|'flagged'|'skipped')`, `scan_engine`.
+- Raw bytes live in the blob store, never in Postgres; the sanitize-before-
+  persist invariant is restated as covering every **database row** derived
+  from content (versions, chunks, embeddings, audit before/after) — the raw
+  blob is the one recorded exception (ADR 0038, risk claim "raw bytes are
+  never read by ingestion or retrieval after extraction").
+- `Source` JSON gains `file: {name, mime_type, byte_size, scan_status,
+  blob_state} | null`.
 
 **Consistency protocol (replaces revision 1's "one transaction" claim).** A
 filesystem write cannot join a Postgres transaction, so the blob has a
 **ledger row** and a lifecycle:
 
-- Migration `0009_knowledge_blobs`: `knowledge_blobs(id, workspace_id,
+- Migration `0009` (shared with the domain block above): `knowledge_blobs(id, workspace_id,
   agent_id, source_version_id NULL, key, expected_bytes, actual_bytes NULL,
   sha256 NULL, content_type, state ('reserved'|'written'|'finalized'|
   'orphaned'|'deleted'), created_at, finalized_at)`;
@@ -117,7 +139,7 @@ filesystem write cannot join a Postgres transaction, so the blob has a
   inserts the blob row `reserved`, adds `expected_bytes` to `used`; (2)
   stream the body to a **temporary key** while counting bytes and hashing,
   refusing past `expected_bytes`/`KNOWLEDGE_UPLOAD_MAX_BYTES`; (3) blob row
-  → `written` with actual size/hash; (4) processing (TASK-0014) produces the
+  → `written` with actual size/hash; (4) processing (TASK-0012) produces the
   version; (5) **finalize** — one transaction: rename temp key → final key
   (rename is atomic on the local store), version row, audit event, blob row
   `finalized`, `used` adjusted to actual bytes. Any failure between steps:
@@ -137,7 +159,7 @@ filesystem write cannot join a Postgres transaction, so the blob has a
   directory mode 0700, keys are opaque UUID-derived paths (no user text in
   paths), symlinks refused (`O_NOFOLLOW`, path realpath check), S3-compatible
   adapter is a Phase 7 config change.
-- **Routes** (contracts amendment §8):
+- **Routes** (contracts amendment §9):
   `POST /knowledge/sources/upload` (multipart; editor+), `PUT
   /knowledge/sources/{sid}/upload` (new version), `GET
   /knowledge/sources/{sid}/versions/{vid}/download` (editor+, audited
@@ -161,10 +183,10 @@ volume), with the port as the seam.
 
 ---
 
-## 4. TASK-0014 — secure file processing
+## 4. TASK-0012 — secure file processing
 
 - **Where parsing runs**: never in the API request. Upload finishes at
-  `written` (TASK-0013); a `train` job on the worker performs
+  `written` (TASK-0011); a `train` job on the worker performs
   `scan → parse → sanitize → chunk → embed → stage → activate`. Parsing
   happens in a **child process** (`multiprocessing` with `spawn`) under
   `resource.setrlimit` (address space, CPU seconds), a wall-clock timeout
@@ -193,7 +215,7 @@ volume), with the port as the seam.
 
 ---
 
-## 5. TASK-0015 — file product journey
+## 5. TASK-0013 — file product journey
 
 Upload control (drag/drop + input, keyboard operable), file rows (name,
 size, type, scan badge, latest-vs-active version), download (editor+),
@@ -206,7 +228,7 @@ one as the other. Headed proofs at 1280/390 with screenshots.
 
 ---
 
-## 6. TASK-0016 — URL security kernel
+## 6. TASK-0014 — URL security kernel
 
 - **One trusted boundary, not a pure check + a separate connect.**
   `SafeHttpFetcher` owns resolution **and** connection: it resolves the
@@ -241,9 +263,9 @@ one as the other. Headed proofs at 1280/390 with screenshots.
 
 ---
 
-## 7. TASK-0017 — URL snapshot model and synchronisation
+## 7. TASK-0015 — URL snapshot model and synchronisation
 
-**Schema (migration `0010_knowledge_pages`)** — stable identity separated
+**Schema (amendment §12, migration `0011_knowledge_pages`)** — stable identity separated
 from immutable content, as the review specified:
 - `knowledge_pages(id, source_id, canonical_url, first_seen_at,
   UNIQUE(source_id, canonical_url))` — identity.
@@ -286,9 +308,9 @@ from immutable content, as the review specified:
 
 ---
 
-## 8. TASK-0018 — corpus management interface
+## 8. TASK-0016 — corpus management interface
 
-### 8.1 URL source CRUD (contracts amendment §9)
+### 8.1 URL source CRUD (contracts amendment §13)
 - `POST /knowledge/sources` accepts `source_type: url` with `crawl_config`
   `{seed_urls[] (1..20), sitemap_urls[] (0..5), allowed_domains[] (defaults to
   the seed hosts), path_rules {allow[], deny[]} (deny wins), max_pages
@@ -309,7 +331,7 @@ from immutable content, as the review specified:
   `knowledge_source.enable`; the source returns with **no active version**
   and must be trained again — stated in the UI). This changes the slice-1
   "tombstone only" note into a two-way state and is recorded as amendment
-  §9; it is the precondition for any bulk disable.
+  §13; it is the precondition for any bulk disable.
 - Bulk: `POST /knowledge/sources:bulk {ids[] (1..100, deduplicated), action:
   train|disable|enable}` → 200 `{results:[{id, status: queued|disabled|
   enabled|skipped|not_found, job_id?, reason?}]}` in request order; a
@@ -343,7 +365,7 @@ system does" can actually be claimed.
 completes with the deterministic provider as the recorded development
 default and an explicit **Phase 3 entry blocker** entry in `kickoff.yaml`;
 revision 1's "resolve or defer inside Phase 2" is withdrawn. Recommendation
-to the owner, to decide before TASK-0017 finishes so slice 3's retrieval is
+to the owner, to decide before TASK-0015 finishes so slice 3's retrieval is
 meaningful: reference deployment default = an OpenAI-compatible remote
 provider selected by `KNOWLEDGE_EMBEDDING_PROVIDER=openai_compatible` with
 base URL + model id from env (covers local servers too), deterministic kept
@@ -354,7 +376,7 @@ for tests.
 ## 10. Review items → resolution
 | # | Review item | Resolution |
 |---|---|---|
-| R1 | Durable job ownership/recovery | §2, TASK-0012, leased Postgres worker now. **Differs from the recommendation in one respect:** the inline runner is kept as the dev/test fast path behind an env gate refused outside dev/test, because the whole offline unit suite depends on it; compose runs the worker. |
+| R1 | Durable job ownership/recovery | §2, TASK-0010, leased Postgres worker now. **Differs from the recommendation in one respect:** the inline runner is kept as the dev/test fast path behind an env gate refused outside dev/test, because the whole offline unit suite depends on it; compose runs the worker. |
 | R2 | Blob/DB consistency + quota | §3 protocol: reservation row + row-locked quota + temp keys + finalize + reconciler. |
 | R3 | Isolated parsing with limits | §4 child process + rlimits + decompression/page/char/time caps; parse is a train stage. |
 | R4 | URL page/snapshot schema | §7 pages / page_versions / snapshot membership; chunks keyed by page version; reuse by reference. |
@@ -374,7 +396,7 @@ Slice-1 calibration: ~10 dispatches / 74 commits for one task; expect
 ~30 dispatches and ~180 commits for the seven, plus the fix 16 batch.
 
 ## 12. Launch
-`docs/phase2-slice2-launch-prompt.md` — first task is now **TASK-0012**
+`docs/phase2-slice2-launch-prompt.md` — first task is now **TASK-0010**
 (durable jobs), then 0013 → 0018 in order. Expect stale-gate findings at
-session start (docs commits after the clean re-gate); TASK-0012's endgame
+session start (docs commits after the clean re-gate); TASK-0010's endgame
 re-gates everything once.
