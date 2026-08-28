@@ -1,0 +1,113 @@
+# TASK-0006.risk.yaml — P2-033 remediation, written at proposal time
+# (2026-08-28) before any implementation. Every evidence row is honestly
+# `proof: null`; `risk.py verify` MUST fail on this file until the RED/GREEN
+# pairs land. Claims are not laundered into accepted-risk to quiet verify.
+task: TASK-0006
+
+surfaces:
+- id: browser-stack-environment-identity
+  route: "TEST INFRASTRUCTURE — tools/harness/gate.py run_browser_qa -> e2e/playwright.config.ts
+    -> e2e/global-setup.ts preflight -> e2e/fixtures.ts DSN; plus GET /ready on the API under
+    test"
+
+  property_framing:
+    property_author: "phase2-defects-planner (fable-5, session b237b9c3)"
+    authored_at: "2026-08-28T06:00:00Z"
+    independent_approver: {}
+    implementation_started_at:
+
+  actors:
+    matrix:
+    - role: gate-runner
+      allowed: true
+      expect: "resolves the database once through Settings and hands the resolved DSN and
+        its instance identity to every child process explicitly"
+    - role: direct-playwright-runner
+      allowed: true
+      expect: "resolves through the same precedence, prints which level won, and is refused
+        by the preflight if the API under test reports a different database instance"
+    - role: stale-or-mismatched-environment
+      allowed: false
+      expect: "refused before any spec runs; never a silent fallback to a default or a previously
+        available connection"
+    equivalent_verbs: []
+
+  state:
+    persists: []
+    before: "suite and API may be pointed at different database instances without anyone noticing"
+    after: "suite refuses to start unless its own connection and the API's /ready report the
+      same instance identity (sha256 over pg_control_system().system_identifier + current_database)"
+    illegal_transitions:
+    - "unreachable supplied DSN -> suite starts against another database (fallback substitution)"
+    - "API on instance X, suite on instance Y -> specs execute (silent wrong-environment run)"
+
+  atomicity:
+    mechanism: "none"
+    midway_failure: "preflight failure aborts before the first spec; nothing is created"
+
+  concurrency:
+    contended: []
+    interleavings: []
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: DATABASE_URL
+      required: false
+      supplied_by: "operator"
+      on_missing: "derived from POSTGRES_PORT + compose defaults, and the preflight prints
+        that this was the level used"
+    - env: POSTGRES_PORT
+      required: false
+      supplied_by: "operator / .env"
+      on_missing: "compose default 5432, printed as the level used"
+    - env: E2E_DATABASE_URL
+      required: false
+      supplied_by: "gate.py (explicit handoff)"
+      on_missing: "direct runs re-resolve through the same precedence; gate runs always supply
+        it"
+    below_ui_reachable: false
+
+  evidence:
+  - claim: "the API's readiness payload carries a non-secret database instance identity (sha256(system_identifier
+      + current_database), truncated) and never the DSN or password"
+    proof:
+    kind: api
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "the e2e preflight computes the same identity over its own connection and refuses,
+      naming both identities and the precedence level that produced its DSN, when they differ"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "a supplied but unreachable database target is refused, not replaced by a default
+      — reproduced first as the P2-033 shape (the reported startup-succeeds behaviour) before
+      the fix"
+    proof:
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "gate.py passes its resolved DSN and identity to the Playwright subprocess explicitly;
+      the subprocess never re-derives them from ambient state on a gate run"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+  - claim: "the Python and TypeScript resolvers still render identical defaults (existing
+      parity invariant unchanged) and the preflight's printed precedence level matches Settings'
+      documented order"
+    proof:
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha:
+
+production_impacting: false
+
+created_at: "2026-08-28T06:00:00Z"
+updated_at: "2026-08-28T06:00:00Z"

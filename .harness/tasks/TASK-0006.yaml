@@ -1,0 +1,87 @@
+# TASK-0006 — P2-033 (release handoff 2026-08-28, "Browser environment
+# configuration is not reliably applied"). Root-cause analysis in
+# TASK-0006.analysis.yaml (kind: defect, tier: full). Sibling remediation
+# tasks from the same handoff: TASK-0007 (P2-034 ports), TASK-0008 (P2-037
+# error boundary), TASK-0009 (P2-038 styling). One combined re-gate of all
+# eight tasks at the end, then clean-environment re-verification
+# (docker compose down -v -> rebuild -> reseed -> gates), as the handoff
+# requires.
+id: TASK-0006
+phase: 2
+title: "P2-033 — one resolved environment for the browser stack, with a database-instance
+  identity check between the suite and the API"
+status: proposed
+user_outcome: "A developer or CI job that points the browser suite at a database that the
+  running API is not using is refused before any spec runs, with a message naming both identities
+  and which configuration level produced each. Every process in the browser stack (gate.py,
+  Playwright preflight, fixtures, the API under test) reports the same resolved database identity,
+  and an unreachable or mismatched target can never be silently replaced by a default or a
+  stale value."
+contracts_touched:
+- readiness endpoint payload (additive: database identity, non-secret)
+- e2e preflight contract (refuses on identity mismatch)
+- gate.py browser_qa environment handoff
+predicted_files:      # derived by `analysis.py sync` from the analysis record's in-scope sites
+- tools/harness/gate.py
+- e2e/playwright.config.ts
+- e2e/global-setup.ts
+- e2e/fixtures.ts
+- src/enterprise_support_agent/api/routes/health.py
+- src/enterprise_support_agent/api/config.py
+- e2e/tests/environment-identity.spec.ts
+- tests/api/test_ready_database_identity.py
+- tests/harness/test_gate_browser_env_handoff.py
+- tests/invariants/test_database_resolver_parity.py
+- tests/invariants/test_e2e_fixture_disposal.py
+risk: TASK-0006.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0007
+  - EXP-0003
+  invariants:
+  - INV-QA-0002
+  - INV-SEC-0001
+  skills:
+  - verify-a-user-outcome
+worktree:
+agent:
+gates:
+  developer_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+  agentic_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
+  browser_qa:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+commits: []
+pr:
+learned: []
+created_at: "2026-08-28T06:00:00Z"
+updated_at: "2026-08-28T06:00:00Z"
