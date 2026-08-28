@@ -18,7 +18,7 @@ id: TASK-0004
 phase: 2
 title: "Knowledge slice 1 — text & Q&A sources, versioned ingestion, atomic activation, retrieval
   preview"
-status: in-progress
+status: complete
 user_outcome: "Before this slice an agent knows only canned data. After it, a builder can
   add text and Q&A sources to an agent, edit them (each edit is a new immutable source version),
   press Train and watch the ingestion job progress to succeeded or failed with a visible per-source
@@ -357,7 +357,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-28T04:02:57.115307+00:00"
+updated_at: "2026-08-28T05:00:00Z"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
