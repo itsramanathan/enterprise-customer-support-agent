@@ -426,3 +426,79 @@ def test_train_and_disable_race_activation_loses(
             assert after.active_version_id is None, "disable must win the race — never activated"
 
     asyncio.run(_run())
+
+
+def test_hash_short_circuit_retrain_still_serves_chunks_on_the_new_version(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """Defect found in c1 review: `InlineIngestionRunner`'s ADR 0003
+    rule-2 hash short-circuit (§2 "identical `content_sha256` as the
+    currently-active version skips embed and activate") was skipping
+    STAGING entirely, then activating the new version anyway. §4's
+    retrieval joins `knowledge_chunks.source_version_id =
+    knowledge_sources.active_version_id` — so a version with zero staged
+    chunk rows serves nothing, even though its content is byte-identical
+    to a version that DID have chunks. Sequence: create source (content
+    X), train, preview returns chunks; append a version with the SAME
+    content X (same `content_sha256`), train again — the job must still
+    succeed AND retrieval must still return chunks, now attributed to
+    the NEW active version id, with the SAME chunk count as before (ADR
+    0003 rule 2 is "skip re-embedding", never "serve nothing")."""
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id, "hash-short-circuit-target")
+        finally:
+            await setup.close()
+
+        async with infra_repository(infra_settings) as repo:
+            content = "The same exact content, byte for byte, twice over."
+            source = await repo.create_source(
+                workspace_id, agent_id, source_type="text", title="Doc", content=content, qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-create",
+            )
+            job1 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job1")
+            runner1 = _runner(
+                repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run1"
+            )
+            final1 = await runner1.run(job1.id)
+            assert final1.status == "succeeded", final1.error
+
+            first_active = await repo.get_source(workspace_id, agent_id, source.id)
+            assert first_active is not None
+            first_active_version_id = first_active.active_version_id
+            assert first_active_version_id is not None
+
+            embedding = (await DeterministicEmbeddingProvider(dimensions=64).embed([content]))[0]
+            hits_before = await repo.retrieve(workspace_id, agent_id, embedding, limit=10)
+            assert hits_before, "expected chunks after the first train"
+            chunk_count_before = len(hits_before)
+
+            v2 = await repo.append_source_version(
+                workspace_id, agent_id, source.id, content=content, qa=None,
+                actor_user_id=user_id, reason=None, request_id="r-v2",
+            )
+            assert v2 is not None
+            assert v2.content_sha256 == first_active.active_version.content_sha256  # type: ignore[union-attr]
+
+            job2 = await repo.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-job2")
+            runner2 = _runner(
+                repo, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-run2"
+            )
+            final2 = await runner2.run(job2.id)
+            assert final2.status == "succeeded", final2.error
+
+            second_active = await repo.get_source(workspace_id, agent_id, source.id)
+            assert second_active is not None
+            assert second_active.active_version_id == v2.id
+            assert second_active.active_version_id != first_active_version_id
+
+            hits_after = await repo.retrieve(workspace_id, agent_id, embedding, limit=10)
+            assert hits_after, "the hash short-circuit must not leave the new version chunkless"
+            assert all(h.source_version_id == v2.id for h in hits_after)
+            assert len(hits_after) == chunk_count_before, "chunk count must carry over, not just existence"
+
+    asyncio.run(_run())
