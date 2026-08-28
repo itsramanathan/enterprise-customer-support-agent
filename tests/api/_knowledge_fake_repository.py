@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 
 from enterprise_support_agent.api.repository import (
     AgentRow,
+    ClaimedJob,
     IngestionJobConflictError,
     IngestionJobRow,
     JobSummary,
@@ -235,20 +236,48 @@ class FakeKnowledgeRepository:
 
     # --- ingestion / activation (c2 surface 2) --------------------------
 
-    async def create_ingestion_job(self, workspace_id, agent_id, source_id, *, request_id) -> IngestionJobRow:
+    async def create_ingestion_job(
+        self,
+        workspace_id,
+        agent_id,
+        source_id,
+        *,
+        request_id,
+        actor_user_id: uuid.UUID | None = None,
+        max_attempts: int = 3,
+        inject_failure: bool = False,
+    ) -> IngestionJobRow:
         state = self._get(workspace_id, agent_id, source_id)
         if state is None:
             raise SourceNotFoundError(f"source {source_id} not found")
         if state.disabled_at is not None:
             raise SourceDisabledError(f"source {source_id} is disabled")
-        if any(j.status in ("queued", "running") for j in state.jobs):
-            raise IngestionJobConflictError(f"a job is already queued/running for source {source_id}")
+        existing = next((j for j in state.jobs if j.status in ("queued", "running")), None)
+        if existing is not None and existing.status == "running":
+            raise IngestionJobConflictError(f"a job is already running for source {source_id}")
         if not state.versions:
             raise SourceNotFoundError(f"source {source_id} has no version to train")
         latest = state.versions[-1]
+        job_id = uuid.uuid4()
+        # TASK-0010 (§11.4): supersede-then-insert, matching the real
+        # repository's ordering.
+        if existing is not None:
+            self._replace_job(
+                existing.id,
+                IngestionJobRow(
+                    id=existing.id, source_id=existing.source_id, source_version_id=existing.source_version_id,
+                    status="superseded", error=existing.error, started_at=existing.started_at, finished_at=_now(),
+                    created_at=existing.created_at, kind=existing.kind, requested_by=existing.requested_by,
+                    request_id=existing.request_id, attempt=existing.attempt, max_attempts=existing.max_attempts,
+                    superseded_by=job_id, failure_kind=existing.failure_kind, progress=existing.progress,
+                    inject_failure=existing.inject_failure,
+                ),
+            )
         job = IngestionJobRow(
-            id=uuid.uuid4(), source_id=source_id, source_version_id=latest.id, status="queued",
+            id=job_id, source_id=source_id, source_version_id=latest.id, status="queued",
             error=None, started_at=None, finished_at=None, created_at=_now(),
+            kind="train", requested_by=actor_user_id, request_id=request_id, attempt=1,
+            max_attempts=max_attempts, inject_failure=inject_failure,
         )
         state.jobs.append(job)
         return job
@@ -269,26 +298,40 @@ class FakeKnowledgeRepository:
                     state.jobs[i] = updated
                     return
 
-    async def mark_job_running(self, job_id: uuid.UUID) -> None:
+    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
         for state in self._sources.values():
             for i, job in enumerate(state.jobs):
-                if job.id == job_id:
-                    state.jobs[i] = IngestionJobRow(
-                        id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
-                        status="running", error=None, started_at=_now(), finished_at=None, created_at=job.created_at,
-                    )
-                    return
+                if job.id != job_id:
+                    continue
+                if job.status not in ("queued", "running"):
+                    return None
+                claimed = IngestionJobRow(
+                    id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
+                    status="running", error=None, started_at=_now(), finished_at=None, created_at=job.created_at,
+                    kind=job.kind, requested_by=job.requested_by, request_id=job.request_id, attempt=job.attempt,
+                    max_attempts=job.max_attempts, lease_owner=lease_owner, failure_kind=job.failure_kind,
+                    progress=job.progress, inject_failure=job.inject_failure,
+                )
+                state.jobs[i] = claimed
+                return ClaimedJob(job=claimed, workspace_id=state.workspace_id, agent_id=state.agent_id)
+        return None
 
-    async def mark_job_failed(self, job_id, *, error, actor_user_id, request_id) -> None:
+    async def mark_job_failed(
+        self, job_id, *, error, failure_kind, actor_user_id, request_id, lease_owner
+    ) -> bool:
         for state in self._sources.values():
             for i, job in enumerate(state.jobs):
                 if job.id == job_id:
                     state.jobs[i] = IngestionJobRow(
                         id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
                         status="failed", error=error, started_at=job.started_at, finished_at=_now(), created_at=job.created_at,
+                        kind=job.kind, requested_by=job.requested_by, request_id=job.request_id, attempt=job.attempt,
+                        max_attempts=job.max_attempts, failure_kind=failure_kind, progress=job.progress,
+                        inject_failure=job.inject_failure,
                     )
                     self._audit(action="knowledge.train_failed", resource_type="knowledge_source", resource_id=job.source_id, actor_user_id=actor_user_id)
-                    return
+                    return True
+        return False
 
     async def stage_chunks(self, source_version_id, chunks, *, workspace_id, agent_id, source_id) -> None:
         for ordinal, text, embedding in chunks:
@@ -302,13 +345,21 @@ class FakeKnowledgeRepository:
                 _Chunk(id=uuid.uuid4(), source_id=source_id, source_version_id=to_version_id, ordinal=chunk.ordinal, text=chunk.text, embedding=chunk.embedding)
             )
 
-    async def activate_version(self, workspace_id, source_id, version_id, *, expected_previous, actor_user_id, request_id) -> bool:
+    async def activate_version(
+        self, workspace_id, source_id, version_id, *, expected_previous, actor_user_id, request_id, job_id, lease_owner
+    ) -> bool:
         state = self._sources.get(source_id)
         if state is None or state.workspace_id != workspace_id:
             return False
         if state.disabled_at is not None:
             return False
         if state.active_version_id != expected_previous:
+            return False
+        # TASK-0010 (§11.2): guarded exactly like the real repository —
+        # a lease-losing caller (job_id/lease_owner mismatch) never
+        # activates, even if the CAS itself would have succeeded.
+        job = next((j for j in state.jobs if j.id == job_id), None)
+        if job is None or job.lease_owner != lease_owner or job.status != "running":
             return False
         for i, v in enumerate(state.versions):
             if v.id == expected_previous:
@@ -323,11 +374,14 @@ class FakeKnowledgeRepository:
                 )
         state.active_version_id = version_id
         state.updated_at = _now()
-        for i, job in enumerate(state.jobs):
-            if job.source_version_id == version_id and job.status == "running":
+        for i, j in enumerate(state.jobs):
+            if j.id == job_id:
                 state.jobs[i] = IngestionJobRow(
-                    id=job.id, source_id=job.source_id, source_version_id=job.source_version_id,
-                    status="succeeded", error=None, started_at=job.started_at, finished_at=_now(), created_at=job.created_at,
+                    id=j.id, source_id=j.source_id, source_version_id=j.source_version_id,
+                    status="succeeded", error=None, started_at=j.started_at, finished_at=_now(), created_at=j.created_at,
+                    kind=j.kind, requested_by=j.requested_by, request_id=j.request_id, attempt=j.attempt,
+                    max_attempts=j.max_attempts, failure_kind=j.failure_kind, progress=j.progress,
+                    inject_failure=j.inject_failure,
                 )
         self._audit(action="knowledge.train", resource_type="knowledge_source", resource_id=source_id, actor_user_id=actor_user_id)
         return True

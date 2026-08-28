@@ -84,3 +84,31 @@ def test_nothing_at_all_yields_empty() -> None:
         )
         == "empty"
     )
+
+
+def test_a_superseded_latest_job_status_is_accepted_and_does_not_yield_failed() -> None:
+    """TASK-0010 (contracts §11.1): `IngestionJobStatus` gains `superseded`
+    as a terminal status. It is not `failed` in `derive_source_status`'s
+    precedence — only `latest_job_status == "failed"` maps to `failed`
+    (module docstring's if/elif chain) — so a source whose latest job was
+    superseded (never claimed) with no version yet is `empty`, not
+    `failed`; this is also the runtime check that `IngestionJobStatus`
+    itself actually accepts the string "superseded" as a valid value for
+    this parameter."""
+    assert (
+        derive_source_status(
+            disabled_at=None,
+            active_version_id=None,
+            latest_job_status="superseded",
+            has_version=False,
+        )
+        == "empty"
+    )
+
+
+def test_ingestion_job_status_literal_includes_superseded() -> None:
+    from typing import get_args
+
+    from enterprise_support_agent.domain.knowledge import IngestionJobStatus
+
+    assert "superseded" in get_args(IngestionJobStatus)

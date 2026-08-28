@@ -20,10 +20,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.routes.v1 import DEFAULT_GUARDRAILS, DEFAULT_INSTRUCTIONS, DEFAULT_TEMPERATURE
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATION_0004 = REPO_ROOT / "migrations" / "versions" / "0004_agent_config_versions.py"
+MIGRATION_0008 = REPO_ROOT / "migrations" / "versions" / "0008_ingestion_jobs_durable.py"
 
 
 def _column_default(sql: str, column: str) -> str:
@@ -52,3 +54,26 @@ def test_default_guardrails_matches_the_migrations_column_default() -> None:
     sql = MIGRATION_0004.read_text(encoding="utf-8")
     assert _column_default(sql, "guardrails") == "'{}'::jsonb"
     assert DEFAULT_GUARDRAILS == {}
+
+
+def test_migration_0008_max_attempts_backfill_matches_settings_default() -> None:
+    """TASK-0010 (phase2-contracts.md §11.1): migration 0008's
+    `INGESTION_JOB_MAX_ATTEMPTS_BACKFILL` module constant — the
+    `max_attempts` column's `DEFAULT`, which backfills existing rows —
+    must never drift from `Settings.knowledge_job_max_attempts`'s
+    default. Same shape as `test_embedding_dimensions_drift.py` for
+    migration 0007's `vector(N)` literal: a migration cannot import app
+    code (migration 0004's docstring), so the two are necessarily
+    separate literals kept from drifting apart only by this test."""
+    namespace: dict[str, object] = {}
+    exec(  # noqa: S102 - reads this repo's own migration file, not user input
+        compile(MIGRATION_0008.read_text(encoding="utf-8"), str(MIGRATION_0008), "exec"),
+        namespace,
+    )
+    migration_backfill = namespace["INGESTION_JOB_MAX_ATTEMPTS_BACKFILL"]
+    settings_default = Settings.model_fields["knowledge_job_max_attempts"].default
+    assert migration_backfill == settings_default == 3, (
+        f"migration 0008's INGESTION_JOB_MAX_ATTEMPTS_BACKFILL ({migration_backfill}) must equal "
+        f"Settings.knowledge_job_max_attempts' default ({settings_default}) and both must equal "
+        "the contract's documented default of 3 (docs/specs/phase2-contracts.md §11.3)"
+    )

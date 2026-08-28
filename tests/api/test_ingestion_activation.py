@@ -39,6 +39,30 @@ pytestmark = pytest.mark.infra
 _CHUNK_OPTIONS = ChunkingOptions(strategy_name="fixed_window", window_size=800, overlap=100)
 
 
+async def _claimed_job_for(
+    repository: AsyncpgWorkspaceAgentRepository,
+    *,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    request_id: str,
+) -> tuple[uuid.UUID, str]:
+    """TASK-0010: `activate_version` now guards its job-success write by
+    `job_id`/`lease_owner`, exactly like every other post-claim write
+    (§11.2). Tests below that call `activate_version` directly (proving
+    the CAS in isolation, no runner) need a REAL claimed job to satisfy
+    that guard — this enqueues and claims one the same way
+    `InlineIngestionRunner` would."""
+    job = await repository.create_ingestion_job(
+        workspace_id, agent_id, source_id, request_id=request_id, actor_user_id=actor_user_id, max_attempts=3
+    )
+    lease_owner = f"inline:{request_id}"
+    claimed = await repository.claim_job(job.id, lease_owner=lease_owner, lease_seconds=60)
+    assert claimed is not None
+    return claimed.job.id, lease_owner
+
+
 async def _insert_agent(connection: asyncpg.Connection, workspace_id: uuid.UUID, name: str) -> uuid.UUID:
     agent_id = uuid.uuid4()
     await connection.execute(
@@ -126,20 +150,32 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
 ) -> None:
     """§2: "two concurrent trains on one source yield exactly one
     succeeded and one failed — never two actives, never a half-flip."
-    `create_ingestion_job`'s own `FOR UPDATE` + queued|running check
-    normally serializes concurrent `train` REQUESTS (the loser gets a 409
-    before a job row ever exists — see `IngestionJobConflictError`'s
-    docstring), so to exercise the CAS itself under real concurrency this
-    manufactures two already-queued jobs directly (bypassing that
-    request-level guard, which a genuinely simultaneous DB-level race
-    could still reach: e.g. two workers racing to run jobs enqueued
-    moments apart) and races their runners with `asyncio.gather` — same
-    "real concurrent callers on one shared pool" style as
-    `test_infra_semantics.py`'s `test_concurrent_draft_creation_hits_one_
-    draft_per_agent_index`. Postgres's own row-lock-then-recheck UPDATE
-    semantics (not the runner) is what guarantees exactly one winner
-    regardless of exact interleaving — this test proves that guarantee,
-    not a timing coincidence."""
+
+    TASK-0010 (§11.1) changes WHERE this guarantee is enforced. Before
+    this amendment, `create_ingestion_job`'s own `FOR UPDATE` + status
+    check only serialized concurrent `train` REQUESTS — a genuinely
+    simultaneous DB-level race (e.g. two jobs enqueued moments apart,
+    both still `queued`) could still reach the CAS with two open rows for
+    one source, and `activate_version`'s compare-and-set was the ONLY
+    thing standing between that and two actives. This test used to
+    manufacture exactly that state directly (bypassing the request-level
+    guard) and prove the CAS resolved it.
+
+    `ux_ingestion_jobs_one_open_per_source` (migration 0008) now makes
+    that intermediate state impossible to create AT ALL — at most one
+    `queued`/`running` row can exist per source, full stop, enforced by
+    the database itself rather than by winning a race at activation time.
+    The first half below proves that directly: the same manufacturing
+    attempt this test used to perform now fails at INSERT time. The
+    second half proves the CAS still holds as the second line of defense
+    for the one case that remains legitimately racy — two callers
+    claiming/activating the SAME already-queued job concurrently (a
+    duplicate-dispatch scenario, not two distinct queued rows) — exactly
+    one activates, the loser's `activate_version` call returns `False`
+    with the version pointer and job untouched. `test_claim_next_job_
+    concurrent_claimants_each_claim_exactly_one_job` (test_ingestion_jobs_
+    durable.py) is the companion proof that claiming itself is race-free
+    across DIFFERENT sources' jobs."""
     workspace_id = infra_workspace["workspace_id"]
     user_id = infra_workspace["user_id"]
 
@@ -165,7 +201,9 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
                 reason=None,
                 request_id="r-create",
             )
-            base_job = await repo_a.create_ingestion_job(workspace_id, agent_id, source.id, request_id="r-base")
+            base_job = await repo_a.create_ingestion_job(
+                workspace_id, agent_id, source.id, request_id="r-base", actor_user_id=user_id, max_attempts=3
+            )
             base_runner = _runner(
                 repo_a, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-base-run"
             )
@@ -194,47 +232,65 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
             )
             assert version_x is not None and version_y is not None
 
-            # Bypasses create_ingestion_job's request-level serialization
-            # deliberately (see docstring) to manufacture two concurrently
-            # queued jobs for the same source.
+            # Part 1: manufacturing TWO concurrently-open jobs for the
+            # same source (what this test used to do, bypassing
+            # create_ingestion_job) is now rejected at the database level.
             job_x_id = uuid.uuid4()
             job_y_id = uuid.uuid4()
             direct = await asyncpg.connect(infra_settings.database_url)
             try:
                 await direct.execute(
-                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status) VALUES ($1, $2, $3, 'queued')",
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                    "VALUES ($1, $2, $3, 'queued', 3)",
                     job_x_id,
                     source.id,
                     version_x.id,
                 )
-                await direct.execute(
-                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status) VALUES ($1, $2, $3, 'queued')",
-                    job_y_id,
-                    source.id,
-                    version_y.id,
-                )
+                with pytest.raises(asyncpg.UniqueViolationError):
+                    await direct.execute(
+                        "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                        "VALUES ($1, $2, $3, 'queued', 3)",
+                        job_y_id,
+                        source.id,
+                        version_y.id,
+                    )
             finally:
                 await direct.close()
 
+            # Part 2: the CAS still resolves the one race that remains
+            # legitimately possible — two callers claiming/activating the
+            # SAME already-queued job concurrently (duplicate dispatch).
+            claimed = await repo_a.claim_job(job_x_id, lease_owner="worker-x", lease_seconds=60)
+            assert claimed is not None
             runner_x = _runner(
                 repo_a, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-x"
             )
             runner_y = _runner(
                 repo_b, workspace_id=workspace_id, agent_id=agent_id, actor_user_id=user_id, request_id="r-y"
             )
-            results = await asyncio.gather(runner_x.run(job_x_id), runner_y.run(job_y_id))
-            statuses = sorted(r.status for r in results)
-            assert statuses == ["failed", "succeeded"], f"expected one winner one loser, got {results!r}"
-
-            loser = next(r for r in results if r.status == "failed")
-            # TASK-0008 (P2-037): persisted error is now the translated
-            # activation-lost sentence + support code (the loser's own
-            # request id, "r-x" or "r-y" — whichever runner lost the race).
-            assert loser.error is not None
-            assert loser.error.startswith(USER_MESSAGES[IngestionFailureKind.ACTIVATION_LOST])
-            assert loser.error.endswith("Support code: r-x") or loser.error.endswith("Support code: r-y")
-
-            winner_version_id = version_x.id if next(r for r in results if r.status == "succeeded").source_version_id == version_x.id else version_y.id
+            results = await asyncio.gather(
+                repo_a.activate_version(
+                    workspace_id,
+                    source.id,
+                    version_x.id,
+                    expected_previous=base_final.source_version_id,
+                    actor_user_id=user_id,
+                    request_id="r-x",
+                    job_id=job_x_id,
+                    lease_owner="worker-x",
+                ),
+                repo_b.activate_version(
+                    workspace_id,
+                    source.id,
+                    version_x.id,
+                    expected_previous=base_final.source_version_id,
+                    actor_user_id=user_id,
+                    request_id="r-y",
+                    job_id=job_x_id,
+                    lease_owner="worker-x",
+                ),
+            )
+            assert sorted(results) == [False, True], f"expected one winner one loser, got {results!r}"
 
             verify = await asyncpg.connect(infra_settings.database_url)
             try:
@@ -246,7 +302,7 @@ def test_concurrent_trains_on_racing_versions_yield_exactly_one_winner(
                 current_active = await verify.fetchval(
                     "SELECT active_version_id FROM knowledge_sources WHERE id = $1", source.id
                 )
-                assert current_active == winner_version_id
+                assert current_active == version_x.id
             finally:
                 await verify.close()
 
@@ -283,8 +339,23 @@ def test_activate_version_cas_loses_when_pointer_already_moved(
                 request_id="r-create",
             )
             v1_id = source.latest_version.id  # type: ignore[union-attr]
+            job1_id, lease_owner1 = await _claimed_job_for(
+                repo,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                source_id=source.id,
+                actor_user_id=user_id,
+                request_id="r-a1",
+            )
             activated_v1 = await repo.activate_version(
-                workspace_id, source.id, v1_id, expected_previous=None, actor_user_id=user_id, request_id="r-a1"
+                workspace_id,
+                source.id,
+                v1_id,
+                expected_previous=None,
+                actor_user_id=user_id,
+                request_id="r-a1",
+                job_id=job1_id,
+                lease_owner=lease_owner1,
             )
             assert activated_v1 is True
 
@@ -295,8 +366,17 @@ def test_activate_version_cas_loses_when_pointer_already_moved(
             assert v2 is not None
 
             # Stale: the true current active_version_id is v1, not None.
+            # The CAS itself fails first (0 rows), so no real job/lease is
+            # needed here — the job guard is never reached.
             lost = await repo.activate_version(
-                workspace_id, source.id, v2.id, expected_previous=None, actor_user_id=user_id, request_id="r-stale"
+                workspace_id,
+                source.id,
+                v2.id,
+                expected_previous=None,
+                actor_user_id=user_id,
+                request_id="r-stale",
+                job_id=uuid.uuid4(),
+                lease_owner="inline:r-stale",
             )
             assert lost is False
 

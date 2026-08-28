@@ -51,6 +51,14 @@ class _FakeJob:
     started_at: object = None
     finished_at: object = None
     created_at: object = None
+    inject_failure: bool = False
+
+
+@dataclass
+class _FakeClaimedJob:
+    job: _FakeJob
+    workspace_id: object = None
+    agent_id: object = None
 
 
 @dataclass
@@ -101,14 +109,25 @@ class _FakeRepository:
     ) -> _FakeVersion:
         return self.version
 
-    async def mark_job_running(self, job_id: object) -> None:
+    async def claim_job(self, job_id: object, *, lease_owner: str, lease_seconds: int) -> _FakeClaimedJob | None:
         self.marked_running = True
         self.job.status = "running"
+        return _FakeClaimedJob(job=self.job)
 
-    async def mark_job_failed(self, job_id: object, *, error: str, actor_user_id: object, request_id: str) -> None:
+    async def mark_job_failed(
+        self,
+        job_id: object,
+        *,
+        error: str,
+        failure_kind: str,
+        actor_user_id: object,
+        request_id: str,
+        lease_owner: str,
+    ) -> bool:
         self.failed_calls.append(error)
         self.job.status = "failed"
         self.job.error = error
+        return True
 
     async def stage_chunks(
         self, source_version_id: object, chunks: list, *, workspace_id: object, agent_id: object, source_id: object
@@ -135,6 +154,8 @@ class _FakeRepository:
         expected_previous: object,
         actor_user_id: object,
         request_id: str,
+        job_id: object,
+        lease_owner: str,
     ) -> bool:
         self.activate_calls.append((source_id, version_id, expected_previous))
         if self.activate_result:

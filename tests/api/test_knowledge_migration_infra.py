@@ -312,6 +312,245 @@ def test_failed_to_active_transition_is_rejected(
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# TASK-0010 (contracts §11.1, migration 0008): durable-job columns, the
+# widened status CHECK, source_version_id nullability, the partial unique
+# index, and knowledge_sources' new schedule columns.
+# ---------------------------------------------------------------------------
+
+
+async def _insert_source_and_version(
+    connection: asyncpg.Connection,
+    *,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> tuple[uuid.UUID, uuid.UUID]:
+    return await _insert_source_and_staged_version(
+        connection, workspace_id=workspace_id, agent_id=agent_id, user_id=user_id
+    )
+
+
+def test_ingestion_jobs_has_every_durable_job_column_with_expected_type_and_nullability(
+    infra_settings: Settings,
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            rows = await connection.fetch(
+                "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+                "WHERE table_name = 'ingestion_jobs'"
+            )
+            columns = {r["column_name"]: (r["data_type"], r["is_nullable"]) for r in rows}
+            expected = {
+                "kind": ("text", "NO"),
+                "requested_by": ("uuid", "YES"),
+                "request_id": ("text", "YES"),
+                "attempt": ("integer", "NO"),
+                "max_attempts": ("integer", "NO"),
+                "lease_owner": ("text", "YES"),
+                "lease_expires_at": ("timestamp with time zone", "YES"),
+                "heartbeat_at": ("timestamp with time zone", "YES"),
+                "superseded_by": ("uuid", "YES"),
+                "failure_kind": ("text", "YES"),
+                "progress": ("jsonb", "NO"),
+                "cancel_requested_at": ("timestamp with time zone", "YES"),
+                "inject_failure": ("boolean", "NO"),
+            }
+            for name, (data_type, nullable) in expected.items():
+                assert name in columns, f"ingestion_jobs is missing column {name!r}"
+                assert columns[name] == (data_type, nullable), (
+                    f"ingestion_jobs.{name}: expected {(data_type, nullable)}, got {columns[name]}"
+                )
+            # source_version_id: nullable now (was NOT NULL under 0006/0007).
+            assert columns["source_version_id"] == ("uuid", "YES")
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_kind_check_rejects_unknown_kind(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, kind, max_attempts) "
+                    "VALUES ($1, $2, $3, 'queued', 'not_a_real_kind', 3)",
+                    uuid.uuid4(),
+                    source_id,
+                    version_id,
+                )
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_status_check_accepts_superseded(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            job_id = uuid.uuid4()
+            await connection.execute(
+                "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                "VALUES ($1, $2, $3, 'superseded', 3)",
+                job_id,
+                source_id,
+                version_id,
+            )
+            status = await connection.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id)
+            assert status == "superseded"
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_train_kind_requires_a_source_version(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """§11.1: `CHECK (kind <> 'train' OR source_version_id IS NOT NULL)` —
+    a `train` row with a NULL version is rejected."""
+
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, _version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            with pytest.raises(asyncpg.IntegrityConstraintViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, kind, max_attempts) "
+                    "VALUES ($1, $2, NULL, 'queued', 'train', 3)",
+                    uuid.uuid4(),
+                    source_id,
+                )
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_source_sync_kind_allows_a_null_source_version(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, _version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            job_id = uuid.uuid4()
+            await connection.execute(
+                "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, kind, max_attempts) "
+                "VALUES ($1, $2, NULL, 'queued', 'source_sync', 3)",
+                job_id,
+                source_id,
+            )
+            version_id = await connection.fetchval(
+                "SELECT source_version_id FROM ingestion_jobs WHERE id = $1", job_id
+            )
+            assert version_id is None
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_ingestion_jobs_one_open_per_source_partial_unique_index_rejects_a_second_open_row(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+            source_id, version_id = await _insert_source_and_version(
+                connection,
+                workspace_id=infra_workspace["workspace_id"],
+                agent_id=agent_id,
+                user_id=infra_workspace["user_id"],
+            )
+            await connection.execute(
+                "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                "VALUES ($1, $2, $3, 'queued', 3)",
+                uuid.uuid4(),
+                source_id,
+                version_id,
+            )
+            with pytest.raises(asyncpg.UniqueViolationError):
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                    "VALUES ($1, $2, $3, 'running', 3)",
+                    uuid.uuid4(),
+                    source_id,
+                    version_id,
+                )
+            # A terminal row (failed/succeeded/superseded) does not count
+            # as "open" — a second queued row for the same source is fine
+            # once the first is terminal.
+            await connection.execute(
+                "UPDATE ingestion_jobs SET status = 'failed', finished_at = now() WHERE source_id = $1", source_id
+            )
+            await connection.execute(
+                "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, max_attempts) "
+                "VALUES ($1, $2, $3, 'queued', 3)",
+                uuid.uuid4(),
+                source_id,
+                version_id,
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_knowledge_sources_has_next_sync_at_and_schedule_enabled_columns(
+    infra_settings: Settings,
+) -> None:
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            rows = await connection.fetch(
+                "SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns "
+                "WHERE table_name = 'knowledge_sources' AND column_name IN ('next_sync_at', 'schedule_enabled')"
+            )
+            columns = {r["column_name"]: (r["data_type"], r["is_nullable"]) for r in rows}
+            assert columns["next_sync_at"] == ("timestamp with time zone", "YES")
+            assert columns["schedule_enabled"] == ("boolean", "NO")
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
 def test_version_insert_rejected_for_nonexistent_source(
     infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
 ) -> None:

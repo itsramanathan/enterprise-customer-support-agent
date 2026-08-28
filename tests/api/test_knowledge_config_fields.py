@@ -72,3 +72,69 @@ def test_env_var_names_are_the_contract_names(monkeypatch: pytest.MonkeyPatch) -
     assert settings.knowledge_chunk_overlap_chars == 50
     assert settings.knowledge_max_content_chars == 1000
     assert settings.knowledge_preview_max_limit == 5
+
+
+# ---------------------------------------------------------------------------
+# TASK-0010 (contracts §11.3): durable-job execution's four Settings
+# fields — defaults and fail-closed refusals at construction, same
+# discipline as the TASK-0004 tests above.
+# ---------------------------------------------------------------------------
+
+
+def test_knowledge_job_lease_seconds_default_is_60() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_job_lease_seconds == 60
+
+
+def test_knowledge_job_heartbeat_seconds_default_is_10() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_job_heartbeat_seconds == 10
+
+
+def test_knowledge_job_max_attempts_default_is_3() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_job_max_attempts == 3
+
+
+def test_knowledge_worker_poll_seconds_default_is_1_0() -> None:
+    assert Settings(session_secret="a" * 32).knowledge_worker_poll_seconds == 1.0
+
+
+@pytest.mark.parametrize("value", [0, -1, -60])
+def test_non_positive_lease_seconds_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_job_lease_seconds"):
+        Settings(session_secret="a" * 32, knowledge_job_lease_seconds=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, -10])
+def test_non_positive_heartbeat_seconds_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_job_heartbeat_seconds"):
+        Settings(session_secret="a" * 32, knowledge_job_heartbeat_seconds=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, -3])
+def test_non_positive_max_attempts_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_job_max_attempts"):
+        Settings(session_secret="a" * 32, knowledge_job_max_attempts=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, -1.0])
+def test_non_positive_worker_poll_seconds_is_refused(value: float) -> None:
+    with pytest.raises(ValueError, match="knowledge_worker_poll_seconds"):
+        Settings(session_secret="a" * 32, knowledge_worker_poll_seconds=value)
+
+
+def test_lease_equal_to_heartbeat_is_refused() -> None:
+    """§11.3: "must exceed KNOWLEDGE_JOB_HEARTBEAT_SECONDS" — equal is
+    not exceeding."""
+    with pytest.raises(ValueError, match="knowledge_job_lease_seconds"):
+        Settings(session_secret="a" * 32, knowledge_job_lease_seconds=10, knowledge_job_heartbeat_seconds=10)
+
+
+def test_lease_less_than_heartbeat_is_refused() -> None:
+    with pytest.raises(ValueError, match="knowledge_job_lease_seconds"):
+        Settings(session_secret="a" * 32, knowledge_job_lease_seconds=5, knowledge_job_heartbeat_seconds=10)
+
+
+def test_lease_strictly_greater_than_heartbeat_is_accepted() -> None:
+    settings = Settings(
+        session_secret="a" * 32, knowledge_job_lease_seconds=11, knowledge_job_heartbeat_seconds=10
+    )
+    assert settings.knowledge_job_lease_seconds == 11

@@ -34,6 +34,7 @@ MANIFEST: dict[str, str] = {
     "0005": "4e4a5576b3a56437f8d24b4bd18dc7a2a24088a93bf163d448d0aef9f5f52075",
     "0006": "c888187e4735380c9585ec77990fae8ba8c1d832e401d2e55a421d433afe9c15",
     "0007": "afedf8bf2fdb13dfffbe154dffb5a2edc619ec5bde7485633298a695b2e8acd9",
+    "0008": "cacfbea3203f458f735feacab6eda6d932abee48ad94f26ef89f5d84eed08096",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)
