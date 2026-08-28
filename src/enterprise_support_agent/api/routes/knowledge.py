@@ -493,6 +493,16 @@ async def train_source(
     except IngestionJobConflictError as exc:
         raise ConflictError("A training job is already queued or running for this source.") from exc
 
+    if settings.knowledge_job_execution == "worker":
+        # §11.3: "only when the mode is inline" does the route host the
+        # pipeline in-request. In worker mode the row this handler just
+        # inserted stays `queued` — a separate worker process claims and
+        # runs it — so nothing further is constructed here (`tests/
+        # invariants/test_knowledge_api_never_executes_jobs.py` and this
+        # route's own offline call-log assertion both depend on this
+        # branch never touching the runner).
+        return {"job": _serialize_job(job)}
+
     runner = InlineIngestionRunner(
         repository=repository,  # type: ignore[arg-type]
         embedding_provider=request.app.state.embedding_provider,

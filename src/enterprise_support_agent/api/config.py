@@ -114,6 +114,25 @@ Env vars:
                            isolation this column exists for. Infra tests use a per-test queue
                            name so a live compose `worker` can never claim a test's fixture
                            jobs out from under it (the defect this revision fixes).
+  KNOWLEDGE_JOB_EXECUTION  TASK-0010 group (c) (`docs/specs/phase2-contracts.md` §11.3):
+                           "inline" | "worker" (default: "inline"). Selects whether `POST
+                           .../train` hosts the ingestion pipeline in-request ("inline", this
+                           slice's original binding) or only enqueues and returns 202 with no
+                           runner construction ("worker", the durable-job shape group (b)/(b2)
+                           built). Fail closed at construction, same discipline as
+                           `knowledge_ingestion_failure_injection`: "inline" is REFUSED unless
+                           `ENVIRONMENT` is development|test (a production process must never
+                           silently fall back to hosting the pipeline synchronously in-request);
+                           "worker" is accepted in every environment; any other value refuses.
+                           `docker-compose.yml` sets this to "worker" explicitly for `app`,
+                           `worker`, and `scheduler`.
+  KNOWLEDGE_SYNC_DUE_AT    TASK-0010 group (c) (`docs/specs/phase2-contracts.md` §11.4):
+                           "HH:MM" in UTC (default: "02:00") — the compose `scheduler`
+                           service's daily firing time for `enterprise_support_agent.knowledge.
+                           sync_scheduler`. Fail closed at construction: must match `HH:MM`
+                           with a zero-padded two-digit hour (00-23) and minute (00-59) — "2:00"
+                           (unpadded), "0200" (no colon), "25:00" (out of range), and "" are all
+                           refused.
   EMBEDDING_DIMENSIONS     Width of the `knowledge_chunks.embedding` vector column (default:
                            64, TASK-0004, `docs/specs/phase2-contracts.md` §3). A migration
                            cannot import this module (dependency-direction rule, migration
@@ -134,6 +153,7 @@ call site.
 from __future__ import annotations
 
 import hashlib
+import re
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
@@ -157,6 +177,8 @@ ENV_FILE = REPO_ROOT / ".env"
 # import this module) — see the module docstring and
 # tests/invariants/test_database_resolver_parity.py, which pins the two to
 # agree.
+_HH_MM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
 COMPOSE_POSTGRES_DEFAULTS: dict[str, str] = {
     "user": "support_agent",
     "password": "support_agent_dev_only",
@@ -231,6 +253,9 @@ class Settings(BaseSettings):
     # TASK-0010 group (b2) (in-task revision of migration 0008, §11.1/§11.3)
     # — see module docstring above.
     knowledge_job_queue: str = "default"
+    # TASK-0010 group (c) (§11.3/§11.4) — see module docstring above.
+    knowledge_job_execution: str = "inline"
+    knowledge_sync_due_at: str = "02:00"
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -336,6 +361,23 @@ class Settings(BaseSettings):
         if not self.knowledge_job_queue:
             raise ValueError(
                 f"knowledge_job_queue must be non-empty, got {self.knowledge_job_queue!r}"
+            )
+        if self.knowledge_job_execution not in ("inline", "worker"):
+            raise ValueError(
+                f"knowledge_job_execution must be 'inline' or 'worker', got {self.knowledge_job_execution!r}"
+            )
+        if self.knowledge_job_execution == "inline" and self.environment not in (
+            Environment.development,
+            Environment.test,
+        ):
+            raise ValueError(
+                "knowledge_job_execution='inline' is refused outside ENVIRONMENT=development|test "
+                f"(got {self.environment!r}) — a production process must never silently host the "
+                "ingestion pipeline in-request; set KNOWLEDGE_JOB_EXECUTION=worker instead."
+            )
+        if not _HH_MM_RE.match(self.knowledge_sync_due_at):
+            raise ValueError(
+                f"knowledge_sync_due_at must be 'HH:MM' in UTC (00-23:00-59), got {self.knowledge_sync_due_at!r}"
             )
         return self
 

@@ -34,7 +34,13 @@ def test_seeded_provider_returns_none_for_an_unknown_email() -> None:
 
 
 def test_create_app_refuses_to_start_in_production_with_the_seeded_stub() -> None:
-    settings = Settings(environment=Environment.production, session_secret="a" * 32)
+    # TASK-0010 group (c): a production Settings must also select
+    # knowledge_job_execution="worker" — "inline" is refused outside
+    # development|test at construction (api/config.py), independent of
+    # this test's own identity-provider claim.
+    settings = Settings(
+        environment=Environment.production, session_secret="a" * 32, knowledge_job_execution="worker"
+    )
 
     with pytest.raises(RuntimeError):
         create_app(settings)

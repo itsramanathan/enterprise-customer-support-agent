@@ -49,7 +49,12 @@ def test_seed_refuses_outside_development(monkeypatch: pytest.MonkeyPatch, envir
     # asyncpg.create_pool now, not asyncpg.connect — the fake seam moves
     # with it.
     monkeypatch.setattr("enterprise_support_agent.api.seed.asyncpg.create_pool", _fail_if_called)
-    settings = Settings(environment=environment)
+    # TASK-0010 group (c): knowledge_job_execution="worker" is accepted in
+    # every environment, so it never interferes with what this test
+    # actually claims (seed refusal outside development) — "inline" would
+    # be refused at construction for staging/production before this test
+    # ever got to exercise run_seed.
+    settings = Settings(environment=environment, knowledge_job_execution="worker")
 
     with pytest.raises(SeedRefusedError):
         asyncio.run(run_seed(settings))

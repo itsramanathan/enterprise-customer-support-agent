@@ -138,7 +138,11 @@ def test_inject_failure_is_refused_422_outside_development_or_test_even_if_flag_
     independently by constructing a flag-off, non-dev Settings and
     confirming the opt-in still 422s, so the route is not silently relying
     on a caller never being able to construct the disallowed combination."""
-    settings = Settings(session_secret="a" * 32, environment=Environment.staging)
+    # TASK-0010 group (c): a non-dev/test Settings must also select
+    # knowledge_job_execution="worker" — "inline" is refused outside
+    # development|test at construction (api/config.py), independent of
+    # this test's own failure-injection claim.
+    settings = Settings(session_secret="a" * 32, environment=Environment.staging, knowledge_job_execution="worker")
     app, _ = _app_and_repo(settings)
     client = _editor(app)
     source = _create_text_source(client)

@@ -24,6 +24,7 @@ default queue) can never consume this test's fixture rows.
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 import uuid
@@ -217,8 +218,10 @@ def test_main_prints_the_enqueued_count(
     infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     queue = f"q-sync-due-main-{uuid.uuid4().hex[:10]}"
+    database_url = infra_settings.database_url
+    assert database_url is not None  # filled by Settings' own _fill_database_url validator
     monkeypatch.setenv("KNOWLEDGE_JOB_QUEUE", queue)
-    monkeypatch.setenv("DATABASE_URL", infra_settings.database_url)
+    monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("SESSION_SECRET", "a" * 32)
 
     exit_code = sync_due.main([])
@@ -230,11 +233,13 @@ def test_main_prints_the_enqueued_count(
 @pytest.mark.infra
 def test_real_module_invocation_enqueues_and_prints(infra_settings: Settings) -> None:
     queue = f"q-sync-due-subprocess-{uuid.uuid4().hex[:10]}"
+    database_url = infra_settings.database_url
+    assert database_url is not None  # filled by Settings' own _fill_database_url validator
     env = {
-        "DATABASE_URL": infra_settings.database_url,
+        "DATABASE_URL": database_url,
         "SESSION_SECRET": "a" * 32,
         "KNOWLEDGE_JOB_QUEUE": queue,
-        "PATH": __import__("os").environ.get("PATH", ""),
+        "PATH": os.environ.get("PATH", ""),
     }
     result = subprocess.run(
         [sys.executable, "-m", "enterprise_support_agent.knowledge.sync_due"],
