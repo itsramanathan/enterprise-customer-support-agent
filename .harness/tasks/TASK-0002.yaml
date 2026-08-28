@@ -103,23 +103,22 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: 9d5cf54b16b22cf7570c51db7f5b2fec570147b3
+    head_sha: f459bb3716e5ecc63c194ccfcf8717e0f3872d84
     tree_clean: true
-    command: review.py TASK-0002 --verdict pass --range 84167cf..9d5cf54 --reviewer 
+    command: review.py TASK-0002 --verdict pass --range 84167cf..f459bb3 --reviewer 
       reviewer-fable (fable-5, session b237b9c3)
-    evidence: "Re-verdict after TASK-0004 landed: product diff since the prior pass verdict
-      reviewed group by group (see TASK-0004.agentic_loop evidence); this task's certified
-      behaviour is unchanged except the shared prerequisites TASK-0004 deliberately closed
-      (asyncpg pool replacing per-call connections, verify_session fail-closed on non-UUID
-      user_id), both RED-first with their own proofs; full suite 979 passed, mypy clean at
-      0ccc676."
-    evidence_digest: 694880c6bed908c490fb69866d525c59fb0d6aa73e305c4206f209cab80739a6
-    diff_sha256: d6487a1629d9da77046b47b61ec3c3daf91edb8b06b70ec975f3ad599d116f82
+    evidence: "Re-verdict after the P2 defect batch (TASK-0006..0009): product diff since
+      the prior pass verdict reviewed per task (see those tasks' agentic_loop evidence); this
+      task's certified behaviour is unchanged except where a batch task deliberately closed
+      a shared class (compose loopback binds, log correlation, design-layer coverage of Phase
+      1 classnames), each RED-first with its own proofs; full suite and mypy green at HEAD."
+    evidence_digest: 3fd5e0f523b09a7ad7e81c02efe358b3c9dae9a901be8902d6300a31946ec1e2
+    diff_sha256: 796ea66e8accf5be7e252635bd0cea63b6ab7f633294ebff12528d5e924e8589
     reviewer: reviewer-fable (fable-5, session b237b9c3)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-28T04:01:13.684622+00:00'
+    ran_at: '2026-08-28T06:35:00.182324+00:00'
   browser_qa:
     status: pass
     base_sha: 7e06bae0dd4c8ab0516db823e6891d7c1c557728
@@ -244,4 +243,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-28T04:06:02.072564+00:00'
+updated_at: '2026-08-28T06:35:00.182324+00:00'
