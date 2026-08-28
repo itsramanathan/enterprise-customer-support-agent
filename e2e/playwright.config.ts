@@ -24,7 +24,16 @@ export default defineConfig({
   // global-teardown.ts.
   globalTeardown: "./global-teardown.ts",
   testDir: "./tests",
-  fullyParallel: true,
+  // TASK-0010 (g): this suite drives ONE shared live docker-compose stack, and
+  // knowledge-durable-jobs.spec.ts's first test does `docker compose restart app` mid-run.
+  // Parallel workers race that restart against every other spec's in-flight API calls —
+  // observed as `socket hang up` in agents-pagination.spec.ts and a login bounce in the
+  // keyboard test. The headed gate (tools/harness/gate.py's HEADED_ARGS) already pins
+  // `--workers=1` for the same reason; `npx playwright test tests` (INV-QA-0002's own proof
+  // command, and CI's headless run) must get the same serialization from the config itself
+  // rather than relying on every future invocation to remember an extra flag.
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: [["html", { open: "never" }], ["list"]],
