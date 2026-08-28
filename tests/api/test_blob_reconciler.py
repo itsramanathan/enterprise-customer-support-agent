@@ -168,8 +168,12 @@ def test_reconciler_releases_stale_reservations_orphans_missing_objects_and_neve
 
             before_summary = await repo.workspace_storage_summary(workspace_id, readable_agent_ids=[agent_id])
 
-            counts = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
+            counts_by_workspace = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
 
+            # One workspace touched -> exactly one entry in the mapping
+            # (contracts §12.4 in-task revision: per-workspace counts).
+            assert set(counts_by_workspace) == {workspace_id}
+            counts = counts_by_workspace[workspace_id]
             assert counts.released == 1
             assert counts.deleted == 1
             assert counts.orphaned == 1
@@ -252,12 +256,10 @@ def test_reconciler_run_twice_changes_nothing_the_second_time(
                 await backdate.close()
 
             first = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
-            assert first.deleted == 1
+            assert first[workspace_id].deleted == 1
 
             second = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
-            assert second.released == 0
-            assert second.deleted == 0
-            assert second.orphaned == 0
+            assert second == {}, "the second run must touch nothing — no workspace should appear at all"
 
             reread = await repo.get_blob(workspace_id, agent_id, stale.id)
             assert reread is not None
@@ -292,8 +294,8 @@ def test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_n
             finally:
                 await backdate.close()
 
-            counts = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
-            assert counts.deleted == 1
+            counts_by_workspace = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
+            assert counts_by_workspace[workspace_id].deleted == 1
 
             with pytest.raises(BlobNotAvailableError):
                 await repo.finalize_file_source(

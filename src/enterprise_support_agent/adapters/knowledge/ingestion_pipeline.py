@@ -176,7 +176,9 @@ class _RepositoryForPipeline(Protocol):
     # `blob_reconciler.py`, which already declares that exact narrow
     # surface) — safe because the real `AsyncpgWorkspaceAgentRepository`
     # DOES implement all four (group (a) delivered them); only
-    # `mark_blob_reconcile_job_succeeded` below is a genuine runtime gap.
+    # `mark_job_succeeded` below is a genuine runtime gap (see
+    # `_RepositoryForReconcileJobSuccess`'s docstring for the exact
+    # shape needed and why it names still-unimplemented methods).
 
 
 class _RepositoryForReconcileJobSuccess(Protocol):
@@ -184,18 +186,27 @@ class _RepositoryForReconcileJobSuccess(Protocol):
     (t11-group-b -> team-lead): `api/repository.py` (group (a)'s fence)
     has no method yet that writes a non-`activate_version` job-success +
     audit event in one lease-guarded transaction — every existing success
-    path is `activate_version`'s train-specific CAS. This Protocol names
-    the exact shape the blob_reconcile dispatch below needs: same lease
-    guard `activate_version`'s own job-success UPDATE uses (`id = job_id
-    AND lease_owner = lease_owner AND status = 'running'`), `status ->
-    'succeeded'`, and ONE audit event `knowledge.blob_reconcile` with
-    `after = {released, deleted, orphaned}` as `actor_user_id` (the
-    seeded system user for every real caller). Returns whether it
-    actually wrote (a lost lease returns `False`, mirroring every other
-    lease-guarded write `_RepositoryForPipeline` declares) — the dispatch
-    below then falls through to the same `mark_job_failed` path any other
-    stage failure uses, since "the job's success write lost the race" is
-    not a reconciler-logic failure.
+    path is `activate_version`'s train-specific CAS.
+
+    UPDATED to match contracts §12.4's in-task revision (2026-08-28,
+    landed while this gap was open — `docs/specs/phase2-contracts.md`
+    commit 84cba0d): the method is named `mark_job_succeeded` (not
+    `mark_blob_reconcile_job_succeeded` as originally guessed here), and
+    the audit write is ONE ROW PER TOUCHED WORKSPACE
+    (`audit_events.workspace_id` is `NOT NULL`; a single reconcile run
+    spans workspaces) rather than one aggregate event — `per_workspace`
+    below is `{workspace_id: {released, deleted, orphaned}}` for every
+    workspace with a nonzero count (never an empty mapping's worth of
+    zero-count rows). Same lease guard `activate_version`'s own
+    job-success UPDATE uses (`id = job_id AND lease_owner = lease_owner
+    AND status = 'running'`), `status -> 'succeeded'`, all audit rows in
+    the SAME transaction as `actor_user_id` (the seeded system user for
+    every real caller). Returns whether it actually wrote (a lost lease
+    returns `False`, mirroring every other lease-guarded write
+    `_RepositoryForPipeline` declares) — the dispatch below then falls
+    through to the same `mark_job_failed` path any other stage failure
+    uses, since "the job's success write lost the race" is not a
+    reconciler-logic failure.
 
     Deliberately kept OUT of `_RepositoryForPipeline` above: that
     Protocol is checked structurally against the real
@@ -210,16 +221,18 @@ class _RepositoryForReconcileJobSuccess(Protocol):
     `AttributeError` until group (a) adds the method;
     `run_claimed_job`'s own `except Exception` catch converts that into a
     translated `mark_job_failed` call rather than a bare traceback, so
-    this fails closed (never silently) in the meantime."""
+    this fails closed (never silently) in the meantime — and see that
+    same except-Exception's other documented gap: `mark_job_failed`'s
+    real implementation currently asserts a non-null `source_id`, so it
+    ALSO crashes rather than fails closed for a blob_reconcile row until
+    group (a) fixes it too (both reported together)."""
 
-    async def mark_blob_reconcile_job_succeeded(
+    async def mark_job_succeeded(
         self,
         job_id: uuid.UUID,
         *,
         lease_owner: str,
-        released: int,
-        deleted: int,
-        orphaned: int,
+        per_workspace: dict[uuid.UUID, dict[str, int]],
         actor_user_id: uuid.UUID,
         request_id: str,
     ) -> bool: ...
@@ -301,7 +314,7 @@ async def run_claimed_job(
                     "blob_reconcile_orphan_age_seconds/blob_reconcile_batch_limit — the host "
                     "(worker deps) must thread these through from Settings for this kind"
                 )
-            counts = await run_blob_reconcile(
+            counts_by_workspace = await run_blob_reconcile(
                 cast(RepositoryForReconciler, repository),
                 blob_store,
                 orphan_age_seconds=blob_reconcile_orphan_age_seconds,
@@ -313,12 +326,12 @@ async def run_claimed_job(
             # class yet; a real claim raises AttributeError here, caught
             # by this branch's own `except Exception` just below).
             reconcile_repo = cast(_RepositoryForReconcileJobSuccess, repository)
-            succeeded = await reconcile_repo.mark_blob_reconcile_job_succeeded(
+            succeeded = await reconcile_repo.mark_job_succeeded(
                 job_id,
                 lease_owner=lease_owner,
-                released=counts.released,
-                deleted=counts.deleted,
-                orphaned=counts.orphaned,
+                per_workspace={
+                    workspace_id: counts.as_dict() for workspace_id, counts in counts_by_workspace.items()
+                },
                 actor_user_id=actor_user_id,
                 request_id=request_id,
             )

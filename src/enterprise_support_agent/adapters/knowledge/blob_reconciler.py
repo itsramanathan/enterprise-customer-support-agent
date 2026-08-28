@@ -31,11 +31,20 @@ Both stages tolerate a row that already changed state between the list
 read and the mark write (a concurrent finalize, a second reconciler run)
 by treating the repository's `False` return as "already handled", never
 an error — the counts below only increment on an ACTUAL transition.
+
+Counts are tracked PER WORKSPACE (contracts §12.4, in-task revision
+2026-08-28: "one row per touched workspace ... `audit_events.workspace_id`
+is `NOT NULL`; a reconcile spans workspaces"), since a single reconcile
+run's stale/finalized candidate sets are never scoped to one workspace —
+`run_claimed_job`'s dispatch writes one `knowledge.blob_reconcile` audit
+event per workspace with a nonzero count, none for a workspace nothing
+touched.
 """
 from __future__ import annotations
 
 import logging
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -49,8 +58,8 @@ logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
 
 @dataclass(frozen=True)
 class ReconcileCounts:
-    """The three counters `knowledge.blob_reconcile`'s audit `after`
-    carries (contracts §12.4/§12.9). `released`/`deleted` are always
+    """One workspace's slice of `knowledge.blob_reconcile`'s audit
+    `after` (contracts §12.4/§12.9). `released`/`deleted` are always
     equal in this implementation — `mark_blob_deleted_and_release`
     performs both the reservation release and the state-to-`deleted`
     transition as ONE atomic write per row (there is no repository path
@@ -65,6 +74,9 @@ class ReconcileCounts:
 
     def as_dict(self) -> dict[str, int]:
         return {"released": self.released, "deleted": self.deleted, "orphaned": self.orphaned}
+
+    def is_empty(self) -> bool:
+        return self.released == 0 and self.deleted == 0 and self.orphaned == 0
 
 
 class RepositoryForReconciler(Protocol):
@@ -87,16 +99,21 @@ async def run_blob_reconcile(
     *,
     orphan_age_seconds: int,
     batch_limit: int,
-) -> ReconcileCounts:
+) -> dict[uuid.UUID, ReconcileCounts]:
     """Runs both reconciler stages once and returns the counts of rows
-    actually transitioned. `orphan_age_seconds`/`batch_limit` are
-    REQUIRED, no default — same "no literal limits" discipline every
-    other Settings-derived bound in this codebase follows; the caller
-    (the pipeline dispatch, `ingestion_pipeline.py`) passes
+    actually transitioned, keyed by `workspace_id` — a reconcile run is
+    never scoped to one workspace, and contracts §12.4's in-task revision
+    (2026-08-28) makes the audit event per-workspace rather than one
+    aggregate. Only workspaces with at least one actual transition appear
+    in the returned mapping (`ReconcileCounts.is_empty()` is never a
+    value here). `orphan_age_seconds`/`batch_limit` are REQUIRED, no
+    default — same "no literal limits" discipline every other
+    Settings-derived bound in this codebase follows; the caller (the
+    pipeline dispatch, `ingestion_pipeline.py`) passes
     `Settings.knowledge_blob_orphan_age_seconds` and a batch size."""
-    released = 0
-    deleted = 0
-    orphaned = 0
+    released: dict[uuid.UUID, int] = defaultdict(int)
+    deleted: dict[uuid.UUID, int] = defaultdict(int)
+    orphaned: dict[uuid.UUID, int] = defaultdict(int)
 
     stale = await repository.list_stale_unfinalized_blobs(older_than_seconds=orphan_age_seconds, limit=batch_limit)
     for blob in stale:
@@ -109,8 +126,8 @@ async def run_blob_reconcile(
         await store.delete(blob.key)
         transitioned = await repository.mark_blob_deleted_and_release(blob.id)
         if transitioned:
-            released += 1
-            deleted += 1
+            released[blob.workspace_id] += 1
+            deleted[blob.workspace_id] += 1
         else:
             logger.info(
                 "blob_reconcile: blob %s no longer reserved|written at write time (already handled)",
@@ -127,7 +144,7 @@ async def run_blob_reconcile(
             if blob_stat is None:
                 transitioned = await repository.mark_blob_orphaned(blob.id)
                 if transitioned:
-                    orphaned += 1
+                    orphaned[blob.workspace_id] += 1
                 else:
                     logger.info(
                         "blob_reconcile: blob %s no longer finalized at write time (already handled)",
@@ -137,4 +154,10 @@ async def run_blob_reconcile(
         if len(page) < batch_limit:
             break
 
-    return ReconcileCounts(released=released, deleted=deleted, orphaned=orphaned)
+    workspace_ids = set(released) | set(deleted) | set(orphaned)
+    return {
+        workspace_id: ReconcileCounts(
+            released=released[workspace_id], deleted=deleted[workspace_id], orphaned=orphaned[workspace_id]
+        )
+        for workspace_id in workspace_ids
+    }
