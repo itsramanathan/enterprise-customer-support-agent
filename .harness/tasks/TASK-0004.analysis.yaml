@@ -1,0 +1,191 @@
+id: TASK-0004
+tier: full
+kind: feature
+# Analysis-before-change for TASK-0004 (fix 16, tier full, kind feature).
+# Authored 2026-08-27 by the Phase 2 orchestrator (fable-5, session
+# b237b9c3) BEFORE the task's first non-attestation commit. check.py's
+# entailment for this (U2-U5) is not built yet — the record is kept to the
+# same standard anyway so it is grandfather-free when those units land.
+why:
+  statement: "An agent today knows only its config; there is no way to give it knowledge,
+    no versioned record of what it was given, and nothing that proves a retrieval answers
+    from the current, sanitized, workspace-scoped corpus and nothing else. Phase 2 slice 1
+    adds text & Q&A sources with versioned ingestion, sanitize-before-persist, atomic activation,
+    and a scoped retrieval preview. Two open Phase 1 defects are prerequisites folded in because
+    the new surface multiplies them: per-call asyncpg.connect (multi-statement activation
+    needs a real transaction — the shape that produced Phase 1's publish TOCTOU) and verify_session
+    raising 500 on a malformed user_id (every new route sits behind it)."
+  evidence:
+  - "docs/phase2-plan.md §2 (scope, DoD), §4 (prerequisites), §7 (execution order)"
+  - "docs/specs/phase2-contracts.md (frozen contracts for this slice)"
+  - ".harness/tasks/TASK-0004.risk.yaml (three surfaces, property framing authored 2026-08-26)"
+  - "docs/phase2-plan.md addendum A/B — unbounded fixture growth and unpaginated lists recur
+    at higher volume in ingestion"
+  reproduction:
+class: "A write path that persists user-supplied content must (1) sanitize before any row
+  is written, (2) append immutable versions rather than mutate, (3) make the serving pointer
+  flip in one compare-and-set transaction after all derived rows are committed, and (4) express
+  tenancy isolation in the query shape. Every content-bearing surface the product adds (files,
+  URLs, memory) is an instance; Phase 1's config publish is the prior instance, and its per-call
+  connection pattern is the sibling defect being closed across all 15 call sites at once."
+impact:
+  sites:
+  # --- prerequisites: connection pool (all 15 asyncpg.connect call sites) ---
+  - path: src/enterprise_support_agent/api/repository.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/seed.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/health.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/main.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/auth.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/config.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/conftest.py
+    role: sibling
+    in_scope: true
+  # --- primary: knowledge slice ---
+  - path: src/enterprise_support_agent/domain/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/ports/knowledge_ingestion.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/chunking_fixed_window.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/pgvector_knowledge_store.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/sanitizer.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/v1.py
+    role: primary
+    in_scope: true
+  - path: migrations/versions/0006_knowledge_sources_versions_jobs.py
+    role: primary
+    in_scope: true
+  - path: migrations/versions/0007_knowledge_chunks_pgvector.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_sources.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_ingestion_activation.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_retrieval_preview.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_pii_boundary.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_knowledge_pii_persistence_boundary.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_knowledge_activation_atomicity.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_knowledge_path_offline.py
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/sources/page.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/api-client.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-sources.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-activation.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-cross-tenant.spec.ts
+    role: primary
+    in_scope: true
+  - path: docs/specs/phase2-contracts.md
+    role: primary
+    in_scope: true
+  - path: ADR/0037-pgvector-reference-retrieval-store-and-ingestion-port.md
+    role: primary
+    in_scope: true
+  # --- siblings deliberately out of scope ---
+  - path: src/enterprise_support_agent/ports/knowledge_engine.py
+    role: sibling
+    in_scope: false
+    reason: "read-side port left unmutated by decision (contracts §8, ADR 0037); a pgvector
+      adapter implements it without changing its signature"
+  - path: src/enterprise_support_agent/adapters/knowledge/embedding_managed_platform.py
+    role: sibling
+    in_scope: false
+    reason: "managed-platform provider stays a stub until DEC-04 resolves; the env-selected
+      provider port makes it a config change later"
+  - path: src/enterprise_support_agent/api/routes/v1.py#agent-config-publish
+    role: sibling
+    in_scope: false
+    reason: "Phase 1's publish path already uses a single transaction (fix landed for the
+      TOCTOU); it gains the pool like every other repository method but its logic is not re-opened
+      here"
+  - path: docker-compose.yml
+    role: sibling
+    in_scope: false
+    reason: "loopback binding for Postgres/Redis is one-line compose hygiene tracked in plan
+      §4; done as its own cosmetic-tier change, not inside this task's diff"
+  contracts:
+  - docs/specs/phase1-contracts.md (unchanged — must not break)
+  - docs/specs/phase2-contracts.md (new, frozen before implementation)
+  invariants_affected:
+  - INV-DB-0001 (migrations 0001-0005 immutable; 0006/0007 are new)
+  - INV-SEC-0001 (fail-closed session verify; malformed user_id -> 401)
+  - INV-AUTHZ-0001 (non-member 404, low role 403 — extended to knowledge routes)
+  - INV-AUDIT-0001 (one audit event per mutation, same transaction)
+  - INV-DATA-0001 / INV-DATA-0002 (tenancy scoping and persisted-data shape)
+  - "new (drafted in this task): knowledge PII persistence boundary, activation atomicity,
+    knowledge path offline"
+  adrs:
+  - ADR 0001 (authority — deferred, recorded)
+  - ADR 0002 (managed RAG — superseded as default by ADR 0037)
+  - ADR 0003 (rules 2-4 ship; rule 1 nightly deferred)
+  - ADR 0004 (chunking/embedding strategy ports made concrete)
+  - ADR 0005 (knowledge vs memory boundary — respected; no memory tables touched)
+  - ADR 0037 (new — pgvector reference store + KnowledgeIngestion port)
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Close the class structurally, not per call site: (1) one lifespan-managed asyncpg
+  pool injected into the repository replaces all 15 asyncpg.connect calls in one RED/GREEN
+  pair, with a test that greps src/ for `asyncpg.connect` and asserts the only remaining site
+  is the pool factory; (2) the sanitizer is the sole entry to the version writer — the repository
+  method takes already-sanitized content and a test seeds PII and asserts absence from every
+  persisted row and hash; (3) activation is a compare-and-set UPDATE inside the same transaction
+  that marks chunks/versions, proven by train||train, train||disable and injected mid-train
+  failure tests; (4) retrieval isolation is a join on active_version_id + workspace/agent
+  predicates, proven by an identical-corpus second workspace returning nothing. Each of the
+  six commit groups in plan §7 is a RED commit then a GREEN commit; browser QA is headed."
+reviewer_attestation:
+  # Left null on purpose: only review.py --attest-analysis (fix 16 U6, not
+  # built yet) may write this block. Hand-writing it is a lint finding.
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: '2026-08-28T01:26:41.892333+00:00'
+updated_at: '2026-08-28T01:26:41.892333+00:00'

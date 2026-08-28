@@ -38,14 +38,14 @@ contracts_touched:
 - DB connection pool lifecycle (repository methods take a lifespan-managed pool)
 predicted_files:
   # backend — prerequisites folded in (fail-closed verify_session, pool, request state)
-- src/enterprise_support_agent/api/auth.py
 - src/enterprise_support_agent/api/repository.py
-- src/enterprise_support_agent/api/main.py
-- src/enterprise_support_agent/api/config.py
 - src/enterprise_support_agent/api/seed.py
-  # backend — knowledge slice
+- src/enterprise_support_agent/api/routes/health.py
+- src/enterprise_support_agent/api/main.py
+- src/enterprise_support_agent/api/auth.py
+- src/enterprise_support_agent/api/config.py
+- tests/api/conftest.py
 - src/enterprise_support_agent/domain/knowledge.py
-- src/enterprise_support_agent/ports/knowledge_engine.py
 - src/enterprise_support_agent/ports/knowledge_ingestion.py
 - src/enterprise_support_agent/adapters/knowledge/chunking_fixed_window.py
 - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
@@ -54,10 +54,8 @@ predicted_files:
 - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
 - src/enterprise_support_agent/api/routes/knowledge.py
 - src/enterprise_support_agent/api/routes/v1.py
-  # migrations (0001-0005 immutable per INV-DB-0001 — new revisions only)
 - migrations/versions/0006_knowledge_sources_versions_jobs.py
 - migrations/versions/0007_knowledge_chunks_pgvector.py
-  # tests
 - tests/api/test_knowledge_sources.py
 - tests/api/test_ingestion_activation.py
 - tests/api/test_retrieval_preview.py
@@ -65,20 +63,32 @@ predicted_files:
 - tests/invariants/test_knowledge_pii_persistence_boundary.py
 - tests/invariants/test_knowledge_activation_atomicity.py
 - tests/invariants/test_knowledge_path_offline.py
-  # frontend
 - frontend/src/app/(dashboard)/agents/[agentId]/build/sources/page.tsx
 - frontend/src/lib/api-client.ts
-  # e2e
 - e2e/tests/knowledge-sources.spec.ts
 - e2e/tests/knowledge-activation.spec.ts
 - e2e/tests/knowledge-cross-tenant.spec.ts
+- docs/specs/phase2-contracts.md
+- ADR/0037-pgvector-reference-retrieval-store-and-ingestion-port.md
 risk: TASK-0004.risk.yaml
 retrieval:
-  experiences: []
-  invariants: []
-  skills: []
+  experiences:
+  - EXP-0008
+  - EXP-0007
+  - EXP-0005
+  - EXP-0003
+  - EXP-0006
+  invariants:
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DB-0001
+  - INV-SEC-0001
+  skills:
+  - add-api-route
+  - add-migration
 worktree:
-agent:
+agent: 'phase2-orchestrator (fable-5, session b237b9c3); implementer: sonnet subagents, one
+  at a time'
 gates:
   developer_loop:
     status: pending
@@ -118,4 +128,4 @@ commits: []
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-26T00:00:00Z"
+updated_at: "2026-08-28T01:30:00Z"
