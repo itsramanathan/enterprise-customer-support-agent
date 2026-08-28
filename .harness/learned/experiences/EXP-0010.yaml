@@ -1,0 +1,71 @@
+id: EXP-0010
+scope:
+  repo: enterprise-customer-support-agent
+  area: derived-rows-and-activation-pointers
+  files:
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/test_ingestion_activation.py
+trigger:
+  when:
+  - a serving pointer (active_version_id, published version, current snapshot) is moved 
+    by more than one code path
+  - an optimisation skips producing derived rows (chunks, embeddings, caches, indexes) 
+    because inputs are "unchanged"
+  - a reader joins derived rows on the pointer rather than on the input they were 
+    derived from
+  - reviewing any short-circuit, dedupe, or hash-equal fast path in a pipeline that ends
+    in an activation
+mistake: >
+  The ingestion runner's hash short-circuit (ADR 0003 rule 2: identical
+  content_sha256 to the active version -> skip chunk/embed) skipped staging
+  entirely and then activated the NEW version. Retrieval joins knowledge_chunks
+  on knowledge_sources.active_version_id, so an edit with identical content
+  followed by Train produced a succeeded job, an active version with zero
+  chunks, and an empty retrieval preview. Every unit test passed: the fake
+  repository asserted "no chunks staged" as the desired outcome, encoding the
+  defect as the spec.
+root_cause: >
+  Two invariants were held by different code paths and only one of them was
+  re-checked on the fast path: "derived rows exist for the version the pointer
+  names" was guaranteed by the slow path's stage step, while the fast path only
+  preserved "the pointer moves". An optimisation that skips WORK must still
+  produce the OUTPUT the reader depends on; skipping the embed is fine, skipping
+  the existence of chunk rows for the newly active version is not. The offline
+  test double proved the skip happened, not that the reader still had rows.
+correct_rule: >
+  Whenever a pointer is moved, every row set that readers join on that pointer
+  must exist for the new target before the flip commits — on EVERY path that
+  moves it, fast paths included. A short-circuit may skip computation but must
+  materialise (copy, alias, or re-key) the derived rows so the post-flip read is
+  identical to the slow path's. Prove it with a reader-side test (train, edit
+  with identical content, train again, preview still returns rows attributed to
+  the new version) against the real store, not with a double that asserts the
+  skip occurred.
+required_check: >
+  tests/api/test_ingestion_activation.py::test_hash_short_circuit_retrain_still_serves_chunks_on_the_new_version
+  (infra) must stay green; any new path that writes knowledge_sources.active_version_id
+  is refused by tests/invariants/test_knowledge_activation_atomicity.py unless it
+  is activate_version, and any new short-circuit in the runner needs a sibling
+  reader-side test of the same shape.
+example_fix: "RED 45f46c4, GREEN 3429a4d (repository.copy_chunks wired into the already_current
+  branch)"
+confidence: high
+times_prevented: 0
+preconditions:
+- a pointer-based serving model where readers join derived rows on the pointer
+not_applicable_when:
+- readers key on the input identity (content hash) rather than on a pointer, so derived 
+  rows are shared across versions by construction
+expires_when:
+- knowledge_chunks stops being joined on active_version_id (e.g. chunks keyed by 
+  content_sha256), at which point re-verify and supersede
+last_verified_sha: 3429a4d
+risk_tags:
+- activation
+- derived-state
+- fast-path
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
