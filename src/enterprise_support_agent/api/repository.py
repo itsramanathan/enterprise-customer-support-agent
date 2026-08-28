@@ -34,6 +34,7 @@ span, never about how the connection reached the method.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ from typing import Any, Protocol
 import asyncpg
 
 from enterprise_support_agent.adapters.governance.audit import write_audit_event
+from enterprise_support_agent.adapters.knowledge.sanitizer import sanitize
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,121 @@ class AgentConfigVersionRow:
     created_by: uuid.UUID
     created_at: datetime
     published_at: datetime | None
+
+
+# --- TASK-0004 c1: knowledge slice 1 additions --------------------------
+# (docs/specs/phase2-contracts.md §1/§2/§6, ADR 0037)
+
+
+@dataclass(frozen=True)
+class VersionSummary:
+    """§6 `Source.active_version`/`Source.latest_version` shape — no
+    `content`, unlike `SourceVersionRow` below (§6: "content is NOT
+    echoed in lists")."""
+
+    id: uuid.UUID
+    version: int
+    content_sha256: str
+    status: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class JobSummary:
+    """§6 `Source.latest_job` shape."""
+
+    id: uuid.UUID
+    status: str
+    error: str | None
+    finished_at: datetime | None
+
+
+@dataclass(frozen=True)
+class KnowledgeSourceRow:
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    agent_id: uuid.UUID
+    source_type: str
+    title: str
+    active_version_id: uuid.UUID | None
+    disabled_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    active_version: VersionSummary | None = None
+    latest_version: VersionSummary | None = None
+    latest_job: JobSummary | None = None
+
+
+@dataclass(frozen=True)
+class SourceVersionRow:
+    """§1 `SourceVersion` — `content`/`qa` here ARE the sanitized values
+    (never raw request content, per §1 "Sanitize before persist")."""
+
+    id: uuid.UUID
+    source_id: uuid.UUID
+    version: int
+    content_sha256: str
+    content: str
+    qa: list[dict[str, str]] | None
+    status: str
+    created_by: uuid.UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class IngestionJobRow:
+    id: uuid.UUID
+    source_id: uuid.UUID
+    source_version_id: uuid.UUID
+    status: str
+    error: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class RetrievedChunkRow:
+    """§4 retrieval-preview shape's `chunks[]` entries, provenance-first
+    (`domain.knowledge.ChunkProvenance`'s justification for why this is a
+    SEPARATE type from `domain.knowledge.KnowledgeChunk` applies here
+    too: this is a repository row, not the thin `KnowledgeChunk` value
+    type `ports/knowledge_engine.py` already uses)."""
+
+    chunk_id: uuid.UUID
+    source_id: uuid.UUID
+    source_version_id: uuid.UUID
+    ordinal: int
+    text: str
+    distance: float
+
+
+class SourceNotFoundError(Exception):
+    """Raised (not `None`-returned) only by `create_ingestion_job`, whose
+    Protocol return type (`IngestionJobRow`, not `| None`) has no `None`
+    slot to signal 404 through — every other knowledge method that can
+    hit a nonexistent source returns `None` instead (matching
+    `get_agent`'s existing shape) and this exception exists purely to
+    give this one method an equivalent signal without widening its
+    return type. The route (c2, out of scope here) maps this to 404."""
+
+
+class SourceDisabledError(Exception):
+    """§1 "Tombstone, not delete": "A disabled source: rejects edit and
+    train with `409 conflict`". Raised by `append_source_version`,
+    `update_source_title`, and `create_ingestion_job` when the target
+    source's `disabled_at` is set; the route (c2, out of scope here) maps
+    this to 409."""
+
+
+class SourceAlreadyDisabledError(Exception):
+    """§1: `DELETE` on an already-disabled source is `409 conflict`
+    ("409 if already disabled" — c1 deliverable note)."""
+
+
+class IngestionJobConflictError(Exception):
+    """§6: "`conflict` 409 ... train while a job for the same source is
+    `queued|running`"." Raised by `create_ingestion_job`."""
 
 
 class DefaultModelIdMissingError(Exception):
@@ -232,6 +349,213 @@ class WorkspaceAgentRepository(Protocol):
         for this case too; the route's 409 message covers both."""
         ...
 
+    # --- TASK-0004 c1: knowledge slice 1 (§1/§2/§6) ----------------------
+
+    async def create_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        source_type: str,
+        title: str,
+        content: str,
+        qa: list[dict[str, str]] | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow:
+        """Creates the source AND its version-1 row in one transaction
+        (§1: a source always has at least one version once created), then
+        one audit event `knowledge_source.create`. `content`/`qa` are
+        sanitized (`adapters.knowledge.sanitizer.sanitize`) BEFORE
+        `content_sha256` is computed or either value is persisted — the
+        PII-boundary seam (§1 "Sanitize before persist";
+        `tests/invariants/test_knowledge_pii_persistence_boundary.py`)."""
+        ...
+
+    async def append_source_version(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        content: str,
+        qa: list[dict[str, str]] | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> SourceVersionRow | None:
+        """`PUT` with new content/qa: appends version N+1 (never updates
+        an existing version row — migration 0006's trigger enforces this
+        at the schema level too). `FOR UPDATE` on the source row inside
+        this method's own transaction (same TOCTOU-closing shape as
+        `publish_draft_config`). Raises `SourceDisabledError` if the
+        source is disabled (§1: edit on a disabled source is 409).
+        Returns `None` if no such source exists in this workspace/agent
+        (404)."""
+        ...
+
+    async def update_source_title(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        title: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        """Title-only edit — still an audited mutation (§6: "audit
+        actions ... `knowledge_source.update` (title-only edits
+        included)"). Same disabled/not-found shape as
+        `append_source_version`."""
+        ...
+
+    async def disable_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        """Tombstone (`disabled_at`), never a hard delete (§1). Raises
+        `SourceAlreadyDisabledError` if already disabled (409). Returns
+        `None` if not found (404)."""
+        ...
+
+    async def get_source(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
+    ) -> KnowledgeSourceRow | None:
+        """§6 `GET .../sources/{sid}` shape: `active_version`,
+        `latest_version`, `latest_job` populated on the returned row."""
+        ...
+
+    async def list_source_versions(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
+    ) -> list[SourceVersionRow]:
+        """Every version of one source, oldest-first — backs §6 `GET
+        .../sources/{sid}`'s `versions:[Version]` (the route strips
+        `content` from every entry but the latest; that projection is a
+        route-layer concern, out of this method's job)."""
+        ...
+
+    async def list_sources(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+    ) -> list[KnowledgeSourceRow]:
+        """§6.1: "adopts the agents-list amendment verbatim" for the
+        no-params/limit/offset shape, EXCEPT ordering — §6.1 restates
+        "Order `created_at, id`" as a single ascending order for BOTH the
+        unpaginated and paginated paths (unlike `list_agents`, whose
+        paginated path is newest-first `DESC`). `offset is None`, not
+        `not offset` (EXP-0008: 0 is a legitimate explicit offset)."""
+        ...
+
+    async def count_sources(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> int:
+        """Full row count for `(workspace_id, agent_id)`, independent of
+        `limit`/`offset` — backs `list_sources`'s paginated `total`, same
+        shape as `count_agents`."""
+        ...
+
+    async def create_ingestion_job(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        request_id: str,
+    ) -> IngestionJobRow:
+        """§2: `POST .../train` creates an `IngestionJob` for the
+        source's LATEST version. `FOR UPDATE` on the source row inside
+        this method's own transaction serializes concurrent `train`
+        calls on the same source — this is what makes "train||train
+        yields exactly one succeeded, one failed" deterministic rather
+        than a race the inline runner would have to win (§2's own
+        consequence list). Raises `SourceDisabledError` if the source is
+        disabled, `IngestionJobConflictError` if a `queued`/`running` job
+        already exists for this source (§6: 409). No audit event — job
+        creation is internal ingestion state, not one of §6's declared
+        audit actions (those are `knowledge.train`/`knowledge.
+        train_failed`, written at activation/failure, not at enqueue)."""
+        ...
+
+    async def get_job(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, job_id: uuid.UUID
+    ) -> IngestionJobRow | None:
+        """§6 `GET .../knowledge/jobs/{job_id}` — scoped through the
+        job's source to `(workspace_id, agent_id)`, since `ingestion_jobs`
+        has no direct tenancy columns (migration 0006's docstring)."""
+        ...
+
+    async def mark_job_running(self, job_id: uuid.UUID) -> None:
+        """Internal ingestion-runner state transition
+        (`queued -> running`, `started_at` stamped) — no audit event, same
+        reasoning as `create_ingestion_job`."""
+        ...
+
+    async def mark_job_failed(
+        self, job_id: uuid.UUID, *, error: str, actor_user_id: uuid.UUID, request_id: str
+    ) -> None:
+        """§2: every pipeline-stage failure marks the job `failed` with a
+        user-visible `error` (never a stack trace) and leaves
+        `active_version_id` untouched. Writes audit action
+        `knowledge.train_failed` — the one failure-path audit event §6
+        declares."""
+        ...
+
+    async def stage_chunks(
+        self,
+        source_version_id: uuid.UUID,
+        chunks: list[tuple[int, str, list[float]]],
+        *,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+    ) -> None:
+        """Bulk-inserts `(ordinal, text, embedding)` triples as
+        `knowledge_chunks` rows with `status` implicitly 'staged' — §2:
+        "stage chunks (status stays 'staged')". No audit event: chunks
+        are derived, machine-generated content, not an independently
+        auditable mutation; their provenance IS the audit trail
+        (`knowledge.train`'s before/after pointers cover the version they
+        belong to)."""
+        ...
+
+    async def activate_version(
+        self,
+        workspace_id: uuid.UUID,
+        source_id: uuid.UUID,
+        version_id: uuid.UUID,
+        *,
+        expected_previous: uuid.UUID | None,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> bool:
+        """§2's compare-and-set, EXACTLY: one transaction, the literal
+        CAS `UPDATE ... WHERE id = :source_id AND workspace_id = :ws AND
+        disabled_at IS NULL AND active_version_id IS NOT DISTINCT FROM
+        :expected_previous`. 0 rows -> returns `False`, nothing else in
+        this method runs (the caller, `InlineIngestionRunner`, is
+        responsible for calling `mark_job_failed` with 'activation lost').
+        1 row -> in the SAME transaction: previous version (if any) ->
+        'superseded', new version -> 'active', job -> 'succeeded', audit
+        `knowledge.train` with `before`/`after` = previous/new
+        `active_version_id`."""
+        ...
+
+    async def retrieve(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, embedding: list[float], *, limit: int
+    ) -> list[RetrievedChunkRow]:
+        """§4's retrieval-preview query, side-effect free: joins
+        `knowledge_chunks.source_version_id =
+        knowledge_sources.active_version_id`, `disabled_at IS NULL`,
+        scoped to `(workspace_id, agent_id)`, ordered by cosine distance
+        ascending. No rows written, no audit event."""
+        ...
+
 
 _AGENT_SELECT_SQL = """
     SELECT a.id, a.workspace_id, a.name, a.status, a.created_at, a.updated_at,
@@ -268,6 +592,154 @@ _CONFIG_VERSION_COLUMNS = """
     id, agent_id, workspace_id, version_number, instructions, model_id, temperature,
     guardrails, status, created_by, created_at, published_at
 """
+
+# --- TASK-0004 c1: knowledge slice 1 SQL (§1/§2/§4/§6) -------------------
+# Same module-literal-or-`+`-concatenation discipline as the agent SQL
+# above (comment on _AGENT_LIST_CLAUSE explains why: the read-then-write
+# atomicity invariant's static resolver only follows those shapes).
+
+# One query for a source PLUS its active-version summary, latest-version
+# summary (via a LATERAL subquery on `version DESC`), and latest-job
+# summary (via a LATERAL subquery on `created_at DESC`) — the "in one
+# query or few" §6 asks for, done as one. Reused for both a single-source
+# GET and the list/paginated surface by appending a different suffix
+# clause below, same pattern as _AGENT_SELECT_SQL + _AGENT_LIST_CLAUSE.
+_SOURCE_SELECT_SQL = """
+    SELECT s.id, s.workspace_id, s.agent_id, s.source_type, s.title, s.active_version_id,
+           s.disabled_at, s.created_at, s.updated_at,
+           av.id AS av_id, av.version AS av_version, av.content_sha256 AS av_sha,
+           av.status AS av_status, av.created_at AS av_created_at,
+           lv.id AS lv_id, lv.version AS lv_version, lv.content_sha256 AS lv_sha,
+           lv.status AS lv_status, lv.created_at AS lv_created_at,
+           lj.id AS lj_id, lj.status AS lj_status, lj.error AS lj_error, lj.finished_at AS lj_finished_at
+    FROM knowledge_sources s
+    LEFT JOIN knowledge_source_versions av ON av.id = s.active_version_id
+    LEFT JOIN LATERAL (
+        SELECT v.id, v.version, v.content_sha256, v.status, v.created_at
+        FROM knowledge_source_versions v
+        WHERE v.source_id = s.id
+        ORDER BY v.version DESC
+        LIMIT 1
+    ) lv ON true
+    LEFT JOIN LATERAL (
+        SELECT j.id, j.status, j.error, j.finished_at
+        FROM ingestion_jobs j
+        WHERE j.source_id = s.id
+        ORDER BY j.created_at DESC
+        LIMIT 1
+    ) lj ON true
+"""
+
+_SOURCE_GET_CLAUSE = " WHERE s.workspace_id = $1 AND s.agent_id = $2 AND s.id = $3"
+
+# §6.1: "Order `created_at, id`" — ONE ascending order for both the
+# unpaginated and paginated paths (unlike list_agents, whose paginated
+# path is newest-first DESC; §6.1 restates the order explicitly rather
+# than leaving "verbatim" to import that asymmetry).
+_SOURCE_LIST_CLAUSE = " WHERE s.workspace_id = $1 AND s.agent_id = $2 ORDER BY s.created_at, s.id"
+_SOURCE_PAGE_CLAUSE = (
+    " WHERE s.workspace_id = $1 AND s.agent_id = $2 ORDER BY s.created_at, s.id LIMIT $3 OFFSET $4"
+)
+
+_VERSION_COLUMNS = "id, source_id, version, content_sha256, content, qa, status, created_by, created_at"
+
+_JOB_COLUMNS = "id, source_id, source_version_id, status, error, started_at, finished_at, created_at"
+
+# §2's compare-and-set, verbatim.
+_ACTIVATE_VERSION_CAS_SQL = """
+    UPDATE knowledge_sources
+       SET active_version_id = $1, updated_at = now()
+     WHERE id = $2 AND workspace_id = $3
+       AND disabled_at IS NULL
+       AND active_version_id IS NOT DISTINCT FROM $4
+    RETURNING id
+"""
+
+
+def _vector_literal(values: list[float]) -> str:
+    """pgvector's text input format (`[v1,v2,...]`) — there is no
+    `pgvector` Python package in this project's dependencies (spiked
+    against live Postgres before writing this), so embeddings cross
+    asyncpg as this string, cast with `::vector` at the SQL call site,
+    and are parsed back the same way on read (`_parse_vector` below)."""
+    return "[" + ",".join(repr(v) for v in values) + "]"
+
+
+def _parse_vector(text: str) -> list[float]:
+    """Inverse of `_vector_literal` — asyncpg hands back a `vector`
+    column as its Postgres text representation (`"[v1,v2,...]"`) with no
+    registered codec."""
+    return [float(v) for v in text.strip("[]").split(",")]
+
+
+def _version_summary(record: asyncpg.Record, prefix: str) -> "VersionSummary | None":
+    if record[f"{prefix}_id"] is None:
+        return None
+    return VersionSummary(
+        id=record[f"{prefix}_id"],
+        version=record[f"{prefix}_version"],
+        content_sha256=record[f"{prefix}_sha"],
+        status=record[f"{prefix}_status"],
+        created_at=record[f"{prefix}_created_at"],
+    )
+
+
+def _job_summary(record: asyncpg.Record) -> "JobSummary | None":
+    if record["lj_id"] is None:
+        return None
+    return JobSummary(
+        id=record["lj_id"],
+        status=record["lj_status"],
+        error=record["lj_error"],
+        finished_at=record["lj_finished_at"],
+    )
+
+
+def _source_row(record: asyncpg.Record) -> KnowledgeSourceRow:
+    return KnowledgeSourceRow(
+        id=record["id"],
+        workspace_id=record["workspace_id"],
+        agent_id=record["agent_id"],
+        source_type=record["source_type"],
+        title=record["title"],
+        active_version_id=record["active_version_id"],
+        disabled_at=record["disabled_at"],
+        created_at=record["created_at"],
+        updated_at=record["updated_at"],
+        active_version=_version_summary(record, "av"),
+        latest_version=_version_summary(record, "lv"),
+        latest_job=_job_summary(record),
+    )
+
+
+def _version_row(record: asyncpg.Record) -> SourceVersionRow:
+    qa = record["qa"]
+    if isinstance(qa, str):
+        qa = json.loads(qa)
+    return SourceVersionRow(
+        id=record["id"],
+        source_id=record["source_id"],
+        version=record["version"],
+        content_sha256=record["content_sha256"],
+        content=record["content"],
+        qa=qa,
+        status=record["status"],
+        created_by=record["created_by"],
+        created_at=record["created_at"],
+    )
+
+
+def _job_row(record: asyncpg.Record) -> IngestionJobRow:
+    return IngestionJobRow(
+        id=record["id"],
+        source_id=record["source_id"],
+        source_version_id=record["source_version_id"],
+        status=record["status"],
+        error=record["error"],
+        started_at=record["started_at"],
+        finished_at=record["finished_at"],
+        created_at=record["created_at"],
+    )
 
 
 def _config_row(record: asyncpg.Record) -> AgentConfigVersionRow:
@@ -805,5 +1277,561 @@ class AsyncpgWorkspaceAgentRepository:
                 user_id,
             )
             return [MembershipRow(**row) for row in rows]
+        finally:
+            await self.pool.release(connection)
+
+    # --- TASK-0004 c1: knowledge slice 1 (§1/§2/§4/§6) --------------------
+
+    async def create_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        source_type: str,
+        title: str,
+        content: str,
+        qa: list[dict[str, str]] | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow:
+        # Sanitize BEFORE anything is persisted or hashed (§1 "Sanitize
+        # before persist") — the direct `sanitize(` call in this method's
+        # own body is the seam
+        # tests/invariants/test_knowledge_pii_persistence_boundary.py
+        # proves statically.
+        if qa is not None:
+            sanitized_qa = [{"question": sanitize(p["question"]), "answer": sanitize(p["answer"])} for p in qa]
+            rendered_content = "\n".join(f"Q: {p['question']}\nA: {p['answer']}" for p in sanitized_qa)
+        else:
+            sanitized_qa = None
+            rendered_content = sanitize(content)
+        content_sha256 = hashlib.sha256(rendered_content.encode("utf-8")).hexdigest()
+
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title) "
+                    "VALUES ($1, $2, $3, $4, $5)",
+                    source_id,
+                    workspace_id,
+                    agent_id,
+                    source_type,
+                    title,
+                )
+                version_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_source_versions "
+                    "(id, source_id, version, content_sha256, content, qa, status, created_by) "
+                    "VALUES ($1, $2, 1, $3, $4, $5::jsonb, 'staged', $6)",
+                    version_id,
+                    source_id,
+                    content_sha256,
+                    rendered_content,
+                    json.dumps(sanitized_qa) if sanitized_qa is not None else None,
+                    actor_user_id,
+                )
+                row = await connection.fetchrow(
+                    _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.create",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"source_type": source_type, "title": title, "version": 1},
+                )
+            assert row is not None
+            return _source_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def append_source_version(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        content: str,
+        qa: list[dict[str, str]] | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> SourceVersionRow | None:
+        if qa is not None:
+            sanitized_qa = [{"question": sanitize(p["question"]), "answer": sanitize(p["answer"])} for p in qa]
+            rendered_content = "\n".join(f"Q: {p['question']}\nA: {p['answer']}" for p in sanitized_qa)
+        else:
+            sanitized_qa = None
+            rendered_content = sanitize(content)
+        content_sha256 = hashlib.sha256(rendered_content.encode("utf-8")).hexdigest()
+
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT id, disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    return None
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                # `SELECT ... FOR UPDATE` (I4, `agentic_loop review round
+                # 3, FIX A` shape — `tests/invariants/
+                # test_read_then_write_atomicity.py`): reads the highest
+                # existing version and INSERTs a new one derived from it,
+                # so an unlocked read lets two concurrent appends compute
+                # the same `next_version` and race on the `UNIQUE
+                # (source_id, version)` constraint instead of serializing
+                # cleanly. No `MAX(...)` aggregate here specifically
+                # because Postgres rejects `FOR UPDATE` combined with an
+                # aggregate function — `ORDER BY version DESC LIMIT 1`
+                # locks the same single row an aggregate would have read.
+                highest = await connection.fetchrow(
+                    "SELECT version FROM knowledge_source_versions WHERE source_id = $1 "
+                    "ORDER BY version DESC LIMIT 1 FOR UPDATE",
+                    source_id,
+                )
+                next_version = (highest["version"] if highest is not None else 0) + 1
+                version_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_source_versions "
+                    "(id, source_id, version, content_sha256, content, qa, status, created_by) "
+                    "VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'staged', $7)",
+                    version_id,
+                    source_id,
+                    next_version,
+                    content_sha256,
+                    rendered_content,
+                    json.dumps(sanitized_qa) if sanitized_qa is not None else None,
+                    actor_user_id,
+                )
+                row = await connection.fetchrow(f"SELECT {_VERSION_COLUMNS} FROM knowledge_source_versions WHERE id = $1", version_id)
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.new_version",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"version": next_version, "content_sha256": content_sha256},
+                )
+            assert row is not None
+            return _version_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def update_source_title(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        title: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT title, disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    return None
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                await connection.execute(
+                    "UPDATE knowledge_sources SET title = $1, updated_at = now() "
+                    "WHERE workspace_id = $2 AND agent_id = $3 AND id = $4",
+                    title,
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                row = await connection.fetchrow(
+                    _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.update",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    before={"title": source["title"]},
+                    after={"title": title},
+                )
+            assert row is not None
+            return _source_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def disable_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    return None
+                if source["disabled_at"] is not None:
+                    raise SourceAlreadyDisabledError(str(source_id))
+
+                await connection.execute(
+                    "UPDATE knowledge_sources SET disabled_at = now(), updated_at = now() "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                row = await connection.fetchrow(
+                    _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.disable",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"disabled": True},
+                )
+            assert row is not None
+            return _source_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def get_source(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
+    ) -> KnowledgeSourceRow | None:
+        connection = await self.pool.acquire()
+        try:
+            row = await connection.fetchrow(
+                _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+            )
+            return _source_row(row) if row is not None else None
+        finally:
+            await self.pool.release(connection)
+
+    async def list_source_versions(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
+    ) -> list[SourceVersionRow]:
+        connection = await self.pool.acquire()
+        try:
+            # workspace_id/agent_id are re-verified via the source row so
+            # a version_id from a different tenant's source can never be
+            # listed, even though knowledge_source_versions itself has no
+            # direct tenancy column (migration 0006's docstring).
+            owner = await connection.fetchrow(
+                "SELECT id FROM knowledge_sources WHERE workspace_id = $1 AND agent_id = $2 AND id = $3",
+                workspace_id,
+                agent_id,
+                source_id,
+            )
+            if owner is None:
+                return []
+            rows = await connection.fetch(
+                f"SELECT {_VERSION_COLUMNS} FROM knowledge_source_versions WHERE source_id = $1 ORDER BY version",
+                source_id,
+            )
+            return [_version_row(r) for r in rows]
+        finally:
+            await self.pool.release(connection)
+
+    async def list_sources(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+    ) -> list[KnowledgeSourceRow]:
+        connection = await self.pool.acquire()
+        try:
+            if limit is None and offset is None:
+                rows = await connection.fetch(_SOURCE_SELECT_SQL + _SOURCE_LIST_CLAUSE, workspace_id, agent_id)
+            else:
+                rows = await connection.fetch(
+                    _SOURCE_SELECT_SQL + _SOURCE_PAGE_CLAUSE, workspace_id, agent_id, limit, offset or 0
+                )
+            return [_source_row(r) for r in rows]
+        finally:
+            await self.pool.release(connection)
+
+    async def count_sources(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> int:
+        connection = await self.pool.acquire()
+        try:
+            total = await connection.fetchval(
+                "SELECT COUNT(*) FROM knowledge_sources WHERE workspace_id = $1 AND agent_id = $2",
+                workspace_id,
+                agent_id,
+            )
+            return int(total)
+        finally:
+            await self.pool.release(connection)
+
+    async def create_ingestion_job(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        request_id: str,
+    ) -> IngestionJobRow:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT active_version_id, disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    raise SourceNotFoundError(str(source_id))
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                existing_job = await connection.fetchrow(
+                    "SELECT id FROM ingestion_jobs WHERE source_id = $1 AND status IN ('queued', 'running') "
+                    "FOR UPDATE",
+                    source_id,
+                )
+                if existing_job is not None:
+                    raise IngestionJobConflictError(str(source_id))
+
+                latest_version_id = await connection.fetchval(
+                    "SELECT id FROM knowledge_source_versions WHERE source_id = $1 ORDER BY version DESC LIMIT 1",
+                    source_id,
+                )
+                assert latest_version_id is not None, "a source always has at least one version once created (§1)"
+
+                job_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status) "
+                    "VALUES ($1, $2, $3, 'queued')",
+                    job_id,
+                    source_id,
+                    latest_version_id,
+                )
+                row = await connection.fetchrow(f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id)
+            assert row is not None
+            return _job_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def get_job(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, job_id: uuid.UUID
+    ) -> IngestionJobRow | None:
+        connection = await self.pool.acquire()
+        try:
+            row = await connection.fetchrow(
+                f"""
+                SELECT {", ".join(f"j.{c.strip()}" for c in _JOB_COLUMNS.split(","))}
+                FROM ingestion_jobs j
+                JOIN knowledge_sources s ON s.id = j.source_id
+                WHERE s.workspace_id = $1 AND s.agent_id = $2 AND j.id = $3
+                """,
+                workspace_id,
+                agent_id,
+                job_id,
+            )
+            return _job_row(row) if row is not None else None
+        finally:
+            await self.pool.release(connection)
+
+    async def mark_job_running(self, job_id: uuid.UUID) -> None:
+        connection = await self.pool.acquire()
+        try:
+            await connection.execute(
+                "UPDATE ingestion_jobs SET status = 'running', started_at = now() WHERE id = $1", job_id
+            )
+        finally:
+            await self.pool.release(connection)
+
+    async def mark_job_failed(
+        self, job_id: uuid.UUID, *, error: str, actor_user_id: uuid.UUID, request_id: str
+    ) -> None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                job = await connection.fetchrow(
+                    "SELECT source_id FROM ingestion_jobs WHERE id = $1 FOR UPDATE", job_id
+                )
+                if job is None:
+                    return
+                await connection.execute(
+                    "UPDATE ingestion_jobs SET status = 'failed', error = $1, finished_at = now() WHERE id = $2",
+                    error,
+                    job_id,
+                )
+                source = await connection.fetchrow(
+                    "SELECT workspace_id FROM knowledge_sources WHERE id = $1", job["source_id"]
+                )
+                assert source is not None
+                await write_audit_event(
+                    connection,
+                    workspace_id=source["workspace_id"],
+                    actor_user_id=actor_user_id,
+                    action="knowledge.train_failed",
+                    resource_type="ingestion_job",
+                    resource_id=job_id,
+                    request_id=request_id,
+                    after={"error": error},
+                )
+        finally:
+            await self.pool.release(connection)
+
+    async def stage_chunks(
+        self,
+        source_version_id: uuid.UUID,
+        chunks: list[tuple[int, str, list[float]]],
+        *,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+    ) -> None:
+        if not chunks:
+            return
+        connection = await self.pool.acquire()
+        try:
+            await connection.executemany(
+                "INSERT INTO knowledge_chunks "
+                "(id, workspace_id, agent_id, source_id, source_version_id, ordinal, text, embedding) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)",
+                [
+                    (
+                        uuid.uuid4(),
+                        workspace_id,
+                        agent_id,
+                        source_id,
+                        source_version_id,
+                        ordinal,
+                        text,
+                        _vector_literal(embedding),
+                    )
+                    for ordinal, text, embedding in chunks
+                ],
+            )
+        finally:
+            await self.pool.release(connection)
+
+    async def activate_version(
+        self,
+        workspace_id: uuid.UUID,
+        source_id: uuid.UUID,
+        version_id: uuid.UUID,
+        *,
+        expected_previous: uuid.UUID | None,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                updated = await connection.fetchrow(
+                    _ACTIVATE_VERSION_CAS_SQL, version_id, source_id, workspace_id, expected_previous
+                )
+                if updated is None:
+                    return False
+
+                if expected_previous is not None:
+                    await connection.execute(
+                        "UPDATE knowledge_source_versions SET status = 'superseded' "
+                        "WHERE id = $1 AND status = 'active'",
+                        expected_previous,
+                    )
+                await connection.execute(
+                    "UPDATE knowledge_source_versions SET status = 'active' WHERE id = $1 AND status = 'staged'",
+                    version_id,
+                )
+                await connection.execute(
+                    "UPDATE ingestion_jobs SET status = 'succeeded', finished_at = now() "
+                    "WHERE source_id = $1 AND source_version_id = $2 AND status = 'running'",
+                    source_id,
+                    version_id,
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge.train",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    before={"active_version_id": str(expected_previous) if expected_previous else None},
+                    after={"active_version_id": str(version_id)},
+                )
+            return True
+        finally:
+            await self.pool.release(connection)
+
+    async def retrieve(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, embedding: list[float], *, limit: int
+    ) -> list[RetrievedChunkRow]:
+        connection = await self.pool.acquire()
+        try:
+            rows = await connection.fetch(
+                """
+                SELECT c.id, c.source_id, c.source_version_id, c.ordinal, c.text,
+                       c.embedding <=> $1::vector AS distance
+                FROM knowledge_chunks c
+                JOIN knowledge_sources s ON s.id = c.source_id
+                WHERE c.workspace_id = $2 AND c.agent_id = $3
+                  AND c.source_version_id = s.active_version_id
+                  AND s.disabled_at IS NULL
+                ORDER BY distance ASC
+                LIMIT $4
+                """,
+                _vector_literal(embedding),
+                workspace_id,
+                agent_id,
+                limit,
+            )
+            return [
+                RetrievedChunkRow(
+                    chunk_id=r["id"],
+                    source_id=r["source_id"],
+                    source_version_id=r["source_version_id"],
+                    ordinal=r["ordinal"],
+                    text=r["text"],
+                    distance=float(r["distance"]),
+                )
+                for r in rows
+            ]
         finally:
             await self.pool.release(connection)
