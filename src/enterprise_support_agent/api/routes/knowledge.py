@@ -1,0 +1,564 @@
+"""Knowledge slice 1 HTTP surface (TASK-0004 c2, `docs/specs/
+phase2-contracts.md` §4/§5/§6/§6.1) — source CRUD, train, jobs, and
+retrieval preview under `/api/v1/workspaces/{ws}/agents/{aid}/knowledge`.
+
+Reuses `routes/v1.py`'s house style throughout: `require_membership` gates
+every route, `_require_agent` gives the identical 404 an unknown agent
+would produce, and pagination on `GET .../sources` shares `v1.py`'s
+`MAX_PAGE_SIZE`/`require_limit_when_offset_given` rather than
+re-implementing the "offset requires limit" guard a second time (spec
+§6.1: "adopts the agents-list amendment verbatim").
+
+Every mutating handler here does the same shape v1.py's docstring
+describes for agents: (1) validate the request against the loaded
+source's state before touching the repository (source_type/disabled
+checks), (2) call exactly one repository method per logical mutation —
+each already writes its own audit event in the same transaction (c1) —
+and (3) return the fresh `KnowledgeSourceRow`/`IngestionJobRow`,
+serialized. `POST .../train` is the one exception: it also runs
+`InlineIngestionRunner.run()` inline, synchronously, before returning —
+the runner IS the request in this slice (phase2-contracts.md §2, "executes
+synchronously inside the request").
+"""
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, model_validator
+
+from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import (
+    FixedWindowChunkingStrategy,
+)
+from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
+from enterprise_support_agent.api.config import Settings, get_request_settings
+from enterprise_support_agent.api.errors import ConflictError, NotFoundError
+from enterprise_support_agent.api.repository import (
+    IngestionJobConflictError,
+    IngestionJobRow,
+    KnowledgeSourceRow,
+    SourceAlreadyDisabledError,
+    SourceDisabledError,
+    SourceNotFoundError,
+    SourceVersionRow,
+    WorkspaceAgentRepository,
+)
+from enterprise_support_agent.api.request_context import get_request_id
+from enterprise_support_agent.api.routes.v1 import (
+    MAX_PAGE_SIZE,
+    _reject_blank,
+    _require_agent,
+    require_limit_when_offset_given,
+)
+from enterprise_support_agent.api.tenancy import get_repository_for_tenancy as get_repository
+from enterprise_support_agent.api.tenancy import require_membership
+from enterprise_support_agent.domain.knowledge import ChunkingOptions, derive_source_status
+
+# §1: "1..500 pairs, each field 1..4000 chars" — contract literals, not
+# `Settings`-configured (unlike `KNOWLEDGE_MAX_CONTENT_CHARS`, which IS a
+# `Settings` field because it gates a text source's freeform content, a
+# genuinely deployment-tunable limit; the qa bounds are part of the
+# frozen wire contract itself).
+_QA_MAX_PAIRS = 500
+_QA_FIELD_MAX_CHARS = 4000
+
+router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/agents/{agent_id}/knowledge")
+
+
+def _validation_error(loc: tuple[str, ...], msg: str) -> RequestValidationError:
+    """Same shape as `v1.py`'s `require_limit_when_offset_given` — a
+    manual 422 for checks pydantic can't express because they depend on
+    `Settings` (oversized content) or on the loaded source's DB state
+    (content/qa vs. the source's actual `source_type`), not just the
+    request body in isolation."""
+    return RequestValidationError([{"loc": loc, "msg": msg, "type": "value_error"}])
+
+
+def _reject_blank_or_oversized_qa_field(value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("must not be blank")
+    if len(stripped) > _QA_FIELD_MAX_CHARS:
+        raise ValueError(f"must not exceed {_QA_FIELD_MAX_CHARS} characters")
+    return stripped
+
+
+class QAPairBody(BaseModel):
+    question: str
+    answer: str
+
+    @model_validator(mode="after")
+    def _validate_fields(self) -> "QAPairBody":
+        object.__setattr__(self, "question", _reject_blank_or_oversized_qa_field(self.question))
+        object.__setattr__(self, "answer", _reject_blank_or_oversized_qa_field(self.answer))
+        return self
+
+
+def _qa_to_content(qa: list[QAPairBody]) -> str:
+    """A qa source still needs a `content` string for `create_source`'s
+    repository signature (c1) — this is what the ingestion pipeline
+    chunks/embeds; the structured `qa` field is what the UI/API echo back
+    unmangled. Deterministic, human-readable, not part of any frozen
+    wire shape."""
+    return "\n\n".join(f"Q: {pair.question}\nA: {pair.answer}" for pair in qa)
+
+
+def _qa_to_repo_shape(qa: list[QAPairBody] | None) -> list[dict[str, str]] | None:
+    if qa is None:
+        return None
+    return [{"question": pair.question, "answer": pair.answer} for pair in qa]
+
+
+class CreateSourceBody(BaseModel):
+    source_type: str
+    title: str
+    content: str | None = None
+    qa: list[QAPairBody] | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _validate(self) -> "CreateSourceBody":
+        if self.source_type not in ("text", "qa"):
+            raise ValueError("source_type must be one of 'text', 'qa'")
+        object.__setattr__(self, "title", _reject_blank(self.title))
+        if self.source_type == "text":
+            if self.qa is not None:
+                raise ValueError("qa is not allowed for a text source")
+            if self.content is None or not self.content.strip():
+                raise ValueError("content is required and must not be blank for a text source")
+        else:
+            if self.content is not None:
+                raise ValueError("content is not allowed for a qa source")
+            if not self.qa:
+                raise ValueError("qa is required for a qa source (1..500 pairs)")
+            if len(self.qa) > _QA_MAX_PAIRS:
+                raise ValueError(f"qa must contain at most {_QA_MAX_PAIRS} pairs")
+        return self
+
+
+class UpdateSourceBody(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    qa: list[QAPairBody] | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _validate(self) -> "UpdateSourceBody":
+        if self.title is not None:
+            object.__setattr__(self, "title", _reject_blank(self.title))
+        if self.content is not None and not self.content.strip():
+            raise ValueError("content must not be blank when present")
+        if self.content is not None and self.qa is not None:
+            raise ValueError("content and qa may not both be present in the same edit")
+        if self.qa is not None and len(self.qa) > _QA_MAX_PAIRS:
+            raise ValueError(f"qa must contain at most {_QA_MAX_PAIRS} pairs")
+        return self
+
+
+class DisableSourceBody(BaseModel):
+    reason: str | None = None
+
+
+class TrainSourceBody(BaseModel):
+    reason: str | None = None
+
+
+class RetrievalPreviewBody(BaseModel):
+    query: str
+    limit: int | None = None
+
+    @model_validator(mode="after")
+    def _validate_query(self) -> "RetrievalPreviewBody":
+        object.__setattr__(self, "query", _reject_blank(self.query))
+        return self
+
+
+# --- serialization (spec §6 frozen shapes) --------------------------------
+
+
+def _serialize_active_version(vs: Any) -> dict[str, object] | None:
+    if vs is None:
+        return None
+    return {
+        "id": str(vs.id),
+        "version": vs.version,
+        "content_sha256": vs.content_sha256,
+        "created_at": vs.created_at.isoformat(),
+    }
+
+
+def _serialize_latest_version(vs: Any) -> dict[str, object] | None:
+    if vs is None:
+        return None
+    return {
+        "id": str(vs.id),
+        "version": vs.version,
+        "content_sha256": vs.content_sha256,
+        "status": vs.status,
+        "created_at": vs.created_at.isoformat(),
+    }
+
+
+def _serialize_job_summary(js: Any) -> dict[str, object] | None:
+    if js is None:
+        return None
+    return {
+        "id": str(js.id),
+        "status": js.status,
+        "error": js.error,
+        "finished_at": js.finished_at.isoformat() if js.finished_at else None,
+    }
+
+
+def _serialize_source(row: KnowledgeSourceRow) -> dict[str, object]:
+    # `JobSummary.status` is plain `str` at the repository layer (the DB
+    # CHECK constraint enforces the enum, not mypy — same shape
+    # `ingestion_runner.py`'s own `# type: ignore[arg-type]` documents for
+    # `IngestionJobRow.status`); `derive_source_status` narrows it to a
+    # `Literal`.
+    latest_job_status = row.latest_job.status if row.latest_job else None
+    status = derive_source_status(
+        disabled_at=row.disabled_at,
+        active_version_id=row.active_version_id,
+        latest_job_status=latest_job_status,  # type: ignore[arg-type]
+        has_version=row.latest_version is not None,
+    )
+    return {
+        "id": str(row.id),
+        "agent_id": str(row.agent_id),
+        "source_type": row.source_type,
+        "title": row.title,
+        "status": status,
+        "active_version": _serialize_active_version(row.active_version),
+        "latest_version": _serialize_latest_version(row.latest_version),
+        "latest_job": _serialize_job_summary(row.latest_job),
+        "disabled_at": row.disabled_at.isoformat() if row.disabled_at else None,
+        "created_at": row.created_at.isoformat(),
+        "updated_at": row.updated_at.isoformat(),
+    }
+
+
+def _serialize_version(v: SourceVersionRow, *, include_content: bool) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "id": str(v.id),
+        "version": v.version,
+        "content_sha256": v.content_sha256,
+        "status": v.status,
+        "created_at": v.created_at.isoformat(),
+    }
+    if include_content:
+        payload["content"] = v.content
+        payload["qa"] = v.qa
+    return payload
+
+
+def _serialize_job(job: IngestionJobRow) -> dict[str, object]:
+    return {
+        "id": str(job.id),
+        "source_id": str(job.source_id),
+        "source_version_id": str(job.source_version_id),
+        "status": job.status,
+        "error": job.error,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "created_at": job.created_at.isoformat(),
+    }
+
+
+# --- routes ----------------------------------------------------------------
+
+
+@router.get("/sources")
+async def list_sources(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    limit: Annotated[int | None, Query(gt=0, le=MAX_PAGE_SIZE)] = None,
+    offset: Annotated[int | None, Query(ge=0)] = None,
+    membership=Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+
+    if limit is None and offset is None:
+        sources = await repository.list_sources(workspace_id, agent_id)
+        return {"sources": [_serialize_source(s) for s in sources]}
+
+    require_limit_when_offset_given(limit, offset)
+
+    sources = await repository.list_sources(workspace_id, agent_id, limit=limit, offset=offset or 0)
+    total = await repository.count_sources(workspace_id, agent_id)
+    return {"sources": [_serialize_source(s) for s in sources], "total": total}
+
+
+@router.post("/sources", status_code=201)
+async def create_source(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    body: CreateSourceBody,
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+
+    if body.source_type == "text":
+        assert body.content is not None  # CreateSourceBody._validate enforces this for a text source
+        content = body.content
+    else:
+        content = _qa_to_content(body.qa or [])
+    if len(content) > settings.knowledge_max_content_chars:
+        raise _validation_error(
+            ("body", "content"),
+            f"content must not exceed {settings.knowledge_max_content_chars} characters",
+        )
+
+    source = await repository.create_source(
+        workspace_id,
+        agent_id,
+        source_type=body.source_type,
+        title=body.title,
+        content=content,
+        qa=_qa_to_repo_shape(body.qa),
+        actor_user_id=membership.user_id,
+        reason=body.reason,
+        request_id=get_request_id(),
+    )
+    return {"source": _serialize_source(source)}
+
+
+@router.get("/sources/{source_id}")
+async def get_source(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    membership=Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+    source = await repository.get_source(workspace_id, agent_id, source_id)
+    if source is None:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.")
+
+    versions = await repository.list_source_versions(workspace_id, agent_id, source_id)
+    latest_id = versions[-1].id if versions else None
+    return {
+        "source": _serialize_source(source),
+        "versions": [_serialize_version(v, include_content=(v.id == latest_id)) for v in versions],
+    }
+
+
+@router.put("/sources/{source_id}")
+async def update_source(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    body: UpdateSourceBody,
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+    source = await repository.get_source(workspace_id, agent_id, source_id)
+    if source is None:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.")
+
+    if body.qa is not None and source.source_type != "qa":
+        raise _validation_error(("body", "qa"), "qa is not allowed for a text source")
+    if body.content is not None and source.source_type != "text":
+        raise _validation_error(("body", "content"), "content is not allowed for a qa source")
+
+    if body.content is not None or body.qa is not None:
+        content = body.content if body.content is not None else _qa_to_content(body.qa or [])
+        if len(content) > settings.knowledge_max_content_chars:
+            raise _validation_error(
+                ("body", "content"),
+                f"content must not exceed {settings.knowledge_max_content_chars} characters",
+            )
+        try:
+            new_version = await repository.append_source_version(
+                workspace_id,
+                agent_id,
+                source_id,
+                content=content,
+                qa=_qa_to_repo_shape(body.qa),
+                actor_user_id=membership.user_id,
+                reason=body.reason,
+                request_id=get_request_id(),
+            )
+        except SourceDisabledError as exc:
+            raise ConflictError("A disabled source cannot be edited.") from exc
+        if new_version is None:
+            raise NotFoundError(f"Knowledge source {source_id} was not found.")
+
+    if body.title is not None:
+        try:
+            title_result = await repository.update_source_title(
+                workspace_id,
+                agent_id,
+                source_id,
+                title=body.title,
+                actor_user_id=membership.user_id,
+                reason=body.reason,
+                request_id=get_request_id(),
+            )
+        except SourceDisabledError as exc:
+            raise ConflictError("A disabled source cannot be edited.") from exc
+        if title_result is None:
+            raise NotFoundError(f"Knowledge source {source_id} was not found.")
+
+    refreshed = await repository.get_source(workspace_id, agent_id, source_id)
+    assert refreshed is not None  # just mutated (or read) above under the same tenancy scope
+    return {"source": _serialize_source(refreshed)}
+
+
+@router.delete("/sources/{source_id}")
+async def disable_source(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    body: DisableSourceBody = DisableSourceBody(),
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+    try:
+        result = await repository.disable_source(
+            workspace_id,
+            agent_id,
+            source_id,
+            actor_user_id=membership.user_id,
+            reason=body.reason,
+            request_id=get_request_id(),
+        )
+    except SourceAlreadyDisabledError as exc:
+        raise ConflictError("This knowledge source is already disabled.") from exc
+    if result is None:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.")
+    return {"source": _serialize_source(result)}
+
+
+@router.post("/sources/{source_id}/train", status_code=202)
+async def train_source(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    request: Request,
+    body: TrainSourceBody = TrainSourceBody(),
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+
+    try:
+        job = await repository.create_ingestion_job(
+            workspace_id, agent_id, source_id, request_id=get_request_id()
+        )
+    except SourceNotFoundError as exc:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.") from exc
+    except SourceDisabledError as exc:
+        raise ConflictError("A disabled source cannot be trained.") from exc
+    except IngestionJobConflictError as exc:
+        raise ConflictError("A training job is already queued or running for this source.") from exc
+
+    runner = InlineIngestionRunner(
+        repository=repository,  # type: ignore[arg-type]
+        embedding_provider=request.app.state.embedding_provider,
+        chunker=FixedWindowChunkingStrategy(trace_id=get_request_id(), session_id=str(membership.user_id)),
+        chunk_options=ChunkingOptions(
+            strategy_name="fixed_window",
+            window_size=settings.knowledge_chunk_window_chars,
+            overlap=settings.knowledge_chunk_overlap_chars,
+        ),
+        workspace_id=workspace_id,
+        agent_id=agent_id,
+        actor_user_id=membership.user_id,
+        request_id=get_request_id(),
+    )
+    await runner.run(job.id)
+
+    final_job = await repository.get_job(workspace_id, agent_id, job.id)
+    assert final_job is not None  # the job this handler just created/ran, same tenancy scope
+    return {"job": _serialize_job(final_job)}
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership=Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+    job = await repository.get_job(workspace_id, agent_id, job_id)
+    if job is None:
+        raise NotFoundError(f"Ingestion job {job_id} was not found.")
+    return {"job": _serialize_job(job)}
+
+
+@router.post("/retrieval-preview")
+async def retrieval_preview(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    body: RetrievalPreviewBody,
+    request: Request,
+    membership=Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+
+    limit = body.limit if body.limit is not None else 10
+    if limit < 1 or limit > settings.knowledge_preview_max_limit:
+        raise _validation_error(
+            ("body", "limit"),
+            f"limit must be between 1 and {settings.knowledge_preview_max_limit}",
+        )
+
+    [embedding] = await request.app.state.embedding_provider.embed([body.query])
+    chunks = await repository.retrieve(workspace_id, agent_id, embedding, limit=limit)
+
+    # Provenance is joined per-chunk from the repository's own read paths
+    # (no repository gap here — `get_source`/`get_source_version` already
+    # carry title/source_type/version), cached per (source_id) /
+    # (source_id, version_id) since a preview's chunks routinely share a
+    # source. `retrieve` itself is side-effect free (§4) and this loop
+    # only reads, so the whole route stays side-effect free.
+    source_cache: dict[uuid.UUID, KnowledgeSourceRow | None] = {}
+    version_cache: dict[uuid.UUID, SourceVersionRow | None] = {}
+
+    results: list[dict[str, object]] = []
+    for chunk in chunks:
+        if chunk.source_id not in source_cache:
+            source_cache[chunk.source_id] = await repository.get_source(
+                workspace_id, agent_id, chunk.source_id
+            )
+        if chunk.source_version_id not in version_cache:
+            version_cache[chunk.source_version_id] = await repository.get_source_version(
+                workspace_id, agent_id, chunk.source_id, chunk.source_version_id
+            )
+        source = source_cache[chunk.source_id]
+        version = version_cache[chunk.source_version_id]
+        results.append(
+            {
+                "chunk_id": str(chunk.chunk_id),
+                "text": chunk.text,
+                # §4: cosine DISTANCE ascending is what `retrieve` orders
+                # by; `score` is the similarity a caller expects to sort
+                # descending by, so it is `1 - distance` here, not the
+                # raw distance.
+                "score": 1.0 - chunk.distance,
+                "source": {
+                    "id": str(chunk.source_id),
+                    "title": source.title if source is not None else None,
+                    "source_type": source.source_type if source is not None else None,
+                    "version_id": str(chunk.source_version_id),
+                    "version": version.version if version is not None else None,
+                },
+            }
+        )
+
+    return {"chunks": results}

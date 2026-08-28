@@ -46,7 +46,7 @@ from enterprise_support_agent.api.config import Settings, get_settings
 from enterprise_support_agent.api.errors import install_error_handlers
 from enterprise_support_agent.api.request_context import RequestIdMiddleware
 from enterprise_support_agent.api.routes import auth as auth_routes
-from enterprise_support_agent.api.routes import health, v1
+from enterprise_support_agent.api.routes import health, knowledge, v1
 
 
 @asynccontextmanager
@@ -99,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth_routes.router)
     app.include_router(v1.router)
+    app.include_router(knowledge.router)
 
     return app
 
