@@ -73,6 +73,14 @@ def _methods_inserting_into_knowledge_source_versions() -> list[ast.AsyncFunctio
 
 
 def test_discovery_of_version_inserting_methods_is_non_vacuous() -> None:
+    """structural-only: a non-vacuity guard for
+    `test_every_version_inserting_method_calls_sanitize_directly` below —
+    it and that test share the same AST-walking discovery helper
+    (`_methods_inserting_into_knowledge_source_versions`), and its only
+    job is making sure that helper can't silently find nothing and pass
+    the real check by vacuous truth. No product-code behaviour to pair
+    with, same shape as `test_provider_adapters_category_is_non_vacuous`
+    elsewhere in this directory."""
     methods = _methods_inserting_into_knowledge_source_versions()
     assert methods, (
         "expected at least one AsyncpgWorkspaceAgentRepository method to INSERT INTO "
