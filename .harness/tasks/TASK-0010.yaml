@@ -14,7 +14,7 @@ id: TASK-0010
 phase: 2
 title: "Durable job execution — Postgres-leased worker, enqueue-only API/CLI, execution-mode
   gating; a train survives an API restart"
-status: retrieved
+status: in-progress
 user_outcome: "A builder clicks Train on Build → Data sources, the API answers 202 with a
   queued job, and the job completes to succeeded — with the same polling UI — even if the
   API process is restarted after the click, because a separate worker process claims the job
@@ -109,7 +109,7 @@ retrieval:
   - add-api-route
   - verify-a-user-outcome
 worktree:
-agent:
+agent: sonnet implementer t10-durable-jobs (session 65e36f28), orchestrated by fable-5
 gates:
   developer_loop:
     status: pending
@@ -150,4 +150,4 @@ commits: []
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T16:55:00Z"
+updated_at: "2026-08-28T17:06:00Z"
