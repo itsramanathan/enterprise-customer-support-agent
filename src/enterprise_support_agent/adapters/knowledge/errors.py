@@ -31,7 +31,23 @@ from typing import Literal
 # already uses for `AppError.code` ("bad_request", "forbidden", ...):
 # a closed, typed set of stable identifiers without pulling in Enum
 # machinery this codebase doesn't otherwise use for this kind of value.
-_Kind = Literal["injected_failure", "provider_unavailable", "content_unprocessable", "activation_lost", "internal"]
+_Kind = Literal[
+    "injected_failure",
+    "provider_unavailable",
+    "content_unprocessable",
+    "activation_lost",
+    "internal",
+    # TASK-0010 (contracts §11.1): the durable-job amendment's two new
+    # closed-set members. `lease_expired` is written by the repository's
+    # claim path itself (`claim_next_job`/`claim_job`), not by
+    # `InlineIngestionRunner`'s catch, when a job's incremented `attempt`
+    # exceeds `max_attempts` — there is no exception to classify, only a
+    # kind to translate directly (same shape `activation_lost` already
+    # uses). `unsupported_job_kind` is reserved for a worker that claims a
+    # `source_sync`/`agent_sync` row before TASK-0015/0016 land.
+    "lease_expired",
+    "unsupported_job_kind",
+]
 
 
 class IngestionFailureKind:
@@ -44,6 +60,8 @@ class IngestionFailureKind:
     CONTENT_UNPROCESSABLE: _Kind = "content_unprocessable"
     ACTIVATION_LOST: _Kind = "activation_lost"
     INTERNAL: _Kind = "internal"
+    LEASE_EXPIRED: _Kind = "lease_expired"
+    UNSUPPORTED_JOB_KIND: _Kind = "unsupported_job_kind"
 
 
 class IngestionFailureInjected(RuntimeError):
@@ -103,6 +121,14 @@ USER_MESSAGES: dict[_Kind, str] = {
     IngestionFailureKind.INTERNAL: (
         "Something went wrong while training this source. "
         "Try again, and contact support if it keeps happening."
+    ),
+    IngestionFailureKind.LEASE_EXPIRED: (
+        "Training was interrupted and could not be completed after several attempts. "
+        "Try training again."
+    ),
+    IngestionFailureKind.UNSUPPORTED_JOB_KIND: (
+        "This job type is not yet supported by this deployment. "
+        "Try again later, and contact support if it keeps happening."
     ),
 }
 

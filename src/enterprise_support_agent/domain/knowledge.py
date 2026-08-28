@@ -53,7 +53,11 @@ class ConflictEvent:
 
 SourceType = Literal["text", "qa"]
 SourceVersionStatus = Literal["staged", "active", "superseded", "failed"]
-IngestionJobStatus = Literal["queued", "running", "succeeded", "failed"]
+# TASK-0010 (contracts §11.1): "superseded" is a terminal status — a
+# `queued` job replaced by a newer train on the same source, never
+# claimed. The frontend's terminal set gains exactly this value; it is
+# never a starting or intermediate status.
+IngestionJobStatus = Literal["queued", "running", "succeeded", "failed", "superseded"]
 SourceStatus = Literal["empty", "staged", "active", "failed", "disabled"]
 
 

@@ -85,6 +85,26 @@ Env vars:
                            production refusal: `true` outside `ENVIRONMENT=development|test`
                            refuses at `Settings` construction rather than silently running a
                            test-only failure seam in staging/production.
+  KNOWLEDGE_JOB_LEASE_SECONDS     TASK-0010 (`docs/specs/phase2-contracts.md` §11.3): how long a
+                           worker's claim on an `ingestion_jobs` row is valid before a second
+                           claimant may recover it (default: 60). Must be positive AND strictly
+                           greater than KNOWLEDGE_JOB_HEARTBEAT_SECONDS below (fail closed at
+                           construction) — a lease no longer than the heartbeat interval could
+                           expire between two heartbeats even when the worker is healthy.
+  KNOWLEDGE_JOB_HEARTBEAT_SECONDS  How often a worker renews its lease while a job runs
+                           (default: 10). Must be positive.
+  KNOWLEDGE_JOB_MAX_ATTEMPTS      Attempts an `ingestion_jobs` row is stamped with at enqueue time
+                           (default: 3) before a worker recovering an expired lease marks it
+                           `failed` with `failure_kind='lease_expired'` instead of re-running it.
+                           Must be positive. `migrations/versions/0008_ingestion_jobs_durable.py`'s
+                           backfill of pre-existing rows uses its own documented constant, kept
+                           from drifting against this default by
+                           `tests/api/test_config_defaults_drift.py`.
+  KNOWLEDGE_WORKER_POLL_SECONDS   Idle sleep between empty claim attempts for the
+                           `enterprise_support_agent.knowledge.ingestion_worker` compose service
+                           (default: 1.0). A float, unlike the three integers above — sub-second
+                           polling is a legitimate choice at this deployment's volume. Must be
+                           positive.
   EMBEDDING_DIMENSIONS     Width of the `knowledge_chunks.embedding` vector column (default:
                            64, TASK-0004, `docs/specs/phase2-contracts.md` §3). A migration
                            cannot import this module (dependency-direction rule, migration
@@ -194,6 +214,11 @@ class Settings(BaseSettings):
     knowledge_max_content_chars: int = 200_000
     knowledge_preview_max_limit: int = 20
     knowledge_ingestion_failure_injection: bool = False
+    # TASK-0010 (phase2-contracts.md §11.3) — see module docstring above.
+    knowledge_job_lease_seconds: int = 60
+    knowledge_job_heartbeat_seconds: int = 10
+    knowledge_job_max_attempts: int = 3
+    knowledge_worker_poll_seconds: float = 1.0
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -264,6 +289,37 @@ class Settings(BaseSettings):
                 "knowledge_ingestion_failure_injection=true is refused outside "
                 f"ENVIRONMENT=development|test (got {self.environment!r}) — this is a "
                 "dev/test-only failure-injection seam, never a production behaviour."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_knowledge_job_execution(self) -> "Settings":
+        """Fail closed at construction (TASK-0010, phase2-contracts.md
+        §11.3), same discipline as `_validate_knowledge_chunking`: a
+        non-positive lease/heartbeat/max_attempts/poll interval has no
+        safe worker behaviour to fall back to, and a lease no longer than
+        the heartbeat interval could expire between two heartbeats even
+        while the worker is healthy and renewing on schedule."""
+        if self.knowledge_job_lease_seconds <= 0:
+            raise ValueError(
+                f"knowledge_job_lease_seconds must be positive, got {self.knowledge_job_lease_seconds!r}"
+            )
+        if self.knowledge_job_heartbeat_seconds <= 0:
+            raise ValueError(
+                f"knowledge_job_heartbeat_seconds must be positive, got {self.knowledge_job_heartbeat_seconds!r}"
+            )
+        if self.knowledge_job_lease_seconds <= self.knowledge_job_heartbeat_seconds:
+            raise ValueError(
+                f"knowledge_job_lease_seconds ({self.knowledge_job_lease_seconds!r}) must exceed "
+                f"knowledge_job_heartbeat_seconds ({self.knowledge_job_heartbeat_seconds!r})"
+            )
+        if self.knowledge_job_max_attempts <= 0:
+            raise ValueError(
+                f"knowledge_job_max_attempts must be positive, got {self.knowledge_job_max_attempts!r}"
+            )
+        if self.knowledge_worker_poll_seconds <= 0:
+            raise ValueError(
+                f"knowledge_worker_poll_seconds must be positive, got {self.knowledge_worker_poll_seconds!r}"
             )
         return self
 

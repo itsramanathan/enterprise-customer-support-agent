@@ -37,13 +37,14 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
 import asyncpg
 
 from enterprise_support_agent.adapters.governance.audit import write_audit_event
+from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureKind, translate
 from enterprise_support_agent.adapters.knowledge.sanitizer import sanitize
 
 
@@ -146,12 +147,44 @@ class SourceVersionRow:
 class IngestionJobRow:
     id: uuid.UUID
     source_id: uuid.UUID
-    source_version_id: uuid.UUID
+    source_version_id: uuid.UUID | None
     status: str
     error: str | None
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
+    # TASK-0010 (contracts §11.1). Defaulted rather than required so the
+    # handful of pre-existing construction sites outside this task's
+    # fence (a test double, a call site this task doesn't touch) keep
+    # compiling unchanged — every real repository row (`_job_row` below)
+    # always supplies every one of these explicitly.
+    kind: str = "train"
+    requested_by: uuid.UUID | None = None
+    request_id: str | None = None
+    attempt: int = 1
+    max_attempts: int = 3
+    lease_owner: str | None = None
+    lease_expires_at: datetime | None = None
+    heartbeat_at: datetime | None = None
+    superseded_by: uuid.UUID | None = None
+    failure_kind: str | None = None
+    progress: dict[str, Any] = field(default_factory=dict)
+    cancel_requested_at: datetime | None = None
+    inject_failure: bool = False
+
+
+@dataclass(frozen=True)
+class ClaimedJob:
+    """`claim_next_job`/`claim_job`'s return shape (contracts §11.2): every
+    `IngestionJobRow` column PLUS the tenancy columns `RETURNING` cannot
+    join across (`workspace_id`/`agent_id`, joined from `knowledge_sources`
+    in the same claiming statement) — the executor (worker or inline host)
+    needs tenancy to call `get_source`/`get_source_version`/
+    `activate_version`, none of which `ingestion_jobs` itself carries."""
+
+    job: IngestionJobRow
+    workspace_id: uuid.UUID
+    agent_id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -194,8 +227,19 @@ class SourceAlreadyDisabledError(Exception):
 
 
 class IngestionJobConflictError(Exception):
-    """§6: "`conflict` 409 ... train while a job for the same source is
-    `queued|running`"." Raised by `create_ingestion_job`."""
+    """§6/§11.4: "`conflict` 409 ... train while a job for the same
+    source is `running`" (TASK-0010 narrows this from `queued|running` —
+    a `queued` job is now superseded instead). Raised by
+    `create_ingestion_job`."""
+
+
+class _LeaseLostDuringActivation(Exception):
+    """Internal sentinel, never escapes `activate_version` — raised
+    inside its transaction when the guarded job-success write (§11.2)
+    matches 0 rows, so asyncpg rolls back every write the transaction
+    made (including the CAS pointer flip that already ran), and the
+    method's own `except` clause converts this to a plain `False`
+    return, identical to the CAS-lost path's own `return False`."""
 
 
 class DefaultModelIdMissingError(Exception):
@@ -477,8 +521,11 @@ class WorkspaceAgentRepository(Protocol):
         source_id: uuid.UUID,
         *,
         request_id: str,
+        actor_user_id: uuid.UUID | None = None,
+        max_attempts: int = 3,
+        inject_failure: bool = False,
     ) -> IngestionJobRow:
-        """§2: `POST .../train` creates an `IngestionJob` for the
+        """§2/§11.4: `POST .../train` creates an `IngestionJob` for the
         source's LATEST version. `FOR UPDATE` on the source row inside
         this method's own transaction serializes concurrent `train`
         calls on the same source — this is what makes "train||train
@@ -486,10 +533,23 @@ class WorkspaceAgentRepository(Protocol):
         than a race the inline runner would have to win (§2's own
         consequence list). Raises `SourceDisabledError` if the source is
         disabled, `IngestionJobConflictError` if a `queued`/`running` job
-        already exists for this source (§6: 409). No audit event — job
-        creation is internal ingestion state, not one of §6's declared
-        audit actions (those are `knowledge.train`/`knowledge.
-        train_failed`, written at activation/failure, not at enqueue)."""
+        already exists for this source (§6: 409, now `running`-only —
+        see below). No audit event — job creation is internal ingestion
+        state, not one of §6's declared audit actions (those are
+        `knowledge.train`/`knowledge.train_failed`, written at
+        activation/failure, not at enqueue).
+
+        TASK-0010 (§11.4): a `queued` job for this source is no longer a
+        conflict — it is marked `superseded` (`superseded_by` = the new
+        job's id) in the SAME transaction that inserts the new `queued`
+        row, satisfying the partial unique index's "one open job per
+        source" invariant by construction (supersede-then-insert, not
+        insert-then-supersede). Only a `running` job still raises
+        `IngestionJobConflictError` (it holds a lease and is mid-flight).
+        `actor_user_id`/`max_attempts`/`inject_failure` are defaulted so
+        callers that predate this amendment keep compiling; the route is
+        the one caller that always supplies them explicitly (from the
+        request's membership and `Settings.knowledge_job_max_attempts`)."""
         ...
 
     async def get_job(
@@ -500,20 +560,65 @@ class WorkspaceAgentRepository(Protocol):
         has no direct tenancy columns (migration 0006's docstring)."""
         ...
 
-    async def mark_job_running(self, job_id: uuid.UUID) -> None:
-        """Internal ingestion-runner state transition
-        (`queued -> running`, `started_at` stamped) — no audit event, same
-        reasoning as `create_ingestion_job`."""
+    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+        """§11.2 step 1, the worker's own claim: one statement,
+        `FOR UPDATE SKIP LOCKED LIMIT 1` over the predicate `status =
+        'queued' OR (status = 'running' AND lease_expires_at < now())`,
+        `ORDER BY created_at` — the oldest claimable row, at-most-one
+        claimant per row regardless of how many workers poll
+        concurrently. A re-claimed `running` row has its `attempt`
+        incremented; a freshly `queued` row does not. If the claimed
+        row's incremented `attempt` exceeds `max_attempts`, THIS SAME
+        transaction marks it `failed` with `failure_kind='lease_expired'`
+        and the translated error (pointer untouched, no further stage
+        runs) and the method tries the NEXT claimable row instead of
+        returning it — `None` means no claimable, non-exhausted row
+        remains, never "the only candidate was exhausted"."""
+        ...
+
+    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+        """§11.2 step 1's inline-host variant: the identical guarded
+        UPDATE, restricted to `id = job_id` rather than the oldest
+        claimable row overall — `InlineIngestionRunner` claims the ONE
+        job it just enqueued, with `lease_owner='inline:<request_id>'`,
+        so every post-claim write (`activate_version`, `mark_job_failed`)
+        is guarded identically on both hosts. Returns `None` if the row
+        is not currently claimable (already running under a live lease,
+        or terminal) — the caller has no next-row fallback, unlike
+        `claim_next_job`. Attempts-exhausted handling is identical to
+        `claim_next_job`'s."""
+        ...
+
+    async def heartbeat_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> bool:
+        """§11.2 step 2: renews `heartbeat_at`/`lease_expires_at`, guarded
+        by `id = job_id AND lease_owner = lease_owner AND status =
+        'running'`. Returns whether the guard matched — `False` means the
+        lease was already lost to a recovering claimant, and the caller
+        (worker) must abandon the job without writing anything further
+        (§11.2's own instruction)."""
         ...
 
     async def mark_job_failed(
-        self, job_id: uuid.UUID, *, error: str, actor_user_id: uuid.UUID, request_id: str
-    ) -> None:
-        """§2: every pipeline-stage failure marks the job `failed` with a
-        user-visible `error` (never a stack trace) and leaves
+        self,
+        job_id: uuid.UUID,
+        *,
+        error: str,
+        failure_kind: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        lease_owner: str,
+    ) -> bool:
+        """§2/§11.2 step 4: every pipeline-stage failure marks the job
+        `failed` with a user-visible `error` (never a stack trace),
+        records `failure_kind`, clears the lease, and leaves
         `active_version_id` untouched. Writes audit action
         `knowledge.train_failed` — the one failure-path audit event §6
-        declares."""
+        declares. Guarded by `id = job_id AND lease_owner = lease_owner
+        AND status = 'running'` (§11.2: "every write in steps 2-4 is
+        guarded ... so a worker that lost its lease can never overwrite a
+        successor's work") — returns whether it actually wrote, so a
+        caller that lost its lease mid-pipeline can tell it wrote
+        nothing."""
         ...
 
     async def stage_chunks(
@@ -531,7 +636,12 @@ class WorkspaceAgentRepository(Protocol):
         are derived, machine-generated content, not an independently
         auditable mutation; their provenance IS the audit trail
         (`knowledge.train`'s before/after pointers cover the version they
-        belong to)."""
+        belong to). TASK-0010: `ON CONFLICT (source_version_id, ordinal)
+        DO NOTHING` makes a re-run after a partial stage (a crash mid-
+        `executemany`) converge to the identical chunk set rather than
+        raising a unique-violation on the ordinals that already landed
+        (§11.2 step 3: "a re-run after a partial stage yields the
+        identical chunk set")."""
         ...
 
     async def copy_chunks(
@@ -558,7 +668,10 @@ class WorkspaceAgentRepository(Protocol):
         transaction; a single INSERT whose source is a SELECT is one
         call, and copying rows nobody is concurrently mutating (a prior
         version's already-staged/active chunks are never touched by any
-        other write path) needs no lock for this to be correct."""
+        other write path) needs no lock for this to be correct.
+        TASK-0010: `ON CONFLICT (source_version_id, ordinal) DO NOTHING`
+        makes this idempotent too, by the same key the short-circuit
+        already copies through."""
         ...
 
     async def activate_version(
@@ -570,17 +683,41 @@ class WorkspaceAgentRepository(Protocol):
         expected_previous: uuid.UUID | None,
         actor_user_id: uuid.UUID,
         request_id: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
     ) -> bool:
         """§2's compare-and-set, EXACTLY: one transaction, the literal
         CAS `UPDATE ... WHERE id = :source_id AND workspace_id = :ws AND
         disabled_at IS NULL AND active_version_id IS NOT DISTINCT FROM
         :expected_previous`. 0 rows -> returns `False`, nothing else in
-        this method runs (the caller, `InlineIngestionRunner`, is
-        responsible for calling `mark_job_failed` with 'activation lost').
-        1 row -> in the SAME transaction: previous version (if any) ->
-        'superseded', new version -> 'active', job -> 'succeeded', audit
-        `knowledge.train` with `before`/`after` = previous/new
-        `active_version_id`."""
+        this method runs (the caller, `InlineIngestionRunner`/the worker,
+        is responsible for calling `mark_job_failed` with
+        'activation lost'). 1 row -> in the SAME transaction: the job's
+        success write is ALSO guarded (`id = job_id AND lease_owner =
+        lease_owner AND status = 'running'`, TASK-0010 §11.2's "every
+        write in steps 2-4 is guarded"); if that guard matches 0 rows
+        (this caller's lease was lost to a recovering claimant since it
+        started), the WHOLE transaction rolls back and this method
+        returns `False` too — the CAS pointer flip and the version-status
+        writes are undone, not left half-applied. Only when BOTH the CAS
+        and the guarded job write succeed does this transaction commit:
+        previous version (if any) -> 'superseded', new version ->
+        'active', job -> 'succeeded', audit `knowledge.train` with
+        `before`/`after` = previous/new `active_version_id`. The single
+        write site for `active_version_id` is unchanged — `job_id`/
+        `lease_owner` only gate the job-success write alongside it."""
+        ...
+
+    async def enqueue_due_source_syncs(self, *, now: datetime, max_attempts: int) -> int:
+        """§11.4: `python -m enterprise_support_agent.knowledge.sync_due`'s
+        one statement — `INSERT ... SELECT ... FROM knowledge_sources
+        WHERE schedule_enabled AND next_sync_at <= :now AND disabled_at
+        IS NULL ON CONFLICT (source_id) WHERE status IN ('queued',
+        'running') DO NOTHING`, keyed on the same partial unique index
+        `create_ingestion_job` supersedes through. Every inserted row is
+        `kind='source_sync'`, `status='queued'`, `source_version_id
+        NULL` — this method imports no stage code and never executes
+        anything. Returns the number of rows actually inserted."""
         ...
 
     async def retrieve(
@@ -680,7 +817,11 @@ _SOURCE_PAGE_CLAUSE = (
 
 _VERSION_COLUMNS = "id, source_id, version, content_sha256, content, qa, status, created_by, created_at"
 
-_JOB_COLUMNS = "id, source_id, source_version_id, status, error, started_at, finished_at, created_at"
+_JOB_COLUMNS = (
+    "id, source_id, source_version_id, status, error, started_at, finished_at, created_at, "
+    "kind, requested_by, request_id, attempt, max_attempts, lease_owner, lease_expires_at, "
+    "heartbeat_at, superseded_by, failure_kind, progress, cancel_requested_at, inject_failure"
+)
 
 # §2's compare-and-set, verbatim.
 _ACTIVATE_VERSION_CAS_SQL = """
@@ -767,6 +908,9 @@ def _version_row(record: asyncpg.Record) -> SourceVersionRow:
 
 
 def _job_row(record: asyncpg.Record) -> IngestionJobRow:
+    progress = record["progress"]
+    if isinstance(progress, str):
+        progress = json.loads(progress)
     return IngestionJobRow(
         id=record["id"],
         source_id=record["source_id"],
@@ -776,7 +920,28 @@ def _job_row(record: asyncpg.Record) -> IngestionJobRow:
         started_at=record["started_at"],
         finished_at=record["finished_at"],
         created_at=record["created_at"],
+        kind=record["kind"],
+        requested_by=record["requested_by"],
+        request_id=record["request_id"],
+        attempt=record["attempt"],
+        max_attempts=record["max_attempts"],
+        lease_owner=record["lease_owner"],
+        lease_expires_at=record["lease_expires_at"],
+        heartbeat_at=record["heartbeat_at"],
+        superseded_by=record["superseded_by"],
+        failure_kind=record["failure_kind"],
+        progress=progress,
+        cancel_requested_at=record["cancel_requested_at"],
+        inject_failure=record["inject_failure"],
     )
+
+
+def _claimed_job_row(record: asyncpg.Record) -> ClaimedJob:
+    """Same shape as `_job_row`, plus the `workspace_id`/`agent_id` the
+    claiming statement's join adds — used only by `claim_next_job`/
+    `claim_job`, whose `RETURNING`-plus-join query yields both the job
+    columns and the tenancy columns in a single record."""
+    return ClaimedJob(job=_job_row(record), workspace_id=record["workspace_id"], agent_id=record["agent_id"])
 
 
 def _config_row(record: asyncpg.Record) -> AgentConfigVersionRow:
@@ -1668,6 +1833,9 @@ class AsyncpgWorkspaceAgentRepository:
         source_id: uuid.UUID,
         *,
         request_id: str,
+        actor_user_id: uuid.UUID | None = None,
+        max_attempts: int = 3,
+        inject_failure: bool = False,
     ) -> IngestionJobRow:
         connection = await self.pool.acquire()
         try:
@@ -1685,11 +1853,11 @@ class AsyncpgWorkspaceAgentRepository:
                     raise SourceDisabledError(str(source_id))
 
                 existing_job = await connection.fetchrow(
-                    "SELECT id FROM ingestion_jobs WHERE source_id = $1 AND status IN ('queued', 'running') "
+                    "SELECT id, status FROM ingestion_jobs WHERE source_id = $1 AND status IN ('queued', 'running') "
                     "FOR UPDATE",
                     source_id,
                 )
-                if existing_job is not None:
+                if existing_job is not None and existing_job["status"] == "running":
                     raise IngestionJobConflictError(str(source_id))
 
                 latest_version_id = await connection.fetchval(
@@ -1699,13 +1867,36 @@ class AsyncpgWorkspaceAgentRepository:
                 assert latest_version_id is not None, "a source always has at least one version once created (§1)"
 
                 job_id = uuid.uuid4()
+                # §11.4: supersede-then-insert, not insert-then-supersede
+                # — the partial unique index allows only ONE open row per
+                # source at any instant, so the old `queued` row must be
+                # marked terminal (status flip only) BEFORE the new row is
+                # inserted; `superseded_by` is set in a third statement,
+                # once the new row actually exists to satisfy its own FK
+                # (it cannot point at a row that isn't committed yet).
+                if existing_job is not None:
+                    await connection.execute(
+                        "UPDATE ingestion_jobs SET status = 'superseded', finished_at = now() "
+                        "WHERE id = $1 AND status = 'queued'",
+                        existing_job["id"],
+                    )
                 await connection.execute(
-                    "INSERT INTO ingestion_jobs (id, source_id, source_version_id, status) "
-                    "VALUES ($1, $2, $3, 'queued')",
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, requested_by, request_id, "
+                    "attempt, max_attempts, inject_failure) "
+                    "VALUES ($1, $2, $3, 'queued', 'train', $4, $5, 1, $6, $7)",
                     job_id,
                     source_id,
                     latest_version_id,
+                    actor_user_id,
+                    request_id,
+                    max_attempts,
+                    inject_failure,
                 )
+                if existing_job is not None:
+                    await connection.execute(
+                        "UPDATE ingestion_jobs SET superseded_by = $1 WHERE id = $2", job_id, existing_job["id"]
+                    )
                 row = await connection.fetchrow(f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id)
             assert row is not None
             return _job_row(row)
@@ -1732,29 +1923,144 @@ class AsyncpgWorkspaceAgentRepository:
         finally:
             await self.pool.release(connection)
 
-    async def mark_job_running(self, job_id: uuid.UUID) -> None:
+    async def _finalize_claim(self, connection: asyncpg.Connection, row: asyncpg.Record) -> ClaimedJob | None:
+        """Shared by `claim_next_job`/`claim_job` (§11.2 step 1): a row
+        was just claimed (status flipped to 'running', lease set) by the
+        caller's own UPDATE; if its incremented `attempt` now exceeds
+        `max_attempts`, mark it `failed` with `failure_kind='lease_expired'`
+        IN THE SAME transaction and return `None` (never run its stages).
+        `request_id` is nullable (a `source_sync`/`agent_sync` row may
+        have none) — `translate` still needs a support code, so this
+        falls back to the job id."""
+        if row["attempt"] > row["max_attempts"]:
+            support_code = row["request_id"] or str(row["id"])
+            error = translate(IngestionFailureKind.LEASE_EXPIRED, support_code)
+            await connection.execute(
+                "UPDATE ingestion_jobs SET status = 'failed', failure_kind = $1, error = $2, finished_at = now(), "
+                "lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL WHERE id = $3",
+                IngestionFailureKind.LEASE_EXPIRED,
+                error,
+                row["id"],
+            )
+            return None
+        return _claimed_job_row(row)
+
+    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
         connection = await self.pool.acquire()
         try:
-            await connection.execute(
-                "UPDATE ingestion_jobs SET status = 'running', started_at = now() WHERE id = $1", job_id
+            while True:
+                async with connection.transaction():
+                    row = await connection.fetchrow(
+                        """
+                        WITH claimed AS (
+                            UPDATE ingestion_jobs j
+                               SET status = 'running',
+                                   lease_owner = $1,
+                                   lease_expires_at = now() + make_interval(secs => $2::double precision),
+                                   heartbeat_at = now(),
+                                   started_at = COALESCE(started_at, now()),
+                                   attempt = CASE WHEN j.status = 'running' THEN j.attempt + 1 ELSE j.attempt END
+                             WHERE j.id = (
+                                 SELECT id FROM ingestion_jobs
+                                  WHERE status = 'queued'
+                                     OR (status = 'running' AND lease_expires_at < now())
+                                  ORDER BY created_at
+                                  FOR UPDATE SKIP LOCKED
+                                  LIMIT 1
+                             )
+                            RETURNING j.*
+                        )
+                        SELECT claimed.*, s.workspace_id, s.agent_id
+                        FROM claimed
+                        JOIN knowledge_sources s ON s.id = claimed.source_id
+                        """,
+                        lease_owner,
+                        lease_seconds,
+                    )
+                    if row is None:
+                        return None
+                    result = await self._finalize_claim(connection, row)
+                if result is not None:
+                    return result
+                # else: this row was exhausted and marked failed inside the
+                # transaction above (already committed) — try the next one.
+        finally:
+            await self.pool.release(connection)
+
+    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                row = await connection.fetchrow(
+                    """
+                    WITH claimed AS (
+                        UPDATE ingestion_jobs j
+                           SET status = 'running',
+                               lease_owner = $2,
+                               lease_expires_at = now() + make_interval(secs => $3::double precision),
+                               heartbeat_at = now(),
+                               started_at = COALESCE(started_at, now()),
+                               attempt = CASE WHEN j.status = 'running' THEN j.attempt + 1 ELSE j.attempt END
+                         WHERE j.id = $1
+                           AND (j.status = 'queued' OR (j.status = 'running' AND j.lease_expires_at < now()))
+                        RETURNING j.*
+                    )
+                    SELECT claimed.*, s.workspace_id, s.agent_id
+                    FROM claimed
+                    JOIN knowledge_sources s ON s.id = claimed.source_id
+                    """,
+                    job_id,
+                    lease_owner,
+                    lease_seconds,
+                )
+                if row is None:
+                    return None
+                return await self._finalize_claim(connection, row)
+        finally:
+            await self.pool.release(connection)
+
+    async def heartbeat_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            result = await connection.execute(
+                "UPDATE ingestion_jobs SET heartbeat_at = now(), "
+                "lease_expires_at = now() + make_interval(secs => $3::double precision) "
+                "WHERE id = $1 AND lease_owner = $2 AND status = 'running'",
+                job_id,
+                lease_owner,
+                lease_seconds,
             )
+            return result != "UPDATE 0"
         finally:
             await self.pool.release(connection)
 
     async def mark_job_failed(
-        self, job_id: uuid.UUID, *, error: str, actor_user_id: uuid.UUID, request_id: str
-    ) -> None:
+        self,
+        job_id: uuid.UUID,
+        *,
+        error: str,
+        failure_kind: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        lease_owner: str,
+    ) -> bool:
         connection = await self.pool.acquire()
         try:
             async with connection.transaction():
                 job = await connection.fetchrow(
-                    "SELECT source_id FROM ingestion_jobs WHERE id = $1 FOR UPDATE", job_id
+                    "SELECT source_id FROM ingestion_jobs WHERE id = $1 AND lease_owner = $2 AND status = 'running' "
+                    "FOR UPDATE",
+                    job_id,
+                    lease_owner,
                 )
                 if job is None:
-                    return
+                    return False
                 await connection.execute(
-                    "UPDATE ingestion_jobs SET status = 'failed', error = $1, finished_at = now() WHERE id = $2",
+                    "UPDATE ingestion_jobs SET status = 'failed', error = $1, failure_kind = $2, "
+                    "finished_at = now(), lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL "
+                    "WHERE id = $3",
                     error,
+                    failure_kind,
                     job_id,
                 )
                 source = await connection.fetchrow(
@@ -1769,8 +2075,28 @@ class AsyncpgWorkspaceAgentRepository:
                     resource_type="ingestion_job",
                     resource_id=job_id,
                     request_id=request_id,
-                    after={"error": error},
+                    after={"error": error, "failure_kind": failure_kind},
                 )
+            return True
+        finally:
+            await self.pool.release(connection)
+
+    async def enqueue_due_source_syncs(self, *, now: datetime, max_attempts: int) -> int:
+        connection = await self.pool.acquire()
+        try:
+            result = await connection.execute(
+                """
+                INSERT INTO ingestion_jobs (id, source_id, source_version_id, status, kind, attempt, max_attempts)
+                SELECT gen_random_uuid(), id, NULL, 'queued', 'source_sync', 1, $2
+                FROM knowledge_sources
+                WHERE schedule_enabled AND next_sync_at <= $1 AND disabled_at IS NULL
+                ON CONFLICT (source_id) WHERE status IN ('queued', 'running') DO NOTHING
+                """,
+                now,
+                max_attempts,
+            )
+            # asyncpg's execute() returns "INSERT 0 N" for an INSERT.
+            return int(result.rsplit(" ", 1)[-1])
         finally:
             await self.pool.release(connection)
 
@@ -1790,7 +2116,8 @@ class AsyncpgWorkspaceAgentRepository:
             await connection.executemany(
                 "INSERT INTO knowledge_chunks "
                 "(id, workspace_id, agent_id, source_id, source_version_id, ordinal, text, embedding) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)",
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector) "
+                "ON CONFLICT (source_version_id, ordinal) DO NOTHING",
                 [
                     (
                         uuid.uuid4(),
@@ -1830,6 +2157,7 @@ class AsyncpgWorkspaceAgentRepository:
                 SELECT gen_random_uuid(), workspace_id, agent_id, source_id, $1, ordinal, text, embedding
                 FROM knowledge_chunks
                 WHERE source_version_id = $2 AND workspace_id = $3 AND agent_id = $4 AND source_id = $5
+                ON CONFLICT (source_version_id, ordinal) DO NOTHING
                 """,
                 to_version_id,
                 from_version_id,
@@ -1849,44 +2177,60 @@ class AsyncpgWorkspaceAgentRepository:
         expected_previous: uuid.UUID | None,
         actor_user_id: uuid.UUID,
         request_id: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
     ) -> bool:
         connection = await self.pool.acquire()
         try:
-            async with connection.transaction():
-                updated = await connection.fetchrow(
-                    _ACTIVATE_VERSION_CAS_SQL, version_id, source_id, workspace_id, expected_previous
-                )
-                if updated is None:
-                    return False
-
-                if expected_previous is not None:
-                    await connection.execute(
-                        "UPDATE knowledge_source_versions SET status = 'superseded' "
-                        "WHERE id = $1 AND status = 'active'",
-                        expected_previous,
+            try:
+                async with connection.transaction():
+                    updated = await connection.fetchrow(
+                        _ACTIVATE_VERSION_CAS_SQL, version_id, source_id, workspace_id, expected_previous
                     )
-                await connection.execute(
-                    "UPDATE knowledge_source_versions SET status = 'active' WHERE id = $1 AND status = 'staged'",
-                    version_id,
-                )
-                await connection.execute(
-                    "UPDATE ingestion_jobs SET status = 'succeeded', finished_at = now() "
-                    "WHERE source_id = $1 AND source_version_id = $2 AND status = 'running'",
-                    source_id,
-                    version_id,
-                )
-                await write_audit_event(
-                    connection,
-                    workspace_id=workspace_id,
-                    actor_user_id=actor_user_id,
-                    action="knowledge.train",
-                    resource_type="knowledge_source",
-                    resource_id=source_id,
-                    request_id=request_id,
-                    before={"active_version_id": str(expected_previous) if expected_previous else None},
-                    after={"active_version_id": str(version_id)},
-                )
-            return True
+                    if updated is None:
+                        return False
+
+                    # TASK-0010 (§11.2): guarded exactly like every other
+                    # post-claim write — if this caller's lease was lost
+                    # to a recovering claimant since it started, 0 rows
+                    # match here and the sentinel below rolls back the
+                    # CAS pointer flip that already ran in THIS
+                    # transaction, so a lease-losing caller can never
+                    # partially activate a version.
+                    job_result = await connection.execute(
+                        "UPDATE ingestion_jobs SET status = 'succeeded', finished_at = now(), "
+                        "lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL "
+                        "WHERE id = $1 AND lease_owner = $2 AND status = 'running'",
+                        job_id,
+                        lease_owner,
+                    )
+                    if job_result == "UPDATE 0":
+                        raise _LeaseLostDuringActivation()
+
+                    if expected_previous is not None:
+                        await connection.execute(
+                            "UPDATE knowledge_source_versions SET status = 'superseded' "
+                            "WHERE id = $1 AND status = 'active'",
+                            expected_previous,
+                        )
+                    await connection.execute(
+                        "UPDATE knowledge_source_versions SET status = 'active' WHERE id = $1 AND status = 'staged'",
+                        version_id,
+                    )
+                    await write_audit_event(
+                        connection,
+                        workspace_id=workspace_id,
+                        actor_user_id=actor_user_id,
+                        action="knowledge.train",
+                        resource_type="knowledge_source",
+                        resource_id=source_id,
+                        request_id=request_id,
+                        before={"active_version_id": str(expected_previous) if expected_previous else None},
+                        after={"active_version_id": str(version_id)},
+                    )
+                return True
+            except _LeaseLostDuringActivation:
+                return False
         finally:
             await self.pool.release(connection)
 

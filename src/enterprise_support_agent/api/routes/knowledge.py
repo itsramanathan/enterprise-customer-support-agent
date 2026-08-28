@@ -477,7 +477,13 @@ async def train_source(
 
     try:
         job = await repository.create_ingestion_job(
-            workspace_id, agent_id, source_id, request_id=get_request_id()
+            workspace_id,
+            agent_id,
+            source_id,
+            request_id=get_request_id(),
+            actor_user_id=membership.user_id,
+            max_attempts=settings.knowledge_job_max_attempts,
+            inject_failure=body.inject_failure,
         )
     except SourceNotFoundError as exc:
         raise NotFoundError(f"Knowledge source {source_id} was not found.") from exc
@@ -500,6 +506,7 @@ async def train_source(
         actor_user_id=membership.user_id,
         request_id=get_request_id(),
         fail_injected=body.inject_failure,
+        lease_seconds=settings.knowledge_job_lease_seconds,
     )
     await runner.run(job.id)
 

@@ -25,9 +25,15 @@ from typing import Protocol
 from enterprise_support_agent.adapters.knowledge.errors import (
     IngestionFailureInjected,
     IngestionFailureKind,
+    classify,
     translate,
 )
-from enterprise_support_agent.api.repository import IngestionJobRow, KnowledgeSourceRow, SourceVersionRow
+from enterprise_support_agent.api.repository import (
+    ClaimedJob,
+    IngestionJobRow,
+    KnowledgeSourceRow,
+    SourceVersionRow,
+)
 from enterprise_support_agent.domain.knowledge import ChunkingOptions, IngestionJob
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
 
@@ -58,11 +64,18 @@ class _RepositoryForIngestion(Protocol):
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID, version_id: uuid.UUID
     ) -> SourceVersionRow | None: ...
 
-    async def mark_job_running(self, job_id: uuid.UUID) -> None: ...
+    async def claim_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> ClaimedJob | None: ...
 
     async def mark_job_failed(
-        self, job_id: uuid.UUID, *, error: str, actor_user_id: uuid.UUID, request_id: str
-    ) -> None: ...
+        self,
+        job_id: uuid.UUID,
+        *,
+        error: str,
+        failure_kind: str,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+        lease_owner: str,
+    ) -> bool: ...
 
     async def stage_chunks(
         self,
@@ -93,6 +106,8 @@ class _RepositoryForIngestion(Protocol):
         expected_previous: uuid.UUID | None,
         actor_user_id: uuid.UUID,
         request_id: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
     ) -> bool: ...
 
 
@@ -107,17 +122,27 @@ class InlineIngestionRunner:
     actor_user_id: uuid.UUID
     request_id: str
     fail_injected: bool = False
+    # TASK-0010 (contracts §11.3): defaulted to Settings' own default (60)
+    # so pre-existing construction sites across the test suite (none of
+    # them in this task's fence) keep compiling; the route is the one
+    # caller that always supplies `Settings.knowledge_job_lease_seconds`
+    # explicitly.
+    lease_seconds: int = 60
 
     async def run(self, job_id: uuid.UUID) -> IngestionJob:
+        # TASK-0010 (§11.2): "the inline host claims by id ... lease_owner
+        # = 'inline:<request_id>'" — computed once, up front, so the
+        # except clause below can guard its own mark_job_failed call with
+        # it regardless of where in the pipeline a failure occurred.
+        lease_owner = f"inline:{self.request_id}"
         try:
-            if self.fail_injected:
-                raise IngestionFailureInjected("KNOWLEDGE_INGESTION_FAILURE_INJECTION=true")
-
             job_row = await self.repository.get_job(self.workspace_id, self.agent_id, job_id)
             if job_row is None:
                 raise ValueError(f"no such ingestion job {job_id}")
             source_id = job_row.source_id
             source_version_id = job_row.source_version_id
+            if source_version_id is None:
+                raise ValueError(f"ingestion job {job_id} has no source_version_id (kind={job_row.kind!r})")
 
             source = await self.repository.get_source(self.workspace_id, self.agent_id, source_id)
             if source is None:
@@ -129,7 +154,16 @@ class InlineIngestionRunner:
             expected_previous = source.active_version_id
             active_summary = source.active_version
 
-            await self.repository.mark_job_running(job_id)
+            claimed = await self.repository.claim_job(job_id, lease_owner=lease_owner, lease_seconds=self.lease_seconds)
+            if claimed is None:
+                raise ValueError(f"could not claim ingestion job {job_id} (already claimed, or terminal)")
+
+            # §11.2 step 4 / §10: the persisted flag (arms via a job the
+            # route enqueued with inject_failure=True) OR the constructor
+            # flag (the pre-TASK-0010 seam some callers still use) — same
+            # simulated failure either way.
+            if self.fail_injected or claimed.job.inject_failure:
+                raise IngestionFailureInjected("KNOWLEDGE_INGESTION_FAILURE_INJECTION=true")
 
             version = await self.repository.get_source_version(
                 self.workspace_id, self.agent_id, source_id, source_version_id
@@ -180,13 +214,17 @@ class InlineIngestionRunner:
                 expected_previous=expected_previous,
                 actor_user_id=self.actor_user_id,
                 request_id=self.request_id,
+                job_id=job_id,
+                lease_owner=lease_owner,
             )
             if not activated:
                 await self.repository.mark_job_failed(
                     job_id,
                     error=translate(IngestionFailureKind.ACTIVATION_LOST, self.request_id),
+                    failure_kind=IngestionFailureKind.ACTIVATION_LOST,
                     actor_user_id=self.actor_user_id,
                     request_id=self.request_id,
+                    lease_owner=lease_owner,
                 )
         except Exception as exc:  # noqa: BLE001 - §2: every pipeline-stage failure marks the job failed
             # §8 / TASK-0008 (P2-037): the diagnostic (exc, class, traceback)
@@ -202,8 +240,10 @@ class InlineIngestionRunner:
             await self.repository.mark_job_failed(
                 job_id,
                 error=translate(exc, self.request_id),
+                failure_kind=classify(exc),
                 actor_user_id=self.actor_user_id,
                 request_id=self.request_id,
+                lease_owner=lease_owner,
             )
 
         final = await self.repository.get_job(self.workspace_id, self.agent_id, job_id)
@@ -211,7 +251,12 @@ class InlineIngestionRunner:
         return IngestionJob(
             id=final.id,
             source_id=final.source_id,
-            source_version_id=final.source_version_id,
+            # IngestionJobRow.source_version_id is nullable as of TASK-0010
+            # (sync-kind jobs have none at enqueue); domain.IngestionJob
+            # still narrows it to `UUID` — this runner only ever executes
+            # `kind='train'` jobs (checked above, before this point is
+            # ever reached), which always carry one.
+            source_version_id=final.source_version_id,  # type: ignore[arg-type]
             # IngestionJobRow.status is plain `str` at the repository
             # layer (the DB CHECK constraint enforces the enum, not
             # mypy — same shape as every other row dataclass in
