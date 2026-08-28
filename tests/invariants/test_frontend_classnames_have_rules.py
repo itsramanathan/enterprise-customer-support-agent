@@ -46,7 +46,10 @@ def _discover_classnames_by_file() -> dict[Path, set[str]]:
 
 
 def test_discovery_finds_a_meaningful_corpus():
-    """Fails-closed guard: if the regex-based discovery ever stops matching
+    """structural-only: parses .tsx source text for literal className
+    attributes and counts them — calls no application/runtime behaviour, and
+    is the fails-closed non-vacuity guard for the resolution test below (its
+    behavioural sibling): if the regex-based discovery ever stops matching
     anything (a markup convention change, a moved stylesheet), this test
     fails LOUD instead of the classname-resolution test below silently
     passing with zero tokens checked. Thresholds (>=50 tokens, >=10 files)
@@ -59,6 +62,12 @@ def test_discovery_finds_a_meaningful_corpus():
 
 
 def test_every_literal_classname_resolves_to_a_globals_css_rule():
+    """structural-only: text/regex comparison of two static source artifacts
+    (the .tsx corpus's classname tokens vs. globals.css's selector tokens) —
+    no rendering, no DOM, no application code executed. Paired with
+    test_discovery_finds_a_meaningful_corpus above (same module, same
+    `_discover_classnames_by_file`/`extract_css_selector_classes` subject) as
+    its non-vacuity guard."""
     css_classes = extract_css_selector_classes(GLOBALS_CSS.read_text())
     by_file = _discover_classnames_by_file()
 
