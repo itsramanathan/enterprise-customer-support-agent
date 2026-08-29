@@ -3,6 +3,8 @@ import { getCurrentWorkspace } from "@/lib/workspace";
 import { ErrorState } from "@/components/states/ErrorState";
 import { KnowledgeSource } from "@/lib/types";
 import { SourcesBoard } from "./SourcesBoard";
+import { UploadSlot } from "./UploadSlot";
+import { StorageSlot } from "./StorageSlot";
 
 // §5: viewer can list/read/preview; create/edit/disable/train require editor+.
 function canMutate(role: string): boolean {
@@ -36,6 +38,8 @@ export default async function BuildDataSourcesPage({
         workspaceId={workspaceId}
         initialSources={sources}
         canMutate={mutable}
+        uploadSlot={<UploadSlot agentId={agentId} workspaceId={workspaceId} canMutate={mutable} />}
+        storageSlot={<StorageSlot agentId={agentId} workspaceId={workspaceId} canMutate={mutable} />}
       />
     </div>
   );
