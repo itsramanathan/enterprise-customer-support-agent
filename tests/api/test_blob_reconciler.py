@@ -54,14 +54,6 @@ async def _insert_agent(connection: asyncpg.Connection, workspace_id: uuid.UUID,
     return agent_id
 
 
-async def _backdate_blob(connection: asyncpg.Connection, blob_id: uuid.UUID, *, seconds_ago: int) -> None:
-    await connection.execute(
-        "UPDATE knowledge_blobs SET created_at = now() - ($2 || ' seconds')::interval WHERE id = $1",
-        blob_id,
-        str(seconds_ago),
-    )
-
-
 async def _noop_rename() -> None:
     return None
 
@@ -628,11 +620,6 @@ def test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job
             )
             async with store.open_write(f"{stale.key}.tmp") as writer:
                 await writer.write(b"hello")
-            backdate = await asyncpg.connect(infra_settings.database_url)
-            try:
-                await _backdate_blob(backdate, stale.id, seconds_ago=7200)
-            finally:
-                await backdate.close()
 
             job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
             assert job_id is not None
@@ -643,7 +630,19 @@ def test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job
                 settings=_blob_reconcile_worker_settings(queue=queue),
                 blob_store=store,
             )
-            claimed_something = await run_once(deps, lease_owner="w-full-path")
+            # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating
+            # -- `stale.created_at` is real (seconds old); `run_once`'s own
+            # `now=` seam (threaded to `run_claimed_job` for the
+            # `blob_reconcile` dispatch) is what makes it "stale" for THIS
+            # in-process call, so a live compose reconciler container
+            # sharing this dev database (real wall-clock time) can never
+            # see this fresh row as a candidate and race it out from under
+            # this test.
+            claimed_something = await run_once(
+                deps,
+                lease_owner="w-full-path",
+                now=lambda: stale.created_at + timedelta(seconds=3601),
+            )
             assert claimed_something is True
 
         conn = await asyncpg.connect(infra_settings.database_url)
@@ -682,11 +681,6 @@ def test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_a
             stale = await repo.reserve_blob(
                 workspace_id, agent_id, expected_bytes=5, content_type="text/plain", quota_bytes=1_000_000
             )
-            backdate = await asyncpg.connect(infra_settings.database_url)
-            try:
-                await _backdate_blob(backdate, stale.id, seconds_ago=7200)
-            finally:
-                await backdate.close()
 
             job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
             assert job_id is not None
@@ -697,7 +691,13 @@ def test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_a
                 settings=_blob_reconcile_worker_settings(queue=queue),
                 blob_store=_BoomBlobStore(),  # type: ignore[arg-type]
             )
-            claimed_something = await run_once(deps, lease_owner="w-boom")
+            # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating
+            # -- see the sibling test above for why.
+            claimed_something = await run_once(
+                deps,
+                lease_owner="w-boom",
+                now=lambda: stale.created_at + timedelta(seconds=3601),
+            )
             assert claimed_something is True, "run_once must return True — a row WAS claimed, even though it failed"
 
         conn = await asyncpg.connect(infra_settings.database_url)
