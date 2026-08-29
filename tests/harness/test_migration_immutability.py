@@ -39,7 +39,13 @@ MANIFEST: dict[str, str] = {
     # own docstring for why editing in place (rather than a new revision)
     # is correct here.
     "0008": "5f838c8f156ad00068e6dc8bfb80d7a234e5f5c76f0ab273f81983defb6034b1",
-    "0009": "6cd8a39be1308bd2d107d83d0ecb18d9c6a8b289161e7122013e5cc462d767b1",
+    # In-task revision (TASK-0011 group d, contracts §12.1's dated
+    # revision 2026-08-29, EXP-0012): 0009 had passed no gate yet, so
+    # ux_ingestion_jobs_one_open_reconcile was edited in place from a
+    # kind-only expression index to a (kind, queue) partial index — see
+    # that migration's own docstring for why editing in place (rather
+    # than a new revision) is correct here.
+    "0009": "d3bca468ea68cd8645a6c1cbbae48822e85cfe91d9449c5b45f29e9d8a8349c0",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)

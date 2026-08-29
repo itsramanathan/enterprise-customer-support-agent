@@ -57,13 +57,28 @@ with `ck_ingestion_jobs_reconcile_source_optional CHECK (kind =
 is untouched; this is an ADDITIONAL, independent CHECK, not a
 replacement of that one.
 
-**`ux_ingestion_jobs_one_open_reconcile` is an EXPRESSION index** (double
-parens: `ON ingestion_jobs ((kind))`) so its `WHERE` predicate can be a
-partial-index condition over a constant comparison rather than a plain
-column index — matches the `((kind))` shape a partial unique index on a
-"this value, this predicate" pair requires; `0008`'s
-`ux_ingestion_jobs_one_open_per_source` is a plain-column partial index
-by contrast, because that one varies by `source_id`.
+**`ux_ingestion_jobs_one_open_reconcile` is scoped `(kind, queue)`, not
+`kind` alone.** In-task revision 2026-08-29 (contracts §12.1's dated
+revision, EXP-0012): the original shape was the expression index
+`ON ingestion_jobs ((kind))`, so at most one open `blob_reconcile` row
+could exist ACROSS THE WHOLE TABLE — a per-test queue (§11.1) sharing
+that one global slot with the live deployed scheduler's row on the
+production queue meant a test enqueue and the compose `reconciler`'s own
+enqueue could starve each other nondeterministically. Widening the index
+to `(kind, queue)` (a two-column partial index, not an expression index —
+`queue` is a real column being compared, not a derived expression) gives
+every queue its own partition of the "at most one open row" constraint:
+a per-test queue can always get its row regardless of what the live
+scheduler's queue is doing, and the product invariant ("at most one open
+reconcile job per queue") still holds within each queue. This mirrors
+`0008`'s own `ux_ingestion_jobs_one_open_per_source`, a plain-column
+partial index scoped by `source_id` — the same shape, one more column.
+0009 had passed no gate yet when this revision landed, so it is edited
+in place rather than adding a new revision (downgrade → edit → upgrade,
+the same recipe `0008` used for its own in-task `queue` column addition
+in TASK-0010); `enqueue_blob_reconcile`'s `ON CONFLICT DO NOTHING` is
+targetless, so no repository code changes — only the index's column list
+does.
 
 **`downgrade()` is real.** Review recipe: `alembic downgrade 0008 -> RED
 -> upgrade head`. It restores the 0006 trigger function body verbatim,
@@ -218,9 +233,13 @@ def upgrade() -> None:
         "CHECK (kind = 'blob_reconcile' OR source_id IS NOT NULL)"
     )
 
-    # --- at most one open blob_reconcile row, ever (expression index) ------
+    # --- at most one open blob_reconcile row PER QUEUE ----------------------
+    # In-task revision 2026-08-29 (contracts §12.1, EXP-0012): scoped by
+    # (kind, queue) rather than kind alone, so a per-test queue's open row
+    # can never collide with the live deployed scheduler's row on the
+    # production queue (see module docstring).
     op.execute(
-        "CREATE UNIQUE INDEX ux_ingestion_jobs_one_open_reconcile ON ingestion_jobs ((kind)) "
+        "CREATE UNIQUE INDEX ux_ingestion_jobs_one_open_reconcile ON ingestion_jobs (kind, queue) "
         "WHERE kind = 'blob_reconcile' AND status IN ('queued', 'running')"
     )
 
