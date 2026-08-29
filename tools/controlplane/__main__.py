@@ -22,7 +22,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Sequence
 
-from tools.controlplane import ledger, snapshot as snapshot_mod, verifier as verifier_mod
+from tools.controlplane import ledger, snapshot as snapshot_mod, stall, verifier as verifier_mod
 from tools.controlplane.model import Factory, Unavailable
 
 
@@ -89,15 +89,34 @@ def build_parser() -> argparse.ArgumentParser:
             "(default 10); 0 disables the watcher"
         ),
     )
+    parser.add_argument(
+        "--stall-minutes",
+        type=float,
+        default=stall.DEFAULT_STALL_MINUTES,
+        help=(
+            "minutes of no observed activity before a `running`/`in-progress`/`gated` "
+            f"record is flagged stalled (default {stall.DEFAULT_STALL_MINUTES:g})"
+        ),
+    )
     return parser
 
 
-def _serve(*, root: Path, host: str, port: int, verify: bool, watch_interval: float) -> int:
+def _serve(
+    *,
+    root: Path,
+    host: str,
+    port: int,
+    verify: bool,
+    watch_interval: float,
+    stall_minutes: float,
+) -> int:
     import uvicorn
 
     from tools.controlplane.server import create_app
 
-    app = create_app(factory_root=root, verify=verify, watch_interval=watch_interval)
+    app = create_app(
+        factory_root=root, verify=verify, watch_interval=watch_interval, stall_minutes=stall_minutes
+    )
     url = f"http://{host}:{port}/"
     print(f"Dark Factory control plane serving {root} at {url}", file=sys.stderr)
     uvicorn.run(app, host=host, port=port, log_level="warning")
@@ -116,6 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             port=args.port,
             verify=not args.no_verify,
             watch_interval=args.watch_interval,
+            stall_minutes=args.stall_minutes,
         )
     config = ledger.load_factory_config(root)
 
@@ -130,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         verification = cache.refresh_sync()
 
     factory = snapshot_mod.build_snapshot(
-        repo_root=root, factory_config=config, verifier=verification
+        repo_root=root, factory_config=config, verifier=verification, stall_minutes=args.stall_minutes
     )
 
     if args.json:

@@ -13,10 +13,11 @@ worktree), so a subtask's git facts are never checked against the wrong repo.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from tools.controlplane import gitview
+from tools.controlplane import fsview, gitview, stall
 from tools.controlplane.model import SubtaskView, Unavailable
 from tools.harness._store import load_yaml
 
@@ -26,7 +27,12 @@ def sidecar_path(harness_dir: Path, task_id: str) -> Path:
 
 
 def load_subtask_views(
-    *, harness_dir: Path, task_id: str, repo_root: Path
+    *,
+    harness_dir: Path,
+    task_id: str,
+    repo_root: Path,
+    stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+    now: datetime | None = None,
 ) -> tuple[SubtaskView, ...]:
     """Every subtask row for `task_id`, or `()` if there is no sidecar, it is
     unreadable, or it does not parse into the expected shape. A malformed
@@ -44,12 +50,28 @@ def load_subtask_views(
     if not isinstance(entries, list):
         return ()
 
+    now = now or datetime.now(timezone.utc)
+    # `harness_dir` here is already whichever checkout the owning task's
+    # record actually lives in (main, or a worktree) — see the module
+    # docstring — so its mtime IS the "task's worktree .harness/ dir" signal
+    # the stall detector wants, for every subtask on this task alike.
+    harness_mtime = fsview.max_mtime(harness_dir)
+
     return tuple(
-        _build_view(entry, repo_root=repo_root) for entry in entries if isinstance(entry, dict)
+        _build_view(entry, repo_root=repo_root, stall_minutes=stall_minutes, now=now, harness_mtime=harness_mtime)
+        for entry in entries
+        if isinstance(entry, dict)
     )
 
 
-def _build_view(entry: dict[str, Any], *, repo_root: Path) -> SubtaskView:
+def _build_view(
+    entry: dict[str, Any],
+    *,
+    repo_root: Path,
+    stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+    now: datetime | None = None,
+    harness_mtime: float | None = None,
+) -> SubtaskView:
     subtask_id = str(entry.get("id") or "(no id)")
     raw_commits = entry.get("commits")
     commits = tuple(str(c) for c in raw_commits if c) if isinstance(raw_commits, list) else ()
@@ -94,6 +116,18 @@ def _build_view(entry: dict[str, Any], *, repo_root: Path) -> SubtaskView:
         offenders = tuple(sorted(offending))
         within_owned = not offenders
 
+    raw_updated_at = entry.get("updated_at")
+    status_stall = stall.evaluate_stall(
+        latest_activity=stall.latest_of(
+            last_commit_at if isinstance(last_commit_at, str) else None,
+            raw_updated_at if isinstance(raw_updated_at, str) else None,
+            harness_mtime,
+        ),
+        now=now or datetime.now(timezone.utc),
+        stall_minutes=stall_minutes,
+        applicable=entry.get("status") == "running",
+    )
+
     return SubtaskView(
         subtask_id=subtask_id,
         title=_maybe(entry.get("title")),
@@ -109,6 +143,9 @@ def _build_view(entry: dict[str, Any], *, repo_root: Path) -> SubtaskView:
         offending_paths=offenders,
         blocking_reason_plain=_maybe(entry.get("blocking_reason_plain")),
         summary_plain=_maybe(entry.get("summary_plain")),
+        updated_at=_maybe(raw_updated_at),
+        stalled=status_stall.stalled,
+        stalled_for=status_stall.stalled_for,
     )
 
 

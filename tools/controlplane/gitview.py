@@ -164,6 +164,14 @@ def paths_changed_between(repo_root: Path, base: str, head: str, rel_path: str) 
     return tuple(line for line in out.splitlines() if line)
 
 
+def status_porcelain(repo_root: Path, rel_path: str) -> str | None:
+    """`git status --porcelain -- rel_path`, or `None` if the query itself
+    failed (a missing repo, not a real "clean"). An empty string IS clean —
+    callers must distinguish it from `None`, the same rule every other
+    function in this module follows."""
+    return _out(repo_root, "status", "--porcelain", "--", rel_path)
+
+
 def count_commits_matching_subject(repo_root: Path, pattern: str, rel_path: str) -> int:
     """How many commits touching `rel_path` have a subject matching `pattern`.
 

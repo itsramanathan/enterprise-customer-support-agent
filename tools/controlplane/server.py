@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from tools.controlplane import gitview, ledger, snapshot as snapshot_mod
+from tools.controlplane import gitview, ledger, snapshot as snapshot_mod, stall
 from tools.controlplane.__main__ import _encode
 from tools.controlplane.derive import plain_reason
 from tools.controlplane.model import Factory, Task, Unavailable
@@ -63,7 +63,7 @@ details.legend dd{margin:0 0 0 1rem;color:#8b949e}
 _STATE_COLOR = {
     "RUNNING": "#58a6ff", "VERIFYING": "#58a6ff", "AUDITING": "#58a6ff",
     "BLOCKED": "#f85149", "FAILED": "#f85149", "NEEDS_HUMAN": "#f85149",
-    "STALE": "#d29922", "WAITING": "#d29922",
+    "STALE": "#d29922", "WAITING": "#d29922", "STALLED": "#f85149",
     "VERIFIED": "#3fb950", "SHIPPED": "#3fb950",
 }
 
@@ -215,6 +215,24 @@ def _attention_strip(factory: Factory) -> str:
                 f'<div>{esc(fmt(item.task_id))} — {esc(item.what_happened)} '
                 f'— <b>needs:</b> {needs_html}</div>'
             )
+        for task in project.tasks:
+            if task.stalled and isinstance(task.stalled_for, str):
+                lines.append(
+                    f'<div>&#x26A0; {esc(task.task_id)} — no activity for '
+                    f'{esc(task.stalled_for)} — agent may have stopped; '
+                    f'<b>needs:</b> check the agent / re-dispatch</div>'
+                )
+            if task.record_uncommitted and isinstance(task.record_uncommitted_note, str):
+                lines.append(
+                    f'<div>&#x26A0; {esc(task.task_id)} — {esc(task.record_uncommitted_note)}</div>'
+                )
+            for sub in task.subtasks:
+                if sub.stalled and isinstance(sub.stalled_for, str):
+                    lines.append(
+                        f'<div>&#x26A0; {esc(task.task_id)}.{esc(sub.subtask_id)} — no activity '
+                        f'for {esc(sub.stalled_for)} — agent may have stopped; '
+                        f'<b>needs:</b> check the agent / re-dispatch</div>'
+                    )
     if not lines:
         return '<div class="box">nothing needs attention</div>'
     return '<div class="box">' + "".join(lines) + "</div>"
@@ -248,6 +266,12 @@ def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
             text += f" &#x26A0; {blocked} blocked/failed"
         return text
 
+    def _stalled_cell(t: Task) -> str:
+        if not t.stalled:
+            return "-"
+        suffix = f" ({esc(fmt(t.stalled_for))})" if isinstance(t.stalled_for, str) else ""
+        return badge("STALLED") + suffix
+
     rows = [
         [
             f'<a href="/t/{esc(t.task_id)}">{esc(t.task_id)}</a>',
@@ -261,13 +285,14 @@ def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
             cell(t.source_worktree),
             cell(t.branch),
             _subtasks_cell(t),
+            _stalled_cell(t),
         ]
         for _p, t in all_tasks
     ]
     ledger_table = table(
         [
             "id", "title", "claim", "derived", "in plain words", "verified sha",
-            "last activity", "blocking reason", "worktree", "branch", "subtasks",
+            "last activity", "blocking reason", "worktree", "branch", "subtasks", "stalled",
         ],
         rows,
     )
@@ -323,6 +348,12 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
             return f'{esc(s.blocking_reason_plain)} <span class="small">({reason})</span>'
         return reason
 
+    def _sub_stalled_cell(s: Any) -> str:
+        if not s.stalled:
+            return "-"
+        suffix = f" ({esc(fmt(s.stalled_for))})" if isinstance(s.stalled_for, str) else ""
+        return badge("STALLED") + suffix
+
     subtask_rows = [
         [
             esc(s.subtask_id),
@@ -335,12 +366,13 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
                 "yes" if s.within_owned_paths else f"no ({', '.join(s.offending_paths)})"
             ),
             _blocking_cell(s),
+            _sub_stalled_cell(s),
         ]
         for s in task.subtasks
     ]
     subtasks_table = table(
         ["id", "title", "agent/model", "claim status", "commits", "last commit",
-         "within owned paths", "blocking reason"],
+         "within owned paths", "blocking reason", "stalled"],
         subtask_rows,
     )
 
@@ -395,10 +427,17 @@ class _SnapshotCache:
     check that arrives mid-rebuild is simply skipped rather than queued).
     """
 
-    def __init__(self, *, factory_root: Path, watch_interval: float = 10.0) -> None:
+    def __init__(
+        self,
+        *,
+        factory_root: Path,
+        watch_interval: float = 10.0,
+        stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+    ) -> None:
         self.factory_root = factory_root
         self.config = ledger.load_factory_config(factory_root)
         self.watch_interval = watch_interval
+        self.stall_minutes = stall_minutes
         self._lock = threading.Lock()
         self._rebuild_lock = threading.Lock()
         self._factory: Factory | None = None
@@ -466,7 +505,9 @@ class _SnapshotCache:
         """Unconditional rebuild: startup and `?refresh=1` both go through
         here. The watcher goes through `check_for_changes()` instead, which
         skips the rebuild when the key has not moved."""
-        factory = snapshot_mod.build_snapshot(repo_root=self.factory_root, factory_config=self.config)
+        factory = snapshot_mod.build_snapshot(
+            repo_root=self.factory_root, factory_config=self.config, stall_minutes=self.stall_minutes
+        )
         key = self._compute_key()
         with self._lock:
             self._factory = factory
@@ -486,7 +527,9 @@ class _SnapshotCache:
             self._rebuilding = True
             try:
                 factory = snapshot_mod.build_snapshot(
-                    repo_root=self.factory_root, factory_config=self.config
+                    repo_root=self.factory_root,
+                    factory_config=self.config,
+                    stall_minutes=self.stall_minutes,
                 )
                 with self._lock:
                     self._factory = factory
@@ -513,13 +556,22 @@ class _SnapshotCache:
         self._thread.start()
 
 
-def create_app(factory_root: Path, verify: bool = False, watch_interval: float = 10.0) -> FastAPI:
+def create_app(
+    factory_root: Path,
+    verify: bool = False,
+    watch_interval: float = 10.0,
+    stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+) -> FastAPI:
     """`verify` is accepted for CLI-flag compatibility but ignored — the MVP
     skips the slow verification engine entirely (fast path only).
     `watch_interval` (seconds) controls the background auto-refresh
-    watcher; 0 disables it (see `_SnapshotCache`)."""
+    watcher; 0 disables it (see `_SnapshotCache`). `stall_minutes` is the
+    no-activity threshold the stall detector flags a `running`/
+    `in-progress`/`gated` record against."""
     factory_root = Path(factory_root).resolve()
-    cache = _SnapshotCache(factory_root=factory_root, watch_interval=watch_interval)
+    cache = _SnapshotCache(
+        factory_root=factory_root, watch_interval=watch_interval, stall_minutes=stall_minutes
+    )
     # Build once at start rather than lazily on first request.
     cache.get()
     cache.start_watch()

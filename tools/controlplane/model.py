@@ -239,6 +239,10 @@ class Task:
     source_worktree: MaybeStr = Unavailable("task record is in the main checkout")
     branch: MaybeStr = Unavailable("no worktree recorded for this task")
     subtasks: tuple["SubtaskView", ...] = ()
+    stalled: bool = False
+    stalled_for: MaybeStr = Unavailable("not stalled")
+    record_uncommitted: bool = False
+    record_uncommitted_note: MaybeStr = Unavailable("record is committed")
 
 
 @dataclass(frozen=True)
@@ -261,6 +265,9 @@ class SubtaskView:
     offending_paths: tuple[str, ...] = ()
     blocking_reason_plain: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
     summary_plain: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
+    updated_at: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
+    stalled: bool = False
+    stalled_for: MaybeStr = Unavailable("not stalled")
 
 
 @dataclass(frozen=True)

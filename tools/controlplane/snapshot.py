@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from tools.controlplane import derive, events as events_mod, gitview, ledger, subtasks as subtasks_mod
+from tools.controlplane import derive, events as events_mod, gitview, ledger, stall, subtasks as subtasks_mod
 from tools.controlplane.model import (
     CONTROL_PLANE_LIMITATIONS,
     Agent,
@@ -59,18 +59,27 @@ def build_snapshot(
     factory_config: ledger.FactoryConfig | None = None,
     verifier: VerifierResult | None = None,
     mode: str = "live",
+    stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+    now: datetime | None = None,
 ) -> Factory:
     """The fast path. `repo_root` is always explicit — nothing here knows or
-    guesses which checkout it was imported from."""
+    guesses which checkout it was imported from.
+
+    `now` is the wall-clock instant the stall detector compares observed
+    activity against; it defaults to the real current time and exists as a
+    parameter only so tests can pin it rather than racing real time.
+    """
     repo_root = Path(repo_root).resolve()
     config = factory_config or ledger.load_factory_config(repo_root)
     verification = verifier or VERIFIER_NOT_RUN
+    now = now or datetime.now(timezone.utc)
 
     projects = tuple(
-        _build_project(project_config=pc, verifier=verification) for pc in config.projects
+        _build_project(project_config=pc, verifier=verification, stall_minutes=stall_minutes, now=now)
+        for pc in config.projects
     )
     return Factory(
-        as_of=datetime.now(timezone.utc).isoformat(),
+        as_of=now.isoformat(),
         projects=projects,
         limitations=CONTROL_PLANE_LIMITATIONS,
         verification=verification,
@@ -79,7 +88,14 @@ def build_snapshot(
     )
 
 
-def _build_project(*, project_config: ledger.ProjectConfig, verifier: VerifierResult) -> Project:
+def _build_project(
+    *,
+    project_config: ledger.ProjectConfig,
+    verifier: VerifierResult,
+    stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+    now: datetime | None = None,
+) -> Project:
+    now = now or datetime.now(timezone.utc)
     root = project_config.root
     load_errors: list[str] = []
 
@@ -195,6 +211,8 @@ def _build_project(*, project_config: ledger.ProjectConfig, verifier: VerifierRe
                 source_worktree=source_worktree,
                 branch=wt_branch,
                 harness_dir=task_harness_dir,
+                stall_minutes=stall_minutes,
+                now=now,
             )
         )
 
@@ -305,9 +323,12 @@ def _build_task(
     source_worktree: str | None = None,
     branch: str | None = None,
     harness_dir: Path | None = None,
+    stall_minutes: float = stall.DEFAULT_STALL_MINUTES,
+    now: datetime | None = None,
 ) -> Task:
     task_id = str(record["id"])
     rel_path = f".harness/tasks/{task_id}.yaml"
+    now = now or datetime.now(timezone.utc)
     raw_commits = record.get("commits")
     commits = tuple(str(c) for c in raw_commits if c) if isinstance(raw_commits, list) else ()
 
@@ -331,6 +352,38 @@ def _build_task(
             else Unavailable(f"first recorded commit {commits[0]} does not resolve")
         )
 
+    last_activity_val = _last_activity(record, gates, repo_root, rel_path, cache)
+    record_path = repo_root / rel_path
+    record_mtime = record_path.stat().st_mtime if record_path.exists() else None
+    gate_ran_ats = [g.ran_at for g in gates if isinstance(g.ran_at, str)]
+    stall_status = stall.evaluate_stall(
+        latest_activity=stall.latest_of(
+            last_activity_val if isinstance(last_activity_val, str) else None,
+            record_mtime,
+            *gate_ran_ats,
+        ),
+        now=now,
+        stall_minutes=stall_minutes,
+        applicable=status_claim in ("in-progress", "gated"),
+    )
+
+    uncommitted = False
+    uncommitted_note: str | Unavailable = Unavailable("record is committed")
+    if source_worktree is not None:
+        status_out = gitview.status_porcelain(repo_root, rel_path)
+        if status_out is None:
+            uncommitted_note = Unavailable("git status could not be determined for this record")
+        elif status_out == "":
+            uncommitted_note = Unavailable("record is committed")
+        else:
+            uncommitted = True
+            mtime_text = (
+                datetime.fromtimestamp(record_mtime, tz=timezone.utc).isoformat()
+                if record_mtime is not None
+                else "an unknown time"
+            )
+            uncommitted_note = f"record modified but not committed since {mtime_text}"
+
     return Task(
         task_id=task_id,
         project_id=project_id,
@@ -349,7 +402,7 @@ def _build_task(
             commits[-1] if commits else Unavailable("no commits recorded on this task")
         ),
         verified_commit=_verified_commit(gates, repo_root),
-        last_activity=_last_activity(record, gates, repo_root, rel_path, cache),
+        last_activity=last_activity_val,
         blocking_reason=(
             derived.reason
             if derived.state
@@ -377,11 +430,19 @@ def _build_task(
         branch=branch if branch is not None else Unavailable("no worktree recorded for this task"),
         subtasks=(
             subtasks_mod.load_subtask_views(
-                harness_dir=harness_dir, task_id=task_id, repo_root=repo_root
+                harness_dir=harness_dir,
+                task_id=task_id,
+                repo_root=repo_root,
+                stall_minutes=stall_minutes,
+                now=now,
             )
             if harness_dir is not None
             else ()
         ),
+        stalled=stall_status.stalled,
+        stalled_for=stall_status.stalled_for,
+        record_uncommitted=uncommitted,
+        record_uncommitted_note=uncommitted_note,
     )
 
 
