@@ -56,17 +56,22 @@ subtasks:
   brief: .harness/briefs/TASK-0013.2.md
   agent: sonnet st-0013-2
   model: sonnet
-  status: running
-  summary_plain: Adding file source rows (name, size, type, scan badge), 
-    latest-vs-active version labels and preview, and type/status filters to the 
-    data-sources page, plus the shared client methods and empty hand-off slots that 
-    upload and storage subtasks will fill in.
-  commits: []
+  status: done
+  summary_plain: Added file source rows (name, size, type, scan badge), latest-vs-active
+    version labels with a working preview disclosure, and type/status/scan filters to 
+    the data-sources page, plus every shared client method and server action the upload 
+    and storage subtasks will need, and their empty hand-off slots. Manual browser check
+    (not just green gates, EXP-0002) caught and fixed a pre-existing bug where the 
+    source-type badge showed "Q&A" for file sources.
+  commits:
+  - 62c0900
+  - 6cbada7
+  - fdde818
   proof:
   - frontend/src/lib/knowledge-file-filters.test.ts
   - frontend/src/lib/knowledge-source-display.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T17:15:00+00:00'
+  updated_at: '2026-08-29T17:45:00+00:00'
 - id: '0013.3'
   title: Frontend upload control (drag/drop + input, keyboard) + new-version upload + 
     download
