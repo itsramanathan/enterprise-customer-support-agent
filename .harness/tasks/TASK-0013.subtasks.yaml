@@ -83,14 +83,15 @@ subtasks:
   - frontend/src/lib/knowledge-upload.ts
   - frontend/src/lib/knowledge-upload.test.ts
   brief: .harness/briefs/TASK-0013.3.md
-  agent:
+  agent: sonnet st-0013-3
   model: sonnet
-  status: planned
+  status: running
   commits: []
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T15:40:00+00:00'
+  updated_at: '2026-08-29T16:00:00+00:00'
+  summary_plain: 'Starting: upload control, download relay, knowledge-upload lib.'
 - id: '0013.4'
   title: Storage bar (agent) + Settings › Storage card (workspace, admin/owner)
   owned_paths:
