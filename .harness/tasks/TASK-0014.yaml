@@ -29,7 +29,7 @@ gates:
   agentic_loop:
     status: pending
   browser_qa:
-    status: skipped
+    status: pending  # backend-only task: still a real headed Playwright regression run at endgame (TASK-0010 precedent); never skipped
 commits: []
 created_at: "2026-08-29T15:40:00+00:00"
 updated_at: "2026-08-29T15:40:00+00:00"
