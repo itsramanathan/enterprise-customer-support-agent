@@ -250,6 +250,39 @@ commits:
 - c323493
 - 11966b8
 - 3bd76aa
+# Group (c) — parser_sandbox.py (parse_in_child: spawn context, RLIMIT_AS ->
+# RLIMIT_DATA fallback + RLIMIT_CPU in the child before parser imports,
+# wall-clock kill + reap, output cap, ParseError(kind, detail) with named
+# detail codes, probe_memory_enforcement(), required limit kwargs incl.
+# memory_enforcement), parser_policy.py (byte-signature allow-list/magic
+# agreement, stdlib zipfile member-sum + nesting refusal, bounded encoding
+# detection), file_processing.py (the second and last open_read caller;
+# buffers <= byte_size; scan -> policy -> child -> sanitize -> ProcessedFile),
+# errors.py +8 kinds, pyproject parser deps, tests/fixtures/files (generated),
+# INV-KNOW-0005 allowlist += file_processing.py, new parser-isolation
+# invariants. In-task revision (add42dd): Darwin/arm64 refuses RLIMIT_AS and
+# RLIMIT_DATA in a fresh process — the brief's environment claim was wrong;
+# decision = memory enforcement policy KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT
+# (rlimit|none, none refused outside dev/test, worker start probe), the
+# memory-ceiling proof is infra-gated by a real probe, the MemoryError ->
+# parse_limit_exceeded mapping is a unit proof. Fable review 2026-08-29:
+# RED b7dc13c in a scratchpad worktree (PYTHONPATH=<worktree>/src): three
+# collection errors (new modules absent); GREEN 2a81c12: 35 passed, 1
+# skipped. Defect found in review: parser_policy.py ran pypdf (encrypted /
+# page count) and defusedxml in the PARENT — a structural parse of hostile
+# bytes outside the sandbox. Fixed RED-first at the class: 01c89e6 (RED:
+# 2 failed incl. new invariant test_parser_libraries_are_imported_only_in_
+# the_child_entry_point; test-mime seams refused by the allow-list) ->
+# 395a412 (GREEN: 24 passed, 1 skipped); every parser library now imports
+# only inside the child entry point; parent policy is bytes + stdlib
+# zipfile only. Implementer-caught incident: an early test called
+# _child_entry in-process and RLIMIT_CPU killed pytest with SIGXCPU —
+# replaced by an isolated test-only MIME seam. Fable's combined run in
+# the clean shared tree: 1378 passed, 2 skipped; mypy clean (106 files).
+- b7dc13c
+- 2a81c12
+- 01c89e6
+- 395a412
 pr:
 learned: []
 created_at: "2026-08-29T05:18:00Z"
