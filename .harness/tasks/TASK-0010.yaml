@@ -186,27 +186,20 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 4c911072a24660ace56dfb0de8581ae6be48a386
-    head_sha: 19b4b19b1d59e0638d8701208f0ffcf16af9fd2f
+    head_sha: 5d5a24c10d23b2da00a94161b3e9c50484841ce3
     tree_clean: true
     command: review.py TASK-0010 --verdict pass --range 
-      4c91107..19b4b19b1d59e0638d8701208f0ffcf16af9fd2f --reviewer reviewer-fable 
-      (fable-5, session 65e36f28)
-    evidence: "TASK-0010 review by the orchestrating Fable session, independent of the Sonnet
-      implementer recorded in agent: every RED commit (4e1432b, cc84ac2, 2ade25e, 7bdc678,
-      eccb895, 21102b0, babd479, a22d5a5) checked out at its parent and proven red (migration
-      REDs via alembic downgrade 0007); every GREEN re-run (pytest 1182, 63 infra with the
-      compose worker running, mypy 241 files, vitest 83, headless and headed Playwright 31/31
-      with 0 leaked); risk verify 18/18 proofs at HEAD; review defects found by re-running,
-      not by reading reports: literal limit defaults x3 groups, live worker consuming infra
-      fixtures (queue column), actor-less scheduler rows (system user), two mapped infra proofs
-      never written (b3), parallel workers vs the API-restart spec (g). Findings and decisions
-      recorded in the task record's group notes, contracts §11 and ADR 0038."
-    evidence_digest: 96ceb7b3874991b62dbf46eb9d520329add08dbb1c7d7a4525f60238770ef750
-    diff_sha256: 89099b32e9d3eff3c0dcc6087d75960e55b1638f889a7bf75833cfc80ad6a8ce
-    reviewer: reviewer-fable (fable-5, session 65e36f28)
+      4c91107..5d5a24c10d23b2da00a94161b3e9c50484841ce3 --reviewer reviewer-fable
+    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
+      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
+      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
+      re-ran every RED at its parent.'
+    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
+    diff_sha256: 446ddcacb8117b68ed230bb4c39253f5506075b527973c4e9b19d0dc97d46e82
+    reviewer: reviewer-fable
     implementer: sonnet implementer t10-durable-jobs (session 65e36f28), orchestrated by
       fable-5
-    ran_at: '2026-08-28T21:01:41.478788+00:00'
+    ran_at: '2026-08-29T03:08:12.988575+00:00'
   browser_qa:
     status: pass
     base_sha: 2dfb7916e2b0e4d23a5ec1d5cd584edb5acf0bd1
@@ -415,7 +408,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-28T21:04:21.392854+00:00"
+updated_at: "2026-08-29T03:08:12.988575+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0008_ingestion_jobs_durable.py
