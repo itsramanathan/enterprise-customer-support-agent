@@ -5,8 +5,11 @@ import {
   describeJobStatus,
   describeScan,
   describeSourceStatus,
+  describeVersionRole,
+  formatBytes,
   isJobTerminal,
   needsTraining,
+  scanBadge,
   shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "./knowledge-source-display";
@@ -338,5 +341,52 @@ describe("describeScan", () => {
         describeScan(makeFile({ scan_status: status, scan_engine: "clamav", scan_signature_version: "1.2.3" })),
       ).toBe(`${STATUS_WORD[status]} · clamav (signatures 1.2.3)`);
     }
+  });
+});
+
+// TASK-0013 §17.2: the labelling rule — a source can hold two versions a reader cares about at
+// once, and they are not interchangeable. This is the single source of truth for the exact
+// wording; VersionPreview renders it verbatim and never invents its own heading text.
+describe("describeVersionRole", () => {
+  it('labels "latest" as "Latest (not yet live)"', () => {
+    expect(describeVersionRole("latest")).toBe("Latest (not yet live)");
+  });
+
+  it('labels "active" as "Active (what the agent uses)"', () => {
+    expect(describeVersionRole("active")).toBe("Active (what the agent uses)");
+  });
+});
+
+// TASK-0013: an explicit Record<ScanStatus, {label, tone}> lookup (the pattern at :19-29),
+// so a future scan_status addition fails a lookup instead of silently rendering an unreviewed
+// raw enum value (the same rule BLOB_STATE_WORD documents above).
+describe("scanBadge", () => {
+  it("maps each of pending|clean|flagged|skipped to a distinct label and tone", () => {
+    const statuses: ScanStatus[] = ["pending", "clean", "flagged", "skipped"];
+    const results = statuses.map((status) => scanBadge(status));
+    const labels = new Set(results.map((r) => r.label));
+    const tones = new Set(results.map((r) => r.tone));
+    expect(labels.size).toBe(4);
+    // Tones may reuse the shared StatusTone vocabulary, but not collapse every status to one
+    // tone (that would make the badge visually meaningless).
+    expect(tones.size).toBeGreaterThan(1);
+  });
+
+  it('"flagged" has a danger tone', () => {
+    expect(scanBadge("flagged").tone).toBe("danger");
+  });
+});
+
+// TASK-0013: formatByteSize (:118) is currently private — .4's storage bar needs the same
+// 1024-based formatting this module already pins for describeFileSource, so it is exported
+// under the name `formatBytes` rather than duplicated.
+describe("formatBytes", () => {
+  it("is exported and still 1024-based for the existing boundary cases", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1024)).toBe("1.0 KB");
+    expect(formatBytes(1_536)).toBe("1.5 KB");
+    expect(formatBytes(1_048_576)).toBe("1.0 MB");
+    expect(formatBytes(1_073_741_824)).toBe("1.0 GB");
   });
 });
