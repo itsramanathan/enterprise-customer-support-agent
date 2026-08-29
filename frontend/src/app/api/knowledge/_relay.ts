@@ -42,11 +42,14 @@ export function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
 // Every locally-originated error response (missing/invalid query param, unreachable upstream)
 // goes through this so `Cache-Control: no-store` is never forgotten on one path — a relay
 // response is per-session-authorized and must never be cacheable by a shared cache.
-export function jsonError(status: number, message: string): NextResponse {
-  const response = NextResponse.json(
-    { code: "invalid_request", message, request_id: crypto.randomUUID() },
-    { status },
-  );
+//
+// Review minor (accepted 63489d5, "relay error codes"): `code` used to be hardcoded to
+// "invalid_request" for every caller, including the unreachable-upstream 502 — a caller
+// filtering on `code` could not tell "you sent a bad id" from "the backend is down". Callers
+// now pass their own code; `invalid_request` stays the default for the (still most common)
+// bad-query-param case.
+export function jsonError(status: number, message: string, code: string = "invalid_request"): NextResponse {
+  const response = NextResponse.json({ code, message, request_id: crypto.randomUUID() }, { status });
   response.headers.set("Cache-Control", "no-store");
   return response;
 }

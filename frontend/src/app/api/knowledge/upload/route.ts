@@ -62,7 +62,7 @@ async function relay(req: NextRequest, method: "POST" | "PUT", upstreamPath: str
       duplex: "half",
     } as RequestInit);
   } catch {
-    return jsonError(502, "The file storage backend could not be reached.");
+    return jsonError(502, "The file storage backend could not be reached.", "upstream_unreachable");
   }
 
   if (!upstream.ok) {
@@ -73,8 +73,24 @@ async function relay(req: NextRequest, method: "POST" | "PUT", upstreamPath: str
   // (`{source: KnowledgeSource}`), never raw file bytes — buffering it here does not touch
   // INV-KNOW-0005 (that invariant is about the uploaded BYTES, which never pass through this
   // buffering step; only the backend's own small JSON acknowledgement does).
-  const body = await upstream.json().catch(() => null);
-  const response = NextResponse.json(body, { status: upstream.status });
+  //
+  // Review minor (accepted 63489d5, "relay error codes"): this used to `.json().catch(() =>
+  // null)` and always call `NextResponse.json(body, ...)` — a 2xx upstream response whose body
+  // is not valid JSON (which should never happen per the contract, but a relay must not turn
+  // "unexpected" into "silently discarded") became `NextResponse.json(null)`, throwing the real
+  // response body away. Read the text once; only re-encode as JSON if it actually parses,
+  // otherwise relay the raw text with the upstream's own Content-Type — verbatim either way,
+  // never re-authored (§2.1).
+  const text = await upstream.text();
+  let response: NextResponse;
+  try {
+    response = NextResponse.json(JSON.parse(text), { status: upstream.status });
+  } catch {
+    response = new NextResponse(text, {
+      status: upstream.status,
+      headers: { "content-type": upstream.headers.get("content-type") ?? "text/plain" },
+    });
+  }
   response.headers.set("Cache-Control", "no-store");
   return response;
 }

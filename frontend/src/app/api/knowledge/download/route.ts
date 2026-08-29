@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
       cache: "no-store",
     });
   } catch {
-    return jsonError(502, "The file storage backend could not be reached.");
+    return jsonError(502, "The file storage backend could not be reached.", "upstream_unreachable");
   }
 
   if (!upstream.ok) {
