@@ -57,19 +57,19 @@ subtasks:
   brief: .harness/briefs/TASK-0013.2.md
   agent: sonnet st-0013-2
   model: sonnet
-  status: failed
-  blocking_reason: page.tsx (server component) passed fileActionsSlot={(ctx) => 
-    <VersionDownloadLink .../>} (a function) as a prop into <SourcesBoard> ("use 
-    client"); Next 16 refuses functions across the RSC boundary (digest 2749476798), so 
-    /agents/{id}/build/data-sources 500s. Found by 0013.5's headed run.
-  blocking_reason_plain: The file page crashed because a piece of code, not data, was 
-    handed from the server side to the browser side.
+  status: done
+  blocking_reason:
+  blocking_reason_plain:
   summary_plain: Added file source rows (name, size, type, scan badge), latest-vs-active
     version labels with a working preview disclosure, and type/status/scan filters to 
     the data-sources page, plus every shared client method and server action the upload 
     and storage subtasks will need, and their empty hand-off slots. Manual browser check
     (not just green gates, EXP-0002) caught and fixed a pre-existing bug where the 
-    source-type badge showed "Q&A" for file sources.
+    source-type badge showed "Q&A" for file sources. Fixed a review-found RSC crash — 
+    page.tsx (server component) had been handing a function prop across the 
+    server/client boundary into SourcesBoard; a new DataSourcesBoardClient wrapper now 
+    builds that closure client-side instead. Verified 200 (was 500) both via a scripted 
+    login+fetch and in a real browser after rebuilding the docker image.
   commits:
   - 62c0900
   - 6cbada7
@@ -79,10 +79,11 @@ subtasks:
   - a4623cd
   - 3f83c2f
   - 61df9d9
+  - 2abca07
   proof:
   - frontend/src/lib/knowledge-file-filters.test.ts
   - frontend/src/lib/knowledge-source-display.test.ts
-  updated_at: '2026-08-29T18:15:00+00:00'
+  updated_at: '2026-08-29T18:30:00+00:00'
 - id: '0013.3'
   title: Frontend upload control (drag/drop + input, keyboard) + new-version upload + 
     download
@@ -118,10 +119,12 @@ subtasks:
   - d288232
   - 011b9ea
   - 63489d5
+  - f0b7f6a
+  - 384cade
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T17:20:00+00:00'
+  updated_at: '2026-08-29T17:30:00+00:00'
   summary_plain: 'Review-fix round: fixed traversal (strict UUID validation on ws/agent/source/version
     before fetch, encodeURIComponent, Cache-Control: no-store) in the download relay; added
     app/api/knowledge/upload/route.ts (new, owned) streaming POST/PUT relay -- request.body
