@@ -1015,8 +1015,10 @@ next request is refused).
 
     KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES   positive (default 209715200 = 200 MiB)
     KNOWLEDGE_PARSE_MAX_PAGES                positive (default 500)
-    KNOWLEDGE_PARSE_MAX_CHARS                positive; <= KNOWLEDGE_MAX_CONTENT_CHARS (default 2000000)
-    KNOWLEDGE_PARSE_TIMEOUT_S                positive; < KNOWLEDGE_JOB_LEASE_SECONDS (default 60)
+    KNOWLEDGE_PARSE_MAX_CHARS                positive; <= KNOWLEDGE_MAX_CONTENT_CHARS (default = that cap's default, 200000;
+                                             in-task revision 2026-08-29: the plan's 2 M would violate the <= rule)
+    KNOWLEDGE_PARSE_TIMEOUT_S                positive; < KNOWLEDGE_JOB_LEASE_SECONDS (default 30; in-task revision
+                                             2026-08-29: the plan's 60 is not strictly below the 60 s lease default)
     KNOWLEDGE_PARSE_MEMORY_MB                positive (default 512)
     KNOWLEDGE_MALWARE_SCANNER                none | clamd (default none; none refused outside
                                              development|test unless the policy below is skip)
