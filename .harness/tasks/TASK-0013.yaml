@@ -351,4 +351,139 @@ commits:
 - 384cade8b33278fd48d843f8dbf792cc4be4ba96
 - 88498f70126bf736a435466fe6584adf82cade09
 created_at: '2026-08-29T15:40:00+00:00'
-updated_at: '2026-08-29T18:19:17.150677+00:00'
+updated_at: '2026-08-29T18:24:41.666575+00:00'
+reconciliation:
+  predicted_files:
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/config.py
+  - .env.example
+  - tests/api/test_knowledge_source_preview.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/_knowledge_fake_repository.py
+  - docs/specs/phase2-contracts.md
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-file-filters.test.ts
+  - frontend/src/lib/knowledge-upload.ts
+  - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/lib/storage-display.ts
+  - frontend/src/lib/storage-display.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+  - frontend/src/app/api/knowledge/download/route.ts
+  - frontend/src/components/nav/agent-nav.ts
+  - frontend/src/app/globals.css
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - e2e/tests/knowledge-file-journey-steps.ts
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts
+  - docs/releases/phase2-slice1-release-notes.md
+  actual_files:
+  - .env.example
+  - .harness/briefs/TASK-0013.1.md
+  - .harness/briefs/TASK-0013.2.md
+  - .harness/briefs/TASK-0013.3.md
+  - .harness/briefs/TASK-0013.4.md
+  - .harness/briefs/TASK-0013.5.md
+  - .harness/briefs/TASK-0013.overview.md
+  - .harness/tasks/TASK-0013.analysis.yaml
+  - .harness/tasks/TASK-0013.risk.yaml
+  - .harness/tasks/TASK-0013.subtasks.yaml
+  - .harness/tasks/TASK-0013.yaml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts
+  - e2e/tests/knowledge-file-journey-steps.ts
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+  - frontend/src/app/api/knowledge/_relay.ts
+  - frontend/src/app/api/knowledge/download/route.test.ts
+  - frontend/src/app/api/knowledge/download/route.ts
+  - frontend/src/app/api/knowledge/upload/route.test.ts
+  - frontend/src/app/api/knowledge/upload/route.ts
+  - frontend/src/app/globals.css
+  - frontend/src/components/nav/agent-nav.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-file-filters.test.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/lib/knowledge-upload.ts
+  - frontend/src/lib/storage-display.test.ts
+  - frontend/src/lib/storage-display.ts
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_source_preview.py
+  - tests/api/test_knowledge_source_preview_proofs.py
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tests/invariants/test_e2e_screenshot_dir_outside_repo.py
+  - tests/invariants/test_postgres_port_resolution_parity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/briefs/TASK-0013.1.md
+  - .harness/briefs/TASK-0013.2.md
+  - .harness/briefs/TASK-0013.3.md
+  - .harness/briefs/TASK-0013.4.md
+  - .harness/briefs/TASK-0013.5.md
+  - .harness/briefs/TASK-0013.overview.md
+  - .harness/tasks/TASK-0013.analysis.yaml
+  - .harness/tasks/TASK-0013.risk.yaml
+  - .harness/tasks/TASK-0013.subtasks.yaml
+  - .harness/tasks/TASK-0013.yaml
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/api/knowledge/_relay.ts
+  - frontend/src/app/api/knowledge/download/route.test.ts
+  - frontend/src/app/api/knowledge/upload/route.test.ts
+  - frontend/src/app/api/knowledge/upload/route.ts
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_source_preview_proofs.py
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tests/invariants/test_e2e_screenshot_dir_outside_repo.py
+  - tests/invariants/test_postgres_port_resolution_parity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy,
+    summaries) — consumed
+  - docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — 
+    consumed
+  - 'docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)'
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T18:24:41.666575+00:00'
