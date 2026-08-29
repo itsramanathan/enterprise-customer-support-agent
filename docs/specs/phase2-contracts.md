@@ -1379,14 +1379,15 @@ asserted to remain `gethostname` alone, so a future
 `socket.create_connection` there fails the proof. The forbidden import set is
 `socket`, `ssl`, `httpx`, `requests`, `urllib3` and `http`, plus the calls
 `open_connection`, `getaddrinfo` and `create_connection` however imported.
-**Known gap, recorded not papered over:** stdlib `urllib` is NOT in that set
-— the set contains the third-party `urllib3`, and the matcher keys on the
-top-level module name, so `import urllib.request` / `from urllib.request
-import urlopen` would today pass the invariant despite being a genuine egress
-path. Closing it is a one-line addition (`urllib` to the libraries,
-`urlopen` to the calls) owned by the subtask that owns the proof file; until
-then this amendment's single-egress claim is proven over the six libraries
-listed, not over every conceivable one (static). robots and sitemap are proven by robots being
+Stdlib `urllib.request` is covered too, as of review defect D2 (commit
+`2ebd3b5`): it is matched by its **full dotted name** rather than by a
+top-level one, because `urllib` as a top-level name cannot be forbidden —
+`urllib.parse` is pure string work the canonicaliser legitimately uses. The
+call names `urlopen` and `Request` are matched however they are imported, so
+both `import urllib.request` and `from urllib.request import urlopen` are
+caught; rogue fixtures for both spellings prove it. This closes the gap this
+amendment recorded when §14.11 was first written, when the set held only the
+third-party `urllib3` (static). robots and sitemap are proven by robots being
 fetched with the fixed User-Agent, cached once per host per sync, a
 disallowed path never being fetched, sitemap index recursion stopping at
 depth two, a gzip sitemap over the decompression cap being refused, and
