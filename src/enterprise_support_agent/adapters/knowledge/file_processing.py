@@ -16,7 +16,7 @@ import asyncio
 from dataclasses import dataclass
 
 from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureKind
-from enterprise_support_agent.adapters.knowledge.parser_policy import check_page_limit, check_policy
+from enterprise_support_agent.adapters.knowledge.parser_policy import check_policy
 from enterprise_support_agent.adapters.knowledge.parser_sandbox import (
     DETAIL_STREAM_OVERRUN,
     ParseError,
@@ -105,9 +105,11 @@ async def process_file_bytes_for_version(
             error=ParseError(kind=IngestionFailureKind.MALWARE_FLAGGED, detail=0),
         )
 
+    # Review fix (2026-08-29): PDF encryption/page-count checks moved
+    # into parse_in_child's isolated child (they require opening the PDF
+    # with pypdf); check_policy is BYTES-ONLY now, so there is no
+    # separate page-limit call here any more.
     policy_error = check_policy(data, version_mime_type, max_decompressed_bytes=parse_max_decompressed_bytes)
-    if policy_error is None:
-        policy_error = check_page_limit(data, version_mime_type, max_pages=parse_max_pages)
     if policy_error is not None:
         return ProcessedFile(scan=scan_result, text=None, error=policy_error)
 

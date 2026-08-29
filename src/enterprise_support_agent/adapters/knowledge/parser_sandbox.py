@@ -142,7 +142,14 @@ def _extract_text(data: bytes, mime_type: str, *, max_pages: int, max_decompress
 
         from pypdf import PdfReader
 
+        # Review fix (2026-08-29): encryption AND page-count both require
+        # opening the PDF's cross-reference table -- a real parse of
+        # hostile bytes that must happen HERE, in the isolated child,
+        # never in parser_policy.py's parent-side check_policy. Both are
+        # checked BEFORE extracting any page text.
         reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise _ChildParseFailure(IngestionFailureKind.CONTENT_ENCRYPTED, 0)
         if len(reader.pages) > max_pages:
             raise _ChildParseFailure(IngestionFailureKind.PARSE_LIMIT_EXCEEDED, len(reader.pages))
         return "\n".join(page.extract_text() or "" for page in reader.pages)

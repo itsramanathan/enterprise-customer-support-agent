@@ -5,22 +5,35 @@ that will spawn `parser_sandbox.parse_in_child` — none of it is
 "parsing" the content for extraction (that is the child's job, and its
 output is the only thing this codebase treats as untrusted text turned
 trusted); this module only inspects a candidate file's structure well
-enough to refuse it outright before a child is ever paid for.
+enough to refuse it outright before a child is ever paid for, using
+BYTES-ONLY checks: magic-signature prefixes and the stdlib `zipfile`
+module's `ZipInfo` metadata (never `.read()`/`.extract()` a member) for
+ZIP member-size sums and nested-archive detection.
 
-**Deliberate, documented deviation from §13.7's "parser libraries ...
-imported only inside the child's entry point":** `pypdf` is imported
-here too, for exactly two *structural* questions — "is this PDF
-encrypted?" and "how many pages does it have?" — that this policy layer
-must answer BEFORE spawning a child (refuse, never clamp: an encrypted or
-over-length PDF should never occupy a child's memory/CPU budget at all).
-Both questions only touch the PDF's cross-reference table, never walk
-page content streams or run text extraction — the actual extraction
-(`parser_sandbox`'s child, importing `pypdf` again in its OWN address
-space) is what §13.7's isolation rule protects. DOCX/XLSX encryption
-needs no such import: an encrypted OOXML document is stored as an OLE
-compound-file container (magic `D0 CF 11 E0 A1 B1 1A E1`) instead of a
-ZIP (`PK\\x03\\x04`) — pure magic-byte inspection, no `python-docx`/
-`openpyxl` import required in this module.
+**Review fix (2026-08-29): no parser library runs in this module.** An
+earlier version imported `pypdf` here to answer "is this PDF encrypted?"
+and "how many pages does it have?", and `defusedxml` to prove an XML
+entity declaration is inert — both are a real *parse* of hostile bytes
+(pypdf walks the PDF's cross-reference table; defusedxml still has to
+tokenize the whole document to refuse its DOCTYPE) running OUTSIDE the
+isolated child, exactly the surface ADR 0041 §2.2/§2.3 puts the child
+there to contain: a malformed PDF or a hostile enough XML document could
+hang or exhaust the PARENT before any resource ceiling ever applies.
+`pypdf`/`python-docx`/`openpyxl`/`bs4`/`defusedxml` now appear in NO
+module's imports except `parser_sandbox.py`'s child entry point
+(`tests/invariants/test_knowledge_parser_isolation.py::
+test_parser_libraries_are_imported_only_in_the_child_entry_point` pins
+this statically): PDF encryption and page-count checks moved into the
+child's `application/pdf` extraction branch (raising `content_encrypted`/
+`parse_limit_exceeded` before extracting any page text); the XML/HTML
+entity-bomb "inertness" proof now rests entirely on the child's own
+`defusedxml`/`bs4` use, which is if anything a BETTER place for it — an
+entity-expansion attempt that somehow got past `defusedxml`'s refusal
+would hit the child's resource ceiling instead of the parent's. DOCX/XLSX
+encryption needs no library import either way: an encrypted OOXML
+document is stored as an OLE compound-file container (magic
+`D0 CF 11 E0 A1 B1 1A E1`) instead of a ZIP (`PK\\x03\\x04`) — pure
+magic-byte inspection, unchanged by this fix.
 
 Refuses, never clamps: every function below returns a `ParseError` (or
 `None` for "policy passed") — it never truncates, re-encodes destructively,
@@ -30,12 +43,6 @@ from __future__ import annotations
 
 import io
 import zipfile
-from xml.etree.ElementTree import ParseError as _XmlSyntaxError
-
-from defusedxml.common import DefusedXmlException
-from defusedxml.ElementTree import fromstring as _defused_fromstring
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureKind
 from enterprise_support_agent.adapters.knowledge.parser_sandbox import ParseError
@@ -43,7 +50,6 @@ from enterprise_support_agent.adapters.knowledge.parser_sandbox import ParseErro
 __all__ = [
     "ALLOWED_MIME_TYPES",
     "check_policy",
-    "check_page_limit",
     "detect_and_decode",
 ]
 
@@ -75,9 +81,6 @@ ALLOWED_MIME_TYPES = frozenset(
         MIME_ZIP,
     }
 )
-
-_TEXT_LIKE_MIME_TYPES = frozenset({MIME_PLAIN, MIME_MARKDOWN, MIME_CSV, MIME_HTML, MIME_XML, MIME_XML_APP, MIME_JSON})
-_XML_MIME_TYPES = frozenset({MIME_XML, MIME_XML_APP})
 
 # Magic byte signatures this module actually inspects. A "binary
 # signature" on text is exactly what makes a declared text/* file a
@@ -175,13 +178,14 @@ def _ooxml_policy(data: bytes) -> ParseError | None:
 
 
 def _pdf_policy(data: bytes) -> ParseError | None:
+    """Magic-byte check ONLY (review fix): whether the PDF is encrypted
+    or how many pages it has both require opening its cross-reference
+    table with `pypdf` — a real parse of hostile bytes this module no
+    longer performs. Both checks now live in `parser_sandbox`'s isolated
+    child (its `application/pdf` extraction branch), which raises
+    `content_encrypted`/`parse_limit_exceeded` before extracting any page
+    text."""
     if not data.startswith(_PDF_MAGIC):
-        return ParseError(kind=IngestionFailureKind.CONTENT_TYPE_MISMATCH, detail=0)
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            return ParseError(kind=IngestionFailureKind.CONTENT_ENCRYPTED, detail=0)
-    except (PdfReadError, ValueError):
         return ParseError(kind=IngestionFailureKind.CONTENT_TYPE_MISMATCH, detail=0)
     return None
 
@@ -196,33 +200,15 @@ def _text_like_policy(data: bytes, *, sample_bytes: int = 4096) -> ParseError | 
     return None
 
 
-def _xml_inertness_policy(data: bytes) -> ParseError | None:
-    """§13.3: "HTML/XML are parsed with entity expansion disabled and
-    external entities forbidden". `defusedxml` refuses a DOCTYPE/ENTITY
-    declaration outright (raising, never expanding) — catching that here
-    proves the payload is INERT (no expansion, no network fetch, no
-    hang) rather than treating the attempted attack as a hard refusal:
-    the document is still accepted for the child to extract whatever
-    non-entity text it legitimately contains. A genuine XML syntax error
-    (not an entity attack) is a content/type mismatch instead."""
-    try:
-        _defused_fromstring(data)
-    except DefusedXmlException:
-        return None
-    except _XmlSyntaxError:
-        return ParseError(kind=IngestionFailureKind.CONTENT_TYPE_MISMATCH, detail=0)
-    except Exception:  # pragma: no cover - defensive, never expected
-        return ParseError(kind=IngestionFailureKind.CONTENT_TYPE_MISMATCH, detail=0)
-    return None
-
-
 def check_policy(data: bytes, mime_type: str, *, max_decompressed_bytes: int) -> ParseError | None:
-    """§13.3's policy gate, exactly: allow-list -> magic agreement ->
-    encryption -> ZIP member-sum/nesting -> XML/HTML inertness. Returns
+    """§13.3's policy gate, BYTES-ONLY (review fix, module docstring):
+    allow-list -> magic agreement -> ZIP member-sum/nesting. Returns
     `None` when `data` may be handed to `parse_in_child`; a `ParseError`
-    otherwise. Does not check page count — see `check_page_limit`, split
-    out because this function's signature (dispatch brief item 2) takes
-    no `max_pages` parameter."""
+    otherwise. Does NOT check PDF encryption, PDF page count, or XML/HTML
+    entity inertness — all three now live in the isolated child (`parser_
+    sandbox.py`'s `application/pdf`/XML/HTML extraction branches), since
+    each requires actually parsing the candidate bytes with a library
+    this module no longer imports."""
     if mime_type not in ALLOWED_MIME_TYPES:
         return ParseError(kind=IngestionFailureKind.UNSUPPORTED_MEDIA_TYPE, detail=0)
 
@@ -235,25 +221,7 @@ def check_policy(data: bytes, mime_type: str, *, max_decompressed_bytes: int) ->
             return ParseError(kind=IngestionFailureKind.CONTENT_TYPE_MISMATCH, detail=0)
         return _zip_policy(data, max_decompressed_bytes=max_decompressed_bytes)
 
-    # every other allow-listed type is text-like.
-    error = _text_like_policy(data)
-    if error is not None:
-        return error
-    if mime_type in _XML_MIME_TYPES:
-        return _xml_inertness_policy(data)
-    return None
-
-
-def check_page_limit(data: bytes, mime_type: str, *, max_pages: int) -> ParseError | None:
-    """§13.3: "a PDF over KNOWLEDGE_PARSE_MAX_PAGES is
-    parse_limit_exceeded". A no-op for every other allow-listed type.
-    Only ever called after `check_policy` has already returned `None`
-    for the same `data`/`mime_type` (so the PDF is known to be
-    well-formed and unencrypted)."""
-    if mime_type != MIME_PDF:
-        return None
-    reader = PdfReader(io.BytesIO(data))
-    page_count = len(reader.pages)
-    if page_count > max_pages:
-        return ParseError(kind=IngestionFailureKind.PARSE_LIMIT_EXCEEDED, detail=page_count)
-    return None
+    # every other allow-listed type is text-like: a binary-signature
+    # mismatch is the only thing checked here for XML/HTML too — entity
+    # inertness is the child's job now (module docstring).
+    return _text_like_policy(data)
