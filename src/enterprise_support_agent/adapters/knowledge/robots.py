@@ -12,20 +12,19 @@ mechanical proof.
 override is withdrawn"). There is no flag anywhere in this module to
 turn evaluation off.
 
-**Deviation, reported, not silently taken:** `SafeHttpFetcher.fetch`
-(`ports/url_fetch.py`, frozen by `.4`) takes no per-call headers
+**Reported, accepted by the task owner (2026-08-29):** `SafeHttpFetcher.
+fetch` (`ports/url_fetch.py`, frozen by `.4`) takes no per-call headers
 argument — there is no channel here to attach a request header per
 fetch. This is not a gap `robots.py` works around: the production
 fetcher (`safe_http_fetcher_for`) is constructed ONCE per sync with a
-single, fixed `User-Agent` built from
-`crawl_user_agent(settings)` (`adapters/knowledge/
-safe_http_fetcher.py`) and sends that same header on every request it
-makes — the robots.txt fetch included, automatically, because it goes
-through the very same fetcher instance as every page fetch. `user_agent`
-is still accepted here (as the brief specifies) and stored, so a caller
-and a test double can assert the cache was wired to the same
-settings-derived string the fetcher itself carries; it is not sent as a
-header from this module because there is nowhere to send it."""
+single, fixed `User-Agent` built from `crawl_user_agent(settings)`
+(`adapters/knowledge/safe_http_fetcher.py`) and sends that same header
+on every request it makes — the robots.txt fetch included,
+automatically, because it goes through the very same fetcher instance
+as every page fetch. The owner accepted this UA-baked-into-the-fetcher
+posture as final: `RobotsCache` takes no `user_agent` constructor
+argument (a dead parameter, since there was never anywhere to send it
+from here)."""
 from __future__ import annotations
 
 import asyncio
@@ -265,9 +264,8 @@ class RobotsCache:
     lifetime, never a module dict, `lru_cache`, or TTL). The caller
     (TASK-0015's crawl stage) constructs one per sync and drops it."""
 
-    def __init__(self, fetcher: SafeHttpFetcher, *, user_agent: str, policy: CrawlPolicy) -> None:
+    def __init__(self, fetcher: SafeHttpFetcher, *, policy: CrawlPolicy) -> None:
         self._fetcher = fetcher
-        self._user_agent = user_agent
         self._policy = policy
         self._cache: dict[tuple[str, str, int], RobotsRules] = {}
         self._locks: dict[tuple[str, str, int], asyncio.Lock] = {}

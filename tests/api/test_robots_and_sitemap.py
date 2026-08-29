@@ -84,7 +84,7 @@ def test_robots_is_fetched_with_the_fixed_user_agent() -> None:
             {"https://host/robots.txt": _response(200, b"User-agent: *\nDisallow:\n")},
             user_agent=expected_ua,
         )
-        cache = RobotsCache(fetcher, user_agent=expected_ua, policy=_policy())
+        cache = RobotsCache(fetcher, policy=_policy())
 
         assert await cache.is_allowed("https://host/anything") is True
         assert fetcher.requests == ["https://host/robots.txt"]
@@ -100,21 +100,21 @@ def test_robots_is_fetched_with_the_fixed_user_agent() -> None:
 def test_robots_is_cached_once_per_host_per_sync() -> None:
     async def run() -> None:
         fetcher = _FakeFetcher({"https://host/robots.txt": _response(200, b"User-agent: *\nDisallow:\n")})
-        cache = RobotsCache(fetcher, user_agent="ua", policy=_policy())
+        cache = RobotsCache(fetcher, policy=_policy())
 
         for path in ("/a", "/b", "/c"):
             assert await cache.is_allowed(f"https://host{path}") is True
         assert fetcher.requests == ["https://host/robots.txt"]
 
         # A second RobotsCache instance is a new sync -- it fetches again.
-        cache2 = RobotsCache(fetcher, user_agent="ua", policy=_policy())
+        cache2 = RobotsCache(fetcher, policy=_policy())
         assert await cache2.is_allowed("https://host/d") is True
         assert fetcher.requests == ["https://host/robots.txt", "https://host/robots.txt"]
 
         # Two concurrent rules_for calls for the same origin still
         # produce exactly one fetch.
         fetcher3 = _FakeFetcher({"https://host2/robots.txt": _response(200, b"User-agent: *\nDisallow:\n")})
-        cache3 = RobotsCache(fetcher3, user_agent="ua", policy=_policy(allowed_domains=("host2",)))
+        cache3 = RobotsCache(fetcher3, policy=_policy(allowed_domains=("host2",)))
         first, second = await asyncio.gather(
             cache3.rules_for("https://host2/x"), cache3.rules_for("https://host2/y")
         )
@@ -132,7 +132,7 @@ def test_disallowed_path_is_not_fetched() -> None:
             b"Allow: /private/public\n"
         )
         fetcher = _FakeFetcher({"https://host/robots.txt": _response(200, robots_body)})
-        cache = RobotsCache(fetcher, user_agent="ua", policy=_policy())
+        cache = RobotsCache(fetcher, policy=_policy())
 
         assert await cache.is_allowed("https://host/private/x") is False
         assert await cache.is_allowed("https://host/private/public/y") is True
@@ -143,7 +143,7 @@ def test_disallowed_path_is_not_fetched() -> None:
 
         # Fail-closed row: a 500 on robots.txt denies everything.
         fetcher2 = _FakeFetcher({"https://host2/robots.txt": _response(500, b"")})
-        cache2 = RobotsCache(fetcher2, user_agent="ua", policy=_policy(allowed_domains=("host2",)))
+        cache2 = RobotsCache(fetcher2, policy=_policy(allowed_domains=("host2",)))
         assert await cache2.is_allowed("https://host2/anything") is False
 
     asyncio.run(run())

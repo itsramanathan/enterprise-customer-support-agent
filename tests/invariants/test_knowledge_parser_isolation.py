@@ -39,13 +39,11 @@ _PARSER_LIBRARIES = frozenset({"pypdf", "docx", "openpyxl", "bs4", "defusedxml"}
 # Per-library allow-list for the check below: which modules may import
 # each of `_PARSER_LIBRARIES`' five names. All five default to
 # `parser_sandbox.py` only. `defusedxml` ALSO has a second, narrowly-
-# scoped exemption (TASK-0014.5, owner decision 2026-08-29): sitemap XML
-# is small structural remote content parsed in the worker; defusedxml is
-# the hardening layer there, not a document parser -- it is not the
-# "full structural parse of hostile bytes outside the isolated child"
-# this invariant exists to catch, which is why the exemption is scoped
-# to `defusedxml` alone and does not extend to `pypdf`/`docx`/
-# `openpyxl`/`bs4`.
+# scoped exemption for `adapters/knowledge/sitemap.py`: sitemap XML is
+# small structural remote content parsed in the worker; defusedxml is
+# the hardening layer, not a document parser -- TASK-0014.5, owner
+# decision 2026-08-29. Scoped to `defusedxml` alone; does not extend to
+# `pypdf`/`docx`/`openpyxl`/`bs4`.
 _PARSER_LIBRARY_ALLOWED_MODULES: dict[str, frozenset[str]] = {
     lib: frozenset({"adapters/knowledge/parser_sandbox.py"}) for lib in _PARSER_LIBRARIES
 } | {
