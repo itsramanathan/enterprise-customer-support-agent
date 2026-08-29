@@ -177,17 +177,24 @@ gates:
     ran_at: '2026-08-29T21:57:14.438239+00:00'
     reason_code: proof_passed
   agentic_loop:
-    status: pending
-    base_sha:
-    head_sha:
-    tree_clean:
-    command:
-    evidence:
-    evidence_digest:
-    diff_sha256:
-    reviewer:
-    implementer:
-    ran_at:
+    status: pass
+    base_sha: f27f7dcd82a23b3ee0799b71a104da37c0de6106
+    head_sha: d83f326098ab70dde8d2a8910639f7523a635c00
+    tree_clean: true
+    command: review.py TASK-0014 --verdict pass --range f27f7dc..HEAD --reviewer opus 
+      agentic-0014 (independent task reviewer)
+    evidence: 390 pass/4 pre-existing infra skips, mypy clean at HEAD. 27/27 blocking 
+      claims bind live node ids (2 e2e deferred to 0016). Redirect hops re-canonicalise 
+      + re-run full policy; sitemap <loc> canonicalised pre-fetch; robots uses the 
+      injected fetcher+UA. No bypass, no test weakened, merges correct. 5 reviewer 
+      adversarial e2e cases pass (127.1 redirect, punycode, metadata <loc>, 5MB/chunked 
+      robots).
+    evidence_digest: 661a3a9f65c6d3f5bc9c0442d69f38d2724015c659d3683f9395c28fa03876f1
+    diff_sha256: 3c101e729145ef6e575c745345ac4e7949ca8d6104333dfbb90617a852882726
+    reviewer: opus agentic-0014 (independent task reviewer)
+    implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+      TASK-0014.subtasks.yaml (opus st-0014-1/3/4, sonnet st-0014-2/5)
+    ran_at: '2026-08-29T22:09:08.781455+00:00'
   browser_qa:
     status: pass
     base_sha: 1d10074909a230aea656816eb9bf923a4d0474c7
@@ -376,4 +383,4 @@ reconciliation:
   unpredicted_contracts: []
   ran_at:
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-29T21:57:14.438239+00:00'
+updated_at: '2026-08-29T22:09:08.781455+00:00'
