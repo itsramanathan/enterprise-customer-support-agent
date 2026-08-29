@@ -32,7 +32,7 @@ subtasks:
   brief: .harness/briefs/TASK-0014.2.md
   agent: sonnet st-0014-2
   model: sonnet
-  status: done
+  status: failed
   commits:
   - aea4c2c
   - be34982
@@ -41,10 +41,13 @@ subtasks:
   - tests/adapters/test_url_canonical.py::test_tracking_params_are_a_closed_deny_list
   - tests/adapters/test_url_canonical.py::test_dedupe_collapses_equivalent_forms
   - tests/adapters/test_url_canonical.py::test_userinfo_is_refused_at_canonicalisation
-  blocking_reason:
-  updated_at: '2026-08-29T16:21:48+00:00'
+  blocking_reason: 'review: 5 defects (unicode-digit ports, host charset, dot-segment trailing
+    slash, provenance comment, subset test)'
+  updated_at: '2026-08-29T16:33:18+00:00'
   summary_plain: Pure URL canonicaliser module built RED-then-GREEN; 50 tests pass, mypy
     and invariants clean.
+  blocking_reason_plain: The address-cleaning code accepted some malformed web addresses
+    it should have refused, and lost a trailing slash in others.
 - id: '0014.3'
   title: 'Address policy: forbidden ranges incl. mapped/ambiguous numeric forms; ≥40-case
     adversarial table'
