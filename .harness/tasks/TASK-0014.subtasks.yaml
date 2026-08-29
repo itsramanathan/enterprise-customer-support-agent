@@ -151,9 +151,9 @@ subtasks:
   - src/enterprise_support_agent/adapters/knowledge/sitemap.py
   - tests/api/test_robots_and_sitemap.py
   brief: .harness/briefs/TASK-0014.5.md
-  agent:
+  agent: sonnet st-0014-5
   model: sonnet
-  status: planned
+  status: running
   commits: []
   proof:
   - tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent
@@ -164,6 +164,11 @@ subtasks:
   - tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped
   blocking_reason:
   updated_at: '2026-08-29T15:40:00+00:00'
+  summary_plain: "Starting: robots.txt cache + sitemap collector, both reaching the network
+    only through the .4 fetcher. Flagged to the orchestrator that the brief's defusedxml instruction
+    for sitemap.py conflicts with an existing, unowned invariant (test_knowledge_parser_isolation.py)
+    that pins defusedxml to parser_sandbox.py only; proceeding with a manual DOCTYPE/ENTITY
+    pre-parse guard over stdlib xml.etree instead, pending orchestrator direction."
 - id: '0014.6'
   title: 'Endgame: retrieve, gates, review, reconcile'
   owned_paths:
