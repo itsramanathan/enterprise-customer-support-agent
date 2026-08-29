@@ -1230,7 +1230,7 @@ code and this contract cannot drift:
     utm_source_platform, utm_creative_format, utm_marketing_tactic,
     gclid, gbraid, wbraid, dclid, fbclid, msclkid, twclid, ttclid,
     igshid, mc_cid, mc_eid, yclid, _hsenc, _hsmi, vero_id, vero_conv,
-    ref, ref_src, ref_url, s_kwcid, mkt_tok, oly_enc_id, oly_anon_id,
+    ref_src, ref_url, s_kwcid, mkt_tok, oly_enc_id, oly_anon_id,
     icid, spm, scm
 
 Closed, because a *pattern* (`utm_*`) cannot be asserted against and would

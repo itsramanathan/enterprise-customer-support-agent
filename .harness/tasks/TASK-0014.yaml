@@ -1,48 +1,12 @@
-# TASK-0014 — Phase 2 remaining work, task 5 of 7 (docs/phase2-remaining-plan.md
-# revision 2, §1 table lines 53/68, §6 spec, §8.1 crawl_config shape). URL
-# security kernel: one trusted boundary that owns resolution AND connection,
-# a closed-vocabulary address policy over every forbidden range and every
-# ambiguous numeric spelling, connection pinning that leaves TLS intact,
-# redirects that re-run the whole policy per hop, a pure canonicaliser with a
-# closed tracking deny list, and robots/sitemap handling layered on the same
-# fetcher. No parent record — slice identity lives in the plan's §1 table.
-# Analysis in TASK-0014.analysis.yaml (kind: feature, tier: full); risk in
-# TASK-0014.risk.yaml (production_impacting: true, surface outbound-fetch).
-#
-# THREE STALE PLAN LABELS, resolved (recorded here, in §14's preamble and in
-# ADR 0040's; the plan itself is the input and is NOT edited to match):
-#   - ADR: the plan §6 line 273 says "ADR 0039 (outbound fetch posture)".
-#     0039 is TASK-0011's blob ledger, Accepted 2026-08-28. This task's ADR
-#     is 0040 — the number ADR 0041's preamble and TASK-0012.analysis.yaml
-#     both already reserved for this SSRF kernel.
-#   - Contract amendment: the plan §1 table line 68 says "§11". Headings run
-#     §1..§13 and §13 is TASK-0012's, so by the next-free-number rule (the
-#     same rule that turned "§10" into §13) this one is §14.
-#   - Migration: NONE. The plan's §1 table line 69 assigns
-#     0011_knowledge_pages to TASK-0015; 0010 is applied and immutable
-#     (EXP-0005).
-#
-# TWO REVISION-1 ESCAPE HATCHES ARE WITHDRAWN, decided in ADR 0040 before
-# dispatch: (a) the env allowlist that would bypass the address policy in
-# development — a bypass makes the production path the untested path, so the
-# success path is proven by INJECTING a resolver and a connector instead, and
-# (b) the per-source `respect_robots: false` override, which the external
-# review found to contradict the plan's own robots section; respect_robots is
-# always true.
-#
-# TASK-0014 ships NO route and NO rendered surface. The M8 adversarial trio's
-# role-variant journey and keyboard-path rows are therefore `deferred` to
-# TASK-0016 in the risk file — deferred, never accepted-risk, and never
-# counted as proof. The trio's transport-failure injection IS provable here
-# and is blocking.
 id: TASK-0014
 phase: 2
-title: "URL security kernel — SafeHttpFetcher owning resolve AND connect with the approved
-  address pinned, closed-vocabulary address policy over every forbidden range and ambiguous
-  numeric form, TLS-preserving pinning, trust_env=False, per-hop redirect re-policy within
-  allowed_domains, pure canonicaliser with a closed tracking deny list, robots (fixed UA,
-  per-host cache, always respected) and sitemaps (depth <= 2, gzip capped, cross-domain dropped)"
-status: proposed
+title: URL security kernel — SafeHttpFetcher owning resolve AND connect with the 
+  approved address pinned, closed-vocabulary address policy over every forbidden range 
+  and ambiguous numeric form, TLS-preserving pinning, trust_env=False, per-hop redirect 
+  re-policy within allowed_domains, pure canonicaliser with a closed tracking deny list,
+  robots (fixed UA, per-host cache, always respected) and sitemaps (depth <= 2, gzip 
+  capped, cross-domain dropped)
+status: in-progress
 user_outcome: "The service can fetch a URL a tenant named without becoming a proxy into its
   own network. A crawl job hands one component a URL and a policy; that component resolves
   the host, refuses if ANY candidate address is loopback, link-local, RFC1918, IPv6 ULA, multicast,
@@ -63,33 +27,34 @@ user_outcome: "The service can fetch a URL a tenant named without becoming a pro
   surface changes in this task: it is the kernel TASK-0015's crawl loop and TASK-0016's corpus
   management are built on, proven before anything depends on it."
 contracts_touched:
-- "docs/specs/phase2-contracts.md §14 (new dated amendment — §14.1 one trusted boundary owning
-  resolve and connect with no separable policy predicate; §14.2 address policy and the closed
-  FORBIDDEN_REASONS vocabulary with any-forbidden-rejects; §14.3 connection pinning with Host/SNI/certificate
-  on the original hostname and trust_env=False; §14.4 redirects <= 5, each re-policied in
-  full and inside allowed_domains; §14.5 admission — userinfo refused, http/https only, allowed_ports,
-  IDNA, trailing dot; §14.6 canonical form and the closed tracking-parameter deny list; §14.7
-  robots, fixed UA, per-host cache, respect_robots always true; §14.8 sitemaps, depth <= 2,
-  gzip under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, cross-domain dropped; §14.9 crawl_config
-  shape; §14.10 Settings; §14.11 proofs)"
-- "ADR 0040 (new — outbound fetch and URL security posture). ADR 0039 is NOT superseded by
-  this task: §14 references it, and does not rewrite it"
-- "crawl_config SHAPE is fixed here — {seed_urls[] 1..20, sitemap_urls[] 0..5, allowed_domains[]
-  defaulting to the seed hosts, path_rules {allow[], deny[]} with deny winning, max_pages
-  1..KNOWLEDGE_CRAWL_MAX_PAGES, max_depth 0..5, allowed_ports[], schedule_enabled bool, schedule_hours
-  24|168}, with respect_robots NOT a field because it is always true. Persistence and route
-  validation are TASK-0016; TASK-0014 consumes only allowed_domains and allowed_ports, as
-  a frozen dataclass on the fetch port"
-- "NEW ports: Resolver, Connector, SafeHttpFetcher, plus CrawlPolicy / FetchResponse / FetchRefused
+- docs/specs/phase2-contracts.md §14 (new dated amendment — §14.1 one trusted boundary 
+  owning resolve and connect with no separable policy predicate; §14.2 address policy 
+  and the closed FORBIDDEN_REASONS vocabulary with any-forbidden-rejects; §14.3 
+  connection pinning with Host/SNI/certificate on the original hostname and 
+  trust_env=False; §14.4 redirects <= 5, each re-policied in full and inside 
+  allowed_domains; §14.5 admission — userinfo refused, http/https only, allowed_ports, 
+  IDNA, trailing dot; §14.6 canonical form and the closed tracking-parameter deny list; 
+  §14.7 robots, fixed UA, per-host cache, respect_robots always true; §14.8 sitemaps, 
+  depth <= 2, gzip under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, cross-domain dropped; 
+  §14.9 crawl_config shape; §14.10 Settings; §14.11 proofs)
+- 'ADR 0040 (new — outbound fetch and URL security posture). ADR 0039 is NOT superseded by
+  this task: §14 references it, and does not rewrite it'
+- crawl_config SHAPE is fixed here — {seed_urls[] 1..20, sitemap_urls[] 0..5, 
+  allowed_domains[] defaulting to the seed hosts, path_rules {allow[], deny[]} with deny
+  winning, max_pages 1..KNOWLEDGE_CRAWL_MAX_PAGES, max_depth 0..5, allowed_ports[], 
+  schedule_enabled bool, schedule_hours 24|168}, with respect_robots NOT a field because
+  it is always true. Persistence and route validation are TASK-0016; TASK-0014 consumes 
+  only allowed_domains and allowed_ports, as a frozen dataclass on the fetch port
+- 'NEW ports: Resolver, Connector, SafeHttpFetcher, plus CrawlPolicy / FetchResponse / FetchRefused
   (ports/url_fetch.py). The two injected seams are what let the production policy path be
-  proven offline"
-- "NEW Settings, all fail-closed, never clamped: KNOWLEDGE_CRAWL_USER_AGENT, KNOWLEDGE_CRAWL_CONTACT
+  proven offline'
+- 'NEW Settings, all fail-closed, never clamped: KNOWLEDGE_CRAWL_USER_AGENT, KNOWLEDGE_CRAWL_CONTACT
   (required, no default), KNOWLEDGE_CRAWL_MAX_REDIRECTS (1..5), KNOWLEDGE_CRAWL_MAX_BODY_BYTES,
   KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S, KNOWLEDGE_CRAWL_READ_TIMEOUT_S, KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH.
-  KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES is REUSED from TASK-0012, not re-declared"
-- "NEW static invariant: no module under src/ opens an outbound socket outside the connector
-  adapter — the single-egress guarantee is worth only what mechanically enforces it"
-- "NO migration and NO route in this task"
+  KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES is REUSED from TASK-0012, not re-declared'
+- 'NEW static invariant: no module under src/ opens an outbound socket outside the connector
+  adapter — the single-egress guarantee is worth only what mechanically enforces it'
+- NO migration and NO route in this task
 predicted_files:
 - docs/specs/phase2-contracts.md
 - ADR/0040-outbound-fetch-and-url-security-posture.md
@@ -166,5 +131,5 @@ reconciliation:
   actual_contracts: []
   unpredicted_contracts: []
   ran_at:
-created_at: "2026-08-29T16:20:00Z"
-updated_at: "2026-08-29T16:20:00Z"
+created_at: '2026-08-29T16:20:00Z'
+updated_at: '2026-08-29T16:20:00Z'
