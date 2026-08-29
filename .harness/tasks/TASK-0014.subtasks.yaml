@@ -174,6 +174,7 @@ subtasks:
   - 23f5e06
   - 83e3bfd
   - 49b9314
+  - 27fe34e
   proof:
   - tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent
   - tests/api/test_robots_and_sitemap.py::test_robots_is_cached_once_per_host_per_sync
@@ -182,7 +183,7 @@ subtasks:
   - tests/api/test_robots_and_sitemap.py::test_gzip_sitemap_over_the_decompression_cap_is_refused
   - tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped
   blocking_reason:
-  updated_at: '2026-08-29T20:40:00+00:00'
+  updated_at: '2026-08-29T21:00:00+00:00'
   summary_plain: "Done: robots.txt cache + sitemap collector, both reaching the network only
     through the .4 fetcher. All 6 proof nodes green; tests/api tests/adapters tests/invariants
     green (921 passed, 1 pre-existing skip unrelated to this subtask); mypy clean. DECISION
@@ -196,13 +197,20 @@ subtasks:
     comment dated and attributed as instructed. RED (83e3bfd, invariant fails once sitemap.py
     imports defusedxml, allowlist not yet widened) then GREEN (49b9314, invariant widened
     + sitemap.py docstring updated to record the resolved decision instead of an open deviation),
-    separate commits as required. Also noted, not resolved by the same grant: SafeHttpFetcher.fetch
-    has no per-call headers argument, so robots.py cannot literally attach a User-Agent per
-    request -- the fixed UA is inherent because the same fetcher instance sends it on every
-    fetch it makes (built once from settings at construction); RobotsCache still stores the
-    user_agent constructor argument the brief specifies, for parity/assertion, documented
-    as not a per-call header in robots.py's module docstring. This one remains open for the
-    orchestrator/owner if a real per-call header channel is ever wanted."
+    separate commits as required. FOLLOW-UP DECISION (team-lead, 2026-08-29, 27fe34e): UA-baked-
+    into-the-fetcher posture accepted as final -- dropped the dead `user_agent` constructor
+    argument from RobotsCache (SafeHttpFetcher.fetch has no per-call headers channel, so it
+    was never sendable from here); tightened the invariant comment to the exact wording requested.
+    Re-verified green after: tests/api/test_robots_and_sitemap.py + tests/invariants = 213
+    passed; full tests/api tests/adapters tests/invariants = 921 passed, 1 pre-existing unrelated
+    skip; mypy src tools/harness tools/controlplane tests clean. WATCH ITEM: one full-suite
+    run (before this follow-up, during the first 0014.5 pass) showed a one-off co-failure
+    of 14 tests in tests/api/test_safe_http_fetcher.py plus the single-egress invariant, all
+    passing individually and on 3 immediate full-suite reruns; not reproduced since. Files
+    in this subtask (robots.py, sitemap.py, test_robots_and_sitemap.py) are offline/pure and
+    untouched by that failure set -- recorded here as observed once per team-lead's request;
+    exact pytest output was not captured at the time (only pass/fail counts and the failing
+    test-id list were retained) since it did not recur on rerun."
 - id: '0014.6'
   title: 'Endgame: retrieve, gates, review, reconcile'
   owned_paths:
