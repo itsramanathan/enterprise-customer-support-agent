@@ -147,6 +147,20 @@ def _find_task(factory: Factory, task_id: str) -> tuple[Any, Task]:
 # --- pages ----------------------------------------------------------------
 
 
+def _attention_strip(factory: Factory) -> str:
+    lines: list[str] = []
+    for project in factory.projects:
+        for item in project.attention:
+            needs = fmt(item.decision_required)
+            lines.append(
+                f'<div>{esc(fmt(item.task_id))} — {esc(item.what_happened)} '
+                f'— <b>needs:</b> {esc(needs)}</div>'
+            )
+    if not lines:
+        return '<div class="box">nothing needs attention</div>'
+    return '<div class="box">' + "".join(lines) + "</div>"
+
+
 def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
     all_tasks = [(p, t) for p in factory.projects for t in p.tasks]
     counters = {
@@ -164,6 +178,17 @@ def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
         for k, v in counters.items()
     )
 
+    def _subtasks_cell(t: Task) -> str:
+        if not t.subtasks:
+            return "-"
+        done = sum(1 for s in t.subtasks if s.status_claim == "done")
+        total = len(t.subtasks)
+        blocked = sum(1 for s in t.subtasks if s.status_claim in ("blocked", "failed"))
+        text = f"{done}/{total}"
+        if blocked:
+            text += f" &#x26A0; {blocked} blocked/failed"
+        return text
+
     rows = [
         [
             f'<a href="/t/{esc(t.task_id)}">{esc(t.task_id)}</a>',
@@ -173,15 +198,24 @@ def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
             cell(t.verified_commit),
             cell(t.last_activity),
             cell(t.blocking_reason),
+            cell(t.source_worktree),
+            cell(t.branch),
+            _subtasks_cell(t),
         ]
         for _p, t in all_tasks
     ]
     ledger_table = table(
-        ["id", "title", "claim", "derived", "verified sha", "last activity", "blocking reason"],
+        [
+            "id", "title", "claim", "derived", "verified sha", "last activity",
+            "blocking reason", "worktree", "branch", "subtasks",
+        ],
         rows,
     )
 
     body = f"""
+<h1>Attention</h1>
+{_attention_strip(factory)}
+
 <h1>Task ledger</h1>
 <div class="counters">{counter_html}</div>
 {ledger_table}
@@ -214,11 +248,33 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
         verification.status, "#7d8590"
     )
 
+    subtask_rows = [
+        [
+            esc(s.subtask_id),
+            cell(s.title),
+            f"{cell(s.agent)} / {cell(s.model)}",
+            cell(s.status_claim),
+            str(len(s.commits)),
+            cell(s.last_commit_at),
+            fmt(s.within_owned_paths) if not isinstance(s.within_owned_paths, bool) else (
+                "yes" if s.within_owned_paths else f"no ({', '.join(s.offending_paths)})"
+            ),
+            cell(s.blocking_reason),
+        ]
+        for s in task.subtasks
+    ]
+    subtasks_table = table(
+        ["id", "title", "agent/model", "claim status", "commits", "last commit",
+         "within owned paths", "blocking reason"],
+        subtask_rows,
+    )
+
     body = f"""
 <h1>{esc(task.task_id)} — {esc(fmt(task.title))}</h1>
 <div class="box">
   <div>claim {cell(task.status_claim)} — derived {badge(task.status_derived)}</div>
   <div>{esc(task.derived_reason)}</div>
+  <div>worktree: {cell(task.source_worktree)} — branch: {cell(task.branch)}</div>
 </div>
 
 <h2>Verification</h2>
@@ -231,6 +287,9 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
 
 <h2>Gates (claim / observed)</h2>
 {gates_table}
+
+<h2>Subtasks</h2>
+{subtasks_table}
 
 <h2>Recent events</h2>
 {events_table}
