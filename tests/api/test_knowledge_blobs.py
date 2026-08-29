@@ -350,6 +350,54 @@ def test_a_blob_reconcile_row_is_claimable_with_null_source_id_only_from_its_own
     asyncio.run(_run())
 
 
+def test_two_open_reconcile_rows_on_different_queues_coexist_but_not_on_the_same_queue(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """Contracts §12.1's dated revision (2026-08-29): the partial unique
+    index guarding "at most one open `blob_reconcile` row" must be scoped
+    PER QUEUE (`ON ingestion_jobs (kind, queue) WHERE ...`), not kind-alone
+    (`ON ingestion_jobs ((kind)) WHERE ...`). A per-test queue (§11.1) must
+    own its own partition so it can never collide with the live deployed
+    scheduler's row on the production queue (EXP-0012). Proves BOTH halves:
+    two different queues each get an open row; a second enqueue on the SAME
+    queue is still refused (a no-op, not an error — `enqueue_blob_reconcile`
+    returns `None`)."""
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        queue_a = f"reconcile-a-{uuid.uuid4().hex[:10]}"
+        queue_b = f"reconcile-b-{uuid.uuid4().hex[:10]}"
+
+        job_ids: list[uuid.UUID] = []
+        conn = await asyncpg.connect(infra_settings.database_url)
+        try:
+            async with infra_repository(infra_settings) as repo:
+                job_a = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_a, max_attempts=3)
+                assert job_a is not None
+                job_ids.append(job_a)
+
+                # A DIFFERENT queue's open row coexists with queue_a's —
+                # this is the behaviour the kind-only index refused.
+                job_b = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_b, max_attempts=3)
+                assert job_b is not None
+                job_ids.append(job_b)
+                assert job_b != job_a
+
+                # A second row on queue_a while its own row is still open
+                # is refused (unchanged behaviour, now scoped by queue).
+                repeat_a = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_a, max_attempts=3)
+                assert repeat_a is None
+
+                repeat_b = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_b, max_attempts=3)
+                assert repeat_b is None
+        finally:
+            if job_ids:
+                await conn.execute("DELETE FROM ingestion_jobs WHERE id = ANY($1::uuid[])", job_ids)
+            await conn.close()
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # storage summaries: finalized bytes only, scoped by workspace/agent
 # ---------------------------------------------------------------------------
