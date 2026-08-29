@@ -96,6 +96,19 @@ evals:
     inline mode) can ever run a job stage; only a lease-holding worker does.'
   location: tests/invariants/test_knowledge_api_never_executes_jobs.py
   status: passing
+- invariant: INV-KNOW-0005
+  proves: "Raw uploaded bytes have exactly one home and are never read back into the request/DB
+    path after extraction: the `BlobStore` port (`ports/blob_store.py`) and every adapter
+    that structurally conforms to it expose no method returning `bytes` (streaming writer/iterator
+    only); under `src/` the only call site of `open_read(` is the download route module (`api/routes/knowledge.py`,
+    pinned allowlist — the reconciler calls only `stat`/`delete`, and TASK-0012's parse stage
+    must be added to the allowlist explicitly); and no repository function that inserts into
+    `knowledge_source_versions`, `knowledge_chunks` or `audit_events` accepts a `bytes`-typed
+    parameter — so the sanitize-before-persist rule (contracts §1, restated §12.1 for every
+    database row derived from content) cannot be bypassed by handing a raw body to a writer,
+    and the object under `KNOWLEDGE_BLOB_ROOT` stays the one recorded exception."
+  location: tests/invariants/test_knowledge_raw_bytes_boundary.py
+  status: passing
 - invariant: INV-PROVIDER-0001
   proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
     satisfy its port's Protocol — not just by public-method-name superset (what discovery
@@ -124,4 +137,4 @@ evals:
   location: tests/invariants/test_session_token_path.py
   status: passing
 created_at: 2026-08-22
-last_verified: '2026-08-28'
+last_verified: '2026-08-29'

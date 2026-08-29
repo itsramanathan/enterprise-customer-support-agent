@@ -1040,6 +1040,16 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+  - claim: "a blob_reconcile job may carry a workspace scope in progress (CLI --workspace;
+      scheduler passes none): a job enqueued scoped to workspace A reconciles only A's rows
+      — B's stale and finalized-missing rows are untouched and exactly one audit row names
+      A (added 2026-08-29, §12.4 revision; the class fix for the run_once proofs sweeping
+      real dev rows)"
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_a_reconcile_job_scoped_to_a_workspace_reconciles_only_that_workspace
+    kind: infra
+    disposition: blocking
+    required_by: production
 - id: knowledge-storage-summaries
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/storage (agent scope; viewer+)
     + GET /api/v1/workspaces/{ws}/storage (workspace scope; admin+)"
@@ -1119,4 +1129,4 @@ surfaces:
 production_impacting: true
 
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-29T02:38:12.197630+00:00"
+updated_at: "2026-08-29T03:05:00Z"

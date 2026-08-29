@@ -52,3 +52,6 @@ risk_tags:
 - pii-boundary
 - raw-bytes
 - blob-store
+last_verified_sha: d87c05ba4859b5362a93adfad4f9a814b5791a2e
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6
