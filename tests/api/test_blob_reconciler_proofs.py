@@ -15,7 +15,12 @@ with no such history.
 
 Every test here is a COPY (identical name, identical body) of a
 still-passing test in `tests/api/test_blob_reconciler.py`; nothing here is
-new coverage. Shared, module-level helpers/fakes (`_insert_agent`,
+new coverage. Updated once, alongside the source file, for the TASK-0011
+(g) workspace-scoping fix (EXP-0012 class): the three tests here that call
+`run_blob_reconcile` directly now pass `workspace_id=workspace_id` (their
+own workspace), matching the required (no default) keyword
+`run_blob_reconcile` gained — same reasoning as the source file's own
+comments at each call site. Shared, module-level helpers/fakes (`_insert_agent`,
 `_noop_rename`, `_clear_open_blob_reconcile_jobs`, `_insert_workspace`,
 `_UnusedEmbeddingProvider`, `_BoomBlobStore`,
 `_blob_reconcile_worker_settings`) are IMPORTED from that module rather
@@ -152,12 +157,18 @@ def test_reconciler_releases_stale_reservations_orphans_missing_objects_and_neve
             before_summary = await repo.workspace_storage_summary(workspace_id, readable_agent_ids=[agent_id])
 
             orphan_age_seconds = 3600
+            # TASK-0011 (g) fix (EXP-0012 class): scoped to THIS test's own workspace —
+            # unscoped, this run would also sweep every other workspace's finalized rows
+            # in the shared dev database (including the seeded demo workspace's genuine
+            # ones) and mark them orphaned, since this test's own `tmp_path`-backed store
+            # has no way to see their real objects on disk.
             counts_by_workspace = await run_blob_reconcile(
                 repo,
                 store,
                 orphan_age_seconds=orphan_age_seconds,
                 batch_limit=50,
                 now=young.created_at + timedelta(seconds=orphan_age_seconds),
+                workspace_id=workspace_id,
             )
 
             # One workspace touched -> exactly one entry in the mapping
@@ -263,13 +274,16 @@ def test_reconciler_run_twice_changes_nothing_the_second_time(
             # stale, so a live reconciler using real wall-clock time never
             # sees this fresh row as a candidate.
             reconcile_now = stale.created_at + timedelta(seconds=3601)
+            # TASK-0011 (g) fix (EXP-0012 class): scoped to THIS test's own workspace —
+            # see the sibling test above for why an unscoped run is unsafe against a
+            # shared dev database.
             first = await run_blob_reconcile(
-                repo, store, orphan_age_seconds=3600, batch_limit=50, now=reconcile_now
+                repo, store, orphan_age_seconds=3600, batch_limit=50, now=reconcile_now, workspace_id=workspace_id
             )
             assert first[workspace_id].deleted == 1
 
             second = await run_blob_reconcile(
-                repo, store, orphan_age_seconds=3600, batch_limit=50, now=reconcile_now
+                repo, store, orphan_age_seconds=3600, batch_limit=50, now=reconcile_now, workspace_id=workspace_id
             )
             assert second == {}, "the second run must touch nothing — no workspace should appear at all"
 
@@ -302,12 +316,16 @@ def test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_n
 
             # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating
             # -- see the sibling tests above for why.
+            # TASK-0011 (g) fix (EXP-0012 class): scoped to THIS test's own workspace —
+            # see the sibling tests above for why an unscoped run is unsafe against a
+            # shared dev database.
             counts_by_workspace = await run_blob_reconcile(
                 repo,
                 store,
                 orphan_age_seconds=3600,
                 batch_limit=50,
                 now=blob.created_at + timedelta(seconds=3601),
+                workspace_id=workspace_id,
             )
             assert counts_by_workspace[workspace_id].deleted == 1
 
