@@ -6,6 +6,7 @@ import {
   activeVersionIndicator,
   describeJobStatus,
   describeSourceStatus,
+  describeSourceType,
   isJobTerminal,
   needsTraining,
   shouldRefreshOnJobUpdate,
@@ -152,7 +153,7 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
         >
           {statusLabel}
         </span>
-        <span className="source-card__type">{source.source_type === "text" ? "Text" : "Q&A"}</span>
+        <span className="source-card__type">{describeSourceType(source.source_type)}</span>
         <span className="source-card__title" data-testid="source-title">
           {source.title}
         </span>

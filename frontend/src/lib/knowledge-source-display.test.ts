@@ -5,6 +5,7 @@ import {
   describeJobStatus,
   describeScan,
   describeSourceStatus,
+  describeSourceType,
   describeVersionRole,
   formatBytes,
   isJobTerminal,
@@ -57,6 +58,18 @@ describe("describeSourceStatus", () => {
     expect(describeSourceStatus("active")).toEqual({ label: "Active", tone: "success" });
     expect(describeSourceStatus("failed")).toEqual({ label: "Failed", tone: "danger" });
     expect(describeSourceStatus("disabled")).toEqual({ label: "Disabled", tone: "neutral" });
+  });
+});
+
+// TASK-0013: SourceCard's type badge predated "file" (TASK-0011 §12.1) and used a two-way
+// ternary that mislabelled a file source as "Q&A" — caught by opening the page in a browser
+// with an uploaded file source (EXP-0002). Pinned here so a future source_type addition fails
+// this test instead of silently mislabelling again.
+describe("describeSourceType", () => {
+  it("labels each source_type distinctly", () => {
+    expect(describeSourceType("text")).toBe("Text");
+    expect(describeSourceType("qa")).toBe("Q&A");
+    expect(describeSourceType("file")).toBe("File");
   });
 });
 

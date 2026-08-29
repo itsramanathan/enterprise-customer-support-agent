@@ -5,6 +5,7 @@ import {
   IngestionJobStatus,
   KnowledgeSource,
   KnowledgeSourceStatus,
+  KnowledgeSourceType,
   ScanStatus,
 } from "./types";
 
@@ -26,6 +27,22 @@ const STATUS_DISPLAY: Record<KnowledgeSourceStatus, { label: string; tone: Statu
 
 export function describeSourceStatus(status: KnowledgeSourceStatus): { label: string; tone: StatusTone } {
   return STATUS_DISPLAY[status];
+}
+
+// TASK-0013: SourceCard's type badge predated the "file" source_type (TASK-0011 §12.1) and
+// used a two-way `=== "text" ? "Text" : "Q&A"` ternary that silently mislabelled a file source
+// as "Q&A" — caught by opening the Data sources page in a browser with an uploaded file source
+// (EXP-0002: green gates are not evidence). Explicit Record lookup, same rule as
+// STATUS_DISPLAY/SCAN_BADGE: a future source_type addition fails a lookup instead of silently
+// mislabelling.
+const SOURCE_TYPE_WORD: Record<KnowledgeSourceType, string> = {
+  text: "Text",
+  qa: "Q&A",
+  file: "File",
+};
+
+export function describeSourceType(sourceType: KnowledgeSourceType): string {
+  return SOURCE_TYPE_WORD[sourceType];
 }
 
 /** Short, human-checkable form of a content_sha256 for the sources list/detail view. */
