@@ -1,0 +1,68 @@
+task: TASK-0013
+subtasks:
+- id: "0013.1"
+  title: "Backend preview route GET /sources/{sid}/preview?which=latest|active"
+  owned_paths: [src/enterprise_support_agent/api/routes/knowledge_sources.py, src/enterprise_support_agent/api/repository.py, src/enterprise_support_agent/adapters/, tests/api/test_knowledge_preview.py, docs/specs/phase2-contracts.md]
+  brief: .harness/briefs/TASK-0013.1.md
+  agent: null
+  model: opus
+  status: planned
+  commits: []
+  proof: [tests/api/test_knowledge_preview.py]
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0013.2"
+  title: "Frontend file rows: name/size/type, scan badge, latest-vs-active labels, filters, translated errors"
+  owned_paths: [frontend/src/app/(dashboard)/agents/[agentId]/build/knowledge/, frontend/src/lib/knowledge/]
+  brief: .harness/briefs/TASK-0013.2.md
+  agent: null
+  model: sonnet
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0013.3"
+  title: "Frontend upload control (drag/drop + input, keyboard) + new-version upload + download"
+  owned_paths: [frontend/src/components/knowledge/upload/]
+  brief: .harness/briefs/TASK-0013.3.md
+  agent: null
+  model: sonnet
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0013.4"
+  title: "Storage bar (agent) + Settings › Storage card (workspace, admin/owner)"
+  owned_paths: [frontend/src/components/knowledge/storage/, frontend/src/app/(dashboard)/settings/storage/]
+  brief: .harness/briefs/TASK-0013.4.md
+  agent: null
+  model: sonnet
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0013.5"
+  title: "Headed Playwright proofs at 1280/390 with screenshots + accessibility checks"
+  owned_paths: [e2e/tests/file-journey.spec.ts]
+  brief: .harness/briefs/TASK-0013.5.md
+  agent: null
+  model: sonnet
+  status: planned
+  commits: []
+  proof: [e2e/tests/file-journey.spec.ts]
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0013.6"
+  title: "Endgame: risk/analysis records, retrieve, gates, review, reconcile; re-gate the 11 stale tasks"
+  owned_paths: [.harness/tasks/TASK-0013.yaml, .harness/tasks/TASK-0013.risk.yaml, .harness/tasks/TASK-0013.analysis.yaml]
+  brief: null
+  agent: fable-5 orchestrator
+  model: fable
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
