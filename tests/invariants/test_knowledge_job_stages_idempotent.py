@@ -21,25 +21,48 @@ product code exercises "the SQL text contains X" any other way):
    `tests/api/test_ingestion_worker.py` (`@pytest.mark.infra`, TASK-0010
    group (b)); this file is the static companion, not a duplicate of it.
 
-2. `activate_version`'s job-success UPDATE, `mark_job_failed`, and
-   `heartbeat_job` each carry a `lease_owner = ... AND status =
+2. `activate_version`'s job-success UPDATE, `mark_job_failed`,
+   `heartbeat_job`, and — TASK-0011 group (d), contracts §12.4 —
+   `mark_job_succeeded` each carry a `lease_owner = ... AND status =
    'running'` guard somewhere in their body — either directly on the
    UPDATE they perform, or on a `SELECT ... FOR UPDATE` that gates
    whether the UPDATE runs at all within the same transaction
    (`mark_job_failed`'s shape). Either shape closes the same defect: a
    write from a lease-losing caller can never land after a recovering
-   claimant has taken over the row.
+   claimant has taken over the row. `mark_job_succeeded` is the
+   `blob_reconcile` kind's own job-success write (`activate_version`
+   remains the only success path for `train`).
+
+3. TASK-0011 group (d): the reconciler's own per-row writes
+   (`mark_blob_deleted_and_release`, `mark_blob_orphaned`) each re-check
+   the blob's `state` before writing — either a `SELECT ... FOR UPDATE`
+   whose result gates the write (`mark_blob_deleted_and_release`'s
+   shape), or a single-statement compare-and-swap `UPDATE ... WHERE
+   state = '<expected>'` (`mark_blob_orphaned`'s shape) — the same
+   defect class §12.4's stage docstring names: "tolerate a row that
+   already changed state between the list read and the mark write ...
+   treating the repository's `False` return as 'already handled'".
 """
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_PATH = REPO_ROOT / "src" / "enterprise_support_agent" / "api" / "repository.py"
 
 _STAGE_WRITE_METHODS = ("stage_chunks", "copy_chunks")
-_LEASE_GUARDED_METHODS = ("activate_version", "mark_job_failed", "heartbeat_job")
+# TASK-0011 group (d): mark_job_succeeded joins the lease-guarded set —
+# blob_reconcile's own job-success write (contracts §12.4).
+_LEASE_GUARDED_METHODS = ("activate_version", "mark_job_failed", "heartbeat_job", "mark_job_succeeded")
+# TASK-0011 group (d): the reconciler's per-row state re-check methods —
+# a DIFFERENT guard shape than _LEASE_GUARDED_METHODS above (no
+# lease_owner column on knowledge_blobs at all; the re-check is over the
+# blob's own `state`, either via a gating SELECT ... FOR UPDATE or a
+# single-statement WHERE-clause compare-and-swap), so checked separately
+# below rather than folded into the lease-owner helper.
+_STATE_RECHECKED_BLOB_METHODS = ("mark_blob_deleted_and_release", "mark_blob_orphaned")
 
 
 def _string_literals(node: ast.AST) -> list[str]:
@@ -155,3 +178,71 @@ def test_a_method_missing_the_lease_owner_guard_is_detected_red() -> None:
     literals = _string_literals(_method(tree, "_Fixture", "mark_job_failed"))
     assert literals, "fixture must actually contain a SQL literal for this test to mean anything"
     assert not _has_lease_owner_running_guard(literals)
+
+
+# --- (3) reconciler per-row writes re-check the blob's own state ------------
+#
+# TASK-0011 group (d), contracts §12.4: `knowledge_blobs` carries no
+# lease_owner column (it isn't a job-lease shape at all — see migration
+# 0009's own docstring: "carries no immutability/transition trigger ...
+# a blob's ... state ... columns are written progressively"), so the
+# guard these two methods need is a re-check of the row's own `state`
+# rather than a lease. Either shape closes the race the reconciler
+# stages' own docstring names: a row that changed state between the
+# list read and the mark write is "already handled", not clobbered.
+
+_FOR_UPDATE_RE = re.compile(r"FOR\s+UPDATE", re.IGNORECASE)
+_STATE_WHERE_CAS_RE = re.compile(r"WHERE\b.*\bstate\s*=\s*'", re.IGNORECASE | re.DOTALL)
+
+
+def _has_state_recheck_guard(literals: list[str]) -> bool:
+    """True if any literal in the method either (a) contains a `FOR
+    UPDATE` clause — a gating `SELECT ... FOR UPDATE` whose result the
+    method branches on before writing (`mark_blob_deleted_and_release`'s
+    shape) — or (b) is a single-statement compare-and-swap: a `WHERE`
+    clause that also tests `state = '<value>'` in the same string
+    (`mark_blob_orphaned`'s `UPDATE ... WHERE id = $1 AND state =
+    'finalized'` shape)."""
+    return any(_FOR_UPDATE_RE.search(lit) or _STATE_WHERE_CAS_RE.search(lit) for lit in literals)
+
+
+def test_state_rechecked_blob_methods_are_discovered_and_non_empty() -> None:
+    """structural-only, non-vacuity guard — same reasoning as
+    test_stage_write_methods_are_discovered_and_non_empty above."""
+    tree = _repo_tree()
+    for name in _STATE_RECHECKED_BLOB_METHODS:
+        literals = _string_literals(_method(tree, "AsyncpgWorkspaceAgentRepository", name))
+        assert literals, f"{name} has no string-literal SQL at HEAD — discovery would be vacuous"
+
+
+def test_reconciler_per_row_writes_recheck_blob_state_before_writing() -> None:
+    """structural-only: universal-invariant AST scan, same class as
+    test_post_claim_writes_are_guarded_by_lease_owner_and_running_status
+    above — the sibling guard shape for a table with no lease column."""
+    tree = _repo_tree()
+    violations = []
+    for name in _STATE_RECHECKED_BLOB_METHODS:
+        literals = _string_literals(_method(tree, "AsyncpgWorkspaceAgentRepository", name))
+        if not _has_state_recheck_guard(literals):
+            violations.append(name)
+    assert not violations, (
+        f"{violations}: every reconciler per-row write must re-check knowledge_blobs.state before "
+        "writing — either a gating SELECT ... FOR UPDATE, or a single-statement UPDATE ... WHERE "
+        "state = '<expected>' compare-and-swap — otherwise a row that already changed state between "
+        "the list read and the mark write could be double-counted or clobbered"
+    )
+
+
+def test_a_state_recheck_method_missing_the_guard_is_detected_red() -> None:
+    """RED-case fixture — a synthetic method, never the real repository."""
+    source = (
+        "class _Fixture:\n"
+        "    async def mark_blob_orphaned(self, connection, blob_id):\n"
+        "        await connection.execute(\n"
+        "            \"UPDATE knowledge_blobs SET state = 'orphaned' WHERE id = $1\", blob_id\n"
+        "        )\n"
+    )
+    tree = ast.parse(source)
+    literals = _string_literals(_method(tree, "_Fixture", "mark_blob_orphaned"))
+    assert literals, "fixture must actually contain a SQL literal for this test to mean anything"
+    assert not _has_state_recheck_guard(literals)
