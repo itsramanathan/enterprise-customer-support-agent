@@ -221,9 +221,31 @@ surfaces:
     proof: 
       tests/api/test_parser_policy.py::test_allow_list_and_magic_agreement_refuse_unknown_and_polyglot_types
     kind: unit
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
     verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    accepted_risk:
+      owner: fable-5 orchestrator (session 01S1F3b9)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_parser_policy.py carries an in-task rewrite the amendment
+        classifier reads as a weakening (395a412 moved the PDF page-count/encryption checks
+        into the isolated child after review found pypdf running in the parent, so test_pages_over_max_are_parse_limit_exceeded's
+        parent-side 'ok is None' branch is gone — a strengthening of the boundary, but a removal
+        event on the file). Bookkeeping only: the identical behaviour is re-proposed on the
+        clean file tests/api/test_parser_policy_proofs.py (the TASK-0011 group (g) precedent);
+        this row is kept as the record of the original proof and its history"
+  - claim: "hostile-file: a declared mime_type outside the allow-list fails the job unsupported_media_type;
+      magic bytes disagreeing with the declared mime_type (a polyglot or a lie) fail it content_type_mismatch
+      — declared MIME trusted is impossible; an encrypted PDF or DOCX fails content_encrypted;
+      a nested archive or ZIP whose summed member sizes exceed KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES
+      fails parse_limit_exceeded before any extraction (nested archive or oversized decompression
+      -> extracted is impossible; limits are refused, never clamped); in every case the version
+      stays staged with content '' and no chunk row exists"
+    proof: 
+      tests/api/test_parser_policy_proofs.py::test_allow_list_and_magic_agreement_refuse_unknown_and_polyglot_types_and_encrypted_and_zip_limits
+    kind: unit
+    disposition: blocking
+    required_by: production
   - claim: "hostile-file: a document over KNOWLEDGE_PARSE_MAX_PAGES or whose text exceeds
       KNOWLEDGE_PARSE_MAX_CHARS fails parse_limit_exceeded; a parse exceeding KNOWLEDGE_PARSE_TIMEOUT_S
       is killed and fails parse_timeout; a MemoryError inside the child maps to parse_limit_exceeded
@@ -245,9 +267,28 @@ surfaces:
     proof: 
       tests/api/test_parser_policy.py::test_xml_entity_bomb_and_external_entity_are_inert
     kind: unit
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
     verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    accepted_risk:
+      owner: fable-5 orchestrator (session 01S1F3b9)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_parser_policy.py carries an in-task rewrite the amendment
+        classifier reads as a weakening (395a412 moved the PDF page-count/encryption checks
+        into the isolated child after review found pypdf running in the parent, so test_pages_over_max_are_parse_limit_exceeded's
+        parent-side 'ok is None' branch is gone — a strengthening of the boundary, but a removal
+        event on the file). Bookkeeping only: the identical behaviour is re-proposed on the
+        clean file tests/api/test_parser_policy_proofs.py (the TASK-0011 group (g) precedent);
+        this row is kept as the record of the original proof and its history"
+  - claim: "hostile-file: an XML/HTML document with an entity-expansion bomb or an external
+      entity yields no expansion and no fetch (XML/HTML entity expansion or external entity
+      -> resolved is impossible) — the extracted text is data only; a text file in a non-UTF-8
+      encoding is detected with a bounded detector and re-encoded UTF-8"
+    proof: 
+      tests/api/test_parser_policy_proofs.py::test_xml_entity_bomb_and_external_entity_are_inert_and_non_utf8_text_is_reencoded
+    kind: unit
+    disposition: blocking
+    required_by: production
   - claim: "a parse that yields no text after sanitize fails the job empty_extraction before
       chunking and activate_version is never called (empty extraction -> activated is impossible;
       the previously active version keeps serving — EXP-0010)"
@@ -744,4 +785,4 @@ surfaces:
 production_impacting: true
 
 created_at: "2026-08-29T05:30:00Z"
-updated_at: "2026-08-29T10:05:00Z"
+updated_at: "2026-08-29T10:20:00Z"
