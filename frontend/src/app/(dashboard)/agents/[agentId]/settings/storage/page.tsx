@@ -17,14 +17,15 @@ export default async function SettingsStoragePage() {
     return <ErrorState error={error} />;
   }
 
+  // `percentLabel`/`fraction` come from the same `describeStorage` call, so the bar's fill
+  // and the "unavailable"/"<1%" text next to it can never disagree at the extremes — there is
+  // no second, separately-formatted read of `quota_bytes` in this file to drift out of sync.
   const { usedLabel, finalizedLabel, percentLabel, fraction } = describeStorage(summary);
 
   return (
     <div className="storage-card">
       <div className="storage-bar">
-        <span>
-          {percentLabel} of {formatBytes(summary.quota_bytes)} used
-        </span>
+        <span>{percentLabel} used</span>
         <div className="storage-bar__track">
           <div className="storage-bar__fill" style={{ width: `${fraction * 100}%` }} />
         </div>
@@ -44,13 +45,19 @@ export default async function SettingsStoragePage() {
           </tr>
         </thead>
         <tbody>
-          {summary.by_agent.map((agent) => (
-            <tr key={agent.agent_id}>
-              <td>{agent.agent_id}</td>
-              <td>{formatBytes(agent.finalized_bytes)}</td>
-              <td>{agent.version_count}</td>
+          {summary.by_agent.length === 0 ? (
+            <tr>
+              <td colSpan={3}>No agents with stored files in this workspace yet.</td>
             </tr>
-          ))}
+          ) : (
+            summary.by_agent.map((agent) => (
+              <tr key={agent.agent_id}>
+                <td>{agent.agent_id}</td>
+                <td>{formatBytes(agent.finalized_bytes)}</td>
+                <td>{agent.version_count}</td>
+              </tr>
+            ))
+          )}
         </tbody>
       </table>
     </div>
