@@ -19,6 +19,22 @@ describe("usedFraction", () => {
   it("returns 0 for a zero-byte workspace, not NaN", () => {
     expect(usedFraction(0, 1024)).toBe(0);
   });
+
+  it("returns 0 for a NaN quota rather than NaN", () => {
+    expect(usedFraction(512, NaN)).toBe(0);
+  });
+
+  it("returns 0 for an Infinity used_bytes rather than Infinity", () => {
+    expect(usedFraction(Infinity, 1024)).toBe(0);
+  });
+
+  it("returns 0 for a negative used_bytes rather than a negative fraction", () => {
+    expect(usedFraction(-500, 1024)).toBe(0);
+  });
+
+  it("returns 0 for a negative quota_bytes", () => {
+    expect(usedFraction(512, -1024)).toBe(0);
+  });
 });
 
 describe("describeStorage", () => {
@@ -34,6 +50,25 @@ describe("describeStorage", () => {
     expect(result.usedLabel).toContain("1.0 KB");
     expect(result.usedLabel).toContain("1.0 MB");
   });
+
+  it("labels quota_bytes 0 as unavailable rather than 0 B, and percent as unavailable", () => {
+    const result = describeStorage({ used_bytes: 512, quota_bytes: 0, finalized_bytes: 0 });
+    expect(result.usedLabel).toContain("unavailable");
+    expect(result.percentLabel).toBe("unavailable");
+  });
+
+  it("never emits NaN or a negative byte figure for a non-finite or negative input", () => {
+    const result = describeStorage({ used_bytes: NaN, quota_bytes: Infinity, finalized_bytes: -500 });
+    expect(result.usedLabel).not.toMatch(/NaN/);
+    expect(result.usedLabel).not.toMatch(/-\d/);
+    expect(result.finalizedLabel).not.toMatch(/-\d/);
+    expect(result.finalizedLabel).toContain("unavailable");
+  });
+
+  it("does not expose a dead quotaLabel field", () => {
+    const result = describeStorage({ used_bytes: 1024, quota_bytes: 4096, finalized_bytes: 512 });
+    expect(result).not.toHaveProperty("quotaLabel");
+  });
 });
 
 describe("formatPercent", () => {
@@ -41,7 +76,19 @@ describe("formatPercent", () => {
     expect(formatPercent(0.5)).toBe("50%");
   });
 
-  it("renders 0.006 as 1%, never 0%, for a non-empty workspace", () => {
-    expect(formatPercent(0.006)).toBe("1%");
+  it("renders 0.006 as <1%, never 0%, for a non-empty workspace", () => {
+    expect(formatPercent(0.006)).toBe("<1%");
+  });
+
+  it("renders NaN as unavailable, never NaN%", () => {
+    expect(formatPercent(NaN)).toBe("unavailable");
+  });
+
+  it("renders a negative fraction as unavailable", () => {
+    expect(formatPercent(-0.5)).toBe("unavailable");
+  });
+
+  it("renders Infinity as unavailable", () => {
+    expect(formatPercent(Infinity)).toBe("unavailable");
   });
 });
