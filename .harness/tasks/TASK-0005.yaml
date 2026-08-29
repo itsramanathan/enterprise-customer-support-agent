@@ -162,10 +162,10 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: ee14068c21769eedeb883cd3cb3aab427be5ca6d
+    head_sha: c975136ada6e1e272a565c5fb7bc78da46c8df18
     tree_clean: true
     command: review.py TASK-0005 --verdict pass --range 
-      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..ee14068c21769eedeb883cd3cb3aab427be5ca6d
+      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..c975136ada6e1e272a565c5fb7bc78da46c8df18
       --reviewer reviewer-fable
     evidence: 'Re-verdict after TASK-0012 secure file processing (2026-08-29): 1410 pytest
       (2 skipped: pre-existing + infra-gated memory ceiling), mypy clean, 99 vitest, e2e 45/45
@@ -174,10 +174,10 @@ gates:
       its parent in a scratchpad worktree and inspected every diff (see TASK-0012.yaml group
       notes); reviewer != implementer (sonnet t12-a..g).'
     evidence_digest: e1c93a78a2c940cdd9f5b988f1fb24baa6200674a49d66dcd66ba20a3b1c602f
-    diff_sha256: 987012fb9fd9f54d7fac8cd39345cae1ab0b756b94aade75d08cf28d78669d20
+    diff_sha256: d235c689d18b998e527cb44800bea4e0586f6931dc08b3602325b3942df83eac
     reviewer: reviewer-fable
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-29T09:10:52.436190+00:00'
+    ran_at: '2026-08-29T09:20:07.321685+00:00'
   browser_qa:
     status: pass
     base_sha: 7adf4e18b47d5d600dbec020261ef7a877839eb3
@@ -334,7 +334,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-29T09:10:52.436190+00:00'
+updated_at: '2026-08-29T09:20:07.321685+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
