@@ -888,9 +888,10 @@ under `src/`; a static invariant pins it (13.7). `record_scan_result`
       ParseError(kind: _Kind, detail: int)      -- frozen; no message text
 
 - **Isolation.** One child per call from a `multiprocessing` **spawn**
-  context (never fork); `resource.setrlimit(RLIMIT_AS, memory_mb)` and
-  `setrlimit(RLIMIT_CPU, timeout_s)` applied in the child **before** any
-  parser library import; the parent joins with `timeout_s` wall-clock,
+  context (never fork); `resource.setrlimit(RLIMIT_AS, memory_mb)` (falling
+  back to `RLIMIT_DATA`) and `setrlimit(RLIMIT_CPU, timeout_s)` applied in
+  the child **before** any parser library import; the parent joins with
+  `timeout_s` wall-clock,
   then kills and reaps (also on the caller's cancellation); the parent
   reads at most `max_chars` from the pipe. The child receives bytes, the
   MIME type and the numeric limits — never a blob key, a `BlobStore`, a
@@ -1020,6 +1021,20 @@ next request is refused).
     KNOWLEDGE_PARSE_TIMEOUT_S                positive; < KNOWLEDGE_JOB_LEASE_SECONDS (default 30; in-task revision
                                              2026-08-29: the plan's 60 is not strictly below the 60 s lease default)
     KNOWLEDGE_PARSE_MEMORY_MB                positive (default 512)
+    KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT       rlimit | none (default rlimit; `none` REFUSED outside development|test,
+                                             no escape hatch). In-task revision 2026-08-29 — memory enforcement
+                                             policy: Darwin/arm64 refuses RLIMIT_AS and RLIMIT_DATA in a fresh
+                                             process (`ValueError: current limit exceeds maximum limit`), so the
+                                             reference dev host cannot install a memory ceiling at all. Under
+                                             `rlimit` the child installs RLIMIT_AS, falls back to RLIMIT_DATA, and
+                                             fails closed (ParseError internal, parser never runs) if neither
+                                             installs; the worker probes this ONCE at start
+                                             (`parser_sandbox.probe_memory_enforcement()`) and refuses to start
+                                             when the policy is `rlimit` and the probe fails. Under `none` only the
+                                             memory rlimit is skipped — RLIMIT_CPU and the wall-clock kill always
+                                             apply. `parse_in_child` takes `memory_enforcement` as a required
+                                             keyword parameter. ParseError(internal) carries a named `detail`
+                                             code (no ceiling / child crashed / no value / stream overrun).
     KNOWLEDGE_MALWARE_SCANNER                none | clamd (default none; none refused outside
                                              development|test unless the policy below is skip)
     KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY     refuse | skip (default refuse)

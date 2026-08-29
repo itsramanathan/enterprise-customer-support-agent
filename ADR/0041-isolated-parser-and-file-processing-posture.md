@@ -176,8 +176,25 @@ with a second reader.
   cost of a second `open_read` site inside the child; rejected for this
   phase and recorded.
 - **Negative**: `RLIMIT_AS` and `RLIMIT_CPU` are POSIX; the reference
-  deployment is Linux containers and macOS development. The sandbox
-  asserts the platform supports both and fails closed elsewhere.
+  deployment is Linux containers and macOS development. *In-task
+  revision 2026-08-29:* the original text ("asserts the platform supports
+  both and fails closed elsewhere") was written on the assumption that
+  macOS honours `RLIMIT_AS`; it does not — Darwin/arm64 refuses both
+  `RLIMIT_AS` and `RLIMIT_DATA` in a fresh process, so the dev host can
+  install no memory ceiling at all, and "fail closed elsewhere" would
+  have made every local parse fail and the developer-loop gate hollow.
+  The decision is an explicit **memory enforcement policy**
+  (`KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT = rlimit | none`, contracts
+  §13.7): `rlimit` is the default and the only value accepted outside
+  `development|test` (no escape hatch); the worker probes enforcement
+  once at start and refuses to run under `rlimit` on a host that cannot
+  install it; `none` skips the memory rlimit only — CPU seconds, the
+  wall-clock kill, the output cap and the decompression/page/char caps
+  always apply. The memory-ceiling proof is therefore an `infra` proof
+  on the Linux stack, while the MemoryError → `parse_limit_exceeded`
+  mapping is a unit proof everywhere. Same shape as the scanner's
+  `none`: a dev-only degradation that production configuration cannot
+  select.
 - **Negative**: a flagged active version keeps serving its chunks until
   an operator acts; only the raw bytes are withheld. Automatic
   deactivation would be a second write site for `active_version_id`
