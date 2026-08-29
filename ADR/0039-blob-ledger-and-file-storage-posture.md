@@ -84,7 +84,11 @@ start without a foundation that answers them.
    version would serve a chunkless version (EXP-0010). TASK-0012 must feed
    its parse result *into* finalize, never `UPDATE content` afterwards;
    this seam is the reason finalize takes the processing result as an
-   argument.
+   argument. *Superseded in part (2026-08-29, ADR 0041 / contracts §13):
+   parsing is a worker train stage per plan rev 2 §4, and `content` is
+   filled once from `''` by a trigger-guarded one-shot at a single
+   lease-guarded repository site. Finalize keeps its processing-result
+   argument with the identity result.*
 6. **Sanitize-before-persist is restated for every database row derived
    from content**, with the raw object as the one recorded exception.
    Filenames are normalised (NFC, control characters stripped, length

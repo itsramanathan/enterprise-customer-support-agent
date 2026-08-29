@@ -794,3 +794,262 @@ scheduler and CLI enqueue only (infra + static); download bytes identical,
 headers, roles, non-finalized 409, symlink refused (api + unit); storage
 scopes and roles (api); API-driven upload → list → download → quota refusal
 → cross-tenant 404 in a real browser session (headed and headless).
+
+## 13. Amendment (2026-08-29, TASK-0012): secure file processing
+
+*Plan mapping: `docs/phase2-remaining-plan.md` rev 2 §1 assigns this
+amendment the label "§10"; §12 above is TASK-0011's amendment by the same
+next-free-number rule, so this one is §13. ADR 0041 records the decision
+(0040 stays reserved for TASK-0014's SSRF kernel). Migration
+`0010_knowledge_scan_metadata`; `0009` is applied and immutable.*
+
+**Scope.** A file source becomes trainable: the worker's train job gains
+`scan → parse → sanitize` before `chunk` for `source_type = 'file'`;
+parsing runs in a resource-limited child process that returns text only;
+a MIME/magic/encryption/polyglot/encoding/XML policy runs before the
+child; malware scanning is a port whose result is state on the version
+row; a `rescan` job kind rewrites that state after a signature update;
+download refuses a flagged version. The upload UI and the scan-status UI
+are TASK-0013. Nothing in §1–§12 is edited; every change below is
+additive — with one recorded supersession: ADR 0039 §2.5's sentence "feed
+the parse result into finalize, never `UPDATE content` afterwards" is
+replaced by 13.2's one-shot (plan rev 2 §4 moved parsing off the request
+path after that sentence was written). §12.3 step 5's result stays the
+identity at upload time (`content = ''`, `scan_status = 'pending'`).
+
+### 13.1 Domain (migration `0010`)
+
+    SourceVersion (file version; two more NULLABLE columns, NULL for text|qa)
+      scan_signature_version  text         -- engine's signature/database version at scan time
+      scanned_at              timestamptz  -- when the recorded scan_status was written
+      -- scan_status, scan_engine, scan_signature_version, scanned_at are the FOUR
+      -- mutable columns of a version (12.1 named the first two). Everything
+      -- else stays frozen by the trigger, except 13.2's one-shot.
+
+    ingestion_jobs
+      kind CHECK widens to ('train','source_sync','agent_sync','blob_reconcile','rescan')
+      CHECK ck_ingestion_jobs_rescan_has_version (kind <> 'rescan' OR source_version_id IS NOT NULL)
+      -- a rescan row always names its source AND version, like train (0008's CHECK)
+
+- **Immutability trigger: one-shot allowance.** `0010` replaces
+  `knowledge_source_versions_guard()` again (the `0009`-edits-`0006`
+  precedent): `content` and `content_sha256` may change **together,
+  once** — only when `OLD.content = ''`, `NEW.content <> ''`,
+  `OLD.blob_id IS NOT NULL` and `OLD.status = 'staged'` (and
+  `NEW.status = OLD.status`). Every other change to either column, a
+  change on a `text|qa` version (`blob_id IS NULL`), a change on an
+  `active|superseded|failed` version, and a second change after the
+  one-shot are rejected exactly as before. `scan_signature_version` and
+  `scanned_at` join `scan_status`/`scan_engine` outside the frozen list.
+  `downgrade()` restores `0009`'s function body verbatim, drops the two
+  columns and the rescan CHECK, and restores `0009`'s `kind` CHECK — the
+  review recipe is `alembic downgrade 0009 → RED → upgrade head`;
+  `tests/harness/test_migration_immutability.py`'s MANIFEST pins `0010`.
+- **Kind-blind open-job index, recorded.** `0008`'s
+  `ux_ingestion_jobs_one_open_per_source` is `ON (source_id) WHERE status
+  IN ('queued','running')`. An open `train` and an open `rescan` on one
+  source are therefore mutually exclusive by construction; 13.5's route
+  answers `409` rather than superseding.
+- **`Source.file` JSON** gains `scan_engine`, `scan_signature_version`,
+  `scanned_at` (`null` until scanned). No other field changes.
+- **Train on a file source** (`POST …/train`, §6): §12.1's `409` is
+  **withdrawn**. A file source enqueues a `train` job exactly like
+  `text|qa`; only the job's stages differ (13.4). The chunkless-active
+  trap that `409` guarded (EXP-0010) is closed instead by 13.4's
+  `empty_extraction` failure.
+
+### 13.2 The one-shot content write
+
+    async def record_parse_result(
+        self, version_id, *, content: str, content_sha256: str,
+        job_id, lease_owner, now,
+    ) -> bool
+
+One statement, one transaction: `UPDATE knowledge_source_versions SET
+content = :content, content_sha256 = :sha WHERE id = :vid AND content =
+'' AND status = 'staged' AND blob_id IS NOT NULL AND EXISTS (SELECT 1 FROM
+ingestion_jobs WHERE id = :job_id AND lease_owner = :owner AND status =
+'running')`. `True` on one row, `False` on zero — the caller (13.4's
+parse stage) treats `False` as "already parsed by an earlier claimant"
+when the re-read row's `content <> ''`, and as a lost lease otherwise.
+`content` is the **sanitized** extracted text (`adapters/knowledge/
+sanitizer.py`, §1's rule) and `content_sha256` is over that text, so ADR
+0003's hash short-circuit in the chunk stage compares like with like. This
+is the **only** `UPDATE` of `knowledge_source_versions.content` anywhere
+under `src/`; a static invariant pins it (13.7). `record_scan_result`
+(same guard shape, no CAS) writes the four scan columns.
+
+### 13.3 Parser sandbox and policy
+
+    adapters/knowledge/parser_sandbox.py
+      parse_in_child(data: bytes, mime_type: str, *, timeout_s: int, memory_mb: int,
+                     max_chars: int, max_pages: int, max_decompressed_bytes: int)
+          -> str | ParseError
+      ParseError(kind: _Kind, detail: int)      -- frozen; no message text
+
+- **Isolation.** One child per call from a `multiprocessing` **spawn**
+  context (never fork); `resource.setrlimit(RLIMIT_AS, memory_mb)` and
+  `setrlimit(RLIMIT_CPU, timeout_s)` applied in the child **before** any
+  parser library import; the parent joins with `timeout_s` wall-clock,
+  then kills and reaps (also on the caller's cancellation); the parent
+  reads at most `max_chars` from the pipe. The child receives bytes, the
+  MIME type and the numeric limits — never a blob key, a `BlobStore`, a
+  DSN or `Settings`; it opens no network socket. Every limit is a required
+  keyword parameter with **no default**; the caller passes Settings. A
+  killed child is `ParseError(parse_timeout)`; an rlimit breach or an
+  over-cap output `parse_limit_exceeded`; a non-zero exit with no value
+  `internal`. `subprocess`, `multiprocessing` and `resource` are imported
+  **only** in this module under `adapters/knowledge/` and `api/`.
+- **Policy** (`parser_policy.py`, in the parent, before the child;
+  refuse, never clamp): declared `mime_type` ∈ allow-list `{text/plain,
+  text/markdown, text/csv, text/html, text/xml, application/xml,
+  application/json, application/pdf,
+  application/vnd.openxmlformats-officedocument.wordprocessingml.document,
+  application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,
+  application/zip}` else `unsupported_media_type`; magic bytes must agree
+  with the declared type (text types: no binary signature and decodable)
+  else `content_type_mismatch` (polyglots included); an encrypted PDF or
+  DOCX is `content_encrypted`; a ZIP's member sizes are summed against
+  `KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES` **before** any extraction and a
+  nested archive is refused — both `parse_limit_exceeded`; a PDF over
+  `KNOWLEDGE_PARSE_MAX_PAGES` is `parse_limit_exceeded`; text is decoded by
+  a bounded detector (UTF-8/UTF-16 BOMs, then a capped-sample heuristic)
+  and re-encoded UTF-8; HTML/XML are parsed with entity expansion disabled
+  and external entities forbidden (`defusedxml` or equivalent). Extracted
+  text is data only. Output over `KNOWLEDGE_PARSE_MAX_CHARS` is
+  `parse_limit_exceeded`.
+
+### 13.4 Train stages for a file source
+
+`ingestion_pipeline.run_claimed_job`, `kind = 'train'`, when the source
+is `file` (the ONE stage implementation — INV-KNOW-0002; `text|qa` paths
+are unchanged):
+
+1. **Load** the version; require its blob `finalized` (else
+   `blob_not_available`).
+2. **Read** — `adapters/knowledge/file_processing.py` is the second and
+   last `open_read` caller (INV-KNOW-0005's allowlist gains it in the same
+   group). It buffers at most `byte_size` bytes in worker memory and
+   rejects a longer stream (`internal`); this bounded buffering in the
+   worker is the recorded exception to the streaming posture. No
+   repository method receives `bytes`.
+3. **Scan** — `MalwareScanner.scan(data) -> ScanResult{status, engine,
+   signature_version}`; `record_scan_result` writes the four columns.
+   `flagged` → `mark_job_failed(malware_flagged)`, audit
+   `knowledge_source.scan_flagged {version_id, scan_engine,
+   scan_signature_version}`, **stop** (the parser never sees the bytes).
+   Engine unreachable → `scanner_unavailable` unless
+   `KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY = skip` (then `skipped`).
+4. **Parse** — if the row's `content <> ''` (a re-claim after an earlier
+   claimant parsed), skip to 6. Else policy (13.3), then
+   `parse_in_child(...)`; a `ParseError` → `mark_job_failed(kind)`.
+5. **Sanitize + write** — `sanitize(text)`; empty after sanitize →
+   `mark_job_failed(empty_extraction)` (a chunkless version is never
+   activated); else `record_parse_result` (13.2); `False` with
+   `content <> ''` on re-read → continue; `False` otherwise → lost lease,
+   stop writing (INV-KNOW-0003).
+6. **Chunk → embed → stage → activate** — the existing stages over the
+   re-read version's `content`; `activate_version`'s CAS is unchanged.
+
+Every failure above is one `mark_job_failed` through `translate` (§2.1;
+`tests/invariants/test_job_errors_are_translated.py`). The
+`IngestionFailureKind` closed set gains `malware_flagged`,
+`scanner_unavailable`, `parse_timeout`, `parse_limit_exceeded`,
+`content_encrypted`, `content_type_mismatch`, `unsupported_media_type`,
+`empty_extraction` — the plan's "`content_unprocessable: encrypted`" is
+rendered as the distinct kind `content_encrypted` so each persisted
+message is static per kind.
+
+### 13.5 Malware scanner port, adapters, rescan
+
+    class MalwareScanner(Protocol):
+        async def scan(self, data: bytes) -> ScanResult      # ScanResult(status: 'clean'|'flagged'|'skipped', engine: str, signature_version: str | None)
+
+Adapters: `malware_scanner_none.py` (returns `skipped`, engine `none`;
+`Settings` refuses `KNOWLEDGE_MALWARE_SCANNER = none` outside
+`development|test` unless `KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY = skip` is
+explicit) and `malware_scanner_clamd.py` (clamd `INSTREAM` over
+`KNOWLEDGE_CLAMD_HOST:KNOWLEDGE_CLAMD_PORT`, `VERSION` for the signature
+version; compose **profile `clamd`** adds the `clamav/clamav` service and
+its signature volume; the worker's `KNOWLEDGE_MALWARE_SCANNER = clamd`
+under that profile). Discovery (`tests/invariants/_discovery.py`
+`provider_adapters`) sees the port and both adapters structurally; neither
+is reachable from `create_app()` — the worker constructs the adapter.
+
+    POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan   admin+   202 IngestionJob
+
+Enqueue-only (INV-KNOW-0004's shape; the route module imports no stage
+code): one transaction inserts a `kind = 'rescan'` row (`source_id`,
+`source_version_id`, `requested_by` = the admin, `queue =
+KNOWLEDGE_JOB_QUEUE`, `attempt`/`max_attempts` as §11.1) and audits
+`knowledge_source.rescan_requested {version_id}`. `409 conflict` while any
+job is open for the source (13.1's kind-blind index; no supersession, no
+row). `404` for a version outside the source/agent/workspace or a non-file
+version, identical to a nonexistent agent. The worker runs a rescan as
+**steps 1–3 only** (`SUPPORTED_JOB_KINDS` gains `rescan`): the four scan
+columns are rewritten; `content`, `content_sha256`, `status` and chunks
+are untouched; success is `mark_job_succeeded` with audit
+`knowledge.rescan {version_id, scan_status}`. A rescan that flags an
+**active** version leaves it active (no automatic deactivation — that
+would be a second write site for `active_version_id`; deferred with that
+reason in ADR 0041) and audits `scan_flagged`; 13.6 withholds its bytes.
+
+### 13.6 Download of a flagged version
+
+`GET …/versions/{vid}/download` (§12.5) additionally refuses
+`scan_status = 'flagged'` with `409 blob_not_available`, in the same
+`FOR SHARE` transaction as the blob-state check and **before** any byte
+is read; it writes `knowledge_source.download_refused {version_id,
+reason_kind: malware_flagged}` instead of `knowledge_source.download`.
+`pending|clean|skipped` download exactly as §12.5 — §12.9's download
+proofs are unchanged. A download whose read committed before a rescan
+flagged the version streams to completion (recorded accepted race; the
+next request is refused).
+
+### 13.7 Settings (`api/config.py`; documented in `.env.example`)
+
+    KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES   positive (default 209715200 = 200 MiB)
+    KNOWLEDGE_PARSE_MAX_PAGES                positive (default 500)
+    KNOWLEDGE_PARSE_MAX_CHARS                positive; <= KNOWLEDGE_MAX_CONTENT_CHARS (default 2000000)
+    KNOWLEDGE_PARSE_TIMEOUT_S                positive; < KNOWLEDGE_JOB_LEASE_SECONDS (default 60)
+    KNOWLEDGE_PARSE_MEMORY_MB                positive (default 512)
+    KNOWLEDGE_MALWARE_SCANNER                none | clamd (default none; none refused outside
+                                             development|test unless the policy below is skip)
+    KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY     refuse | skip (default refuse)
+    KNOWLEDGE_CLAMD_HOST / KNOWLEDGE_CLAMD_PORT  non-empty / positive (defaults clamd / 3310); read only when the scanner is clamd
+
+Defaults live in `api/config.py`'s docstring and `.env.example`, never as a
+literal at a call site; the drift test pins them. Parser libraries
+(`pypdf`, `python-docx`, `openpyxl`, `defusedxml`, `beautifulsoup4`) join
+`[project.dependencies]`; they are imported **only inside the child's
+entry point** (13.3).
+
+### 13.8 Proofs this amendment binds
+
+Editor 202 on train for a file source, viewer 403, non-member 404, no
+cookie 401 (api); the worker's stages populate content once, scan columns,
+chunks and activation on a real upload (infra); policy refusals —
+allow-list, magic mismatch/polyglot, encrypted PDF/DOCX, nested archive and
+over-cap decompression, pages, chars — each a translated kind with the
+version still staged (unit); timeout kill, memory rlimit, crashed child →
+`ParseError` only, parent survives, no orphaned pid (unit); XML entity
+bomb / external entity inert; encoding re-coded (unit); empty extraction
+fails before activation (api); scanner before parser, flagged never parsed,
+`scan_flagged` audited, `none` → `skipped` (api); clamd clean/flagged with
+signature version, unreachable → `scanner_unavailable` or `skipped` by
+policy (infra); API process imports no sandbox/processing module;
+`subprocess|multiprocessing|resource` only in `parser_sandbox.py` (static);
+`open_read` allowlist = download route + `file_processing.py`; no
+`bytes`-typed repository parameter; parser output crosses `sanitize` before
+the write (static); trigger one-shot: `'' → text` once on a staged file
+version, rejected twice / on `text|qa` / on active (infra);
+`record_parse_result` is the only `content` UPDATE site and is CAS-shaped
+(static); lease-guarded scan/parse writes and re-claim convergence (infra);
+train‖rescan mutual exclusion 409 and rescan 202/403/404/audit (api); rescan
+rewrites scan columns only, flagged active stays active (infra); download
+of a flagged version 409 with `download_refused`, others unchanged (api);
+Settings refusals and the drift test (unit); browser: API-driven upload of
+text and PDF fixtures → Train → file block shows scan status → preview
+returns extracted chunk text; malicious/oversized/encrypted fixtures end in
+a failed job with the translated kind and no preview chunks (headless via
+INV-QA-0002's exact command, and headed).
