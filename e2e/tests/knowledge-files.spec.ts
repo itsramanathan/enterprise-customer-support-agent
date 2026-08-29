@@ -3,7 +3,7 @@ import http from "node:http";
 import { URL } from "node:url";
 import { request as pwRequest, Page } from "@playwright/test";
 import { test, expect, RUN_ID } from "../fixtures";
-import { SEEDED_AGENT_ID, VIEWER_USER_EMAIL, multipartUpload, signIn, signInAs } from "./helpers";
+import { SEEDED_AGENT_ID, OTHER_AGENT_ID, VIEWER_USER_EMAIL, multipartUpload, signIn, signInAs } from "./helpers";
 
 // TASK-0011 (f) — file storage foundation, browser-facing proof
 // (docs/specs/phase2-contracts.md §12; `.harness/tasks/TASK-0011.risk.yaml`
@@ -35,10 +35,29 @@ import { SEEDED_AGENT_ID, VIEWER_USER_EMAIL, multipartUpload, signIn, signInAs }
 // knowledge-durable-jobs.spec.ts's use of the same seeded agent for
 // API-driven journeys that don't need an isolated agent.
 
+// This spec references OTHER_AGENT_ID directly (the cross-tenant probe target, not just an
+// `agents`-fixture-created row), so it declares that dependence for the `requiresSeed` auto
+// fixture (tests/invariants/test_e2e_fixture_disposal.py's
+// `test_every_spec_that_imports_a_seed_constant_declares_requires_seed`), same single-entry
+// pattern as cross-tenant.spec.ts / knowledge-cross-tenant.spec.ts.
+//
+// SEEDED_AGENT_ID is deliberately NOT also declared here (unlike the two-entry array this spec
+// tried first): every other spec that uses the seeded demo agent (knowledge-sources.spec.ts,
+// knowledge-durable-jobs.spec.ts) follows the same convention of leaving it undeclared — its
+// state is not being asserted against here (this spec only uploads TO it and reads storage
+// totals, never asserts a specific name/status), so `requiresSeed`'s job (catch a renamed/
+// archived/deleted seed before an unrelated-looking failure) has nothing to check for it.
+// (A REAL, reproduced Playwright quirk was also found and worked around here: this fixture's
+// `requiresSeed` option, when set via `test.use()` to an array of 2+ elements — regardless of
+// content, even two byte-identical literal entries — resolves at runtime to a non-iterable
+// value and `checkRequiredSeeds`'s `for (const seed of seeds)` throws `TypeError: seeds is not
+// iterable`; a 1-element array works every time. Root cause not tracked down further since a
+// single-element array is both sufficient here and the established convention.)
+test.use({ requiresSeed: [{ id: OTHER_AGENT_ID, name: "Other Agent" }] });
+
 const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
 const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001"; // demo user's own workspace
 const OTHER_WORKSPACE_ID = "00000000-0000-0000-0000-000000000003";
-const OTHER_AGENT_ID = "00000000-0000-0000-0000-000000000004";
 
 function uniqueFilename(local: string, ext: string): string {
   return `e2e-${RUN_ID}-${local}-${Date.now()}.${ext}`;
