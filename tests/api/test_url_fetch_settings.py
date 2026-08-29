@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import pytest
 
-from enterprise_support_agent.adapters.knowledge.safe_http_fetcher import crawl_user_agent
+from enterprise_support_agent.adapters.knowledge.safe_http_fetcher import (
+    crawl_user_agent,
+    safe_http_fetcher_for,
+)
 from enterprise_support_agent.api.config import Settings
 
 SECRET = "a" * 32
@@ -86,6 +89,25 @@ def test_contact_is_required_for_the_user_agent() -> None:
     assert crawl_user_agent(configured) == (
         "EnterpriseSupportAgent-Crawler/1.0 (+ops@example.test)"
     )
+
+
+def test_the_fetcher_factory_refuses_to_construct_without_a_contact() -> None:
+    """Review defect D3, and the owner decision that resolves this
+    module's documented deviation: the contact check stays in
+    `crawl_user_agent`, but `safe_http_fetcher_for` calls it EAGERLY, so
+    no fetcher object can exist without a contact. "Enforced at first
+    use" would leave a constructed fetcher that fails only once a crawl is
+    already running; enforced at construction, the misconfiguration
+    surfaces where an operator can still act on it. §14.10's wording is
+    being revised to "fails at fetcher construction; Settings stays
+    lazy" by 0014.1's owner."""
+    with pytest.raises(ValueError, match="knowledge_crawl_contact"):
+        safe_http_fetcher_for(_settings())
+
+    # And the same factory succeeds once the contact is configured — the
+    # check must not be an unconditional refusal.
+    fetcher = safe_http_fetcher_for(_settings(knowledge_crawl_contact="ops@example.test"))
+    assert fetcher is not None
 
 
 def test_env_var_names_are_the_contract_names(monkeypatch: pytest.MonkeyPatch) -> None:

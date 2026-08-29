@@ -169,8 +169,53 @@ def test_no_module_under_src_opens_an_outbound_socket_outside_the_connector(
         "    return await asyncio.open_connection(host, port)\n",
         encoding="utf-8",
     )
-    fixture_sites = _egress_sites(fixture_root)
-    assert fixture_sites == {"adapters/knowledge/rogue_crawler.py": {"open_connection"}}, (
-        f"the detector must flag a synthetic second egress path, got {fixture_sites}"
+    # Review defect D2: the standard library's OTHER front door. A module
+    # reaching the network through `urllib.request` imports no socket and
+    # calls none of the three asyncio/socket entry points, so the original
+    # detector waved it straight through — and `urlopen` follows redirects
+    # and honours proxy env by default, which is every §14.3/§14.4 rule at
+    # once. `urllib.parse` stays allowed: it is pure string work, and
+    # `canonical.py` uses it.
+    rogue_urllib = fixture_root / "adapters" / "knowledge" / "rogue_urllib.py"
+    rogue_urllib.write_text(
+        "import urllib.parse\nimport urllib.request\n\n"
+        "def fetch(url):\n"
+        "    return urllib.request.urlopen(urllib.parse.quote(url)).read()\n",
+        encoding="utf-8",
     )
-    assert "adapters/knowledge/rogue_crawler.py" not in _KERNEL_EGRESS | _LEGACY_EXEMPT
+    rogue_from = fixture_root / "adapters" / "knowledge" / "rogue_from_import.py"
+    rogue_from.write_text(
+        "from urllib.request import Request, urlopen\n\n"
+        "def fetch(url):\n"
+        "    return urlopen(Request(url)).read()\n",
+        encoding="utf-8",
+    )
+    fixture_sites = _egress_sites(fixture_root)
+    assert set(fixture_sites) == {
+        "adapters/knowledge/rogue_crawler.py",
+        "adapters/knowledge/rogue_urllib.py",
+        "adapters/knowledge/rogue_from_import.py",
+    }, f"the detector must flag every synthetic second egress path, got {sorted(fixture_sites)}"
+    assert fixture_sites["adapters/knowledge/rogue_crawler.py"] == {"open_connection"}
+    assert "urllib.request" in fixture_sites["adapters/knowledge/rogue_urllib.py"]
+    assert "urllib.request" in fixture_sites["adapters/knowledge/rogue_from_import.py"]
+    assert not set(fixture_sites) & (_KERNEL_EGRESS | _LEGACY_EXEMPT)
+
+
+def test_urllib_parse_is_not_mistaken_for_an_egress_import(tmp_path: Path) -> None:
+    """The other half of D2's rule, asserted separately because a
+    detector that flagged `urllib.parse` would be quietly unusable: it
+    would fail on `knowledge/url/canonical.py`, whose `urljoin` is pure
+    string work, and the obvious "fix" would be to allowlist that module
+    — putting a URL-kernel file on the egress allowlist for a reason that
+    has nothing to do with egress."""
+    fixture_root = tmp_path / "src"
+    (fixture_root / "knowledge" / "url").mkdir(parents=True)
+    innocent = fixture_root / "knowledge" / "url" / "canonical_like.py"
+    innocent.write_text(
+        "from urllib.parse import urljoin, urlsplit\n\n"
+        "def join(base, loc):\n"
+        "    return urljoin(base, loc) + urlsplit(base).path\n",
+        encoding="utf-8",
+    )
+    assert _egress_sites(fixture_root) == {}, "urllib.parse is string work, not egress"

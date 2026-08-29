@@ -18,7 +18,8 @@ this repo has no pytest-asyncio (see `tests/api/conftest.py`'s docstring).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import time
+from collections.abc import Awaitable, Callable
 
 import pytest
 
@@ -138,6 +139,85 @@ class _LocalConnector:
         return await self._inner.connect(
             "127.0.0.1", self._port, server_hostname=server_hostname, use_tls=False
         )
+
+
+class _StreamingOrigin:
+    """An origin that writes its response INCREMENTALLY, so a test can
+    model a hostile shape the byte-at-once `_LocalOrigin` cannot: an
+    enormous declared chunk size, or a body dribbled out slowly forever.
+    `writer_fn(writer)` owns everything after the request head is read."""
+
+    def __init__(self, writer_fn: Callable[[asyncio.StreamWriter], Awaitable[None]]) -> None:
+        self._writer_fn = writer_fn
+        self.port = 0
+        self._server: asyncio.AbstractServer | None = None
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        assert self._server is not None
+        self._server.close()
+        await self._server.wait_closed()
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = await reader.read(65536)
+            if not chunk:
+                return
+            head += chunk
+        try:
+            await self._writer_fn(writer)
+        except (ConnectionResetError, BrokenPipeError):
+            pass  # the fetcher hung up early -- which is the point of these tests
+        finally:
+            writer.close()
+
+
+class _CountingStream:
+    """Wraps a `ConnectedStream` and counts every byte the fetcher
+    actually pulls off the socket. The bound this proves is a MEMORY
+    bound: `max_body_bytes` is worthless if the fetcher must buffer an
+    origin-declared chunk to discover it exceeds the cap."""
+
+    def __init__(self, inner: ConnectedStream) -> None:
+        self._inner = inner
+        self.bytes_received = 0
+
+    async def send(self, data: bytes) -> None:
+        await self._inner.send(data)
+
+    async def receive(self, max_bytes: int) -> bytes:
+        chunk = await self._inner.receive(max_bytes)
+        self.bytes_received += len(chunk)
+        return chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class _CountingConnector(_LocalConnector):
+    """`_LocalConnector` whose streams are counted. `total_bytes_received`
+    sums every connection this connector opened."""
+
+    def __init__(self, port: int) -> None:
+        super().__init__(port)
+        self.streams: list[_CountingStream] = []
+
+    async def connect(
+        self, ip: str, port: int, *, server_hostname: str, use_tls: bool
+    ) -> ConnectedStream:
+        stream = _CountingStream(
+            await super().connect(ip, port, server_hostname=server_hostname, use_tls=use_tls)
+        )
+        self.streams.append(stream)
+        return stream
+
+    @property
+    def total_bytes_received(self) -> int:
+        return sum(s.bytes_received for s in self.streams)
 
 
 class _RefusingConnector:
@@ -480,3 +560,95 @@ def test_chunked_response_body_is_decoded_and_capped() -> None:
         assert capped.truncated is True
 
     asyncio.run(scenario())
+
+
+def test_a_huge_declared_chunk_is_never_buffered_past_the_body_cap() -> None:
+    """Review defect D1. `max_body_bytes` is a MEMORY bound, and a bound
+    that is only checked after the read has already happened is not one:
+    an origin that declares a 20 MB chunk and then sends it must not get
+    20 MB of this process's memory before the cap is consulted. The
+    declared size is remote input like any other — the fetcher reads at
+    most its own remaining allowance, whatever the origin claims.
+
+    Asserted against the bytes that actually cross the injected stream,
+    not against the fetcher's own accounting."""
+    declared = 20 * 1024 * 1024
+
+    async def dribble(writer: asyncio.StreamWriter) -> None:
+        writer.write(
+            b"HTTP/1.1 200 OK\r\n"
+            b"Transfer-Encoding: chunked\r\n"
+            b"Connection: close\r\n\r\n" + f"{declared:x}".encode() + b"\r\n"
+        )
+        await writer.drain()
+        # Far more than the cap, far less than the declared size: enough
+        # that a fetcher trusting the declaration reads all of it.
+        for _ in range(32):
+            writer.write(b"x" * 65536)
+            await writer.drain()
+
+    async def scenario() -> tuple[object, int]:
+        origin = _StreamingOrigin(dribble)
+        await origin.start()
+        try:
+            connector = _CountingConnector(origin.port)
+            response = await _fetcher(_FixedResolver(), connector).fetch(
+                "http://example.test/huge", policy=_policy("example.test"), max_body_bytes=1000
+            )
+        finally:
+            await origin.stop()
+        return response, connector.total_bytes_received
+
+    response, received = asyncio.run(scenario())
+    assert response.truncated is True  # type: ignore[attr-defined]
+    assert len(response.body) == 1000  # type: ignore[attr-defined]
+    # The response head and one chunk-size line are the only overhead the
+    # fetcher is entitled to read beyond its own cap.
+    assert received <= 1000 + 4096, f"read {received} bytes for a 1000-byte cap"
+
+
+def test_a_slow_origin_cannot_extend_the_read_timeout_indefinitely() -> None:
+    """Review defect D1, second half. A per-read timeout that is re-armed
+    on every read is not a bound at all: an origin that sends one byte
+    just inside the timeout, forever, holds the connection (and a worker)
+    open forever. The timeout must bound the WHOLE response read.
+
+    No `sleep` in the test drives the assertion (EXP-0013) — the slowness
+    is the origin's, and the deadline is the injected `read_timeout_s`."""
+
+    async def trickle(writer: asyncio.StreamWriter) -> None:
+        writer.write(
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Length: 1000000\r\n"
+            b"Connection: close\r\n\r\n"
+        )
+        await writer.drain()
+        while True:
+            writer.write(b"x")
+            await writer.drain()
+            await asyncio.sleep(0.02)
+
+    async def scenario() -> tuple[FetchRefused, float]:
+        origin = _StreamingOrigin(trickle)
+        await origin.start()
+        started = time.monotonic()
+        try:
+            fetcher = PolicyEnforcingHttpFetcher(
+                resolver=_FixedResolver(),  # type: ignore[arg-type]
+                connector=_LocalConnector(origin.port),  # type: ignore[arg-type]
+                user_agent=USER_AGENT,
+                read_timeout_s=0.5,
+            )
+            with pytest.raises(FetchRefused) as excinfo:
+                await fetcher.fetch(
+                    "http://example.test/slow",
+                    policy=_policy("example.test"),
+                    max_body_bytes=1_000_000,
+                )
+        finally:
+            await origin.stop()
+        return excinfo.value, time.monotonic() - started
+
+    refusal, elapsed = asyncio.run(scenario())
+    assert refusal.kind == FetchRefusalKind.TIMEOUT
+    assert elapsed <= 1.0, f"the whole-response deadline did not hold: {elapsed:.2f}s for a 0.5s timeout"
