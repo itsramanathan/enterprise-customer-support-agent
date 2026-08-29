@@ -24,7 +24,12 @@ flags a violation rather than passing on any input.
 from __future__ import annotations
 
 import ast
+import socket
 from pathlib import Path
+
+import pytest
+
+from enterprise_support_agent.knowledge.url.canonical import resolve_relative
 
 from ._discovery import _iter_source_files
 
@@ -235,3 +240,42 @@ def test_urllib_parse_is_not_mistaken_for_an_egress_import(tmp_path: Path) -> No
         encoding="utf-8",
     )
     assert _egress_sites(fixture_root) == {}, "urllib.parse is string work, not egress"
+
+
+def test_resolve_relative_urljoin_does_no_egress_at_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The behavioural half of the pair above. The structural test proves
+    the DETECTOR does not mistake `urllib.parse` for egress; this one
+    proves the claim that rule rests on — that `canonical.resolve_relative`,
+    the one URL-kernel function that actually calls `urllib.parse.urljoin`,
+    resolves a `Location:` header at RUNTIME without opening a socket or
+    resolving a name. A marker instead of this test would have asserted
+    "no runtime path exists to test against", which is false: this path is
+    real, offline, and is exactly what §14.3/§14.4 depend on.
+
+    Every documented egress primitive is replaced with a raiser rather
+    than asserting on a mock's call count: a call through ANY of them
+    fails the test loudly at the call site, including one made from deep
+    inside `canonicalise`'s IDNA handling.
+    """
+
+    def _forbidden(*args: object, **kwargs: object) -> object:
+        raise AssertionError(
+            "resolve_relative opened the network; urljoin must be pure string work"
+        )
+
+    for primitive in ("socket", "create_connection", "getaddrinfo", "gethostbyname"):
+        monkeypatch.setattr(socket, primitive, _forbidden)
+
+    # A relative Location against an http(s) base: real RFC 3986 §5.3 work,
+    # dot-segments included, then the full canonicalise pipeline.
+    assert (
+        resolve_relative("https://example.com/docs/a/b", "../c?q=1")
+        == "https://example.com/docs/c?q=1"
+    )
+    # An absolute Location replaces the base entirely.
+    assert (
+        resolve_relative("https://example.com/docs/a", "https://other.example/z")
+        == "https://other.example/z"
+    )
