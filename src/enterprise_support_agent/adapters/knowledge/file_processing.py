@@ -46,6 +46,14 @@ class ProcessedFile:
     text: str | None
     error: ParseError | None
 
+    # Review fix (TASK-0012 group (d) follow-up, 2026-08-29): the
+    # ORIGINAL docstring's "exactly one of text/error is non-None" holds
+    # only when the caller asked for a parse (`parse=True`). A
+    # `parse=False` call (a re-claim whose version already has content,
+    # or ANY `rescan` job) that isn't flagged returns BOTH `text=None`
+    # and `error=None` — there is no parse result to report either way,
+    # by design, not by omission.
+
 
 async def _buffer_at_most(blob_store: BlobStore, blob_key: str, *, byte_size: int) -> bytes | None:
     """§13.4 step 2: "buffers at most `byte_size` bytes in worker memory
@@ -70,6 +78,7 @@ async def process_file_bytes_for_version(
     version_byte_size: int,
     scanner: MalwareScanner,
     *,
+    parse: bool,
     parse_timeout_s: int,
     parse_memory_mb: int,
     parse_max_chars: int,
@@ -87,7 +96,18 @@ async def process_file_bytes_for_version(
     every failure this function can produce is returned as
     `ProcessedFile.error`, for the caller to route through
     `mark_job_failed`/`errors.translate` exactly like any other
-    `IngestionFailureKind`."""
+    `IngestionFailureKind`.
+
+    Review fix (TASK-0012 group (d) follow-up, 2026-08-29): `parse` is a
+    REQUIRED keyword (no default — same "no silently-substituted default"
+    discipline every limit here already follows). §13.4 step 4: "if the
+    row's content <> '' (a re-claim after an earlier claimant parsed),
+    skip to 6" means skip PARSING, not skip calling this function again —
+    the scan (step 3) still runs every claim, but with `parse=False` the
+    policy check and `parse_in_child` are never reached: the hostile
+    bytes are never handed to the parser a second time. The caller passes
+    `parse=False` for a re-claim whose version already has content, and
+    for every `rescan` job (§13.5: "steps 1-3 only")."""
     data = await _buffer_at_most(blob_store, blob_key, byte_size=version_byte_size)
     if data is None:
         return ProcessedFile(
@@ -104,6 +124,11 @@ async def process_file_bytes_for_version(
             text=None,
             error=ParseError(kind=IngestionFailureKind.MALWARE_FLAGGED, detail=0),
         )
+
+    if not parse:
+        # Scan-only call (re-claim with content already written, or any
+        # rescan job) — never reaches policy/parse_in_child below.
+        return ProcessedFile(scan=scan_result, text=None, error=None)
 
     # Review fix (2026-08-29): PDF encryption/page-count checks moved
     # into parse_in_child's isolated child (they require opening the PDF

@@ -452,6 +452,14 @@ async def _run_file_train_prestage(
         process_file_bytes_for_version,
     )
 
+    # Review fix (2026-08-29): §13.4 step 4 — "skip to 6" means skip
+    # PARSING, decided BEFORE the call below, not discarded after it.
+    # `already_parsed` (a re-claim after an earlier claimant's
+    # `record_parse_result` already landed) means `parse=False`: the
+    # scan below still runs (step 3 is unconditional every claim), but
+    # the hostile bytes are never handed to `parse_in_child` a second
+    # time.
+    already_parsed = version.content != ""
     byte_size = blob.actual_bytes if blob.actual_bytes is not None else (version.byte_size or 0)
     processed = await process_file_bytes_for_version(
         blob_store,
@@ -459,6 +467,7 @@ async def _run_file_train_prestage(
         version.mime_type or blob.content_type,
         byte_size,
         malware_scanner,
+        parse=not already_parsed,
         parse_timeout_s=parse_timeout_s,
         parse_memory_mb=parse_memory_mb,
         parse_max_chars=parse_max_chars,
