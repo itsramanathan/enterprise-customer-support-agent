@@ -33,8 +33,20 @@ SRC_ROOT = REPO_ROOT / "src" / "enterprise_support_agent"
 
 # Import names that mean "this module can speak to the network itself".
 _EGRESS_LIBRARIES = frozenset({"socket", "ssl", "httpx", "requests", "urllib3", "http"})
+# Review defect D2: the standard library's other front door. `urllib` as a
+# top-level name cannot go in `_EGRESS_LIBRARIES` — `urllib.parse` is pure
+# string work that `knowledge/url/canonical.py` legitimately uses — so the
+# submodule is matched by its FULL dotted name instead. `urlopen` follows
+# redirects and honours proxy environment variables by default, so a single
+# call to it defeats §14.3 and §14.4 at once while importing no socket.
+_EGRESS_SUBMODULES = frozenset({"urllib.request"})
 # Call names that open a connection or resolve a name, however imported.
-_EGRESS_CALLS = frozenset({"open_connection", "getaddrinfo", "create_connection"})
+_EGRESS_CALLS = frozenset({"open_connection", "getaddrinfo", "create_connection", "urlopen"})
+# Names that are egress ONLY when imported from `_EGRESS_SUBMODULES`.
+# `Request` is deliberately not a global name check: `fastapi`'s `Request`
+# is imported all over `api/`, and a detector that flagged it would have to
+# be silenced with exemptions that hide the thing it exists to find.
+_EGRESS_SUBMODULE_NAMES = frozenset({"urlopen", "Request"})
 
 # The URL security kernel's egress boundary (§14.1): the connector opens
 # the socket, the resolver performs the lookup. `safe_http_fetcher.py` is
@@ -77,13 +89,17 @@ def _egress_names(tree: ast.AST) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                top = alias.name.split(".")[0]
-                if top in _EGRESS_LIBRARIES:
-                    found.add(top)
+                if alias.name in _EGRESS_SUBMODULES:
+                    found.add(alias.name)
+                elif alias.name.split(".")[0] in _EGRESS_LIBRARIES:
+                    found.add(alias.name.split(".")[0])
         elif isinstance(node, ast.ImportFrom):
-            top = (node.module or "").split(".")[0]
-            if top in _EGRESS_LIBRARIES:
-                found.add(top)
+            module = node.module or ""
+            if module in _EGRESS_SUBMODULES:
+                found.add(module)
+                found |= {a.name for a in node.names if a.name in _EGRESS_SUBMODULE_NAMES}
+            elif module.split(".")[0] in _EGRESS_LIBRARIES:
+                found.add(module.split(".")[0])
             for alias in node.names:
                 if alias.name in _EGRESS_CALLS:
                     found.add(alias.name)

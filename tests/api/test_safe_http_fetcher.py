@@ -234,7 +234,6 @@ def _fetcher(resolver: object, connector: object) -> PolicyEnforcingHttpFetcher:
         resolver=resolver,  # type: ignore[arg-type]
         connector=connector,  # type: ignore[arg-type]
         user_agent=USER_AGENT,
-        connect_timeout_s=5.0,
         read_timeout_s=5.0,
     )
 

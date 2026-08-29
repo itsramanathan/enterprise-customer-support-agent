@@ -47,6 +47,7 @@ claims a sync job, exactly as the worker constructs a `MalwareScanner` via
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import TYPE_CHECKING
 
 from enterprise_support_agent.adapters.knowledge.url_connector_socket import SocketConnector
@@ -82,6 +83,12 @@ _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _MAX_HEADER_BYTES = 65_536
 _CHUNK_LINE_MAX = 1_024
 _READ_CHUNK = 65_536
+# How much a single head-probing read may pull in. The head's terminator
+# must be searched for, so SOME read-ahead past it is unavoidable; this is
+# the bound on how much of that a hostile origin gets to choose, and it is
+# what keeps the bytes read for a small `max_body_bytes` close to the cap
+# rather than close to `_READ_CHUNK` (review defect D1).
+_HEAD_PROBE = 1_024
 
 
 def crawl_user_agent(settings: "Settings") -> str:
@@ -124,13 +131,18 @@ def safe_http_fetcher_for(
     Called by TASK-0015's crawl stage, NOT by `create_app()`: wiring an
     adapter into the API process changes INV-PROVIDER-0001's reachable
     floor, which is a claim this task has no conformance proof for."""
+    # Review defect D3 / owner decision: EAGERLY, and as the first
+    # statement — not merely as one argument among several, whose
+    # evaluation order a later edit could reorder. No fetcher object can
+    # exist without a contact, so the misconfiguration surfaces where an
+    # operator can still act on it rather than mid-crawl.
+    user_agent = crawl_user_agent(settings)
     return PolicyEnforcingHttpFetcher(
         resolver=resolver if resolver is not None else SystemResolver(),
         connector=connector
         if connector is not None
         else SocketConnector(connect_timeout_s=float(settings.knowledge_crawl_connect_timeout_s)),
-        user_agent=crawl_user_agent(settings),
-        connect_timeout_s=float(settings.knowledge_crawl_connect_timeout_s),
+        user_agent=user_agent,
         read_timeout_s=float(settings.knowledge_crawl_read_timeout_s),
     )
 
@@ -183,21 +195,44 @@ class _HeadTooLarge(Exception):
 
 
 class _BufferedReader:
-    """A read-ahead buffer over a `ConnectedStream`, with the read timeout
-    applied to every individual read — the timeout is a constructor
-    parameter sourced from `Settings`, never a module default read inside
-    the loop (EXP-0013)."""
+    """A read-ahead buffer over a `ConnectedStream`, under TWO bounds that
+    each close a defect the other does not (review defect D1).
+
+    **A whole-response deadline, not a per-read timeout.** `read_timeout_s`
+    becomes a single monotonic deadline set when the reader is created, and
+    every read waits at most what is left of it. A per-read timeout that is
+    re-armed on each read is not a bound at all: an origin that sends one
+    byte just inside the timeout, forever, holds this connection — and the
+    worker running it — open forever, without ever timing out. The deadline
+    is a constructor parameter sourced from `Settings`, never a module
+    default read inside the loop (EXP-0013).
+
+    **Reads are sized by the CALLER's remaining allowance.** `_fill` asks
+    the stream for what the caller still needs (capped at `_READ_CHUNK`),
+    so a caller that may accept 1_000 more bytes cannot be made to buffer
+    more than that. The head is probed in small increments for the same
+    reason — its terminator has to be searched for, so some read-ahead is
+    unavoidable, and `_HEAD_PROBE` is how much of it a hostile origin gets
+    to choose."""
 
     def __init__(self, stream: ConnectedStream, read_timeout_s: float) -> None:
         self._stream = stream
-        self._timeout = read_timeout_s
+        self._deadline = time.monotonic() + read_timeout_s
         self._buf = bytearray()
         self.eof = False
 
-    async def _fill(self) -> bool:
+    def _time_left(self) -> float:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise asyncio.TimeoutError
+        return left
+
+    async def _fill(self, want: int) -> bool:
         if self.eof:
             return False
-        chunk = await asyncio.wait_for(self._stream.receive(_READ_CHUNK), timeout=self._timeout)
+        chunk = await asyncio.wait_for(
+            self._stream.receive(max(1, min(want, _READ_CHUNK))), timeout=self._time_left()
+        )
         if not chunk:
             self.eof = True
             return False
@@ -216,12 +251,13 @@ class _BufferedReader:
                 return out
             if len(self._buf) > limit:
                 raise _HeadTooLarge
-            if not await self._fill():
+            if not await self._fill(_HEAD_PROBE):
                 raise _HeadTooLarge
 
     async def read_up_to(self, count: int) -> bytes:
-        """Exactly `count` bytes, or fewer at end of stream."""
-        while len(self._buf) < count and await self._fill():
+        """Exactly `count` bytes, or fewer at end of stream. Never reads
+        more than `count` beyond what is already buffered."""
+        while len(self._buf) < count and await self._fill(count - len(self._buf)):
             pass
         take = min(count, len(self._buf))
         out = bytes(self._buf[:take])
@@ -239,13 +275,15 @@ class PolicyEnforcingHttpFetcher:
         resolver: Resolver,
         connector: Connector,
         user_agent: str,
-        connect_timeout_s: float,
         read_timeout_s: float,
     ) -> None:
+        """No connect timeout here: the connector owns it
+        (`SocketConnector(connect_timeout_s=...)`), and a second copy on
+        this object was dead state that could only ever drift from the
+        one actually applied to a socket."""
         self._resolver = resolver
         self._connector = connector
         self._user_agent = user_agent
-        self._connect_timeout_s = connect_timeout_s
         self._read_timeout_s = read_timeout_s
 
     async def fetch(self, url: str, *, policy: CrawlPolicy, max_body_bytes: int) -> FetchResponse:
@@ -489,6 +527,15 @@ async def _read_body(
 
 
 async def _read_chunked(reader: _BufferedReader, max_body_bytes: int) -> tuple[bytes, bool]:
+    """Review defect D1. The chunk size on the wire is a number the ORIGIN
+    chose, so it bounds nothing: reading `size` bytes and checking the cap
+    afterwards hands a 20 MB declaration 20 MB of this process's memory
+    before the cap is ever consulted. Each read is bounded by the
+    allowance still remaining instead, and the loop stops the moment one
+    byte past the cap has been decoded — enough to know the body was
+    truncated, and not one byte more. The rest of the body is abandoned
+    with the connection rather than drained."""
+    budget = max_body_bytes + 1
     out = bytearray()
     while True:
         line = (await reader.read_until(b"\r\n", _CHUNK_LINE_MAX)).strip()
@@ -496,12 +543,13 @@ async def _read_chunked(reader: _BufferedReader, max_body_bytes: int) -> tuple[b
         size = int(size_token, 16)
         if size == 0:
             return bytes(out), False
-        chunk = await reader.read_up_to(size)
-        if len(chunk) < size:
+        want = min(size, budget - len(out))
+        chunk = await reader.read_up_to(want)
+        if len(chunk) < want:
             raise ValueError("truncated chunk")
-        await reader.read_up_to(2)  # the chunk's trailing CRLF
         out.extend(chunk)
-        if len(out) > max_body_bytes:
-            # More body exists than the cap allows; stop reading rather
-            # than draining a body whose size the origin chooses.
+        if len(out) >= budget:
+            # Past the cap: stop without consuming the rest of this chunk
+            # (or its trailing CRLF) — the connection is closed next.
             return bytes(out[:max_body_bytes]), True
+        await reader.read_up_to(2)  # the chunk's trailing CRLF
