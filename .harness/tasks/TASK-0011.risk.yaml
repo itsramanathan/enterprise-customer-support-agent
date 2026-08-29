@@ -184,7 +184,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -201,7 +201,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -217,7 +217,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (a) 7577b4b and (d) aabf864 (per-queue reconcile 
         index scenario added); scenarios were added, none removed or loosened
@@ -232,7 +232,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -248,7 +248,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -265,7 +265,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (a) 7577b4b and (d) aabf864 (per-queue reconcile 
         index scenario added); scenarios were added, none removed or loosened
@@ -278,7 +278,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: "a refused upload writes knowledge_source.upload_refused carrying only {reason_kind,
       byte_size, mime_declared} — never the filename or any content — in the same transaction
       that releases the reservation"
@@ -287,7 +287,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -301,7 +301,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -374,7 +374,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -388,7 +388,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -457,7 +457,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: 'upload || reconcile: a reserved or written row younger than KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS
       is never released or deleted by the reconciler, so an in-flight upload cannot lose its
       temp object (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)'
@@ -466,7 +466,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: "api-restart-free upload journey in a real browser session: an editor's API-driven
       upload (the page's session cookie, request.post from the Playwright context) lists the
       source with its file block, the download returns the identical bytes, an over-quota
@@ -477,7 +484,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: 'raw-API-caller: an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused
       413 before the body is read against the live compose stack, from a raw socket that never
       sends a body (browser-session cookie) (re-proposed 2026-08-29 after group (g): see the
@@ -487,7 +494,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: 'viewer 403 on upload and a member of another workspace gets on download the identical
       404 a nonexistent agent returns, in a real browser session against the live stack (re-proposed
       2026-08-29 after group (g): see the accepted-risk row above)'
@@ -497,7 +504,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
 - id: knowledge-file-download
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/download"
 
@@ -579,7 +586,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -594,7 +601,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
         (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
@@ -616,7 +623,7 @@ surfaces:
   # Surface 3: the reconciler — a worker-run job kind on its own queue,
   # enqueued every K seconds by the scheduler and on demand by a CLI
   # -------------------------------------------------------------------------
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: "user filename -> response header unencoded and content sniffed -> executed are
       impossible by construction: the single Content-Disposition builder emits an ASCII fallback
       plus filename*=UTF-8'' for every input (quotes, backslash, CR/LF, non-ASCII, empty)
@@ -626,7 +633,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
 - id: blob-reconcile-job
   route: "WORKER python -m enterprise_support_agent.knowledge.ingestion_worker with KNOWLEDGE_JOB_QUEUE=<reconcile
     queue> (compose service reconciler) claims kind=blob_reconcile + SCHEDULER knowledge.sync_scheduler
@@ -853,7 +860,7 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 4: the two storage summary scopes (plan §10 R7)
   # -------------------------------------------------------------------------
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: 'scheduler: the reconcile enqueue fires every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
       through the same function the CLI uses (split 2026-08-29 from the scheduler/operator
       claim)'
@@ -880,7 +887,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
     proof_amended:
       reason: file grew across groups (a) 7577b4b and (d) aabf864 (per-queue reconcile 
         index scenario added); scenarios were added, none removed or loosened
@@ -949,7 +956,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: 'running the reconciler twice (reconcile || reconcile, and a re-claim after a lost
       lease) converges: the second run over knowledge_blobs.(id, state) changes no row and
       no object, and an object already missing at delete time is treated as deleted (re-proposed
@@ -959,7 +973,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: "train-worker: a worker on the default queue never claims a blob_reconcile row
       (reconcile row -> claimed by the train worker is impossible), and a blob_reconcile row
       is claimable with source_id NULL — the claim's join is LEFT, workspace_id/agent_id are
@@ -970,7 +991,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: 'scheduler and operator: the scheduler enqueues a reconcile row every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
       and the CLI enqueues one on demand, both through one function, both as the seeded system
       user, both printing/logging the job id and executing nothing (reconcile -> executed
@@ -982,7 +1010,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: 'reconcile || finalize: a finalize that finds its blob row released by the reconciler
       fails closed with blob_not_available and writes no version row; an orphaned row -> served
       or trained is refused (re-proposed 2026-08-29 after group (g): see the accepted-risk
@@ -992,7 +1027,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: "Settings refuses KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS <= KNOWLEDGE_JOB_LEASE_SECONDS,
       a non-positive KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS, and an empty KNOWLEDGE_BLOB_RECONCILE_QUEUE
       (equal to KNOWLEDGE_JOB_QUEUE is accepted — that is the reconciler worker's own configuration)
@@ -1002,7 +1044,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: 'scheduler: the reconcile enqueue fires every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
       through the same function the CLI uses (split 2026-08-29 from the scheduler/operator
       claim) (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)'
@@ -1011,7 +1053,14 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: 'a failing blob_reconcile job (NULL source_id) is marked failed with a translated
       error and a Support code, writes no audit row, and the worker survives — mark_job_failed
       fails closed instead of asserting a source (added 2026-08-28 after group (b) review)
@@ -1021,7 +1070,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: 'mark_job_succeeded is lease-guarded (a lost lease writes nothing) and writes exactly
       one knowledge.blob_reconcile audit row per touched workspace as the system actor (added
       2026-08-28, §12.4 revision) (re-proposed 2026-08-29 after group (g): see the accepted-risk
@@ -1031,7 +1087,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: "the reconcile worker's full path: run_once on the reconcile queue claims and succeeds
       a real blob_reconcile job end to end (re-proposed 2026-08-29 after group (g): see the
       accepted-risk row above)"
@@ -1040,6 +1103,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
   - claim: "a blob_reconcile job may carry a workspace scope in progress (CLI --workspace;
       scheduler passes none): a job enqueued scoped to workspace A reconciles only A's rows
       — B's stale and finalized-missing rows are untouched and exactly one audit row names
@@ -1050,6 +1121,14 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
+    proof_amended:
+      reason: 'clean-file re-proposal grew across group (g): 99ef8eb (verbatim copies), 2fc1155/3550c10
+        (run_blob_reconcile gained workspace_id — call sites gained the kwarg), 0a646ba (scoped-run
+        scenario added), 4749655 (per-queue clear helper — kwarg added), 5fb5980/d87c05b (job-carried
+        scope scenario added; enqueue calls gained workspace_id); scenarios were added and
+        call sites gained required keywords, no assertion removed or loosened'
+      direction: strengthened
 - id: knowledge-storage-summaries
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/storage (agent scope; viewer+)
     + GET /api/v1/workspaces/{ws}/storage (workspace scope; admin+)"
@@ -1116,7 +1195,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
   - claim: "the two storage routes are workspace-scoped through require_membership, are read-only
       (no audit event expected), and their responses match the §12 shapes"
     proof: 
@@ -1125,8 +1204,8 @@ surfaces:
     disposition: blocking
     required_by: production
 
-    verified_sha: 2fc11558677151a67dacf6afbe4d7b0034a82243
+    verified_sha: 3d18a5ebc74ff9ba5df41f0fe57571c8c95fb1e4
 production_impacting: true
 
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-29T03:05:00Z"
+updated_at: "2026-08-29T03:07:31.765608+00:00"
