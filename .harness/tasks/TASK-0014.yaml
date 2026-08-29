@@ -6,7 +6,8 @@ title: URL security kernel — SafeHttpFetcher owning resolve AND connect with t
   re-policy within allowed_domains, pure canonicaliser with a closed tracking deny list,
   robots (fixed UA, per-host cache, always respected) and sitemaps (depth <= 2, gzip 
   capped, cross-domain dropped)
-status: in-progress
+# owner: user_outcome is owner-observable through the 27 bound proofs plus the 58-test headed browser regression, not through a screen — this task ships no UI by design (the kernel is consumed by TASK-0016's route). All gates pass at head_sha 1d10074 with provenance; reconciliation present.
+status: complete
 user_outcome: "The service can fetch a URL a tenant named without becoming a proxy into its
   own network. A crawl job hands one component a URL and a policy; that component resolves
   the host, refuses if ANY candidate address is loopback, link-local, RFC1918, IPv6 ULA, multicast,
@@ -474,4 +475,4 @@ reconciliation:
   unpredicted_contracts: []
   ran_at: '2026-08-29T22:11:43.686849+00:00'
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-29T22:11:43.686849+00:00'
+updated_at: '2026-08-29T22:12:07.317631+00:00'
