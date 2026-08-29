@@ -103,6 +103,25 @@ class FakeKnowledgeRepository:
             return None
         return agent
 
+    async def list_agents(
+        self, workspace_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+    ) -> list[AgentRow]:
+        # TASK-0011: `GET /api/v1/workspaces/{ws}/storage` (routes/v1.py)
+        # calls this to build `readable_agent_ids` — no pagination is
+        # ever requested by that route, so `limit`/`offset` support here
+        # is minimal (unpaginated slice, matching `list_sources`'s own
+        # no-params byte-identical path) rather than a full reimplementation
+        # of `list_agents`'s Protocol-level paging contract.
+        agents = sorted(
+            (a for a in self._agents.values() if a.workspace_id == workspace_id), key=lambda a: (a.created_at, a.id)
+        )
+        if limit is None and offset is None:
+            return agents
+        return agents[(offset or 0) : (offset or 0) + (limit or len(agents))]
+
+    async def count_agents(self, workspace_id: uuid.UUID) -> int:
+        return sum(1 for a in self._agents.values() if a.workspace_id == workspace_id)
+
     # --- helpers -------------------------------------------------------
 
     def _get(self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID) -> _SourceState | None:
@@ -111,15 +130,29 @@ class FakeKnowledgeRepository:
             return None
         return state
 
-    def _audit(self, *, action: str, resource_type: str, resource_id: uuid.UUID, actor_user_id: uuid.UUID) -> None:
-        self.audit_events.append(
-            {
-                "action": action,
-                "resource_type": resource_type,
-                "resource_id": resource_id,
-                "actor_user_id": actor_user_id,
-            }
-        )
+    def _audit(
+        self,
+        *,
+        action: str,
+        resource_type: str,
+        resource_id: uuid.UUID,
+        actor_user_id: uuid.UUID,
+        details: dict[str, object] | None = None,
+    ) -> None:
+        # TASK-0011: `details` backs
+        # test_upload_refused_audit_carries_only_reason_kind_byte_size_and_mime_declared
+        # — `release_blob` is the only caller that passes it today
+        # (`{reason_kind, byte_size, mime_declared}`, §12.3's own closing
+        # sentence: "never the filename or any content").
+        event: dict[str, object] = {
+            "action": action,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "actor_user_id": actor_user_id,
+        }
+        if details is not None:
+            event["details"] = details
+        self.audit_events.append(event)
 
     def _row(self, state: _SourceState) -> KnowledgeSourceRow:
         active = next((v for v in state.versions if v.id == state.active_version_id), None)
@@ -544,6 +577,7 @@ class FakeKnowledgeRepository:
         self._audit(
             action="knowledge_source.upload_refused", resource_type="knowledge_blob", resource_id=blob_id,
             actor_user_id=actor_user_id,
+            details={"reason_kind": reason_kind, "byte_size": byte_size, "mime_declared": mime_declared},
         )
 
     def _finalize_blob(self, blob_id, version_id) -> BlobRow:

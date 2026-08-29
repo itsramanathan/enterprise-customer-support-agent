@@ -70,6 +70,14 @@ def test_reachable_provider_adapters_are_exactly_the_known_floor() -> None:
         # and test_inline_ingestion_runner_conforms_to_knowledge_ingestion_signatures below.
         "FixedWindowChunkingStrategy -> ChunkingStrategy",
         "InlineIngestionRunner -> KnowledgeIngestion",
+        # TASK-0011 group (c): `api/main.py`'s `_lifespan` now constructs
+        # `LocalBlobStore` (`app.state.blob_store`), making both it and
+        # its `open_write`'s yielded `_LocalBlobWriter` reachable from
+        # `create_app()` for the first time — see
+        # test_local_blob_store_conforms_to_blob_store_signatures and
+        # test_local_blob_writer_conforms_to_blob_writer_signatures below.
+        "LocalBlobStore -> BlobStore",
+        "_LocalBlobWriter -> BlobWriter",
     }, (
         f"reachable provider_adapters set changed: {identifiers}. A new adapter is now "
         "wired into create_app() — extend this invariant's conformance check for it "
@@ -231,4 +239,81 @@ def test_inline_ingestion_runner_conforms_to_knowledge_ingestion_signatures() ->
         assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
             f"InlineIngestionRunner.{name} has a different parameter count than "
             f"KnowledgeIngestion.{name} — the name matches but the signature doesn't"
+        )
+
+
+def test_local_blob_store_conforms_to_blob_store_signatures() -> None:
+    """TASK-0011 group (c): `LocalBlobStore` became reachable from
+    `create_app()` via `api/main.py`'s `_lifespan` — same pattern as the
+    checks above, for this newly-wired adapter.
+
+    structural-only: a signature-shape AST comparison against a Protocol,
+    no runtime call — same reasoning as
+    test_fixed_window_chunking_strategy_conforms_to_chunking_strategy_signatures
+    above. Runtime behavior (streamed writes, containment checks,
+    idempotent delete) is exercised by `tests/api/
+    test_knowledge_upload_download.py` and this adapter's own tests
+    (TASK-0011 group (b))."""
+    adapter_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "blob_store_local.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "blob_store.py"
+
+    adapter_tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "LocalBlobStore")
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "BlobStore")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "BlobStore Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"LocalBlobStore is missing {name}(...) from BlobStore"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"LocalBlobStore.{name} has a different parameter count than "
+            f"BlobStore.{name} — the name matches but the signature doesn't"
+        )
+        # §12.9/§12.2: no method on this port may return `bytes` -- pinned
+        # here too, not just on the Protocol itself, so a future adapter
+        # method that quietly widens past the Protocol's own signature
+        # can't reintroduce a whole-object read.
+        returns = adapter_methods[name].returns
+        if returns is not None:
+            rendered = ast.unparse(returns)
+            assert rendered != "bytes", f"LocalBlobStore.{name} must not return bytes"
+
+
+def test_local_blob_writer_conforms_to_blob_writer_signatures() -> None:
+    """TASK-0011 group (c): `_LocalBlobWriter` (yielded by `LocalBlobStore.
+    open_write`) became reachable the same way.
+
+    structural-only: same reasoning as
+    test_local_blob_store_conforms_to_blob_store_signatures directly
+    above."""
+    adapter_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "blob_store_local.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "blob_store.py"
+
+    adapter_tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "_LocalBlobWriter")
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "BlobWriter")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "BlobWriter Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"_LocalBlobWriter is missing {name}(...) from BlobWriter"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"_LocalBlobWriter.{name} has a different parameter count than "
+            f"BlobWriter.{name} — the name matches but the signature doesn't"
         )

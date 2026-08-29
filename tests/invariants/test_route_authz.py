@@ -58,8 +58,11 @@ def test_every_workspace_scoped_route_at_head_has_a_membership_dependency() -> N
     # -> vacuously passes": the plan's verified-feasibility count (V11) is
     # 17 routes total, 10 workspace-scoped. If either count drifts, the
     # enumeration mechanism itself needs eyes before trusting the result.
-    assert len(routes) == 25, f"expected 25 total APIRoutes at HEAD (TASK-0004 c2 added 8), found {len(routes)}: {[route_id(r) for r in routes]}"
-    assert len(scoped) == 18, f"expected 18 workspace-scoped routes at HEAD (TASK-0004 c2 added 8), found {len(scoped)}: {[route_id(r) for r in scoped]}"
+    # TASK-0011 group (c) added 4 workspace-scoped routes (POST/PUT
+    # .../sources/upload, GET .../knowledge/storage, GET .../storage):
+    # 25 -> 29 total, 18 -> 22 workspace-scoped.
+    assert len(routes) == 29, f"expected 29 total APIRoutes at HEAD (TASK-0011 c added 4), found {len(routes)}: {[route_id(r) for r in routes]}"
+    assert len(scoped) == 22, f"expected 22 workspace-scoped routes at HEAD (TASK-0011 c added 4), found {len(scoped)}: {[route_id(r) for r in scoped]}"
 
     assert not violations, (
         "Route(s) with {workspace_id} in their path but no require_membership "
