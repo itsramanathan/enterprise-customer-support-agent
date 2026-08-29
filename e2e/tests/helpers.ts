@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { Page, expect } from "@playwright/test";
+import { APIRequestContext, APIResponse, Page, expect } from "@playwright/test";
 import { SEEDS, DEMO_USER_EMAIL } from "../fixtures";
 
 // Seeded fixture ids from src/enterprise_support_agent/api/seed.py, applied by the `migrate`
@@ -86,6 +86,44 @@ export function runCompose(args: string[]): string {
  * failure rather than a retry, so every attempt is wrapped in try/catch and reduced to a status
  * code (0 standing in for "unreachable") for `expect.poll` to keep retrying against.
  */
+// TASK-0011 (f), §12.3: a shared multipart-upload builder for
+// knowledge-files.spec.ts's POST (new file source) and PUT (new version of
+// an existing file source) upload routes. Uses Playwright's own `multipart`
+// fetch option rather than hand-building a multipart body — Playwright
+// computes a correct `Content-Length` for the actual bytes sent, which is
+// exactly what the "happy path" upload proof (identical bytes round-trip)
+// needs; the 413-pre-read proof needs a Content-Length that does NOT match
+// reality and is deliberately NOT built through this helper (it drives
+// Node's `http` module directly — see knowledge-files.spec.ts).
+export interface MultipartUploadOptions {
+  ws: string;
+  agent: string;
+  title?: string;
+  reason?: string;
+  filename: string;
+  bytes: Buffer;
+  contentType: string;
+  /** When set, PUTs a new version onto this existing file source instead of POSTing a new one. */
+  sourceId?: string;
+}
+
+export function multipartUpload(
+  request: APIRequestContext,
+  opts: MultipartUploadOptions,
+): Promise<APIResponse> {
+  const base = `/api/v1/workspaces/${opts.ws}/agents/${opts.agent}/knowledge/sources`;
+  const multipart: Record<string, string | { name: string; mimeType: string; buffer: Buffer }> = {
+    file: { name: opts.filename, mimeType: opts.contentType, buffer: opts.bytes },
+  };
+  if (opts.title !== undefined) multipart.title = opts.title;
+  if (opts.reason !== undefined) multipart.reason = opts.reason;
+
+  if (opts.sourceId) {
+    return request.put(`${base}/${opts.sourceId}/upload`, { multipart });
+  }
+  return request.post(`${base}/upload`, { multipart });
+}
+
 export async function waitForApiHealthy(timeoutMs = 45_000): Promise<void> {
   await expect
     .poll(

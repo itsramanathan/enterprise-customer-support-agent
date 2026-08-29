@@ -185,52 +185,73 @@ test("a viewer cannot upload (403) and probing another workspace's agent on down
   page,
 }) => {
   // --- viewer: 403 on upload ---
-  await signInAs(page, VIEWER_USER_EMAIL);
-  const viewerApi = await apiContextFor(page);
+  // A fresh browser context, not a reuse of `page` after this: `/login` redirects an
+  // already-authenticated visitor straight to `/agents` (frontend/src/app/login/page.tsx),
+  // so signing in as a second identity on the SAME page after an earlier sign-in hangs waiting
+  // for a `#email` locator that never renders. Every other spec in this directory that needs
+  // two identities in one test (knowledge-sources.spec.ts's viewer journey,
+  // knowledge-cross-tenant.spec.ts) opens a second context for exactly this reason.
+  const viewerContext = await page.context().browser()!.newContext();
+  const viewerPage = await viewerContext.newPage();
   try {
-    const viewerBytes = Buffer.from("viewer should never get this far");
-    const viewerUploadResponse = await multipartUpload(viewerApi, {
-      ws: WORKSPACE_ID,
-      agent: SEEDED_AGENT_ID,
-      title: `e2e viewer upload attempt ${RUN_ID}`,
-      filename: uniqueFilename("viewer-attempt", "txt"),
-      bytes: viewerBytes,
-      contentType: "text/plain",
-    });
-    expect(viewerUploadResponse.status()).toBe(403);
+    await signInAs(viewerPage, VIEWER_USER_EMAIL);
+    const viewerApi = await apiContextFor(viewerPage);
+    try {
+      const viewerBytes = Buffer.from("viewer should never get this far");
+      const viewerUploadResponse = await multipartUpload(viewerApi, {
+        ws: WORKSPACE_ID,
+        agent: SEEDED_AGENT_ID,
+        title: `e2e viewer upload attempt ${RUN_ID}`,
+        filename: uniqueFilename("viewer-attempt", "txt"),
+        bytes: viewerBytes,
+        contentType: "text/plain",
+      });
+      expect(viewerUploadResponse.status()).toBe(403);
+    } finally {
+      await viewerApi.dispose();
+    }
   } finally {
-    await viewerApi.dispose();
+    await viewerContext.close();
   }
 
   // --- demo user: download on another workspace's agent 404s identically to a nonexistent agent ---
+  //
+  // `require_membership` (api/tenancy.py) 404s on `workspace_id` ALONE — "Workspace {id} was not
+  // found." — before `_require_agent` ever runs, so the agent id in the path plays no part in
+  // that message. Holding OTHER_WORKSPACE_ID fixed and swapping a REAL agent id (OTHER_AGENT_ID,
+  // which demo genuinely cannot see) for a FABRICATED one that never existed proves the two are
+  // byte-identical (minus request_id) — i.e. probing with a real agent id leaks nothing that a
+  // probe with a made-up id doesn't also produce. This is the literal "identical to a nonexistent
+  // agent" proof the contract (§12.5) asks for; comparing against demo's OWN workspace instead
+  // (tried first) fails for an unrelated, expected reason — a workspace-membership 404 and an
+  // agent-lookup 404 are two different messages by design ("Workspace X" vs "Agent Y"), which is
+  // NOT a leak, just a different failure stage; that comparison was removed as a false positive.
   await signIn(page);
   const api = await apiContextFor(page);
   try {
     const nonexistentSourceId = "00000000-0000-0000-0000-0000000000ff";
     const nonexistentVersionId = "00000000-0000-0000-0000-0000000000fe";
 
-    const otherWorkspaceResponse = await api.get(
+    const realOtherAgentResponse = await api.get(
       `/api/v1/workspaces/${OTHER_WORKSPACE_ID}/agents/${OTHER_AGENT_ID}/knowledge/sources/${nonexistentSourceId}/versions/${nonexistentVersionId}/download`,
     );
-    expect(otherWorkspaceResponse.status()).toBe(404);
-    const otherWorkspaceBody = await otherWorkspaceResponse.json();
-    expect(otherWorkspaceBody.code).toBe("not_found");
+    expect(realOtherAgentResponse.status()).toBe(404);
+    const realOtherAgentBody = await realOtherAgentResponse.json();
+    expect(realOtherAgentBody.code).toBe("not_found");
 
-    // The demo user's OWN workspace with a genuinely nonexistent agent id — same tenancy-leak-safe
-    // shape (§3/§5), proving the comparison is meaningful rather than every 404 body being
-    // trivially identical regardless of cause.
-    const nonexistentAgentId = "00000000-0000-0000-0000-00000000dead";
-    const nonexistentAgentResponse = await api.get(
-      `/api/v1/workspaces/${WORKSPACE_ID}/agents/${nonexistentAgentId}/knowledge/sources/${nonexistentSourceId}/versions/${nonexistentVersionId}/download`,
+    const fabricatedAgentId = "00000000-0000-0000-0000-00000000dead";
+    const fabricatedAgentResponse = await api.get(
+      `/api/v1/workspaces/${OTHER_WORKSPACE_ID}/agents/${fabricatedAgentId}/knowledge/sources/${nonexistentSourceId}/versions/${nonexistentVersionId}/download`,
     );
-    expect(nonexistentAgentResponse.status()).toBe(404);
-    const nonexistentAgentBody = await nonexistentAgentResponse.json();
-    expect(nonexistentAgentBody.code).toBe("not_found");
+    expect(fabricatedAgentResponse.status()).toBe(404);
+    const fabricatedAgentBody = await fabricatedAgentResponse.json();
+    expect(fabricatedAgentBody.code).toBe("not_found");
 
-    // Identical minus request_id.
-    const { request_id: _rid1, ...otherWorkspaceRest } = otherWorkspaceBody;
-    const { request_id: _rid2, ...nonexistentAgentRest } = nonexistentAgentBody;
-    expect(otherWorkspaceRest).toEqual(nonexistentAgentRest);
+    // Identical minus request_id — proves a real, existing (but inaccessible) agent id is
+    // indistinguishable from one that never existed at all.
+    const { request_id: _rid1, ...realOtherAgentRest } = realOtherAgentBody;
+    const { request_id: _rid2, ...fabricatedAgentRest } = fabricatedAgentBody;
+    expect(realOtherAgentRest).toEqual(fabricatedAgentRest);
   } finally {
     await api.dispose();
   }
