@@ -62,6 +62,19 @@ CANONICAL_FORM_TABLE: list[tuple[str, object]] = [
     ("http://example.com:abc/", ("error", "port")),
     ("http://example.com:8080/", "http://example.com:8080/"),
     ("https://example.com:443/", "https://example.com/"),
+    # Review defect (a)/(b): `str.isdigit()` is true for non-ASCII
+    # Unicode digits, but `int()` on them raises a bare ValueError —
+    # port validation must be ASCII-digits-only and fail closed with a
+    # CanonicalisationError(kind="port"), never a raw ValueError.
+    ("https://example.com:²/", ("error", "port")),  # superscript two
+    ("https://example.com:٢٨/", ("error", "port")),  # Arabic-Indic "28"
+    ("https://example.com:٢٠/", ("error", "port")),  # Arabic-Indic "20"
+    # --- Rule: host (step 4), reg-name charset (review defect c) ---
+    # A raw space is ASCII and IDNA's per-label ToASCII happily passes
+    # an all-ASCII label through unchanged (verified: `"ex ample".encode
+    # ("idna")` does NOT raise) — so a reg-name charset check AFTER IDNA
+    # is required to catch this, not IDNA encoding alone.
+    ("https://ex ample.com/", ("error", "host")),
     # --- Rule: path (step 7) ---
     ("http://example.com/a/./b/../c", "http://example.com/a/c"),
     ("http://example.com/a/%2e%2e/b", "http://example.com/b"),
@@ -73,6 +86,25 @@ CANONICAL_FORM_TABLE: list[tuple[str, object]] = [
         "http://example.com/path%20with%20space",
         "http://example.com/path%20with%20space",
     ),
+    # Review defect (d): RFC 3986 §5.2.4 dot-segment removal keeps a
+    # trailing slash when the LAST segment removed was "." or "..".
+    # Verified against a literal transcription of the RFC 3986 §5.2.4
+    # pseudocode (case C: "/a/b/.." matches the "/.." replace-with-"/"
+    # + pop-last-output-segment rule -> "/a/"; case B: "/a/b/." matches
+    # the "/." replace-with-"/" rule but does NOT pop a segment, because
+    # a bare "." never removes the PRECEDING segment -> "/a/b/", not
+    # "/a/"). Flagged to the reviewer: their stated expectation for
+    # "/a/b/." -> "/a/" does not match the RFC pseudocode traced by hand
+    # and cross-checked with a standalone implementation of that exact
+    # pseudocode; "/a/b/." -> "/a/b/" is what ships here.
+    ("http://example.com/a/b/..", "http://example.com/a/"),
+    ("http://example.com/a/b/.", "http://example.com/a/b/"),
+    # Review defect (f): a raw disallowed character in the path/query is
+    # percent-encoded BEFORE normalisation (docs/specs/phase2-contracts.md
+    # §14.6 rule 4, owner-decision sentence added 2026-08-29) — so a raw
+    # space and its already-percent-encoded spelling canonicalise
+    # identically.
+    ("http://example.com/a b", "http://example.com/a%20b"),
     # --- Rule: query (step 8) ---
     (
         "http://example.com?b=2&a=1&utm_source=x",
@@ -89,6 +121,8 @@ CANONICAL_FORM_TABLE: list[tuple[str, object]] = [
     ("http://example.com/?a=2&a=1", "http://example.com/?a=1&a=2"),
     ("http://example.com/?B=1&a=2", "http://example.com/?B=1&a=2"),
     ("http://example.com/?Ref_Src=abc", "http://example.com/"),
+    # Review defect (f), query side.
+    ("http://example.com/?q=a b", "http://example.com/?q=a%20b"),
     # --- Rule: fragment (step 9) ---
     ("http://example.com/#frag", "http://example.com/"),
     ("http://example.com/page#", "http://example.com/page"),
@@ -125,10 +159,57 @@ def test_every_canonicalisation_error_kind_is_exercised() -> None:
     assert exercised == CANONICALISATION_ERROR_KINDS
 
 
+# Literal transcription of `docs/specs/phase2-contracts.md` §14.6's
+# tracking-parameter deny list, copied independently of `canonical.py`'s
+# own `TRACKING_PARAMS` definition — a subset check (`sample <=
+# TRACKING_PARAMS`) proves membership, not closure. This proves closure:
+# the module's set and the contract's list must be EQUAL, so an
+# unreviewed addition or removal on either side fails the build.
+_CONTRACT_TRACKING_PARAMS = frozenset(
+    {
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "utm_id",
+        "utm_source_platform",
+        "utm_creative_format",
+        "utm_marketing_tactic",
+        "gclid",
+        "gbraid",
+        "wbraid",
+        "dclid",
+        "fbclid",
+        "msclkid",
+        "twclid",
+        "ttclid",
+        "igshid",
+        "mc_cid",
+        "mc_eid",
+        "yclid",
+        "_hsenc",
+        "_hsmi",
+        "vero_id",
+        "vero_conv",
+        "ref_src",
+        "ref_url",
+        "s_kwcid",
+        "mkt_tok",
+        "oly_enc_id",
+        "oly_anon_id",
+        "icid",
+        "spm",
+        "scm",
+    }
+)
+
+
 def test_tracking_params_are_a_closed_deny_list() -> None:
     assert isinstance(TRACKING_PARAMS, frozenset)
-    sample = {"utm_source", "utm_medium", "gclid", "fbclid", "msclkid", "ttclid"}
-    assert sample <= TRACKING_PARAMS
+    # Closed, not just "contains a sample" — a subset check cannot catch
+    # an accidental extra entry, only set equality can.
+    assert TRACKING_PARAMS == _CONTRACT_TRACKING_PARAMS
 
     # A parameter NOT on the closed list survives canonicalisation — the
     # point of the test is that the list is closed and additive-only,
@@ -155,6 +236,18 @@ def test_dedupe_collapses_equivalent_forms() -> None:
         "http://example.com/a/c",
         "http://example.com/z",
     ]
+
+
+def test_dedupe_drops_an_unparseable_url_instead_of_crashing() -> None:
+    urls = [
+        "http://example.com/a",
+        "not a url at all",
+        "ftp://example.com/b",
+        "http://example.com/a",  # duplicate of the first
+        "http://example.com/c",
+    ]
+    deduped = dedupe_by_canonical(urls)
+    assert deduped == ["http://example.com/a", "http://example.com/c"]
 
 
 def test_userinfo_is_refused_at_canonicalisation() -> None:
