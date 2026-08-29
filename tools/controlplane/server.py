@@ -307,8 +307,12 @@ class _SnapshotCache:
     A background daemon thread also polls every `watch_interval` seconds
     (`watch_interval <= 0` disables it): the key is (git HEAD sha of
     `factory_root`, the max mtime of any file under `.harness/`, skipping
-    `.harness/evidence`). When the key changes since the last build, the
-    snapshot is rebuilt and swapped in under `_lock`. `check_for_changes()`
+    `.harness/evidence`, plus — for every `worktrees:` entry listed under any
+    project in `.harness/factory.yaml` (see `ledger.ProjectConfig.worktrees`)
+    that exists on disk — that worktree's own HEAD sha and its own
+    `.harness/` max mtime, same evidence-skip rule; a worktree missing on
+    disk is skipped silently). When the key changes since the last build,
+    the snapshot is rebuilt and swapped in under `_lock`. `check_for_changes()`
     is that same check exposed as a plain method — tests call it directly
     rather than depending on the thread's timing — and is guarded against
     concurrent rebuilds by `_rebuild_lock` (a non-blocking acquire, so a
@@ -322,7 +326,7 @@ class _SnapshotCache:
         self._lock = threading.Lock()
         self._rebuild_lock = threading.Lock()
         self._factory: Factory | None = None
-        self._key: tuple[str | None, float] | None = None
+        self._key: tuple[str | None, float, tuple[tuple[str | None, float], ...]] | None = None
         self._rebuilding = False
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -344,11 +348,22 @@ class _SnapshotCache:
             assert self._factory is not None
             return self._factory
 
-    def _compute_key(self) -> tuple[str | None, float]:
-        return self.current_head_sha(), self._harness_max_mtime()
+    def _compute_key(self) -> tuple[str | None, float, tuple[tuple[str | None, float], ...]]:
+        worktree_keys: list[tuple[str | None, float]] = []
+        for project in self.config.projects:
+            for wt in project.worktrees:
+                if not wt.path.exists():
+                    continue
+                worktree_keys.append(
+                    (gitview.current_head(wt.path), self._harness_max_mtime(wt.path / ".harness"))
+                )
+        return (
+            self.current_head_sha(),
+            self._harness_max_mtime(self.factory_root / ".harness"),
+            tuple(worktree_keys),
+        )
 
-    def _harness_max_mtime(self) -> float:
-        root = self.factory_root / ".harness"
+    def _harness_max_mtime(self, root: Path) -> float:
         if not root.exists():
             return 0.0
         max_mtime = 0.0
