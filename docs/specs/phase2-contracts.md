@@ -1303,10 +1303,12 @@ port; it stores nothing and validates no request body.
 ### 14.10 Settings
 
     KNOWLEDGE_CRAWL_USER_AGENT           non-empty (default "EnterpriseSupportAgent-Crawler/1.0")
-    KNOWLEDGE_CRAWL_CONTACT              no default; REQUIRED to be non-empty — the
-                                          User-Agent is f"{ua} (+{contact})", so an absent
-                                          contact fails Settings construction rather than
-                                          sending an unattributed crawler
+    KNOWLEDGE_CRAWL_CONTACT              no default; REQUIRED to be non-empty before any
+                                          fetch. The User-Agent is f"{ua} (+{contact})", so an
+                                          absent contact fails FETCHER construction
+                                          (`safe_http_fetcher_for(settings)`) and
+                                          `crawl_user_agent()` — every path that could send a
+                                          request — rather than sending an unattributed crawler
     KNOWLEDGE_CRAWL_MAX_REDIRECTS        default 5; must be 1..5
     KNOWLEDGE_CRAWL_MAX_BODY_BYTES       default 10_485_760; must be positive
     KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S    default 10; must be positive
@@ -1320,6 +1322,21 @@ while its operator believed otherwise. Defaults live in `api/config.py`'s
 docstring and `.env.example`, never as a literal at a call site, and the
 drift test pins them. `KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES` is **not**
 re-declared here; §14.8 reads TASK-0012's.
+
+*Amended 2026-08-29 (in-task, after the subtask .4 review): this section
+first said an absent `KNOWLEDGE_CRAWL_CONTACT` "fails Settings
+construction". It does not, and must not. `Settings` is constructed by the
+API process on every request path, and that process never crawls; making the
+field required at construction would make every `Settings()` call site — the
+whole test suite included — raise for want of a variable irrelevant to what
+it is doing. The requirement is enforced instead at the two places that
+actually precede a request, `safe_http_fetcher_for(settings)` and
+`crawl_user_agent()`, so it is still impossible to send an unattributed
+crawler; only the moment of the refusal moved, from process start to fetcher
+construction. `api/config.py`'s entry records the same deviation, and
+`tests/api/test_knowledge_config_fields.py`'s docstring records the identical
+precedent for `KNOWLEDGE_EMBEDDING_PROVIDER`. Every other knob in the table
+above is still validated at `Settings` construction.*
 
 A response body is read up to `KNOWLEDGE_CRAWL_MAX_BODY_BYTES` and the result
 is marked truncated at the cap — a crawler that reads an unbounded body from
@@ -1351,7 +1368,25 @@ being capped and marked truncated (api). The Settings are proven by every
 crawl knob failing closed outside its range and by the contact being required
 for the User-Agent (unit). That there is exactly **one** egress point is
 proven structurally: no module under `src/` opens an outbound socket outside
-the connector adapter (static). robots and sitemap are proven by robots being
+the connector adapter and its resolver (static). "No module" is the claim's
+intent, not its literal reach, and the two standing exemptions are named here
+rather than left to be rediscovered: `adapters/knowledge/
+malware_scanner_clamd.py` dials an operator-configured infra socket
+(TASK-0012 — a host from the compose environment, never from tenant input),
+and `knowledge/ingestion_worker.py` calls `socket.gethostname()` only, to
+label a job lease. Both are pinned narrowly: the worker's exemption is
+asserted to remain `gethostname` alone, so a future
+`socket.create_connection` there fails the proof. The forbidden import set is
+`socket`, `ssl`, `httpx`, `requests`, `urllib3` and `http`, plus the calls
+`open_connection`, `getaddrinfo` and `create_connection` however imported.
+**Known gap, recorded not papered over:** stdlib `urllib` is NOT in that set
+— the set contains the third-party `urllib3`, and the matcher keys on the
+top-level module name, so `import urllib.request` / `from urllib.request
+import urlopen` would today pass the invariant despite being a genuine egress
+path. Closing it is a one-line addition (`urllib` to the libraries,
+`urlopen` to the calls) owned by the subtask that owns the proof file; until
+then this amendment's single-egress claim is proven over the six libraries
+listed, not over every conceivable one (static). robots and sitemap are proven by robots being
 fetched with the fixed User-Agent, cached once per host per sync, a
 disallowed path never being fetched, sitemap index recursion stopping at
 depth two, a gzip sitemap over the decompression cap being refused, and

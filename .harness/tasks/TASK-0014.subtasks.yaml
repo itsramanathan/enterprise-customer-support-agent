@@ -14,6 +14,7 @@ subtasks:
   - .harness/tasks/TASK-0014.yaml
   - .harness/tasks/TASK-0014.risk.yaml
   - .harness/tasks/TASK-0014.analysis.yaml
+  - .env.example
   brief: .harness/briefs/TASK-0014.1.md
   agent: opus st-0014-1
   model: opus
@@ -22,7 +23,7 @@ subtasks:
   - 7523aa1
   proof: []
   blocking_reason:
-  updated_at: '2026-08-29T17:05:00+00:00'
+  updated_at: '2026-08-29T17:40:00+00:00'
 - id: '0014.2'
   title: Canonicaliser (pure) + tracking-param deny list + dedupe by canonical form
   owned_paths:

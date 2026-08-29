@@ -89,8 +89,10 @@ surfaces:
     - env: KNOWLEDGE_CRAWL_CONTACT
       required: true
       supplied_by: compose-env
-      on_missing: no default — Settings construction FAILS (fail-closed). An 
-        unattributed crawler with no way to be contacted is refused rather than sent
+      on_missing: 'no default — FETCHER construction fails (safe_http_fetcher_for) and crawl_user_agent()
+        fails, i.e. every path that precedes a request (fail-closed). NOT Settings construction:
+        the API process constructs Settings without ever crawling. Amended in-task 2026-08-29
+        after the .4 review; §14.10 carries the same dated note.'
     - env: KNOWLEDGE_CRAWL_USER_AGENT
       required: false
       supplied_by: compose-env
@@ -239,9 +241,11 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-  - claim: "KNOWLEDGE_CRAWL_CONTACT has no default and is required to be non-empty: Settings
-      construction fails without it, because the User-Agent is built as f'{ua} (+{contact})'
-      and an unattributed crawler must never be sent"
+  - claim: "KNOWLEDGE_CRAWL_CONTACT has no default and is required to be non-empty before
+      any fetch: fetcher construction and crawl_user_agent() both fail without it, because
+      the User-Agent is built as f'{ua} (+{contact})' and an unattributed crawler must never
+      be sent. The refusal sits at fetcher construction rather than Settings construction
+      — the API process constructs Settings without ever crawling"
     proof: 
       tests/api/test_url_fetch_settings.py::test_contact_is_required_for_the_user_agent
     kind: unit
@@ -365,4 +369,4 @@ surfaces:
       rendered surface
 production_impacting: true
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-29T16:20:00Z'
+updated_at: '2026-08-29T17:40:00Z'
