@@ -103,14 +103,29 @@ subtasks:
   - frontend/src/lib/storage-display.ts
   - frontend/src/lib/storage-display.test.ts
   brief: .harness/briefs/TASK-0013.4.md
-  agent:
+  agent: sonnet st-0013-4
   model: sonnet
-  status: planned
-  commits: []
+  status: done
+  commits:
+  - 758cd28
+  - 26c590d
   proof:
   - frontend/src/lib/storage-display.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T15:40:00+00:00'
+  blocking_reason_plain:
+  updated_at: '2026-08-29T17:50:00+00:00'
+  summary_plain: Added the agent-scope storage bar ("N stored files · X used") on the 
+    Build > Data sources page (StorageBar in .2's StorageSlot hand-off) and a new 
+    Settings > Storage page (/agents/{id}/settings/storage) showing workspace 
+    used-vs-quota percent, finalized vs. used-including-reservations labelled separately
+    per §12.7, and a by_agent table, admin/owner-gated entirely by the backend's 403 (no
+    client-authored refusal). Added the Storage tab to both settings/layout.tsx's 
+    SETTINGS_TABS and agent-nav.ts's Settings children (two hand-maintained lists, 
+    EXP-0004). vitest, typecheck, and lint all green. 
+    tests/invariants/test_page_routes_have_browser_coverage.py is 1 failed / 6 passed as
+    predicted — test_every_data_rendering_page_at_head_has_a_covering_e2e_spec reports 
+    the new /agents/[agentId]/settings/storage route as uncovered, expected, and 
+    blocking on 0013.5's Playwright page.goto of that route.
 - id: '0013.5'
   title: Headed Playwright proofs at 1280/390 with screenshots + accessibility checks
   owned_paths:
