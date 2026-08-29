@@ -23,10 +23,12 @@ subtasks:
   - 9b2e234
   - 3bbd5b6
   - 34d2da5
+  - 557a96f
+  - b122595
   proof:
   - tests/api/test_knowledge_source_preview.py
   blocking_reason:
-  updated_at: '2026-08-29T17:05:00+00:00'
+  updated_at: '2026-08-29T17:30:00+00:00'
   summary_plain: Adds a backend endpoint that shows the first part of a knowledge file's
     text, letting the app display the version that is live to the agent and the newer 
     version that is not yet live side by side, without ever mislabelling one as the 
