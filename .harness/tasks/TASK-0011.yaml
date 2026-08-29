@@ -311,6 +311,13 @@ commits:
 - 66375e4
 - 3550c10
 - 2fc1155
+# (g) continued: the scoped-run proof node id in the clean file (0a646ba,
+# additive, passed immediately because the fix had landed — recorded
+# honestly); the test helper that cleared open reconcile rows across queues
+# now clears only the test's own queue (4749655; the (kind, queue) index made
+# the global sweep stale and destructive to the live scheduler's row).
+- 0a646ba
+- 4749655
 pr:
 learned:
 - EXP-0013
