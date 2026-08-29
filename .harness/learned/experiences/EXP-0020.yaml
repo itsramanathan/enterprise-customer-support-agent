@@ -8,9 +8,9 @@ scope:
   - src/enterprise_support_agent/knowledge/url/canonical.py
 trigger:
   when:
-  - a new test parses source with `ast`, walks the filesystem, or reads a file's text and
-    asserts on its SHAPE without calling the code under test
-  - an invariant is stated as "no module under src/ does X" and the only proof is a
+  - a new test parses source with `ast`, walks the filesystem, or reads a file's text 
+    and asserts on its SHAPE without calling the code under test
+  - an invariant is stated as "no module under src/ does X" and the only proof is a 
     detector over source
   - a detector needs an exception list ("urllib.parse is string work, not egress") — the
     exception encodes a behavioural claim the structural test cannot check
@@ -50,26 +50,25 @@ required_check: >
   enforcement: any source-reading test function without a token-sharing behavioural
   sibling or a `structural-only:` docstring line fails it, so a structural invariant
   added alone is caught at gate time rather than shipping as an unproven runtime claim.
-example_fix: "1d10074 — test_resolve_relative_urljoin_does_no_egress_at_runtime added
-  beside the structural detector test: socket/create_connection/getaddrinfo/gethostbyname
-  are monkeypatched to raisers and RFC 3986 §5.3 resolution is asserted to complete,
-  sharing the 'egress' subject token so the pair is discharged by pairing, not by marker
-  — TASK-0014, 2026-08-29"
+example_fix: "1d10074 — test_resolve_relative_urljoin_does_no_egress_at_runtime added beside
+  the structural detector test: socket/create_connection/getaddrinfo/gethostbyname are monkeypatched
+  to raisers and RFC 3986 §5.3 resolution is asserted to complete, sharing the 'egress' subject
+  token so the pair is discharged by pairing, not by marker — TASK-0014, 2026-08-29"
 confidence: high
 times_prevented: 0
 preconditions:
-- fix 12b's pairing test is present and runs in developer_loop, so the omission is caught
-  mechanically rather than by review
-- the structural rule's underlying claim has a real, offline-callable runtime path in
+- fix 12b's pairing test is present and runs in developer_loop, so the omission is 
+  caught mechanically rather than by review
+- the structural rule's underlying claim has a real, offline-callable runtime path in 
   this repo
 not_applicable_when:
-- the rule genuinely has no runtime surface (a filesystem/naming convention, a
+- the rule genuinely has no runtime surface (a filesystem/naming convention, a 
   compose-file shape, a declaration that exists only as text) — that is exactly what the
   `structural-only:` marker is for
-- the test already calls behaviour as part of its assertions, in which case it is not a
+- the test already calls behaviour as part of its assertions, in which case it is not a 
   structural test at all
 expires_when:
-- the pairing rule is replaced by something that derives behavioural coverage
+- the pairing rule is replaced by something that derives behavioural coverage 
   automatically, or the repo stops using AST detectors as invariant proofs
 last_verified_sha: 1d10074
 risk_tags:

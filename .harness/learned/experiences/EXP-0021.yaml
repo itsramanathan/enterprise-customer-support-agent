@@ -8,15 +8,15 @@ scope:
   - src/enterprise_support_agent/api/config.py
 trigger:
   when:
-  - a gate, CI step or test runner launches its subprocesses with `{**os.environ, ...}`
+  - a gate, CI step or test runner launches its subprocesses with `{**os.environ, ...}` 
     or with no `env=` at all
-  - a test asserts a setting's DEFAULT — that an unset variable resolves to the value
+  - a test asserts a setting's DEFAULT — that an unset variable resolves to the value 
     .env.example / config.py declares (a "config drift" test)
   - the same command is green in one terminal and red in another, on the same commit and
     the same clean tree
-  - a debugging session earlier in the day exported a service variable
+  - a debugging session earlier in the day exported a service variable 
     (KNOWLEDGE_CLAMD_HOST, POSTGRES_PORT, an API base URL) to reproduce something
-  - a gate is re-run "to confirm" and produces a different verdict than the run that
+  - a gate is re-run "to confirm" and produces a different verdict than the run that 
     produced the recorded evidence
 mistake: >
   gate.py builds its subprocess environment as `{**os.environ, ...}` (see the
@@ -50,27 +50,26 @@ required_check: >
   variables UNSET — it is the canary: a green run in a polluted shell is not evidence,
   so re-run it from a clean shell before trusting a gate verdict that turns on default
   resolution.
-example_fix: "no code fix yet — observed during TASK-0014's gate loop with
-  KNOWLEDGE_CLAMD_HOST exported from an earlier clamd debugging session; the gate was
-  re-run from a clean shell and passed unchanged at 1d10074. The structural fix
-  (subtractive env in gate.py, mirroring EXP-0017's _run_one_spec) is not implemented —
-  TASK-0014, 2026-08-29"
+example_fix: "no code fix yet — observed during TASK-0014's gate loop with KNOWLEDGE_CLAMD_HOST
+  exported from an earlier clamd debugging session; the gate was re-run from a clean shell
+  and passed unchanged at 1d10074. The structural fix (subtractive env in gate.py, mirroring
+  EXP-0017's _run_one_spec) is not implemented — TASK-0014, 2026-08-29"
 confidence: high
 times_prevented: 0
 preconditions:
 - gate.py inherits os.environ into the commands it runs, and its evidence block does not
   record the environment
-- api/config.py's Settings resolves process environment ahead of the repo-root .env, so
+- api/config.py's Settings resolves process environment ahead of the repo-root .env, so 
   an exported variable outranks the file every time
 not_applicable_when:
-- the test's subject IS the ambient environment (asserting what an operator's exported
+- the test's subject IS the ambient environment (asserting what an operator's exported 
   variable does), where inheritance is the point — same carve-out as EXP-0017
-- the gate runs in CI from a fixed, declared environment, where nothing unexpected is
+- the gate runs in CI from a fixed, declared environment, where nothing unexpected is 
   exported in the first place
 expires_when:
-- gate.py builds its subprocess env by subtraction (or records the environment in the
+- gate.py builds its subprocess env by subtraction (or records the environment in the 
   evidence block), making the clean-shell discipline mechanical rather than remembered
-- config-drift tests resolve defaults through a path that ignores the process
+- config-drift tests resolve defaults through a path that ignores the process 
   environment entirely
 last_verified_sha: 1d10074
 risk_tags:

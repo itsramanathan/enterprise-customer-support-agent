@@ -8,13 +8,13 @@ scope:
   - src/enterprise_support_agent/api/config.py
 trigger:
   when:
-  - a byte cap is enforced by measuring what has been ACCUMULATED (len(body) > MAX) after
-    a read returns, rather than by sizing the read itself
+  - a byte cap is enforced by measuring what has been ACCUMULATED (len(body) > MAX) 
+    after a read returns, rather than by sizing the read itself
   - a length, count or size the REMOTE side declares (Content-Length, a chunk-size line,
     a decompressed-size field, a JSON "count") is used to size a buffer or a read
-  - a timeout is per-operation (per read, per chunk, per iteration) and the loop can
+  - a timeout is per-operation (per read, per chunk, per iteration) and the loop can 
     perform an unbounded number of those operations
-  - a streaming decoder (chunked transfer, gzip, multipart) sits between the socket and
+  - a streaming decoder (chunked transfer, gzip, multipart) sits between the socket and 
     the place the cap is checked
   - a cap is described as protecting memory, and the proof is a test that asserts on the
     RETURNED body's length
@@ -53,27 +53,26 @@ required_check: >
   offline through the injected resolver/connector seams, so they hold in CI with no
   network.
 example_fix: "2ebd3b5 — chunk reads bounded by the remaining allowance, one whole-response
-  deadline replacing the re-arming per-read timeout, urllib.request added to the egress
-  detector, and the contact setting checked eagerly at fetcher construction — TASK-0014,
-  2026-08-29"
+  deadline replacing the re-arming per-read timeout, urllib.request added to the egress detector,
+  and the contact setting checked eagerly at fetcher construction — TASK-0014, 2026-08-29"
 confidence: high
 times_prevented: 0
 preconditions:
-- the fetcher owns its own socket reads (this repo's SafeHttpFetcher does, by design —
-  see EXP-0018's kernel), rather than delegating to a client library that enforces its
+- the fetcher owns its own socket reads (this repo's SafeHttpFetcher does, by design — 
+  see EXP-0018's kernel), rather than delegating to a client library that enforces its 
   own caps
 - 'the peer is untrusted: a tenant names the URL, so every declared length and every read
   cadence is attacker-controlled'
 not_applicable_when:
-- the response comes from a trusted internal peer whose declared lengths are as
+- the response comes from a trusted internal peer whose declared lengths are as 
   trustworthy as local state
-- the transport layer already clamps both (an HTTP client contractually enforcing a
-  total deadline and a hard body cap below the decoder) — then re-enforcing above it is
+- the transport layer already clamps both (an HTTP client contractually enforcing a 
+  total deadline and a hard body cap below the decoder) — then re-enforcing above it is 
   redundant, though never harmful
 expires_when:
-- the fetcher delegates transport to a library that enforces total-deadline and
+- the fetcher delegates transport to a library that enforces total-deadline and 
   bounded-read semantics as a contract, with a proof pinning that contract
-- an invariant mechanically rejects reads sized by a remote-declared length anywhere
+- an invariant mechanically rejects reads sized by a remote-declared length anywhere 
   under src/
 last_verified_sha: 1d10074
 risk_tags:
