@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { formatBytes, scanBadge } from "@/lib/knowledge-source-display";
+import { describeBlobState, formatBytes, scanBadge } from "@/lib/knowledge-source-display";
 import { ActiveVersionSummary, FileSourceSummary, LatestVersionSummary } from "@/lib/types";
 
 // Context handed to `fileActionsSlot` once per file version row this component renders (the
@@ -47,7 +47,7 @@ export function FileSourceRow({ sourceId, file, latestVersion, activeVersion, fi
         {badge.label}
       </span>
       <span className="file-row__blob-state" data-testid="file-row-blob-state">
-        {file.blob_state}
+        {describeBlobState(file.blob_state)}
       </span>
       {latestVersion ? (
         <span className="file-row__actions" data-testid="file-row-actions-latest">

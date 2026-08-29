@@ -26,6 +26,12 @@ type PreviewState =
  */
 export function VersionPreview({ agentId, sourceId, which }: VersionPreviewProps) {
   const [state, setState] = useState<PreviewState>({ status: "idle" });
+  // Review fix (post-0013.2): re-clicking the toggle once a result (success or error) is
+  // already loaded used to refire the fetch every time — a disclosure should collapse and
+  // re-expand its already-fetched content, not repeat a network call whose answer cannot have
+  // changed (the backend route is read-only, §17.1). `expanded` is the visibility state;
+  // `state` is the fetch result, fetched at most once per mount.
+  const [expanded, setExpanded] = useState(false);
   const [isPending, startTransition] = useTransition();
   const heading = describeVersionRole(which);
 
@@ -53,19 +59,32 @@ export function VersionPreview({ agentId, sourceId, which }: VersionPreviewProps
     });
   }
 
+  function handleToggle() {
+    if (state.status === "idle") {
+      setExpanded(true);
+      load();
+      return;
+    }
+    // Already fetched (loaded or errored) — toggle visibility only, no refetch.
+    setExpanded((value) => !value);
+  }
+
+  const showBody = expanded && (state.status === "loading" || state.status === "loaded" || state.status === "error");
+
   return (
     <div className="version-preview" data-testid={`version-preview-${which}`}>
       <button
         type="button"
         className="version-preview__toggle"
-        onClick={load}
+        onClick={handleToggle}
         disabled={isPending}
+        aria-expanded={expanded}
         data-testid={`version-preview-toggle-${which}`}
       >
         {heading}
       </button>
 
-      {state.status === "loaded" ? (
+      {showBody && state.status === "loaded" ? (
         <div className="version-preview__body">
           <h3 className="version-preview__heading">{heading}</h3>
           <pre className="version-preview__text" data-testid={`version-preview-text-${which}`}>
@@ -79,7 +98,7 @@ export function VersionPreview({ agentId, sourceId, which }: VersionPreviewProps
         </div>
       ) : null}
 
-      {state.status === "error" ? (
+      {showBody && state.status === "error" ? (
         <p className="version-preview__error" data-testid={`version-preview-error-${which}`}>
           {state.message}
           {state.requestId ? ` (Reference ID: ${state.requestId})` : ""}

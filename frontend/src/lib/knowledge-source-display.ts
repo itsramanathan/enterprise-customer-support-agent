@@ -180,7 +180,17 @@ export function describeFileSource(source: KnowledgeSource): string | null {
     return null;
   }
   const { name, byte_size, scan_status, blob_state } = source.file;
-  return `${name} · ${formatBytes(byte_size)} · ${BLOB_STATE_WORD[blob_state]} · ${SCAN_STATUS_WORD[scan_status]}`;
+  return `${name} · ${formatBytes(byte_size)} · ${describeBlobState(blob_state)} · ${SCAN_STATUS_WORD[scan_status]}`;
+}
+
+/**
+ * Review fix (post-0013.2): FileSourceRow rendered raw `file.blob_state` directly instead of
+ * going through BLOB_STATE_WORD like describeFileSource already does, the one enum in this
+ * module a component read past the lookup. Exported so every blob_state render site — this
+ * one included — goes through the same fail-loud lookup.
+ */
+export function describeBlobState(blobState: BlobState): string {
+  return BLOB_STATE_WORD[blobState];
 }
 
 /**

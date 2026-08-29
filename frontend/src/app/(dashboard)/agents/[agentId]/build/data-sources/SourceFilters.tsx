@@ -8,6 +8,7 @@ import {
   SourceFilterValue,
   SourceStatusFilterValue,
   SourceTypeFilterValue,
+  setSourceTypeFilter,
 } from "@/lib/knowledge-file-filters";
 
 interface SourceFiltersProps {
@@ -30,7 +31,7 @@ export function SourceFilters({ value, onChange }: SourceFiltersProps) {
           value={value.type}
           data-testid="source-filter-type"
           onChange={(event) =>
-            onChange({ ...value, type: event.target.value as SourceTypeFilterValue })
+            onChange(setSourceTypeFilter(value, event.target.value as SourceTypeFilterValue))
           }
         >
           {SOURCE_TYPE_FILTER_OPTIONS.map((option) => (

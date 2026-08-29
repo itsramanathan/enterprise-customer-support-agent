@@ -21,11 +21,22 @@ export interface SourceFilterValue {
   scanStatus?: ScanStatusFilterValue;
 }
 
+// Explicit Record<KnowledgeSourceType, string> — not a hand-written options array — so a future
+// source_type addition (e.g. "url") fails typecheck right here (a missing key on a Record
+// literal is a compile error) instead of silently omitting a filter option, the same rule
+// knowledge-source-display.ts's STATUS_DISPLAY/SCAN_BADGE/SOURCE_TYPE_WORD already follow.
+const SOURCE_TYPE_FILTER_LABEL: Record<KnowledgeSourceType, string> = {
+  text: "Text",
+  qa: "Q&A",
+  file: "File",
+};
+
 export const SOURCE_TYPE_FILTER_OPTIONS: ReadonlyArray<{ value: SourceTypeFilterValue; label: string }> = [
   { value: "all", label: "All types" },
-  { value: "text", label: "Text" },
-  { value: "qa", label: "Q&A" },
-  { value: "file", label: "File" },
+  ...(Object.keys(SOURCE_TYPE_FILTER_LABEL) as KnowledgeSourceType[]).map((value) => ({
+    value,
+    label: SOURCE_TYPE_FILTER_LABEL[value],
+  })),
 ];
 
 export const SOURCE_STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: SourceStatusFilterValue; label: string }> = [
@@ -53,6 +64,26 @@ export const SCAN_STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: ScanStatusFilter
  * excluded outright rather than compared against an absent scan status. `byte_size: 0` and
  * other falsy-but-legitimate field values are never treated as "absent" anywhere here.
  */
+/**
+ * Review fix (post-0013.2): SourceFilters.tsx previously spread `{...value, type}` directly on
+ * a type change, which left a stale `scanStatus` set (e.g. "flagged") once the scan filter
+ * itself was no longer shown — the value was invisible but still active, so `filterSources`
+ * would keep applying it to types it no longer makes sense for. This is the single place a
+ * `type` change is applied, so a call site can never forget to reset it. Resets `scanStatus` to
+ * "all" whenever the new type is not "file" (the scan filter is meaningless for text/qa
+ * sources — `Source.file` is null for both); leaves it untouched when switching to or staying
+ * on "file".
+ */
+export function setSourceTypeFilter(
+  filters: SourceFilterValue,
+  type: SourceTypeFilterValue,
+): SourceFilterValue {
+  if (type === "file") {
+    return { ...filters, type };
+  }
+  return { ...filters, type, scanStatus: "all" };
+}
+
 export function filterSources(sources: KnowledgeSource[], filters: SourceFilterValue): KnowledgeSource[] {
   return sources.filter((source) => {
     if (filters.type !== "all" && source.source_type !== filters.type) {
