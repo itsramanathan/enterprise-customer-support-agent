@@ -283,6 +283,35 @@ commits:
 - 2a81c12
 - 01c89e6
 - 395a412
+# Group (d) — pipeline: file-source train pre-stage (get_blob finalized ->
+# process_file_bytes_for_version -> record_scan_result -> flagged fails
+# malware_flagged + scan_flagged audit in the same mark_job_failed
+# transaction (extra_audit_events) -> parse/sanitize -> empty_extraction ->
+# record_parse_result CAS -> re-read -> existing chunk/embed/stage/activate);
+# rescan kind (scan only, mark_job_succeeded + knowledge.rescan audit);
+# worker probes memory enforcement at start under rlimit; inline runner
+# threads the same deps; train 409 withdrawn for file sources, 409 while a
+# rescan is open; POST .../versions/{vid}/rescan admin+ enqueue-only with
+# rescan_requested audit; download refuses flagged with download_refused.
+# Route-count floors +1; provider-adapter reachable floor gains the two
+# scanner adapters (constructed by the guarded inline runner in dev/test).
+# Fable review 2026-08-29: RED 70655eb in a worktree = 14 failed / 49
+# passed; GREEN 4cc252d = 63 passed; diff: stage order per §13.4, lease
+# guards, admin+ on rescan, flagged check in the FOR SHARE transaction.
+# Spec deviation found in review: a re-claim re-ran the parser on hostile
+# bytes before discarding the result (§13.4 step 4). Fixed RED-first at
+# the class: 97adf05 (RED: 5 failed — spy proves check_policy is never
+# reached on a re-claim; a status-based RED was rejected by the
+# implementer because it passed on unfixed HEAD) -> 761f773 (GREEN:
+# required `parse` gate on process_file_bytes_for_version). Stale
+# docstring in malware_scanner_none.py corrected. Live compose proof by
+# the implementer: rebuilt worker+app, real upload -> train -> job
+# succeeded, 1 chunk, source active, scan skipped/none. Fable's combined
+# run in the clean shared tree: 1393 passed, 2 skipped; mypy clean.
+- 70655eb
+- 4cc252d
+- 97adf05
+- 761f773
 pr:
 learned: []
 created_at: "2026-08-29T05:18:00Z"
