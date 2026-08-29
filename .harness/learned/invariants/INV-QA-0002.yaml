@@ -42,5 +42,5 @@ state: ACTIVE
 last_verified_sha: 33c755aa8d112a6dfb6ce0baa9850d9fae49d6eb
 stale: true
 stale_reason: e2e/tests changed since 
-  last_verified_sha=ca5168741363365059d810ba6687ef0dd0eba467; stale, withheld from 
+  last_verified_sha=33c755aa8d112a6dfb6ce0baa9850d9fae49d6eb; stale, withheld from 
   retrieval until re-verified
