@@ -86,7 +86,6 @@ subtasks:
   - frontend/src/app/api/knowledge/download/route.ts
   - frontend/src/lib/knowledge-upload.ts
   - frontend/src/lib/knowledge-upload.test.ts
-  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileActions.tsx
   brief: .harness/briefs/TASK-0013.3.md
   agent: sonnet st-0013-3
   model: sonnet
@@ -131,23 +130,41 @@ subtasks:
   commits:
   - 758cd28
   - 26c590d
+  - dc23f89
+  - ddc75cb
+  - 3c4c7f8
   proof:
   - frontend/src/lib/storage-display.test.ts
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-29T17:50:00+00:00'
-  summary_plain: Added the agent-scope storage bar ("N stored files · X used") on the 
-    Build > Data sources page (StorageBar in .2's StorageSlot hand-off) and a new 
-    Settings > Storage page (/agents/{id}/settings/storage) showing workspace 
-    used-vs-quota percent, finalized vs. used-including-reservations labelled separately
-    per §12.7, and a by_agent table, admin/owner-gated entirely by the backend's 403 (no
-    client-authored refusal). Added the Storage tab to both settings/layout.tsx's 
-    SETTINGS_TABS and agent-nav.ts's Settings children (two hand-maintained lists, 
-    EXP-0004). vitest, typecheck, and lint all green. 
+  updated_at: '2026-08-29T17:58:00+00:00'
+  summary_plain: |-
+    Added the agent-scope storage bar ("N stored files · X used", no invented
+    percentage — the agent scope has no quota_bytes) on the Build > Data sources page
+    (StorageBar in .2's StorageSlot hand-off) and a new Settings > Storage page
+    (/agents/{id}/settings/storage) showing workspace used-vs-quota percent, finalized vs.
+    used-including-reservations labelled separately per §12.7, and a by_agent table (with an
+    empty-state row), admin/owner-gated entirely by the backend's 403 (no client-authored
+    refusal). Added the Storage tab to both settings/layout.tsx's SETTINGS_TABS and
+    agent-nav.ts's Settings children (two hand-maintained lists, EXP-0004). Corrected
+    completion claim: at dc23f89, `npm run test`/`typecheck` were red workspace-wide because
+    sibling subtask 0013.3 had a concurrent RED commit checked out at that sha in the shared
+    worktree -- my own owned files typechecked/linted/tested green throughout, but the
+    dc23f89 entry did not say so and should have. Review round (ddc75cb RED / 3c4c7f8 GREEN)
+    fixed: usedFraction/formatPercent/describeStorage now treat NaN, Infinity, and negative
+    inputs as invalid (fraction 0, label "unavailable", never "NaN%" or "-500 B"); formatPercent
+    renders "<1%" instead of "1%" for a nonzero sub-1% fraction; StorageBar has no invented
+    fullness (agent scope has no quota, so no filled track -- bytes + version count only) and
+    catches its own fetch failure into an inline ErrorState so a storage-bar failure cannot
+    take down the rest of the Data-sources page; the dead quotaLabel field was removed; the
+    Settings > Storage card's top line now reads percentLabel/fraction from the single
+    describeStorage call instead of a second, separately-formatted quota_bytes read, so the
+    bar and its text can never disagree at the "unavailable"/"<1%" extremes. vitest 144/144
+    green (includes 0013.3's tests, landed independently), typecheck 0 errors, lint 0 errors.
     tests/invariants/test_page_routes_have_browser_coverage.py is 1 failed / 6 passed as
-    predicted — test_every_data_rendering_page_at_head_has_a_covering_e2e_spec reports 
-    the new /agents/[agentId]/settings/storage route as uncovered, expected, and 
-    blocking on 0013.5's Playwright page.goto of that route.
+    predicted -- test_every_data_rendering_page_at_head_has_a_covering_e2e_spec reports the new
+    /agents/[agentId]/settings/storage route as uncovered, expected, and blocking on 0013.5's
+    Playwright page.goto of that route.
 - id: '0013.5'
   title: Headed Playwright proofs at 1280/390 with screenshots + accessibility checks
   owned_paths:
