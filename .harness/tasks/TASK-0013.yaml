@@ -6,15 +6,46 @@ user_outcome: "An editor uploads a file (drag/drop or picker, keyboard operable)
 contracts_touched:
 - "docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy, summaries) — consumed"
 - "docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — consumed"
-- "docs/specs/phase2-contracts.md §14-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)"
+- "docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)"
 predicted_files:
-- src/enterprise_support_agent/api/routes/knowledge_sources.py
-- src/enterprise_support_agent/api/repository.py
-- tests/api/test_knowledge_preview.py
-- frontend/src/app/(dashboard)/agents/[agentId]/build/knowledge/
-- frontend/src/lib/knowledge/
-- frontend/src/app/(dashboard)/settings/storage/
-- e2e/tests/file-journey.spec.ts
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/config.py
+- .env.example
+- tests/api/test_knowledge_source_preview.py
+- tests/api/test_config_defaults_drift.py
+- tests/api/_knowledge_fake_repository.py
+- docs/specs/phase2-contracts.md
+- frontend/src/lib/types.ts
+- frontend/src/lib/api-client.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- frontend/src/lib/knowledge-file-filters.ts
+- frontend/src/lib/knowledge-file-filters.test.ts
+- frontend/src/lib/knowledge-upload.ts
+- frontend/src/lib/knowledge-upload.test.ts
+- frontend/src/lib/storage-display.ts
+- frontend/src/lib/storage-display.test.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+- frontend/src/app/api/knowledge/download/route.ts
+- frontend/src/components/nav/agent-nav.ts
+- frontend/src/app/globals.css
+- e2e/tests/knowledge-file-journey.spec.ts
+- e2e/tests/knowledge-file-journey-steps.ts
+- e2e/tests/knowledge-file-journey-a11y.spec.ts
+- docs/releases/phase2-slice1-release-notes.md
 risk: TASK-0013.risk.yaml
 retrieval: null
 worktree: ../wt/TASK-0013

@@ -2,57 +2,57 @@ task: TASK-0013
 subtasks:
 - id: "0013.1"
   title: "Backend preview route GET /sources/{sid}/preview?which=latest|active"
-  owned_paths: ["src/enterprise_support_agent/api/routes/knowledge_sources.py", "src/enterprise_support_agent/api/repository.py", "src/enterprise_support_agent/adapters/", "tests/api/test_knowledge_preview.py", "docs/specs/phase2-contracts.md"]
+  owned_paths: ["src/enterprise_support_agent/api/routes/knowledge.py", "src/enterprise_support_agent/api/config.py", ".env.example", "tests/api/test_knowledge_source_preview.py", "tests/api/test_config_defaults_drift.py", "tests/api/_knowledge_fake_repository.py", "docs/specs/phase2-contracts.md"]
   brief: .harness/briefs/TASK-0013.1.md
   agent: null
   model: opus
   status: planned
   commits: []
-  proof: [tests/api/test_knowledge_preview.py]
+  proof: [tests/api/test_knowledge_source_preview.py]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0013.2"
   title: "Frontend file rows: name/size/type, scan badge, latest-vs-active labels, filters, translated errors"
-  owned_paths: ["frontend/src/app/(dashboard)/agents/[agentId]/build/knowledge/", "frontend/src/lib/knowledge/"]
+  owned_paths: ["frontend/src/lib/types.ts", "frontend/src/lib/api-client.ts", "frontend/src/lib/knowledge-source-display.ts", "frontend/src/lib/knowledge-source-display.test.ts", "frontend/src/lib/knowledge-file-filters.ts", "frontend/src/lib/knowledge-file-filters.test.ts", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx", "frontend/src/app/globals.css"]
   brief: .harness/briefs/TASK-0013.2.md
   agent: null
   model: sonnet
   status: planned
   commits: []
-  proof: []
+  proof: [frontend/src/lib/knowledge-file-filters.test.ts, frontend/src/lib/knowledge-source-display.test.ts]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0013.3"
   title: "Frontend upload control (drag/drop + input, keyboard) + new-version upload + download"
-  owned_paths: ["frontend/src/components/knowledge/upload/"]
+  owned_paths: ["frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts", "frontend/src/app/api/knowledge/download/route.ts", "frontend/src/lib/knowledge-upload.ts", "frontend/src/lib/knowledge-upload.test.ts"]
   brief: .harness/briefs/TASK-0013.3.md
   agent: null
   model: sonnet
   status: planned
   commits: []
-  proof: []
+  proof: [frontend/src/lib/knowledge-upload.test.ts]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0013.4"
   title: "Storage bar (agent) + Settings › Storage card (workspace, admin/owner)"
-  owned_paths: ["frontend/src/components/knowledge/storage/", "frontend/src/app/(dashboard)/settings/storage/"]
+  owned_paths: ["frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx", "frontend/src/components/nav/agent-nav.ts", "frontend/src/lib/storage-display.ts", "frontend/src/lib/storage-display.test.ts"]
   brief: .harness/briefs/TASK-0013.4.md
   agent: null
   model: sonnet
   status: planned
   commits: []
-  proof: []
+  proof: [frontend/src/lib/storage-display.test.ts]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0013.5"
   title: "Headed Playwright proofs at 1280/390 with screenshots + accessibility checks"
-  owned_paths: ["e2e/tests/file-journey.spec.ts"]
+  owned_paths: ["e2e/tests/knowledge-file-journey.spec.ts", "e2e/tests/knowledge-file-journey-steps.ts", "e2e/tests/knowledge-file-journey-a11y.spec.ts"]
   brief: .harness/briefs/TASK-0013.5.md
   agent: null
   model: sonnet
   status: planned
   commits: []
-  proof: [e2e/tests/file-journey.spec.ts]
+  proof: [e2e/tests/knowledge-file-journey.spec.ts, e2e/tests/knowledge-file-journey-a11y.spec.ts]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0013.6"
