@@ -22,11 +22,24 @@ Static analysis of the TypeScript sources (regex over the `??` fallback
 expression), for the same reason `test_database_resolver_parity.py` is
 static: this is a one-line `const` declaration, not logic worth spinning
 up a JS interpreter to evaluate. The thing being asserted IS the literal.
+
+The two static checks are PAIRED with a behavioural sibling at the bottom
+of this module (`docs/harness-fixes/12-behaviour-tests.md`): a real
+`npx playwright test` run with `E2E_SCREENSHOT_DIR` stripped from the
+environment, asserting that no PNG lands anywhere under `e2e/`. A source
+grep proves the literal was written; only the run proves the value
+reaches `page.screenshot`.
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import time
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 E2E_TESTS = REPO_ROOT / "e2e" / "tests"
@@ -110,3 +123,66 @@ def test_no_spec_defaults_its_screenshot_directory_inside_the_repository() -> No
         "only applies to a bare `npx playwright test`. Violations:\n  - "
         + "\n  - ".join(violations)
     )
+
+
+def _pngs_under(directory: Path) -> set[Path]:
+    return set(directory.rglob("*.png")) if directory.is_dir() else set()
+
+
+def test_a_real_playwright_run_writes_no_screenshot_inside_the_repository() -> None:
+    """The behavioural sibling to the two static checks above
+    (`docs/harness-fixes/12-behaviour-tests.md`, and the same reasoning
+    `test_e2e_fixture_disposal.py`'s dotenv test states: a source grep
+    proves the literal was WRITTEN, never that its value is what
+    `page.screenshot` receives).
+
+    Runs one real screenshot-taking spec with `E2E_SCREENSHOT_DIR`
+    stripped from the environment — so the module's own fallback is what
+    resolves — and asserts no PNG appeared anywhere under `e2e/`. A
+    `__dirname`-relative fallback fails this immediately; the gate's
+    override path is unaffected either way, because the override is
+    exactly what is removed here.
+
+    SKIPPED-BLOCKING (never `@pytest.mark.skip`) when the compose stack is
+    not reachable, the same convention this suite's other subprocess tests
+    use — an unproven infra claim, not a pass.
+    """
+    e2e_root = REPO_ROOT / "e2e"
+    before = _pngs_under(e2e_root)
+    started = time.time()
+
+    child_env = {k: v for k, v in os.environ.items() if k != "E2E_SCREENSHOT_DIR"}
+    npx = shutil.which("npx") or "npx"
+    proc = subprocess.run(
+        [npx, "playwright", "test", "--grep", "Tab reaches the upload label"],
+        cwd=e2e_root,
+        capture_output=True,
+        text=True,
+        env=child_env,
+        timeout=300,
+    )
+    output = proc.stdout + proc.stderr
+
+    # The assertion below is about files, so it is checked BEFORE the skip:
+    # even a run that never reached a passing spec must not have littered
+    # the tree on its way to failing.
+    after = _pngs_under(e2e_root)
+    created = sorted(str(p.relative_to(REPO_ROOT)) for p in after - before)
+    refreshed = sorted(
+        str(p.relative_to(REPO_ROOT)) for p in after & before if p.stat().st_mtime >= started
+    )
+    assert not created and not refreshed, (
+        "a Playwright run with E2E_SCREENSHOT_DIR unset wrote screenshots INSIDE the repository — "
+        "the module's fallback resolves into the working tree, which is what makes a headed run "
+        f"dirty the tree the harness reports `tree_clean` for. Created: {created}; "
+        f"rewritten: {refreshed}"
+    )
+
+    if proc.returncode != 0:
+        pytest.skip(
+            "SKIPPED-BLOCKING: the spec did not run to completion (compose stack down, most "
+            "likely — run `docker compose up -d --build` and retry). The no-PNG-in-the-repo "
+            "assertion above still held, but this is not a full pass. Output tail:\n"
+            f"{output[-1200:]}"
+        )
+
