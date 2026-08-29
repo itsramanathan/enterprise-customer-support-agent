@@ -89,7 +89,7 @@ subtasks:
   brief: .harness/briefs/TASK-0013.3.md
   agent: sonnet st-0013-3
   model: sonnet
-  status: done
+  status: failed
   commits:
   - 2b6a2d1
   - f526408
@@ -99,8 +99,8 @@ subtasks:
   - fe0c3d5
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
-  blocking_reason:
-  updated_at: '2026-08-29T16:35:00+00:00'
+  blocking_reason: download traversal + non-streaming upload relay
+  updated_at: '2026-08-29T16:45:00+00:00'
   summary_plain: 'Upload control (drag/drop + keyboard-operable input), same-origin download
     relay (/api/knowledge/download), knowledge-upload.ts (validateFileForUpload, titleFromFilename,
     buildDownloadHref) with tests, UploadSlot wired. Skipped upload-actions.ts per brief fallback
@@ -113,6 +113,9 @@ subtasks:
     stack). Remaining: page.tsx (owned by .2) still needs one line wiring fileActionsSlot={(ctx)
     => <VersionDownloadLink ctx={ctx} workspaceId={workspaceId} agentId={agentId} canMutate={mutable}
     />} onto <SourcesBoard> for the download link to actually mount in the running app.'
+  blocking_reason_plain: The download helper could be tricked into fetching other 
+    backend addresses, and uploads were being held in memory in the web server instead 
+    of streamed.
 - id: '0013.4'
   title: Storage bar (agent) + Settings › Storage card (workspace, admin/owner)
   owned_paths:
