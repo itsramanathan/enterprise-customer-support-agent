@@ -167,8 +167,10 @@ subtasks:
   brief: .harness/briefs/TASK-0014.5.md
   agent: sonnet st-0014-5
   model: sonnet
-  status: running
-  commits: []
+  status: done
+  commits:
+  - d43c1eb
+  - 23f5e06
   proof:
   - tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent
   - tests/api/test_robots_and_sitemap.py::test_robots_is_cached_once_per_host_per_sync
@@ -177,12 +179,22 @@ subtasks:
   - tests/api/test_robots_and_sitemap.py::test_gzip_sitemap_over_the_decompression_cap_is_refused
   - tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped
   blocking_reason:
-  updated_at: '2026-08-29T15:40:00+00:00'
-  summary_plain: "Starting: robots.txt cache + sitemap collector, both reaching the network
-    only through the .4 fetcher. Flagged to the orchestrator that the brief's defusedxml instruction
+  updated_at: '2026-08-29T20:05:00+00:00'
+  summary_plain: "Done: robots.txt cache + sitemap collector, both reaching the network only
+    through the .4 fetcher. All 6 proof nodes green at RED d43c1eb / GREEN 23f5e06; tests/api
+    tests/adapters tests/invariants green (921 passed, 1 pre-existing skip unrelated to this
+    subtask); mypy clean. Flagged to the orchestrator that the brief's defusedxml instruction
     for sitemap.py conflicts with an existing, unowned invariant (test_knowledge_parser_isolation.py)
-    that pins defusedxml to parser_sandbox.py only; proceeding with a manual DOCTYPE/ENTITY
-    pre-parse guard over stdlib xml.etree instead, pending orchestrator direction."
+    that pins defusedxml to parser_sandbox.py only; proceeded with a manual DOCTYPE/ENTITY
+    pre-parse guard over stdlib xml.etree instead (refuses any sitemap document containing
+    a DOCTYPE or ENTITY declaration before parsing), documented in sitemap.py's module docstring;
+    the parser-isolation invariant passes unmodified. Also noted: SafeHttpFetcher.fetch has
+    no per-call headers argument, so robots.py cannot literally attach a User-Agent per request
+    -- the fixed UA is inherent because the same fetcher instance sends it on every fetch
+    it makes (built once from settings at construction); RobotsCache still stores the user_agent
+    constructor argument the brief specifies, for parity/assertion, documented as not a per-call
+    header in robots.py's module docstring. Both are reported, not silently reached around;
+    orchestrator can widen the invariant allowlist or accept the workarounds as final."
 - id: '0014.6'
   title: 'Endgame: retrieve, gates, review, reconcile'
   owned_paths:
