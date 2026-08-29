@@ -36,6 +36,30 @@ export function validateFileForUpload(file: UploadableFile, maxBytes: number): F
 // "archive.tar.gz" reads better as "archive.tar" than "archive") and trims surrounding
 // whitespace; a name with no extension, or a dotfile whose leading dot is not treated as an
 // extension separator, is returned trimmed and non-empty.
+// Same-origin relay href for TASK-0013.3's download link (§17.3 / §12.5 / §13.6 — see the
+// brief's "download-link trap"): the session cookie is set on the frontend origin, the backend
+// is a different origin the browser cannot reliably reach (unresolvable inside compose, and
+// cookie-less even where it resolves), so every download link on the page must point at the
+// frontend's own `/api/knowledge/download` route handler rather than the backend directly.
+// `URLSearchParams` handles percent-encoding, so an id containing `&`/space/etc. round-trips
+// safely.
+export interface DownloadHrefParams {
+  workspaceId: string;
+  agentId: string;
+  sourceId: string;
+  versionId: string;
+}
+
+export function buildDownloadHref(params: DownloadHrefParams): string {
+  const query = new URLSearchParams({
+    ws: params.workspaceId,
+    agent: params.agentId,
+    source: params.sourceId,
+    version: params.versionId,
+  });
+  return `/api/knowledge/download?${query.toString()}`;
+}
+
 export function titleFromFilename(name: string): string {
   const trimmed = name.trim();
   const lastDot = trimmed.lastIndexOf(".");
