@@ -45,12 +45,15 @@ from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBl
 from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import FixedWindowChunkingStrategy
 from enterprise_support_agent.adapters.knowledge.embedding_deterministic import select_embedding_provider
 from enterprise_support_agent.adapters.knowledge.ingestion_pipeline import run_claimed_job
+from enterprise_support_agent.adapters.knowledge.malware_scanner_none import malware_scanner_for
+from enterprise_support_agent.adapters.knowledge.parser_sandbox import probe_memory_enforcement
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.logging_config import configure_logging
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 from enterprise_support_agent.domain.knowledge import ChunkingOptions
 from enterprise_support_agent.ports.blob_store import BlobStore
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
+from enterprise_support_agent.ports.malware_scanner import MalwareScanner
 
 __all__ = ["WorkerDeps", "main", "run_forever", "run_once"]
 
@@ -89,6 +92,13 @@ class WorkerDeps:
     # 'blob_reconcile' row with `blob_store=None` fails closed inside
     # run_claimed_job (see that module's docstring), never silently.
     blob_store: BlobStore | None = None
+    # TASK-0012 (§13.4/§13.5): threads the configured `MalwareScanner`
+    # adapter through to `run_claimed_job`'s file-source train/rescan
+    # dispatch. Same "existing construction sites outside this fence keep
+    # compiling unchanged" reasoning as `blob_store` above — optional,
+    # defaulted `None`; a real 'train'-on-a-file-source or 'rescan' claim
+    # with `malware_scanner=None` fails closed inside run_claimed_job.
+    malware_scanner: MalwareScanner | None = None
 
 
 def _chunker_for(deps: WorkerDeps, job_request_id: str | None, job_id: object) -> ChunkingStrategy:
@@ -162,6 +172,17 @@ async def run_once(
             blob_reconcile_orphan_age_seconds=deps.settings.knowledge_blob_orphan_age_seconds,
             blob_reconcile_batch_limit=_RECONCILE_BATCH_LIMIT,
             now=now() if now is not None else None,
+            # TASK-0012 (§13.4/§13.5): passed unconditionally, same as
+            # blob_store/the blob_reconcile params above — run_claimed_job
+            # itself decides whether a given claimed row's kind/source
+            # type actually needs them.
+            malware_scanner=deps.malware_scanner,
+            parse_timeout_s=deps.settings.knowledge_parse_timeout_s,
+            parse_memory_mb=deps.settings.knowledge_parse_memory_mb,
+            parse_max_chars=deps.settings.knowledge_parse_max_chars,
+            parse_max_pages=deps.settings.knowledge_parse_max_pages,
+            parse_max_decompressed_bytes=deps.settings.knowledge_parse_max_decompressed_bytes,
+            parse_memory_enforcement=deps.settings.knowledge_parse_memory_enforcement,
         )
     )
 
@@ -219,6 +240,23 @@ async def run_forever(deps: WorkerDeps, *, lease_owner: str, stop: asyncio.Event
 
 
 async def _amain(settings: Settings) -> None:
+    # TASK-0012 (§13.7, in-task revision 2026-08-29): probed ONCE at
+    # start, before the pool/claim loop — a worker whose configured
+    # policy is 'rlimit' but whose host cannot actually install the
+    # memory ceiling (e.g. this task's own Darwin/arm64 finding) refuses
+    # to start with a clear error, rather than silently running every
+    # parse with no memory ceiling at all. Only checked when the policy
+    # IS 'rlimit': under 'none' the ceiling is deliberately skipped
+    # (RLIMIT_CPU and the wall-clock kill still apply inside the child),
+    # so there is nothing to probe.
+    if settings.knowledge_parse_memory_enforcement == "rlimit" and not probe_memory_enforcement():
+        raise SystemExit(
+            "KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT=rlimit but this host cannot install a memory "
+            "ceiling (RLIMIT_AS/RLIMIT_DATA) in a fresh child process — refusing to start. Set "
+            "KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT=none (development|test only) or run on a host "
+            "that supports the rlimit."
+        )
+
     # Bounds from Settings, never a literal — same discipline as
     # api/main.py's lifespan-managed pool.
     pool = await asyncpg.create_pool(
@@ -235,11 +273,16 @@ async def _amain(settings: Settings) -> None:
         # BlobStore from Settings — only the `reconciler` process will
         # ever actually claim a row that reads it.
         blob_store = LocalBlobStore(settings.knowledge_blob_root)
+        # TASK-0012 (§13.5): every worker process likewise constructs the
+        # configured MalwareScanner adapter — only a 'train'-on-a-file-
+        # source or 'rescan' claim ever actually calls it.
+        malware_scanner = malware_scanner_for(settings)
         deps = WorkerDeps(
             repository=repository,
             embedding_provider=embedding_provider,
             settings=settings,
             blob_store=blob_store,
+            malware_scanner=malware_scanner,
         )
         lease_owner = f"worker:{socket.gethostname()}:{os.getpid()}"
 

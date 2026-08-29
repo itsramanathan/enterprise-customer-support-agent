@@ -67,6 +67,7 @@ above is where that got revisited.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -79,6 +80,7 @@ from enterprise_support_agent.adapters.knowledge.blob_reconciler import (
 from enterprise_support_agent.adapters.knowledge.errors import (
     IngestionFailureInjected,
     IngestionFailureKind,
+    _Kind,
     classify,
     translate,
 )
@@ -91,6 +93,7 @@ from enterprise_support_agent.api.repository import (
 from enterprise_support_agent.domain.knowledge import AuditEventSpec, BlobRow, ChunkingOptions
 from enterprise_support_agent.ports.blob_store import BlobStore
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
+from enterprise_support_agent.ports.malware_scanner import MalwareScanner
 
 __all__ = ["SUPPORTED_JOB_KINDS", "run_claimed_job"]
 
@@ -103,7 +106,10 @@ logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
 # NULL), through its own repository/blob-store/Settings-bound stage
 # module (adapters/knowledge/blob_reconciler.py), never the
 # train-shaped get_source/get_source_version/activate_version path.
-SUPPORTED_JOB_KINDS = ("train", "blob_reconcile")
+# TASK-0012 (§13.5): "rescan" added — a file-source-only kind that runs
+# ONLY the load/read/scan stages (never parse/chunk/embed/stage/activate)
+# over the SAME train-shaped get_source/get_source_version path below.
+SUPPORTED_JOB_KINDS = ("train", "blob_reconcile", "rescan")
 
 
 class _RepositoryForPipeline(Protocol):
@@ -129,6 +135,42 @@ class _RepositoryForPipeline(Protocol):
         actor_user_id: uuid.UUID,
         request_id: str,
         lease_owner: str,
+        extra_audit_events: list[AuditEventSpec] | None = None,
+    ) -> bool: ...
+
+    # TASK-0012 (§13.4/§13.5): the file-source scan/parse writes, declared
+    # directly here (not cast at the call site the way `mark_job_succeeded`
+    # is below) because — unlike `blob_reconcile`/`rescan`'s job-success
+    # write — these ARE reached by the 'train' kind, which both hosts
+    # (the worker AND `InlineIngestionRunner`) already run through this
+    # exact Protocol. Widening it here means `ingestion_runner.py`'s own
+    # narrower `_RepositoryForIngestion` Protocol must gain the identical
+    # three methods too (it does — see that module).
+    async def get_blob(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, blob_id: uuid.UUID
+    ) -> BlobRow | None: ...
+
+    async def record_scan_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        scan_status: str,
+        scan_engine: str,
+        scan_signature_version: str | None,
+        scanned_at: datetime,
+        job_id: uuid.UUID,
+        lease_owner: str,
+    ) -> bool: ...
+
+    async def record_parse_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        content: str,
+        content_sha256: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
+        now: datetime,
     ) -> bool: ...
 
     async def stage_chunks(
@@ -175,14 +217,17 @@ class _RepositoryForPipeline(Protocol):
     # need those methods added too, purely for a kind ('blob_reconcile')
     # it never claims. The dispatch below casts `repository` directly to
     # `RepositoryForReconciler` (from `blob_reconciler.py`) and to
-    # `_RepositoryForReconcileJobSuccess` below instead — both are safe
+    # `_RepositoryForJobSuccess` below instead — both are safe
     # because the real `AsyncpgWorkspaceAgentRepository` now implements
     # every method either one names.
 
 
-class _RepositoryForReconcileJobSuccess(Protocol):
-    """The lease-guarded job-success write `blob_reconcile` needs
-    (contracts §12.4, in-task revision 2026-08-28): `mark_job_succeeded`
+class _RepositoryForJobSuccess(Protocol):
+    """The lease-guarded job-success write both `blob_reconcile` AND
+    (TASK-0012, §13.5) `rescan` need — renamed from
+    `_RepositoryForJobSuccess` (blob_reconcile was its only
+    caller before this task) since the write itself is kind-agnostic;
+    `mark_job_succeeded`
     writes `status -> 'succeeded'` guarded by `id = job_id AND
     lease_owner = lease_owner AND status = 'running'` (same shape
     `activate_version`'s own job-success UPDATE uses), and, in the SAME
@@ -215,6 +260,300 @@ class _RepositoryForReconcileJobSuccess(Protocol):
         request_id: str,
         audit_events: list[AuditEventSpec],
     ) -> bool: ...
+
+
+async def _run_rescan(
+    repository: _RepositoryForPipeline,
+    *,
+    blob_store: BlobStore | None,
+    malware_scanner: MalwareScanner | None,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    source_version_id: uuid.UUID,
+    version: SourceVersionRow,
+    job_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    request_id: str,
+    lease_owner: str,
+    now: datetime | None,
+) -> None:
+    """§13.5: a rescan job's own steps 1-3 (load/read/scan) — never
+    parse, never touch `content`/chunks/activation. `version` is already
+    loaded by the caller (`run_claimed_job`); every branch below writes a
+    terminal state directly (`mark_job_failed` or the lease-guarded
+    `mark_job_succeeded`) — any exception raised here propagates to the
+    caller's own single `except Exception` (module docstring)."""
+    if version.blob_id is None:
+        raise ValueError(f"rescan job {job_id} names version {source_version_id} with no blob_id")
+    blob = await repository.get_blob(workspace_id, agent_id, version.blob_id)
+    if blob is None or blob.state != "finalized":
+        await repository.mark_job_failed(
+            job_id,
+            error=translate(IngestionFailureKind.BLOB_NOT_AVAILABLE, request_id),
+            failure_kind=IngestionFailureKind.BLOB_NOT_AVAILABLE,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            lease_owner=lease_owner,
+        )
+        return
+    if blob_store is None or malware_scanner is None:
+        raise RuntimeError(
+            "rescan job claimed but run_claimed_job was not given blob_store/malware_scanner — "
+            "the host (worker deps) must thread these through from Settings for this kind"
+        )
+    # Function-local import: keeps parser_sandbox/file_processing out of
+    # the API process's static import graph — this branch is only ever
+    # reached by the WORKER (rescan is enqueue-only from the route,
+    # `INV-KNOW-0004`; never run by `InlineIngestionRunner`). Reuses
+    # `file_processing.py`'s own bounded buffering helper rather than
+    # calling `blob_store.open_read` a second, new call site here —
+    # `open_read`'s closed allowlist (§13.8) stays "download route +
+    # file_processing.py" exactly.
+    from enterprise_support_agent.adapters.knowledge.file_processing import _buffer_at_most
+
+    byte_size = blob.actual_bytes if blob.actual_bytes is not None else (version.byte_size or 0)
+    data = await _buffer_at_most(blob_store, blob.key, byte_size=byte_size)
+    if data is None:
+        await repository.mark_job_failed(
+            job_id,
+            error=translate(IngestionFailureKind.INTERNAL, request_id),
+            failure_kind=IngestionFailureKind.INTERNAL,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            lease_owner=lease_owner,
+        )
+        return
+
+    scan_result = await malware_scanner.scan(data)
+    scanned_at = now if now is not None else datetime.now(timezone.utc)
+    scan_ok = await repository.record_scan_result(
+        source_version_id,
+        scan_status=scan_result.status,
+        scan_engine=scan_result.engine,
+        scan_signature_version=scan_result.signature_version,
+        scanned_at=scanned_at,
+        job_id=job_id,
+        lease_owner=lease_owner,
+    )
+    if not scan_ok:
+        logger.warning(
+            "rescan job %s lost its lease before the scan write — abandoning, writing nothing further",
+            job_id,
+            extra={"request_id": request_id},
+        )
+        return
+
+    audit_events = [
+        AuditEventSpec(
+            workspace_id=workspace_id,
+            action="knowledge.rescan",
+            after={"version_id": str(source_version_id), "scan_status": scan_result.status},
+        )
+    ]
+    if scan_result.status == "flagged":
+        # §13.5: "leaves it active ... and audits scan_flagged" — a
+        # rescan that flags a version still SUCCEEDS the job (no
+        # mark_job_failed involved), so this rides along on the SAME
+        # mark_job_succeeded call as knowledge.rescan above.
+        audit_events.append(
+            AuditEventSpec(
+                workspace_id=workspace_id,
+                action="knowledge_source.scan_flagged",
+                after={
+                    "version_id": str(source_version_id),
+                    "scan_engine": scan_result.engine,
+                    "scan_signature_version": scan_result.signature_version,
+                },
+            )
+        )
+    job_success_repo = cast(_RepositoryForJobSuccess, repository)
+    succeeded = await job_success_repo.mark_job_succeeded(
+        job_id,
+        lease_owner=lease_owner,
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+        audit_events=audit_events,
+    )
+    if not succeeded:
+        logger.warning(
+            "rescan job %s lost its lease before the success write — leaving it for a "
+            "recovering claimant, writing nothing further",
+            job_id,
+            extra={"request_id": request_id},
+        )
+
+
+async def _run_file_train_prestage(
+    repository: _RepositoryForPipeline,
+    *,
+    blob_store: BlobStore | None,
+    malware_scanner: MalwareScanner | None,
+    parse_timeout_s: int | None,
+    parse_memory_mb: int | None,
+    parse_max_chars: int | None,
+    parse_max_pages: int | None,
+    parse_max_decompressed_bytes: int | None,
+    parse_memory_enforcement: str | None,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    source_version_id: uuid.UUID,
+    version: SourceVersionRow,
+    job_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    request_id: str,
+    lease_owner: str,
+    now: datetime | None,
+) -> SourceVersionRow | None:
+    """§13.4 steps 1-5 for a `source_type = 'file'` train job. Returns the
+    RE-READ version (its `content` now populated, one way or another) for
+    the caller to fall through into the existing chunk/embed/stage/
+    activate stages (step 6, unchanged) — or `None` when this pre-stage
+    already reached a terminal state itself (a translated
+    `mark_job_failed`) or hit a lost lease with nothing further to write
+    (INV-KNOW-0003), either of which means the caller must stop."""
+    if version.blob_id is None:
+        raise ValueError(f"file source version {source_version_id} has no blob_id")
+    blob = await repository.get_blob(workspace_id, agent_id, version.blob_id)
+    if blob is None or blob.state != "finalized":
+        await repository.mark_job_failed(
+            job_id,
+            error=translate(IngestionFailureKind.BLOB_NOT_AVAILABLE, request_id),
+            failure_kind=IngestionFailureKind.BLOB_NOT_AVAILABLE,
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+            lease_owner=lease_owner,
+        )
+        return None
+
+    if (
+        blob_store is None
+        or malware_scanner is None
+        or parse_timeout_s is None
+        or parse_memory_mb is None
+        or parse_max_chars is None
+        or parse_max_pages is None
+        or parse_max_decompressed_bytes is None
+        or parse_memory_enforcement is None
+    ):
+        raise RuntimeError(
+            "file-source train job claimed but run_claimed_job was not given the "
+            "blob_store/malware_scanner/parse-limit dependencies the host must thread "
+            "through from Settings for a file source (contracts §13.4)"
+        )
+
+    # Function-local import: keeps parser_sandbox/file_processing out of
+    # the API process's static import graph. `InlineIngestionRunner` (the
+    # dev/test inline host) DOES reach this branch — unlike the rescan
+    # helper above — so this import only staying safe for the API
+    # process depends on it being function-local here too.
+    from enterprise_support_agent.adapters.knowledge.file_processing import (
+        process_file_bytes_for_version,
+    )
+
+    byte_size = blob.actual_bytes if blob.actual_bytes is not None else (version.byte_size or 0)
+    processed = await process_file_bytes_for_version(
+        blob_store,
+        blob.key,
+        version.mime_type or blob.content_type,
+        byte_size,
+        malware_scanner,
+        parse_timeout_s=parse_timeout_s,
+        parse_memory_mb=parse_memory_mb,
+        parse_max_chars=parse_max_chars,
+        parse_max_pages=parse_max_pages,
+        parse_max_decompressed_bytes=parse_max_decompressed_bytes,
+        parse_memory_enforcement=parse_memory_enforcement,
+    )
+    scan_moment = now if now is not None else datetime.now(timezone.utc)
+
+    if processed.scan is not None:
+        scan_ok = await repository.record_scan_result(
+            source_version_id,
+            scan_status=processed.scan.status,
+            scan_engine=processed.scan.engine,
+            scan_signature_version=processed.scan.signature_version,
+            scanned_at=scan_moment,
+            job_id=job_id,
+            lease_owner=lease_owner,
+        )
+        if not scan_ok:
+            logger.warning(
+                "train job %s lost its lease before the scan write — abandoning, writing nothing further",
+                job_id,
+                extra={"request_id": request_id},
+            )
+            return None
+        if processed.scan.status == "flagged":
+            # §13.4 step 3: the parser never sees the bytes — stop here,
+            # with the SAME mark_job_failed call also writing the
+            # scan_flagged audit event (extra_audit_events).
+            await repository.mark_job_failed(
+                job_id,
+                error=translate(IngestionFailureKind.MALWARE_FLAGGED, request_id),
+                failure_kind=IngestionFailureKind.MALWARE_FLAGGED,
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+                extra_audit_events=[
+                    AuditEventSpec(
+                        workspace_id=workspace_id,
+                        action="knowledge_source.scan_flagged",
+                        after={
+                            "version_id": str(source_version_id),
+                            "scan_engine": processed.scan.engine,
+                            "scan_signature_version": processed.scan.signature_version,
+                        },
+                    )
+                ],
+            )
+            return None
+
+    if version.content == "":
+        # §13.4 step 4: not yet parsed (or a re-claim before a scan even
+        # landed) — apply this call's own parse result.
+        if processed.error is not None:
+            # `ParseError.kind` is typed as plain `str` at its own
+            # definition (`parser_sandbox.py` does not import this
+            # module's closed `_Kind` Literal — group (c)'s own module
+            # stays decoupled from the translation table) but is always
+            # one of `IngestionFailureKind`'s eight new members in
+            # practice (its only producers, `parser_policy.check_policy`/
+            # `parse_in_child`, only ever construct it with one of those);
+            # `cast`, not a runtime check, matches this module's existing
+            # `IngestionFailureKind.ACTIVATION_LOST`-shaped direct-kind
+            # calls to `translate` elsewhere in this file.
+            failure_kind = cast(_Kind, processed.error.kind)
+            await repository.mark_job_failed(
+                job_id,
+                error=translate(failure_kind, request_id),
+                failure_kind=failure_kind,
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+            )
+            return None
+        assert processed.text is not None  # ProcessedFile: exactly one of text/error is non-None
+        content_sha256 = hashlib.sha256(processed.text.encode("utf-8")).hexdigest()
+        await repository.record_parse_result(
+            source_version_id,
+            content=processed.text,
+            content_sha256=content_sha256,
+            job_id=job_id,
+            lease_owner=lease_owner,
+            now=scan_moment,
+        )
+    # else: version.content already non-empty (a re-claim after an
+    # earlier claimant parsed) — this call's own parse result (if any) is
+    # discarded; re-read below picks up whatever content actually landed.
+
+    reread = await repository.get_source_version(workspace_id, agent_id, source_id, source_version_id)
+    if reread is None or reread.content == "":
+        # Lost lease before the one-shot write landed (ours or an
+        # earlier claimant's) — stop writing further (INV-KNOW-0003).
+        return None
+    return reread
 
 
 async def run_claimed_job(
@@ -253,6 +592,22 @@ async def run_claimed_job(
     # HAVE a `now` to supply, not an excuse to smuggle a hidden default
     # back in one layer up.
     now: datetime | None = None,
+    # TASK-0012 (§13.4/§13.5): the file-source scan/parse dependencies —
+    # optional for the identical reason `blob_store` above is: widening
+    # any of these to required would break every existing 'train'-on-a-
+    # text/qa-source call site, which never touches a file and does not
+    # need one. A 'train' row for a `source_type = 'file'` source, or any
+    # 'rescan' row, that reaches this function without every dependency
+    # its own branch needs gets an immediate, explicit `RuntimeError`
+    # below (caught by the same single `except Exception` every other
+    # stage failure already uses) — never a silently substituted default.
+    malware_scanner: MalwareScanner | None = None,
+    parse_timeout_s: int | None = None,
+    parse_memory_mb: int | None = None,
+    parse_max_chars: int | None = None,
+    parse_max_pages: int | None = None,
+    parse_max_decompressed_bytes: int | None = None,
+    parse_memory_enforcement: str | None = None,
 ) -> None:
     row: IngestionJobRow = job.job
     workspace_id = job.workspace_id
@@ -325,10 +680,10 @@ async def run_claimed_job(
                 workspace_id=reconcile_workspace_id,
             )
             # `cast`, not a structural Protocol member — see
-            # `_RepositoryForReconcileJobSuccess`'s docstring above for
+            # `_RepositoryForJobSuccess`'s docstring above for
             # why (isolating `ingestion_runner.py`'s narrower Protocol
             # from a method 'train' jobs never call).
-            reconcile_repo = cast(_RepositoryForReconcileJobSuccess, repository)
+            reconcile_repo = cast(_RepositoryForJobSuccess, repository)
             succeeded = await reconcile_repo.mark_job_succeeded(
                 job_id,
                 lease_owner=lease_owner,
@@ -404,6 +759,56 @@ async def run_claimed_job(
         version = await repository.get_source_version(workspace_id, agent_id, source_id, source_version_id)
         if version is None:
             raise ValueError(f"no such source version {source_version_id}")
+
+        if row.kind == "rescan":
+            # §13.5: steps 1-3 only — load/read/scan, never parse or
+            # touch content/chunks/activation. `expected_previous`/
+            # `active_summary` above are computed but unused on this
+            # branch (rescan never activates anything).
+            await _run_rescan(
+                repository,
+                blob_store=blob_store,
+                malware_scanner=malware_scanner,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                source_id=source_id,
+                source_version_id=source_version_id,
+                version=version,
+                job_id=job_id,
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+                now=now,
+            )
+            return
+
+        if source.source_type == "file":
+            version = await _run_file_train_prestage(
+                repository,
+                blob_store=blob_store,
+                malware_scanner=malware_scanner,
+                parse_timeout_s=parse_timeout_s,
+                parse_memory_mb=parse_memory_mb,
+                parse_max_chars=parse_max_chars,
+                parse_max_pages=parse_max_pages,
+                parse_max_decompressed_bytes=parse_max_decompressed_bytes,
+                parse_memory_enforcement=parse_memory_enforcement,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                source_id=source_id,
+                source_version_id=source_version_id,
+                version=version,
+                job_id=job_id,
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+                now=now,
+            )
+            if version is None:
+                # The pre-stage already wrote a terminal `mark_job_failed`
+                # (a translated kind) or hit a lost lease with nothing
+                # further to write (INV-KNOW-0003) — either way, stop.
+                return
 
         # ADR 0003 rule 2 hash short-circuit: identical sanitized content
         # as the currently-active version skips straight to activation

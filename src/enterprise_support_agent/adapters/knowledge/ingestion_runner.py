@@ -22,18 +22,22 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureInjected
 from enterprise_support_agent.adapters.knowledge.ingestion_pipeline import run_claimed_job
 from enterprise_support_agent.api.repository import (
+    BlobRow,
     ClaimedJob,
     IngestionJobRow,
     KnowledgeSourceRow,
     SourceVersionRow,
 )
-from enterprise_support_agent.domain.knowledge import ChunkingOptions, IngestionJob
+from enterprise_support_agent.domain.knowledge import AuditEventSpec, ChunkingOptions, IngestionJob
+from enterprise_support_agent.ports.blob_store import BlobStore
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
+from enterprise_support_agent.ports.malware_scanner import MalwareScanner
 
 __all__ = ["IngestionFailureInjected", "InlineIngestionRunner"]
 
@@ -73,6 +77,39 @@ class _RepositoryForIngestion(Protocol):
         actor_user_id: uuid.UUID,
         request_id: str,
         lease_owner: str,
+        extra_audit_events: list[AuditEventSpec] | None = None,
+    ) -> bool: ...
+
+    # TASK-0012 (§13.4): a file source's train job now runs through THIS
+    # host too (the file-type 409 on train is withdrawn) — widened to
+    # match `ingestion_pipeline._RepositoryForPipeline`'s own three new
+    # methods exactly (see that Protocol's docstring for why they are
+    # declared directly there rather than cast at the call site).
+    async def get_blob(
+        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, blob_id: uuid.UUID
+    ) -> BlobRow | None: ...
+
+    async def record_scan_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        scan_status: str,
+        scan_engine: str,
+        scan_signature_version: str | None,
+        scanned_at: datetime,
+        job_id: uuid.UUID,
+        lease_owner: str,
+    ) -> bool: ...
+
+    async def record_parse_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        content: str,
+        content_sha256: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
+        now: datetime,
     ) -> bool: ...
 
     async def stage_chunks(
@@ -132,6 +169,21 @@ class InlineIngestionRunner:
     # construction site — supplies it explicitly.
     queue: str
     fail_injected: bool = False
+    # TASK-0012 (§13.4): threaded through to `run_claimed_job`'s own
+    # file-source dependencies. Defaulted `None` — a caller that never
+    # trains a file source through this host keeps compiling and working
+    # unchanged (every real file-source claim without these fails closed
+    # inside `run_claimed_job`, never silently). `routes/knowledge.py`
+    # (the one production caller) always supplies all of them, built from
+    # the same `Settings` the request already resolved.
+    blob_store: BlobStore | None = None
+    malware_scanner: MalwareScanner | None = None
+    parse_timeout_s: int | None = None
+    parse_memory_mb: int | None = None
+    parse_max_chars: int | None = None
+    parse_max_pages: int | None = None
+    parse_max_decompressed_bytes: int | None = None
+    parse_memory_enforcement: str | None = None
 
     async def run(self, job_id: uuid.UUID) -> IngestionJob:
         # §11.2 step 1: "the inline host claims by id ... lease_owner =
@@ -156,6 +208,14 @@ class InlineIngestionRunner:
                 chunker=self.chunker,
                 chunk_options=self.chunk_options,
                 lease_owner=lease_owner,
+                blob_store=self.blob_store,
+                malware_scanner=self.malware_scanner,
+                parse_timeout_s=self.parse_timeout_s,
+                parse_memory_mb=self.parse_memory_mb,
+                parse_max_chars=self.parse_max_chars,
+                parse_max_pages=self.parse_max_pages,
+                parse_max_decompressed_bytes=self.parse_max_decompressed_bytes,
+                parse_memory_enforcement=self.parse_memory_enforcement,
             )
         # If `claimed` is None (already claimed under a live lease, or
         # terminal), there is no next-row fallback for the inline host

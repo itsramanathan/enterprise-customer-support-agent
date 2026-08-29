@@ -852,6 +852,7 @@ class WorkspaceAgentRepository(Protocol):
         actor_user_id: uuid.UUID,
         request_id: str,
         lease_owner: str,
+        extra_audit_events: list[AuditEventSpec] | None = None,
     ) -> bool:
         """§2/§11.2 step 4: every pipeline-stage failure marks the job
         `failed` with a user-visible `error` (never a stack trace),
@@ -877,7 +878,19 @@ class WorkspaceAgentRepository(Protocol):
         (`mark_job_succeeded` below) is exactly where per-workspace audit
         events belong; a failed reconcile run touched nothing worth
         auditing per-workspace by definition (it never got as far as
-        computing counts)."""
+        computing counts).
+
+        TASK-0012 (§13.4): `extra_audit_events`, defaulted to `None` so
+        every pre-existing call site keeps compiling unchanged, lets the
+        train pipeline's malware-flagged branch write ITS OWN additional
+        audit event (`knowledge_source.scan_flagged
+        {version_id, scan_engine, scan_signature_version}`) in the SAME
+        transaction as `knowledge.train_failed` — one `mark_job_failed`
+        call, two audit rows, both under the one lease-guarded UPDATE
+        above. Ignored (never read) when `source_id IS NULL`, for the
+        same "no workspace to scope an audit event to" reason the
+        `blob_reconcile` branch above already skips its own primary
+        audit event."""
         ...
 
     async def mark_job_succeeded(
@@ -2614,6 +2627,23 @@ class AsyncpgWorkspaceAgentRepository:
                     max_attempts,
                     queue,
                 )
+                # §13.5: "audits knowledge_source.rescan_requested
+                # {version_id}" — in this same enqueue transaction.
+                # `actor_user_id` is required here (unlike the column
+                # above, which stays nullable for parity with
+                # `create_ingestion_job`): the route (group d) is the
+                # only caller and always supplies the requesting admin.
+                assert actor_user_id is not None, "the rescan route always supplies the requesting admin"
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.rescan_requested",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    after={"version_id": str(source_version_id)},
+                )
                 row = await connection.fetchrow(f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id)
             assert row is not None
             return _job_row(row)
@@ -2826,6 +2856,7 @@ class AsyncpgWorkspaceAgentRepository:
         actor_user_id: uuid.UUID,
         request_id: str,
         lease_owner: str,
+        extra_audit_events: list[AuditEventSpec] | None = None,
     ) -> bool:
         connection = await self.pool.acquire()
         try:
@@ -2852,7 +2883,9 @@ class AsyncpgWorkspaceAgentRepository:
                 # workspace to scope an audit event to. Recorded exception
                 # (see this method's Protocol docstring): the status/error
                 # write above still happens identically; only the
-                # knowledge_sources lookup and the audit event are skipped.
+                # knowledge_sources lookup and the audit event are skipped
+                # (TASK-0012: `extra_audit_events`, if any, are skipped
+                # for the same reason).
                 if job["source_id"] is None:
                     logger.warning(
                         "mark_job_failed: job %s (kind=%s) has no source_id — writing no audit event "
@@ -2877,6 +2910,20 @@ class AsyncpgWorkspaceAgentRepository:
                     request_id=request_id,
                     after={"error": error, "failure_kind": failure_kind},
                 )
+                # TASK-0012 (§13.4): the malware-flagged branch's own
+                # additional audit event, same transaction — see this
+                # method's Protocol docstring.
+                for spec in extra_audit_events or []:
+                    await write_audit_event(
+                        connection,
+                        workspace_id=spec.workspace_id,
+                        actor_user_id=actor_user_id,
+                        action=spec.action,
+                        resource_type="knowledge_source",
+                        resource_id=job["source_id"],
+                        request_id=request_id,
+                        after=spec.after,
+                    )
             return True
         finally:
             await self.pool.release(connection)
@@ -3456,6 +3503,13 @@ class AsyncpgWorkspaceAgentRepository:
     ) -> tuple[SourceVersionRow, BlobRow]:
         connection = await self.pool.acquire()
         try:
+            # TASK-0012 (§13.6): the flagged-refusal 409 must be raised
+            # AFTER the transaction below commits — its own
+            # `download_refused` audit write must survive, unlike the
+            # `SourceNotFoundError`/`BlobNotAvailableError` raises further
+            # down, which fire before anything in this transaction has
+            # written, so an implicit rollback there loses nothing.
+            refused = False
             async with connection.transaction():
                 version_record = await connection.fetchrow(
                     f"""
@@ -3488,16 +3542,36 @@ class AsyncpgWorkspaceAgentRepository:
                 blob = _blob_row(blob_record)
                 if blob.state != "finalized":
                     raise BlobNotAvailableError(str(version_id))
-                await write_audit_event(
-                    connection,
-                    workspace_id=workspace_id,
-                    actor_user_id=actor_user_id,
-                    action="knowledge_source.download",
-                    resource_type="knowledge_source",
-                    resource_id=source_id,
-                    request_id=request_id,
-                    after={"version_id": str(version_id), "byte_size": blob.actual_bytes or 0},
-                )
+                # TASK-0012 (§13.6): a flagged version's bytes are
+                # withheld — checked in the SAME `FOR SHARE` transaction
+                # as the blob-state check above, before any byte is read,
+                # and audited `knowledge_source.download_refused` INSTEAD
+                # of `knowledge_source.download` (never both).
+                if version.scan_status == "flagged":
+                    await write_audit_event(
+                        connection,
+                        workspace_id=workspace_id,
+                        actor_user_id=actor_user_id,
+                        action="knowledge_source.download_refused",
+                        resource_type="knowledge_source",
+                        resource_id=source_id,
+                        request_id=request_id,
+                        after={"version_id": str(version_id), "reason_kind": "malware_flagged"},
+                    )
+                    refused = True
+                else:
+                    await write_audit_event(
+                        connection,
+                        workspace_id=workspace_id,
+                        actor_user_id=actor_user_id,
+                        action="knowledge_source.download",
+                        resource_type="knowledge_source",
+                        resource_id=source_id,
+                        request_id=request_id,
+                        after={"version_id": str(version_id), "byte_size": blob.actual_bytes or 0},
+                    )
+            if refused:
+                raise BlobNotAvailableError(str(version_id))
             return version, blob
         finally:
             await self.pool.release(connection)

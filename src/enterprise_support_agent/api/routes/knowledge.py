@@ -40,6 +40,7 @@ from enterprise_support_agent.adapters.knowledge.filenames import (
     normalise_filename,
 )
 from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
+from enterprise_support_agent.adapters.knowledge.malware_scanner_none import malware_scanner_for
 from enterprise_support_agent.api.config import Environment, Settings, get_request_settings
 from enterprise_support_agent.api.errors import (
     BlobNotAvailableHttpError,
@@ -524,18 +525,12 @@ async def train_source(
 ) -> dict[str, object]:
     await _require_agent(repository, workspace_id, agent_id)
 
-    # TASK-0011 (§12.1's closing rule / §12.9): a file source has no
-    # extracted text until TASK-0012's parse stage lands — activating an
-    # empty version would serve a chunkless version (EXP-0010). Checked
-    # BEFORE any job row is created, same "validate against loaded state
-    # before touching the repository" shape this module's docstring
-    # describes for every other mutating handler here.
-    existing_source = await repository.get_source(workspace_id, agent_id, source_id)
-    if existing_source is not None and existing_source.source_type == "file":
-        raise ConflictError(
-            "This source is a file source; training will be available once file parsing "
-            "(a later release) is supported."
-        )
+    # TASK-0012 (§13.1): the file-source 409 TASK-0011 put here is
+    # withdrawn — a file source now enqueues a `train` job exactly like
+    # `text|qa`; only the job's STAGES differ (§13.4, entirely inside
+    # `ingestion_pipeline.run_claimed_job`). The chunkless-active trap
+    # that 409 guarded (EXP-0010) is closed instead by §13.4's
+    # `empty_extraction` failure, which never activates.
 
     if body.inject_failure and not (
         settings.knowledge_ingestion_failure_injection
@@ -578,6 +573,16 @@ async def train_source(
         # branch never touching the runner).
         return {"job": _serialize_job(job)}
 
+    # TASK-0012 (§13.4/§13.5): only a `source_type = 'file'` train job
+    # actually needs these — unlike the worker (a long-lived process that
+    # always has a `blob_store` in `WorkerDeps`), this per-request handler
+    # is reached by every text|qa train too, and not every deployment/test
+    # of this route configures `app.state.blob_store` (only the upload/
+    # download routes previously needed it). Gated on the freshly-loaded
+    # source's type rather than passed unconditionally, so a text|qa train
+    # keeps working exactly as before this task.
+    reloaded_source = await repository.get_source(workspace_id, agent_id, source_id)
+    is_file_source = reloaded_source is not None and reloaded_source.source_type == "file"
     runner = InlineIngestionRunner(
         repository=repository,  # type: ignore[arg-type]
         embedding_provider=request.app.state.embedding_provider,
@@ -594,6 +599,14 @@ async def train_source(
         fail_injected=body.inject_failure,
         lease_seconds=settings.knowledge_job_lease_seconds,
         queue=settings.knowledge_job_queue,
+        blob_store=get_blob_store(request) if is_file_source else None,
+        malware_scanner=malware_scanner_for(settings) if is_file_source else None,
+        parse_timeout_s=settings.knowledge_parse_timeout_s if is_file_source else None,
+        parse_memory_mb=settings.knowledge_parse_memory_mb if is_file_source else None,
+        parse_max_chars=settings.knowledge_parse_max_chars if is_file_source else None,
+        parse_max_pages=settings.knowledge_parse_max_pages if is_file_source else None,
+        parse_max_decompressed_bytes=settings.knowledge_parse_max_decompressed_bytes if is_file_source else None,
+        parse_memory_enforcement=settings.knowledge_parse_memory_enforcement if is_file_source else None,
     )
     await runner.run(job.id)
 
@@ -614,6 +627,50 @@ async def get_job(
     job = await repository.get_job(workspace_id, agent_id, job_id)
     if job is None:
         raise NotFoundError(f"Ingestion job {job_id} was not found.")
+    return {"job": _serialize_job(job)}
+
+
+@router.post("/sources/{source_id}/versions/{version_id}/rescan", status_code=202)
+async def rescan_source_version(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    version_id: uuid.UUID,
+    membership=Depends(require_membership("admin")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+) -> dict[str, object]:
+    """§13.5: enqueue-only (INV-KNOW-0004 — this module imports no stage
+    code either way). `404` for a version outside `(workspace_id,
+    agent_id, source_id)` or a non-`file` version (`blob_id IS NULL`,
+    identical shape `upload_source_version`'s own source_type check uses)
+    — checked here, BEFORE `enqueue_rescan_job`, since that method only
+    enforces tenancy on the SOURCE row (its own docstring). `409` while
+    any job (train or rescan) is already open for the source — the
+    kind-blind index (§13.1), surfaced by `enqueue_rescan_job` raising
+    `IngestionJobConflictError` exactly like `create_ingestion_job`
+    already does for train."""
+    await _require_agent(repository, workspace_id, agent_id)
+    version = await repository.get_source_version(workspace_id, agent_id, source_id, version_id)
+    if version is None or version.blob_id is None:
+        raise NotFoundError(f"Knowledge source version {version_id} was not found.")
+
+    try:
+        job = await repository.enqueue_rescan_job(
+            workspace_id,
+            agent_id,
+            source_id,
+            version_id,
+            request_id=get_request_id(),
+            actor_user_id=membership.user_id,
+            max_attempts=settings.knowledge_job_max_attempts,
+            queue=settings.knowledge_job_queue,
+        )
+    except SourceNotFoundError as exc:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.") from exc
+    except IngestionJobConflictError as exc:
+        raise ConflictError("A training or rescan job is already queued or running for this source.") from exc
+
     return {"job": _serialize_job(job)}
 
 
