@@ -173,6 +173,13 @@ def test_any_forbidden_candidate_rejects_the_whole_set() -> None:
     assert all_public.allowed is True
     assert all_public.reason is None
 
+    # `classify_address` is what `.4` calls per resolver answer, so its two
+    # fail-closed paths are exercised through the same entry point: a zone id
+    # (getaddrinfo really returns `fe80::1%en0` for a link-local answer) and a
+    # string that is not an address at all.
+    assert all_allowed(["8.8.8.8", "fe80::1%en0"]).reason == "zone_id"
+    assert all_allowed(["not-an-ip"]).reason == "non_global"
+
 
 def test_every_forbidden_reason_is_exercised() -> None:
     """EXP-0006: a guard must fail on *absent* coverage, not only on a
