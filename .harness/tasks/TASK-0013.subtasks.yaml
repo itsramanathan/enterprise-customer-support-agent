@@ -48,17 +48,23 @@ subtasks:
   - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
   - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
   - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
   - frontend/src/app/globals.css
   brief: .harness/briefs/TASK-0013.2.md
-  agent:
+  agent: sonnet st-0013-2
   model: sonnet
-  status: planned
+  status: running
+  summary_plain: Adding file source rows (name, size, type, scan badge), 
+    latest-vs-active version labels and preview, and type/status filters to the 
+    data-sources page, plus the shared client methods and empty hand-off slots that 
+    upload and storage subtasks will fill in.
   commits: []
   proof:
   - frontend/src/lib/knowledge-file-filters.test.ts
   - frontend/src/lib/knowledge-source-display.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T15:40:00+00:00'
+  updated_at: '2026-08-29T17:15:00+00:00'
 - id: '0013.3'
   title: Frontend upload control (drag/drop + input, keyboard) + new-version upload + 
     download
