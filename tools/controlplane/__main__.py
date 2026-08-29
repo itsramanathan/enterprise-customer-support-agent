@@ -80,15 +80,24 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--port", type=int, default=8765, help="bind port for `serve` (default 8765)"
     )
+    parser.add_argument(
+        "--watch-interval",
+        type=float,
+        default=10.0,
+        help=(
+            "seconds between automatic snapshot-refresh checks in `serve` mode "
+            "(default 10); 0 disables the watcher"
+        ),
+    )
     return parser
 
 
-def _serve(*, root: Path, host: str, port: int, verify: bool) -> int:
+def _serve(*, root: Path, host: str, port: int, verify: bool, watch_interval: float) -> int:
     import uvicorn
 
     from tools.controlplane.server import create_app
 
-    app = create_app(factory_root=root, verify=verify)
+    app = create_app(factory_root=root, verify=verify, watch_interval=watch_interval)
     url = f"http://{host}:{port}/"
     print(f"Dark Factory control plane serving {root} at {url}", file=sys.stderr)
     uvicorn.run(app, host=host, port=port, log_level="warning")
@@ -101,7 +110,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = Path(args.root).resolve()
 
     if not args.once:
-        return _serve(root=root, host=args.host, port=args.port, verify=not args.no_verify)
+        return _serve(
+            root=root,
+            host=args.host,
+            port=args.port,
+            verify=not args.no_verify,
+            watch_interval=args.watch_interval,
+        )
     config = ledger.load_factory_config(root)
 
     verification = None

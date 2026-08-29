@@ -14,6 +14,7 @@ f-strings + `html.escape`, no framework, no jinja2, no `views/` package.
 from __future__ import annotations
 
 import html
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,7 +23,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from tools.controlplane import ledger, snapshot as snapshot_mod
+from tools.controlplane import gitview, ledger, snapshot as snapshot_mod
 from tools.controlplane.__main__ import _encode
 from tools.controlplane.model import Factory, Task, Unavailable
 
@@ -103,13 +104,27 @@ def table(headers: list[str], rows: list[list[str]], *, empty: str = "(none)") -
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
-def page(*, title: str, factory: Factory, body: str) -> str:
+def _stamp(factory: Factory, cache: "_SnapshotCache") -> str:
+    """`as of <UTC time> · HEAD <short sha> · next check ≤10s`, with
+    `· rebuilding…` appended while a watcher-triggered rebuild is in flight."""
+    head_sha = cache.current_head_sha()
+    short_sha = esc(head_sha[:7]) if head_sha else "unavailable"
+    interval = cache.watch_interval
+    check_text = f"next check ≤{int(interval)}s" if interval > 0 else "watch disabled"
+    rebuilding_text = " · rebuilding…" if cache.rebuilding else ""
+    return (
+        f"as of {esc(fmt(factory.as_of))} · HEAD {short_sha} · {check_text}{rebuilding_text}"
+    )
+
+
+def page(*, title: str, factory: Factory, body: str, cache: "_SnapshotCache") -> str:
     limitations = "".join(f"<li>{esc(fmt(getattr(lim, 'title', lim)))}</li>" for lim in factory.limitations)
     return f"""<title>{esc(title)}</title>
+<meta http-equiv="refresh" content="30">
 <style>{CSS}</style>
 <header>
   <div class="title">DARK FACTORY</div>
-  <div class="stamp">as of {esc(fmt(factory.as_of))}</div>
+  <div class="stamp">{_stamp(factory, cache)}</div>
 </header>
 <div class="wrap">
 {body}
@@ -132,7 +147,7 @@ def _find_task(factory: Factory, task_id: str) -> tuple[Any, Task]:
 # --- pages ----------------------------------------------------------------
 
 
-def render_index(factory: Factory) -> str:
+def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
     all_tasks = [(p, t) for p in factory.projects for t in p.tasks]
     counters = {
         "tasks": len(all_tasks),
@@ -171,10 +186,10 @@ def render_index(factory: Factory) -> str:
 <div class="counters">{counter_html}</div>
 {ledger_table}
 """.strip()
-    return page(title="DARK FACTORY", factory=factory, body=body)
+    return page(title="DARK FACTORY", factory=factory, body=body, cache=cache)
 
 
-def render_task(factory: Factory, task_id: str) -> str:
+def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> str:
     project, task = _find_task(factory, task_id)
     verification = snapshot_mod.verification_for(project, task_id)
 
@@ -220,7 +235,7 @@ def render_task(factory: Factory, task_id: str) -> str:
 <h2>Recent events</h2>
 {events_table}
 """.strip()
-    return page(title=f"{task.task_id} — DARK FACTORY", factory=factory, body=body)
+    return page(title=f"{task.task_id} — DARK FACTORY", factory=factory, body=body, cache=cache)
 
 
 # --- app --------------------------------------------------------------
@@ -228,33 +243,139 @@ def render_task(factory: Factory, task_id: str) -> str:
 
 class _SnapshotCache:
     """Build once at start (~18s over this repo), cache in memory. `refresh()`
-    forces a rebuild — wired to `?refresh=1` on every route."""
+    forces a rebuild — wired to `?refresh=1` on every route.
 
-    def __init__(self, *, factory_root: Path) -> None:
+    A background daemon thread also polls every `watch_interval` seconds
+    (`watch_interval <= 0` disables it): the key is (git HEAD sha of
+    `factory_root`, the max mtime of any file under `.harness/`, skipping
+    `.harness/evidence`). When the key changes since the last build, the
+    snapshot is rebuilt and swapped in under `_lock`. `check_for_changes()`
+    is that same check exposed as a plain method — tests call it directly
+    rather than depending on the thread's timing — and is guarded against
+    concurrent rebuilds by `_rebuild_lock` (a non-blocking acquire, so a
+    check that arrives mid-rebuild is simply skipped rather than queued).
+    """
+
+    def __init__(self, *, factory_root: Path, watch_interval: float = 10.0) -> None:
         self.factory_root = factory_root
         self.config = ledger.load_factory_config(factory_root)
+        self.watch_interval = watch_interval
         self._lock = threading.Lock()
+        self._rebuild_lock = threading.Lock()
         self._factory: Factory | None = None
+        self._key: tuple[str | None, float] | None = None
+        self._rebuilding = False
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    @property
+    def rebuilding(self) -> bool:
+        return self._rebuilding
+
+    def current_head_sha(self) -> str | None:
+        return gitview.current_head(self.factory_root)
 
     def get(self, *, refresh: bool = False) -> Factory:
         with self._lock:
-            if self._factory is not None and not refresh:
-                return self._factory
+            factory = self._factory
+        if factory is not None and not refresh:
+            return factory
+        self._rebuild_now()
+        with self._lock:
+            assert self._factory is not None
+            return self._factory
+
+    def _compute_key(self) -> tuple[str | None, float]:
+        return self.current_head_sha(), self._harness_max_mtime()
+
+    def _harness_max_mtime(self) -> float:
+        root = self.factory_root / ".harness"
+        if not root.exists():
+            return 0.0
+        max_mtime = 0.0
+        stack = [root]
+        while stack:
+            current = stack.pop()
+            try:
+                entries = list(os.scandir(current))
+            except OSError:
+                continue
+            for entry in entries:
+                if current == root and entry.name == "evidence":
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+                        continue
+                    max_mtime = max(max_mtime, entry.stat(follow_symlinks=False).st_mtime)
+                except OSError:
+                    continue
+        return max_mtime
+
+    def _rebuild_now(self) -> None:
+        """Unconditional rebuild: startup and `?refresh=1` both go through
+        here. The watcher goes through `check_for_changes()` instead, which
+        skips the rebuild when the key has not moved."""
         factory = snapshot_mod.build_snapshot(repo_root=self.factory_root, factory_config=self.config)
+        key = self._compute_key()
         with self._lock:
             self._factory = factory
-        return factory
+            self._key = key
+        print(f"controlplane: snapshot rebuilt (HEAD {key[0]})", flush=True)
+
+    def check_for_changes(self) -> bool:
+        """The watcher's periodic check. Returns True iff it rebuilt."""
+        if not self._rebuild_lock.acquire(blocking=False):
+            return False
+        try:
+            new_key = self._compute_key()
+            with self._lock:
+                current_key = self._key
+            if current_key is not None and new_key == current_key:
+                return False
+            self._rebuilding = True
+            try:
+                factory = snapshot_mod.build_snapshot(
+                    repo_root=self.factory_root, factory_config=self.config
+                )
+                with self._lock:
+                    self._factory = factory
+                    self._key = new_key
+                print(f"controlplane: snapshot rebuilt (HEAD {new_key[0]})", flush=True)
+                return True
+            finally:
+                self._rebuilding = False
+        finally:
+            self._rebuild_lock.release()
+
+    def start_watch(self) -> None:
+        if self.watch_interval <= 0:
+            return
+
+        def _loop() -> None:
+            while not self._stop.wait(self.watch_interval):
+                try:
+                    self.check_for_changes()
+                except Exception as exc:  # pragma: no cover - defensive
+                    print(f"controlplane: watch check failed: {exc}", flush=True)
+
+        self._thread = threading.Thread(target=_loop, daemon=True, name="controlplane-watch")
+        self._thread.start()
 
 
-def create_app(factory_root: Path, verify: bool = False) -> FastAPI:
+def create_app(factory_root: Path, verify: bool = False, watch_interval: float = 10.0) -> FastAPI:
     """`verify` is accepted for CLI-flag compatibility but ignored — the MVP
-    skips the slow verification engine entirely (fast path only)."""
+    skips the slow verification engine entirely (fast path only).
+    `watch_interval` (seconds) controls the background auto-refresh
+    watcher; 0 disables it (see `_SnapshotCache`)."""
     factory_root = Path(factory_root).resolve()
-    cache = _SnapshotCache(factory_root=factory_root)
+    cache = _SnapshotCache(factory_root=factory_root, watch_interval=watch_interval)
     # Build once at start rather than lazily on first request.
     cache.get()
+    cache.start_watch()
 
     app = FastAPI(title="Dark Factory Control Plane (MVP)")
+    app.state.snapshot_cache = cache
 
     def _refresh(request: Request) -> bool:
         return request.query_params.get("refresh") == "1"
@@ -262,12 +383,12 @@ def create_app(factory_root: Path, verify: bool = False) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def html_index(request: Request) -> HTMLResponse:
         factory = cache.get(refresh=_refresh(request))
-        return HTMLResponse(render_index(factory))
+        return HTMLResponse(render_index(factory, cache=cache))
 
     @app.get("/t/{task_id}", response_class=HTMLResponse)
     def html_task(task_id: str, request: Request) -> HTMLResponse:
         factory = cache.get(refresh=_refresh(request))
-        return HTMLResponse(render_task(factory, task_id))
+        return HTMLResponse(render_task(factory, task_id, cache=cache))
 
     @app.get("/api/snapshot")
     def api_snapshot(request: Request) -> JSONResponse:
