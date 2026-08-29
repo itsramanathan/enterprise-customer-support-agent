@@ -115,24 +115,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8f07f5d4071244136c111d99a3048a266db8b6de
-    head_sha: 904d3fcebc1ff1718965f78d497d3a6858c4a007
+    head_sha: 78d127beb85a17e2664a302dd85327d6f160557d
     tree_clean: true
     command: review.py TASK-0006 --verdict pass --range 
-      8f07f5d4071244136c111d99a3048a266db8b6de..904d3fcebc1ff1718965f78d497d3a6858c4a007
-      --reviewer reviewer-fable (fable-5, session 65e36f28)
-    evidence: Re-gate after TASK-0010 (durable job execution) landed on phase-2. This 
-      task's own files are unchanged in the range except shared test files amended 
-      additively (declared as strengthened in TASK-0010.risk.yaml) and ledger/invariant 
-      stamps; the full backend, frontend and browser suites were re-run at HEAD by the 
-      orchestrating Fable session (pytest 1182, mypy clean, vitest 83, Playwright 31/31 
-      headless via the invariant command and headed by the gate). Reviewer is 
-      independent of every task's recorded agent.
-    evidence_digest: 19d3a9a4858ad505c269b81951d4d87ca50038e472aff2cf0f2569c9aec29c9c
-    diff_sha256: 040bc5e9e7868f14294cf3af42e24a5ef256e7696496384e2a3fa38a4e916fbe
-    reviewer: reviewer-fable (fable-5, session 65e36f28)
+      8f07f5d4071244136c111d99a3048a266db8b6de..78d127beb85a17e2664a302dd85327d6f160557d
+      --reviewer reviewer-fable
+    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
+      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
+      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
+      re-ran every RED at its parent.'
+    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
+    diff_sha256: b1041f8e679c444043014ad6a1c0ca22a53751dfff33d5688d559eb70ae11d11
+    reviewer: reviewer-fable
     implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-28T21:01:42.240003+00:00'
+    ran_at: '2026-08-29T03:08:12.164821+00:00'
   browser_qa:
     status: pass
     base_sha: 413608b0276c3fe7d28daeeb3ff62518c4bd654f
@@ -265,7 +262,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-28T21:16:38.869296+00:00"
+updated_at: "2026-08-29T03:08:12.164821+00:00"
 reconciliation:
   predicted_files:
   - tools/harness/gate.py
