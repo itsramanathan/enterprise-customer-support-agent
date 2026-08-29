@@ -76,6 +76,29 @@ _Kind = Literal[
     "content_type_mismatch",
     "unsupported_media_type",
     "empty_extraction",
+    # TASK-0014 (contracts §14.1-§14.5/ADR 0040): the URL security
+    # kernel's refusal kinds, as a crawl job would persist them. Each is
+    # produced by translating a `FetchRefused.kind`
+    # (`ports/url_fetch.py`'s closed `FETCH_REFUSAL_KINDS`) through
+    # `FETCH_REFUSAL_TO_FAILURE_KIND` below — by the exception's TYPED
+    # attribute, exactly the way `parser_sandbox.ParseError.kind` is
+    # already used, never by inspecting `str(exc)`. NINE members, not the
+    # brief's seven: `fetch_refused_domain` exists because a seed URL
+    # outside `allowed_domains` is a different failure from a redirect
+    # that left them (the operator configured the first; a remote origin
+    # chose the second), and `fetch_refused_url` because §14.5's
+    # canonicalisation refusals (control character, unparseable host, bad
+    # IDNA, malformed port) have no home among the other seven and must
+    # not be mislabelled a scheme refusal.
+    "fetch_refused_address",
+    "fetch_refused_domain",
+    "fetch_refused_redirect",
+    "fetch_refused_port",
+    "fetch_refused_scheme",
+    "fetch_refused_userinfo",
+    "fetch_refused_url",
+    "fetch_timeout",
+    "fetch_transport",
 ]
 
 
@@ -104,6 +127,40 @@ class IngestionFailureKind:
     CONTENT_TYPE_MISMATCH: _Kind = "content_type_mismatch"
     UNSUPPORTED_MEDIA_TYPE: _Kind = "unsupported_media_type"
     EMPTY_EXTRACTION: _Kind = "empty_extraction"
+    FETCH_REFUSED_ADDRESS: _Kind = "fetch_refused_address"
+    FETCH_REFUSED_DOMAIN: _Kind = "fetch_refused_domain"
+    FETCH_REFUSED_REDIRECT: _Kind = "fetch_refused_redirect"
+    FETCH_REFUSED_PORT: _Kind = "fetch_refused_port"
+    FETCH_REFUSED_SCHEME: _Kind = "fetch_refused_scheme"
+    FETCH_REFUSED_USERINFO: _Kind = "fetch_refused_userinfo"
+    FETCH_REFUSED_URL: _Kind = "fetch_refused_url"
+    FETCH_TIMEOUT: _Kind = "fetch_timeout"
+    FETCH_TRANSPORT: _Kind = "fetch_transport"
+
+
+# `FetchRefused.kind` (ports/url_fetch.py's FETCH_REFUSAL_KINDS) -> the
+# persisted failure kind. A TOTAL map over that closed set, asserted so by
+# `tests/api/test_safe_http_fetcher.py`'s sibling coverage: a kind added to
+# the port without an entry here would otherwise surface as a KeyError deep
+# inside a crawl job. Deliberately many-to-one — a user does not need to
+# know WHICH malformed-URL rule refused their seed, only that it was
+# refused and what to do about it; the precise kind stays on the exception
+# for logs and tests.
+FETCH_REFUSAL_TO_FAILURE_KIND: dict[str, _Kind] = {
+    "control_character": IngestionFailureKind.FETCH_REFUSED_URL,
+    "host": IngestionFailureKind.FETCH_REFUSED_URL,
+    "idna": IngestionFailureKind.FETCH_REFUSED_URL,
+    "scheme": IngestionFailureKind.FETCH_REFUSED_SCHEME,
+    "userinfo": IngestionFailureKind.FETCH_REFUSED_USERINFO,
+    "port": IngestionFailureKind.FETCH_REFUSED_PORT,
+    "port_not_allowed": IngestionFailureKind.FETCH_REFUSED_PORT,
+    "domain_not_allowed": IngestionFailureKind.FETCH_REFUSED_DOMAIN,
+    "redirect_not_allowed": IngestionFailureKind.FETCH_REFUSED_REDIRECT,
+    "too_many_redirects": IngestionFailureKind.FETCH_REFUSED_REDIRECT,
+    "address_forbidden": IngestionFailureKind.FETCH_REFUSED_ADDRESS,
+    "timeout": IngestionFailureKind.FETCH_TIMEOUT,
+    "transport": IngestionFailureKind.FETCH_TRANSPORT,
+}
 
 
 class IngestionFailureInjected(RuntimeError):
@@ -228,6 +285,48 @@ USER_MESSAGES: dict[_Kind, str] = {
     IngestionFailureKind.EMPTY_EXTRACTION: (
         "No usable text could be extracted from this file. "
         "Check the file's contents and try uploading it again."
+    ),
+    # TASK-0014 (§14.1-§14.5): crawl refusal messages, written for a
+    # builder watching a sync job. None of them names an IP address, a
+    # port number, a redirect target or the credential portion of a URL —
+    # a refusal must never echo a resolved private address or userinfo
+    # back to a user (§14.2), and a message that did would turn the
+    # refusal itself into the network probe it exists to prevent.
+    IngestionFailureKind.FETCH_REFUSED_ADDRESS: (
+        "This web address points somewhere that cannot be fetched from this service. "
+        "Use a publicly reachable address and try again."
+    ),
+    IngestionFailureKind.FETCH_REFUSED_DOMAIN: (
+        "This web address is not one of the sites this source is allowed to crawl. "
+        "Add the site to the allowed list or use an address on an allowed site, then try again."
+    ),
+    IngestionFailureKind.FETCH_REFUSED_REDIRECT: (
+        "This page redirected somewhere this source is not allowed to follow, or redirected too "
+        "many times. Use the address the page ends up at, then try again."
+    ),
+    IngestionFailureKind.FETCH_REFUSED_PORT: (
+        "This web address uses a port this source is not allowed to connect to. "
+        "Use the site's standard address and try again."
+    ),
+    IngestionFailureKind.FETCH_REFUSED_SCHEME: (
+        "This web address is not an http or https address and cannot be fetched. "
+        "Use an http or https address and try again."
+    ),
+    IngestionFailureKind.FETCH_REFUSED_USERINFO: (
+        "This web address carries a username or password in it, which is never fetched. "
+        "Remove it from the address and try again."
+    ),
+    IngestionFailureKind.FETCH_REFUSED_URL: (
+        "This web address could not be read as a valid address. "
+        "Check it for typos and try again."
+    ),
+    IngestionFailureKind.FETCH_TIMEOUT: (
+        "This site took too long to respond and the fetch was stopped. "
+        "Wait a moment and try again."
+    ),
+    IngestionFailureKind.FETCH_TRANSPORT: (
+        "This site could not be reached. "
+        "Check the address, wait a moment, and try again."
     ),
 }
 

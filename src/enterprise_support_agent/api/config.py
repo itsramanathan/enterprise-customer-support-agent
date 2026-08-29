@@ -266,6 +266,44 @@ Env vars:
                            ENVIRONMENT=development|test — production must always enforce a memory
                            ceiling, with no operator override.
 
+  KNOWLEDGE_CRAWL_USER_AGENT      TASK-0014 (§14.7/§14.10, ADR 0040): the crawler's User-Agent
+                           product token (default: "EnterpriseSupportAgent-Crawler/1.0"). Must be
+                           non-empty (fail closed at construction). The string actually sent is
+                           f"{user_agent} (+{contact})", built by
+                           `adapters/knowledge/safe_http_fetcher.py`'s `crawl_user_agent` — never
+                           assembled at a call site.
+  KNOWLEDGE_CRAWL_CONTACT         TASK-0014 (§14.7/§14.10): the contact address the User-Agent
+                           advertises (no default). REQUIRED to be non-empty before any fetch —
+                           "an unattributed crawler with no way to be contacted is what gets a
+                           netblock banned" (§14.7). Enforced at `crawl_user_agent`, which every
+                           fetcher construction routes through, NOT at `Settings` construction as
+                           §14.10's literal text says: this repo's `.env` does not set the
+                           variable and a required field would make every `Settings()` call site
+                           in the suite raise — the same documented deviation
+                           `tests/api/test_knowledge_config_fields.py`'s docstring records for
+                           KNOWLEDGE_EMBEDDING_PROVIDER. See
+                           `tests/api/test_url_fetch_settings.py`.
+  KNOWLEDGE_CRAWL_MAX_REDIRECTS   TASK-0014 (§14.4/§14.10): the redirect-hop ceiling a crawl
+                           policy carries (default: 5). Must be 1..5 — refused outside that
+                           range, never clamped: a clamped 50 would silently run a 5-hop policy
+                           while its operator believed otherwise.
+  KNOWLEDGE_CRAWL_MAX_BODY_BYTES  TASK-0014 (§14.10): the response body a fetch reads before it
+                           is capped and the result marked truncated (default: 10_485_760 =
+                           10 MiB). Must be positive — a crawler that reads an unbounded body
+                           from a host it does not control has no memory bound at all. Over the
+                           cap is a TRUNCATION here, unlike §14.8's decompression cap, which is a
+                           refusal.
+  KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S / KNOWLEDGE_CRAWL_READ_TIMEOUT_S  TASK-0014 (§14.10): the
+                           connect and per-read timeouts (seconds) the fetcher and its socket
+                           connector are constructed with (defaults: 10 / 20). Both must be
+                           positive. Passed in explicitly (EXP-0013's seam rule), never read as a
+                           module-level default inside the fetch loop.
+  KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH  TASK-0014 (§14.8/§14.10): how deep a sitemap index may
+                           recurse (default: 2). Must be 1..2. Declared here by TASK-0014.4 and
+                           read by the sitemap reader (TASK-0014.5). Sitemap gzip reuses
+                           KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES above rather than declaring a
+                           second cap for the same class of defect (§14.8).
+
 No other model identifiers live here: Phase 0 makes no model calls, so there
 is nothing else to route through config yet. When a phase adds one, it
 resolves the model id through this module — never a string literal at the
@@ -399,6 +437,14 @@ class Settings(BaseSettings):
     knowledge_clamd_host: str = "clamd"
     knowledge_clamd_port: int = 3310
     knowledge_clamd_timeout_s: int = 30
+    # TASK-0014 (phase2-contracts.md §14.10) — see module docstring above.
+    knowledge_crawl_user_agent: str = "EnterpriseSupportAgent-Crawler/1.0"
+    knowledge_crawl_contact: str = ""
+    knowledge_crawl_max_redirects: int = 5
+    knowledge_crawl_max_body_bytes: int = 10_485_760
+    knowledge_crawl_connect_timeout_s: int = 10
+    knowledge_crawl_read_timeout_s: int = 20
+    knowledge_crawl_sitemap_max_depth: int = 2
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -663,6 +709,56 @@ class Settings(BaseSettings):
                 f"ENVIRONMENT=development|test (got {self.environment!r}) — unlike "
                 "knowledge_malware_scanner, there is no skip-policy override here: a production "
                 "process must always enforce a memory ceiling on the parser child."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_crawl_fetch(self) -> "Settings":
+        """Fail closed at construction (TASK-0014, phase2-contracts.md
+        §14.10), same discipline as `_validate_file_processing_and_scanner`:
+        "a value outside its stated range is refused, never clamped to the
+        nearest legal one — a clamped KNOWLEDGE_CRAWL_MAX_REDIRECTS=50
+        would silently run a 5-hop policy while its operator believed
+        otherwise".
+
+        `knowledge_crawl_contact` is deliberately NOT checked here. §14.10
+        states it "fails Settings construction", but this repo's `.env`
+        does not set it and every `Settings()` call site in the suite
+        would raise — the same situation `test_knowledge_config_fields.py`
+        records for `knowledge_embedding_provider`. It is enforced instead
+        at `adapters/knowledge/safe_http_fetcher.py`'s `crawl_user_agent`,
+        which every fetcher construction routes through, so an
+        unattributed crawler still cannot reach the network. See
+        `tests/api/test_url_fetch_settings.py`'s docstring."""
+        if not self.knowledge_crawl_user_agent.strip():
+            raise ValueError(
+                "knowledge_crawl_user_agent must be non-empty, got "
+                f"{self.knowledge_crawl_user_agent!r}"
+            )
+        if not 1 <= self.knowledge_crawl_max_redirects <= 5:
+            raise ValueError(
+                "knowledge_crawl_max_redirects must be between 1 and 5, got "
+                f"{self.knowledge_crawl_max_redirects!r}"
+            )
+        if self.knowledge_crawl_max_body_bytes <= 0:
+            raise ValueError(
+                "knowledge_crawl_max_body_bytes must be positive, got "
+                f"{self.knowledge_crawl_max_body_bytes!r}"
+            )
+        if self.knowledge_crawl_connect_timeout_s <= 0:
+            raise ValueError(
+                "knowledge_crawl_connect_timeout_s must be positive, got "
+                f"{self.knowledge_crawl_connect_timeout_s!r}"
+            )
+        if self.knowledge_crawl_read_timeout_s <= 0:
+            raise ValueError(
+                "knowledge_crawl_read_timeout_s must be positive, got "
+                f"{self.knowledge_crawl_read_timeout_s!r}"
+            )
+        if not 1 <= self.knowledge_crawl_sitemap_max_depth <= 2:
+            raise ValueError(
+                "knowledge_crawl_sitemap_max_depth must be 1 or 2, got "
+                f"{self.knowledge_crawl_sitemap_max_depth!r}"
             )
         return self
 
