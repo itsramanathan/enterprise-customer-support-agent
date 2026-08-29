@@ -4,13 +4,13 @@ subtasks:
   title: "Backend preview route GET /sources/{sid}/preview?which=latest|active"
   owned_paths: ["src/enterprise_support_agent/api/routes/knowledge.py", "src/enterprise_support_agent/api/config.py", ".env.example", "tests/api/test_knowledge_source_preview.py", "tests/api/test_config_defaults_drift.py", "tests/api/_knowledge_fake_repository.py", "docs/specs/phase2-contracts.md"]
   brief: .harness/briefs/TASK-0013.1.md
-  agent: null
+  agent: "opus st-0013-1"
   model: opus
-  status: planned
+  status: running
   commits: []
   proof: [tests/api/test_knowledge_source_preview.py]
   blocking_reason: null
-  updated_at: "2026-08-29T15:40:00+00:00"
+  updated_at: "2026-08-29T16:05:00+00:00"
 - id: "0013.2"
   title: "Frontend file rows: name/size/type, scan badge, latest-vs-active labels, filters, translated errors"
   owned_paths: ["frontend/src/lib/types.ts", "frontend/src/lib/api-client.ts", "frontend/src/lib/knowledge-source-display.ts", "frontend/src/lib/knowledge-source-display.test.ts", "frontend/src/lib/knowledge-file-filters.ts", "frontend/src/lib/knowledge-file-filters.test.ts", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx", "frontend/src/app/globals.css"]
