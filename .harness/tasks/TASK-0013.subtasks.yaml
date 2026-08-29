@@ -177,14 +177,18 @@ subtasks:
   - e2e/tests/knowledge-file-journey-steps.ts
   - e2e/tests/knowledge-file-journey-a11y.spec.ts
   brief: .harness/briefs/TASK-0013.5.md
-  agent:
+  agent: sonnet st-0013-5
   model: sonnet
-  status: planned
+  status: running
   commits: []
   proof:
   - e2e/tests/knowledge-file-journey.spec.ts
   - e2e/tests/knowledge-file-journey-a11y.spec.ts
   blocking_reason:
+  summary_plain: RED landed for the three new spec files 
+    (upload/preview/filters/download/storage/viewer journey + a11y 
+    keyboard/labelling/scan-badge/upload-error proofs); bringing the compose stack up to
+    run them headed next.
   updated_at: '2026-08-29T15:40:00+00:00'
 - id: '0013.6'
   title: 'Endgame: risk/analysis records, retrieve, gates, review, reconcile; re-gate the
