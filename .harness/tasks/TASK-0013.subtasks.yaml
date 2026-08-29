@@ -67,11 +67,12 @@ subtasks:
   - 62c0900
   - 6cbada7
   - fdde818
+  - 87b6337
   proof:
   - frontend/src/lib/knowledge-file-filters.test.ts
   - frontend/src/lib/knowledge-source-display.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T17:45:00+00:00'
+  updated_at: '2026-08-29T17:55:00+00:00'
 - id: '0013.3'
   title: Frontend upload control (drag/drop + input, keyboard) + new-version upload + 
     download
