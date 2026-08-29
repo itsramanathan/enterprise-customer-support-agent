@@ -1,0 +1,490 @@
+id: TASK-0013
+phase: 2
+title: File product journey — upload → train → latest-vs-active preview → storage UI, 
+  headed, accessible
+# owner: user_outcome confirmed by the headed 58-test browser run at 1280 and 390 (all green); all gates pass at head_sha 8077c32 with provenance; reconciliation present.
+status: complete
+user_outcome: An editor uploads a file (drag/drop or picker, keyboard operable) as a 
+  knowledge source or a new version of one, sees it as a row with name/size/type/scan 
+  badge and a latest-vs-active version indicator, previews either version without 
+  confusing which is live, downloads it, and sees the agent's storage bar; an admin sees
+  the workspace Settings › Storage card. Errors are translated. Proven headed at 1280 
+  and 390 with screenshots.
+contracts_touched:
+- docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy, 
+  summaries) — consumed
+- docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — consumed
+- 'docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)'
+predicted_files:
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/config.py
+- .env.example
+- tests/api/test_knowledge_source_preview.py
+- tests/api/test_config_defaults_drift.py
+- tests/api/_knowledge_fake_repository.py
+- docs/specs/phase2-contracts.md
+- frontend/src/lib/types.ts
+- frontend/src/lib/api-client.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- frontend/src/lib/knowledge-file-filters.ts
+- frontend/src/lib/knowledge-file-filters.test.ts
+- frontend/src/lib/knowledge-upload.ts
+- frontend/src/lib/knowledge-upload.test.ts
+- frontend/src/lib/storage-display.ts
+- frontend/src/lib/storage-display.test.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+- frontend/src/app/api/knowledge/download/route.ts
+- frontend/src/components/nav/agent-nav.ts
+- frontend/src/app/globals.css
+- e2e/tests/knowledge-file-journey.spec.ts
+- e2e/tests/knowledge-file-journey-steps.ts
+- e2e/tests/knowledge-file-journey-a11y.spec.ts
+- docs/releases/phase2-slice1-release-notes.md
+risk: TASK-0013.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0012
+  - EXP-0014
+  - EXP-0002
+  - EXP-0005
+  - EXP-0006
+  - EXP-0011
+  - EXP-0003
+  - EXP-0004
+  - EXP-0009
+  - EXP-0010
+  invariants:
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DB-0001
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-KNOW-0006
+  - INV-KNOW-0007
+  - INV-SEC-0001
+  - INV-QA-0001
+  skills:
+  - add-api-route
+  - verify-a-user-outcome
+worktree: ../wt/TASK-0013
+agent: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+  TASK-0013.subtasks.yaml
+gates:
+  developer_loop:
+    status: pass
+    base_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
+    head_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  4%]\n........................................................................ [ \
+      \ 8%]\n........................................................................ [ 13%]\n\
+      ........................................................................ [ 17%]\n........................................................................
+      [ 22%]\n........................................................................ [ 26%]\n\
+      ..................................................s..................... [ 30%]\n........................................................................
+      [ 35%]\n........................................................................ [ 39%]\n\
+      ........................................................................ [ 44%]\n........................................................................
+      [ 48%]\n........................................................................ [ 52%]\n\
+      ........................................................................ [ 57%]\n........................................................................
+      [ 61%]\n........................................................................ [ 66%]\n\
+      ........................................................................ [ 70%]\n........................................................................
+      [ 75%]\n........................................................................ [ 79%]\n\
+      ........................................................................ [ 83%]\n........................................................................
+      [ 88%]\n........................................................................ [ 92%]\n\
+      ........................................................................ [ 97%]\n...............................................\
+      \                          [100%]\n=============================== warnings summary
+      ===============================\n../../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 8 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      1630 passed, 1 skipped, 41 warnings in 156.89s (0:02:36)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 304 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0013/frontend\n\n\n Test Files\
+      \  15 passed (15)\n      Tests  167 passed (167)\n   Start at  11:08:01\n   Duration\
+      \  222ms (transform 537ms, setup 0ms, import 720ms, tests 124ms, environment 1ms)\n\n\
+      \n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 12c9da7f7330eac17f2ba005ad1570b888be041573780455043db58b898503ab
+    conditions:
+    reviewer:
+    implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+      TASK-0013.subtasks.yaml
+    ran_at: '2026-08-29T18:09:46.043950+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: 91f4facbdbaf1ddb85bb02cf6d7cd35031c88129
+    head_sha: 8cafc364feb02d810dbfe81ca76f3d1d97b74efa
+    tree_clean: true
+    command: review.py TASK-0013 --verdict pass --range 91f4fac..8cafc36 --reviewer opus
+      agentic-0013 (independent task reviewer)
+    evidence: 'Reviewed 91f4fac..8077c32 (+ ledger-only 8cafc36 to end at HEAD). Each contracts
+      §17.1-17.4 MUST checked against code: both 409s, 422 loc(query,which), membership/agent
+      resolved before which (no oracle), active from active_version_id alone with no latest
+      fallback at route+action+UI, versions[-1] oldest-first, truncated/char_count math, setting
+      <=MAX_CONTENT_CHARS, no BlobStore/audit. 5 seams traced. Deletions examined: tenancy
+      test strengthened 2->5 assertions; no skips added. Spot: 234 backend passed/4 infra-skipped,
+      167 frontend passed.'
+    evidence_digest: 1bf10be31825ec7086d61024021dd31c20e8c5bf63cfd592bfe32b50ae2682cd
+    diff_sha256: ba5c12e1c03536e90411998fe6801d02625d9ef1385e2a95725c0db608c9a614
+    reviewer: opus agentic-0013 (independent task reviewer)
+    implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+      TASK-0013.subtasks.yaml
+    ran_at: '2026-08-29T18:19:17.150677+00:00'
+  browser_qa:
+    status: pass
+    base_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
+    head_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0013/e2e, 
+      E2E_RUN_ID=bb24132d)
+    evidence: "◇ injected env (6) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]\n\
+      e2e preflight: connected to localhost:55632/support_agent#6dab2f3e (DSN resolved via
+      E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-bb24132d-*\ne2e preflight:
+      database identity 396fff57194b860c matches the API's (resolved via E2E_DATABASE_URL)\n\
+      \nRunning 58 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ enable
+      debugging { debug: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7
+      › adversarial: publish surface › publishing with an unsaved edit in the form publishes
+      the last-saved draft, not the dirty value (2.5s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (1.0s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (903ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (669ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (12.2s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (10.7s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (10.5s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (426ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (721ms)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (344ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (25ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (620ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (289ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (528ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (2.9s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (313ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (345ms)\n[TASK-0010 f] job f55dd376-fe09-4791-b4ed-3f467a800f0f: status immediately
+      after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
+      (started_at=2026-08-29T18:08:49.509629+00:00, restart issued at=2026-08-29T18:08:49.144Z)
+      — both interleavings are valid proofs of the same claim (the row, not the API process,
+      is what the worker's claim depends on), but only this comparison actually distinguishes
+      them.\n  ✓  18 [chromium] › tests/knowledge-durable-jobs.spec.ts:74:5 › api-restart
+      || running job: a builder's train survives `docker compose restart app`; a viewer sees
+      no Train button and a direct POST is 403 (3.5s)\n  ✓  19 [chromium] › tests/knowledge-durable-jobs.spec.ts:213:5
+      › a transport failure injected mid-train, executed by the \n... [truncated, 2767 more
+      chars — keeping the first 4000 and last 4000] ...\n API upload -> train -> succeeded
+      -> preview returns the PDF's extracted text (765ms)\n  ✓  36 [chromium] › tests/knowledge-file-processing.spec.ts:261:5
+      › encrypted PDF: train fails content_encrypted, no chunks, no active version (1.3s)\n\
+      \  ✓  37 [chromium] › tests/knowledge-file-processing.spec.ts:298:5 › ZIP declaring
+      a decompressed size over KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES: train fails parse_limit_exceeded,
+      no chunks (1.3s)\n  ✓  38 [chromium] › tests/knowledge-file-processing.spec.ts:342:5
+      › polyglot (PDF magic declared text/plain): train fails content_type_mismatch, no chunks
+      (790ms)\n  ✓  39 [chromium] › tests/knowledge-file-processing.spec.ts:382:5 › viewer
+      cannot train (403); a non-member gets a 404 on train identical to a nonexistent agent's
+      (953ms)\n  ✓  40 [chromium] › tests/knowledge-files-proofs.spec.ts:44:5 › editor uploads
+      a file, the source lists with its file block, and the download returns the identical
+      bytes (299ms)\n  ✓  41 [chromium] › tests/knowledge-files-proofs.spec.ts:50:5 › an upload
+      declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the body is read
+      (298ms)\n  ✓  42 [chromium] › tests/knowledge-files-proofs.spec.ts:56:5 › a viewer cannot
+      upload (403) and probing another workspace's agent on download gets the identical 404
+      a nonexistent agent returns (602ms)\n  ✓  43 [chromium] › tests/knowledge-files-proofs.spec.ts:62:5
+      › the agent storage summary counts finalized bytes and the workspace summary lists the
+      agent for an admin (566ms)\n  ✓  44 [chromium] › tests/knowledge-files.spec.ts:79:5
+      › editor uploads a file, the source lists with its file block, and the download returns
+      the identical bytes (316ms)\n  ✓  45 [chromium] › tests/knowledge-files.spec.ts:162:5
+      › an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the
+      body is read (268ms)\n  ✓  46 [chromium] › tests/knowledge-files.spec.ts:203:5 › a viewer
+      cannot upload (403) and probing another workspace's agent on download gets the identical
+      404 a nonexistent agent returns (581ms)\n  ✓  47 [chromium] › tests/knowledge-files.spec.ts:279:5
+      › the agent storage summary counts finalized bytes and the workspace summary lists the
+      agent for an admin (561ms)\n  ✓  48 [chromium] › tests/knowledge-sources-visual.spec.ts:32:5
+      › builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (2.8s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.8s)\n  ✓  50 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (5.4s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:88:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.5s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:143:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.6s)\n  ✓  53 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents
+      redirects to /login, and signing in reaches /agents (353ms)\n  ✓  54 [chromium] › tests/playground-empty-state.spec.ts:13:5
+      › Playground Overview shows the no-published-configuration empty state (706ms)\n  ✓\
+      \  55 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent the fixture creates
+      is named within this run's namespace (658ms)\n  ✓  56 [chromium] › tests/seed-dependence.spec.ts:47:5
+      › a declared requiresSeed mismatch throws, naming the seed and the mismatch, before
+      any test body could run (680ms)\n  ✓  57 [chromium] › tests/seed-dependence.spec.ts:66:5
+      › a declared requiresSeed for a nonexistent id throws, naming the seed (9ms)\n  ✓  58
+      [chromium] › tests/seed-dependence.spec.ts:72:5 › an interrupted run's leaked agent
+      is recovered by the sweep (309ms)\ne2e teardown: run bb24132d left nothing behind (0
+      leaked)\n\n  58 passed (1.7m)\n\n\n[conditions] row counts before -> after\n  tables
+      observed: 13\n  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n\
+      \    audit_events: 2021 -> 2215\n    knowledge_blobs: 29 -> 33\n    knowledge_source_versions:
+      29 -> 33\n    knowledge_sources: 29 -> 33"
+    evidence_digest: 5e440c2ab58ebb8928a4836cfeedb97434dd9487702e3624d34ac421ef1463e2
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55632/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 2
+          alembic_version: 1
+          audit_events: 2021
+          ingestion_jobs: 85
+          knowledge_blobs: 29
+          knowledge_chunks: 0
+          knowledge_source_versions: 29
+          knowledge_sources: 29
+          users: 3
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 2
+        fingerprint: localhost:55632/support_agent#6dab2f3e
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55632/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 2
+          alembic_version: 1
+          audit_events: 2215
+          ingestion_jobs: 85
+          knowledge_blobs: 33
+          knowledge_chunks: 0
+          knowledge_source_versions: 33
+          knowledge_sources: 33
+          users: 3
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 2
+        fingerprint: localhost:55632/support_agent#6dab2f3e
+      run_id: bb24132d
+      api_base_url: http://localhost:8200
+      database_identity: 396fff57194b860c
+    reviewer:
+    implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+      TASK-0013.subtasks.yaml
+    ran_at: '2026-08-29T18:09:46.043950+00:00'
+commits:
+- 109ad9a58226d209981fd53cd1e5719f107429f1
+- 9b2e2340545bfd0738e206330b25e3e871e88778
+- 3bbd5b6c2ed68261a51ff431758911fe528b3ff6
+- 34d2da542b824d0f68e2983a6ada5174f78ac5e0
+- 62c09007ca305211719c2358834977fde4fea96f
+- 6cbada77f1506f731f95566925acc0bc66a8d0db
+- fdde8180f0153ded1e9e2da6760a63857b5960ed
+- 758cd2835800ec085455e25dab40d82cb66716d2
+- 26c590da451b43e71b3882a3dfd31cdc649afbf2
+- 2b6a2d162caa088c61325c055296734c9ecdf00a
+- 87b6337e9f086c52452cea4a8fa85845341391aa
+- f526408d47551790bd01b7328f6d9cf889a2043c
+- d261eadafb65594f85c52ab687b8c15c93baefe1
+- 38928b9f855c4f77c59e9a0c8a9112267edd1cb3
+- a4623cdd5b1087d4ffc9855e66df128b1a8687d7
+- 92107400cb7ad850df732cedfbe78a947b53b423
+- fe0c3d57339927d2b65438c30d15aa3b334eec2d
+- 3f83c2f674ce84e66f7671a7bdc4039c4783e961
+- ddc75cb6c96edfa75561fe6a32295e2b260b3672
+- 3c4c7f8dc39dbe60c49493ae8b28efb83e921562
+- 6a7c637923efadad29a6c1aa8114cb942ba13809
+- 73ba6e382570633c7f1b1845564febf3a38980b5
+- 1e78f8825b084955910367d7ee35e3f6d465d6fa
+- e13e844bf194e5e92bc8fa83e91d21b2067db1bb
+- e17d1a96a402096ee0a4a2cba339354679eef684
+- df412588df30fbb0ac647de92a4174cc08504531
+- d2882326dfde2fbae8fefeec0825e94b3933f632
+- caf89f0f4aed919d960a03310a3b9c10fe51cd58
+- 011b9eab41aaf5e8fc94fbae65bfe8ae6e43f845
+- 63489d51b585951f1103baafa6357c4b5399c9e7
+- 61df9d9dc7b6ac20161cb81de127eeff58511e71
+- f0b7f6abf5a3af4a3d62b2ece79f263e96eace90
+- 2abca0724e0fba742d6cac72654813e020f1e783
+- 384cade8b33278fd48d843f8dbf792cc4be4ba96
+- 88498f70126bf736a435466fe6584adf82cade09
+created_at: '2026-08-29T15:40:00+00:00'
+updated_at: '2026-08-29T18:25:01.461795+00:00'
+reconciliation:
+  predicted_files:
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/config.py
+  - .env.example
+  - tests/api/test_knowledge_source_preview.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/_knowledge_fake_repository.py
+  - docs/specs/phase2-contracts.md
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-file-filters.test.ts
+  - frontend/src/lib/knowledge-upload.ts
+  - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/lib/storage-display.ts
+  - frontend/src/lib/storage-display.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+  - frontend/src/app/api/knowledge/download/route.ts
+  - frontend/src/components/nav/agent-nav.ts
+  - frontend/src/app/globals.css
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - e2e/tests/knowledge-file-journey-steps.ts
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts
+  - docs/releases/phase2-slice1-release-notes.md
+  actual_files:
+  - .env.example
+  - .harness/briefs/TASK-0013.1.md
+  - .harness/briefs/TASK-0013.2.md
+  - .harness/briefs/TASK-0013.3.md
+  - .harness/briefs/TASK-0013.4.md
+  - .harness/briefs/TASK-0013.5.md
+  - .harness/briefs/TASK-0013.overview.md
+  - .harness/tasks/TASK-0013.analysis.yaml
+  - .harness/tasks/TASK-0013.risk.yaml
+  - .harness/tasks/TASK-0013.subtasks.yaml
+  - .harness/tasks/TASK-0013.yaml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts
+  - e2e/tests/knowledge-file-journey-steps.ts
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+  - frontend/src/app/api/knowledge/_relay.ts
+  - frontend/src/app/api/knowledge/download/route.test.ts
+  - frontend/src/app/api/knowledge/download/route.ts
+  - frontend/src/app/api/knowledge/upload/route.test.ts
+  - frontend/src/app/api/knowledge/upload/route.ts
+  - frontend/src/app/globals.css
+  - frontend/src/components/nav/agent-nav.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-file-filters.test.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/lib/knowledge-upload.ts
+  - frontend/src/lib/storage-display.test.ts
+  - frontend/src/lib/storage-display.ts
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_source_preview.py
+  - tests/api/test_knowledge_source_preview_proofs.py
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tests/invariants/test_e2e_screenshot_dir_outside_repo.py
+  - tests/invariants/test_postgres_port_resolution_parity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/briefs/TASK-0013.1.md
+  - .harness/briefs/TASK-0013.2.md
+  - .harness/briefs/TASK-0013.3.md
+  - .harness/briefs/TASK-0013.4.md
+  - .harness/briefs/TASK-0013.5.md
+  - .harness/briefs/TASK-0013.overview.md
+  - .harness/tasks/TASK-0013.analysis.yaml
+  - .harness/tasks/TASK-0013.risk.yaml
+  - .harness/tasks/TASK-0013.subtasks.yaml
+  - .harness/tasks/TASK-0013.yaml
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/api/knowledge/_relay.ts
+  - frontend/src/app/api/knowledge/download/route.test.ts
+  - frontend/src/app/api/knowledge/upload/route.test.ts
+  - frontend/src/app/api/knowledge/upload/route.ts
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_source_preview_proofs.py
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tests/invariants/test_e2e_screenshot_dir_outside_repo.py
+  - tests/invariants/test_postgres_port_resolution_parity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy,
+    summaries) — consumed
+  - docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — 
+    consumed
+  - 'docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)'
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T18:24:41.666575+00:00'

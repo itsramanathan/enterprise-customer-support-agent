@@ -5,6 +5,7 @@ import {
   IngestionJobStatus,
   KnowledgeSource,
   KnowledgeSourceStatus,
+  KnowledgeSourceType,
   ScanStatus,
 } from "./types";
 
@@ -26,6 +27,22 @@ const STATUS_DISPLAY: Record<KnowledgeSourceStatus, { label: string; tone: Statu
 
 export function describeSourceStatus(status: KnowledgeSourceStatus): { label: string; tone: StatusTone } {
   return STATUS_DISPLAY[status];
+}
+
+// TASK-0013: SourceCard's type badge predated the "file" source_type (TASK-0011 §12.1) and
+// used a two-way `=== "text" ? "Text" : "Q&A"` ternary that silently mislabelled a file source
+// as "Q&A" — caught by opening the Data sources page in a browser with an uploaded file source
+// (EXP-0002: green gates are not evidence). Explicit Record lookup, same rule as
+// STATUS_DISPLAY/SCAN_BADGE: a future source_type addition fails a lookup instead of silently
+// mislabelling.
+const SOURCE_TYPE_WORD: Record<KnowledgeSourceType, string> = {
+  text: "Text",
+  qa: "Q&A",
+  file: "File",
+};
+
+export function describeSourceType(sourceType: KnowledgeSourceType): string {
+  return SOURCE_TYPE_WORD[sourceType];
 }
 
 /** Short, human-checkable form of a content_sha256 for the sources list/detail view. */
@@ -113,9 +130,13 @@ export function shouldRefreshOnJobUpdate(
 // formatting: < 1024 bytes stays in whole bytes ("512 B"); at 1024 and above it switches to
 // KB/MB/GB with one decimal place ("1.2 MB") — 1024-based (binary) units, matching the backend's
 // own byte_size, not 1000-based SI units.
+//
+// TASK-0013: exported (was private) as `formatBytes` — the storage bar (TASK-0013.4) needs the
+// exact same formatting this module already pins for describeFileSource, so it is reused
+// rather than reimplemented and risking drift.
 const BYTE_UNITS: readonly string[] = ["B", "KB", "MB", "GB", "TB"];
 
-function formatByteSize(byteSize: number): string {
+export function formatBytes(byteSize: number): string {
   if (byteSize < 1024) {
     return `${byteSize} B`;
   }
@@ -159,7 +180,17 @@ export function describeFileSource(source: KnowledgeSource): string | null {
     return null;
   }
   const { name, byte_size, scan_status, blob_state } = source.file;
-  return `${name} · ${formatByteSize(byte_size)} · ${BLOB_STATE_WORD[blob_state]} · ${SCAN_STATUS_WORD[scan_status]}`;
+  return `${name} · ${formatBytes(byte_size)} · ${describeBlobState(blob_state)} · ${SCAN_STATUS_WORD[scan_status]}`;
+}
+
+/**
+ * Review fix (post-0013.2): FileSourceRow rendered raw `file.blob_state` directly instead of
+ * going through BLOB_STATE_WORD like describeFileSource already does, the one enum in this
+ * module a component read past the lookup. Exported so every blob_state render site — this
+ * one included — goes through the same fail-loud lookup.
+ */
+export function describeBlobState(blobState: BlobState): string {
+  return BLOB_STATE_WORD[blobState];
 }
 
 /**
@@ -176,4 +207,31 @@ export function describeScan(
   const { scan_status, scan_engine, scan_signature_version } = file;
   const base = scan_engine ? `${SCAN_STATUS_WORD[scan_status]} · ${scan_engine}` : SCAN_STATUS_WORD[scan_status];
   return scan_signature_version ? `${base} (signatures ${scan_signature_version})` : base;
+}
+
+/**
+ * §17.2's labelling rule, verbatim: "Latest (not yet live)" / "Active (what the agent uses)",
+ * never one shown as the other. Single source of truth for the exact wording — VersionPreview
+ * renders this string as its heading rather than composing its own.
+ */
+export function describeVersionRole(which: "latest" | "active"): string {
+  return which === "latest" ? "Latest (not yet live)" : "Active (what the agent uses)";
+}
+
+/**
+ * Renders `Source.file.scan_status` as a label/tone pair for the scan badge (FileSourceRow /
+ * SourceFilters). Follows the same explicit-Record-lookup rule as STATUS_DISPLAY/
+ * JOB_STATUS_DISPLAY above and BLOB_STATE_WORD's comment: a future scan_status addition fails
+ * a lookup instead of silently rendering an unreviewed raw enum value. `flagged` is `danger`
+ * tone deliberately — it is the one scan outcome a viewer must not miss.
+ */
+const SCAN_BADGE: Record<ScanStatus, { label: string; tone: StatusTone }> = {
+  pending: { label: "Pending", tone: "info" },
+  clean: { label: "Clean", tone: "success" },
+  flagged: { label: "Flagged", tone: "danger" },
+  skipped: { label: "Skipped", tone: "neutral" },
+};
+
+export function scanBadge(scanStatus: ScanStatus): { label: string; tone: StatusTone } {
+  return SCAN_BADGE[scanStatus];
 }

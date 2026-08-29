@@ -92,6 +92,64 @@ class FakeKnowledgeRepository:
         # (the pipeline's actual work) must never appear here.
         self.calls: list[str] = []
 
+    # --- test seeding (TASK-0013.1) ---------------------------------------
+
+    def seed_source(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        contents: list[str],
+        source_type: str = "text",
+        title: str = "Doc",
+        active_index: int | None = None,
+        scan_status: str | None = None,
+        file_name: str | None = None,
+    ) -> uuid.UUID:
+        """Seed a source carrying `contents` as versions 1..N, optionally
+        with the serving pointer parked on `contents[active_index]`.
+
+        EXP-0008: this expresses the *specification*, not the asyncpg
+        implementation's control flow. "Active" here is exactly what
+        `knowledge_sources.active_version_id` points at — set as a
+        pointer, never inferred from a version row's `status` string, and
+        with no fallback to the newest row when `active_index is None`.
+        Tests that need the real activation path still go through
+        `activate_version`; this is for reads that only care about the
+        pointer's resting position.
+        """
+        source_id = uuid.uuid4()
+        versions = [
+            SourceVersionRow(
+                id=uuid.uuid4(),
+                source_id=source_id,
+                version=number,
+                content_sha256=f"sha-{hash(content)}",
+                content=content,
+                qa=None,
+                # `staged` for every row: the pointer below is what makes
+                # one of them active, so a status string can never stand
+                # in for it.
+                status="staged",
+                created_by=uuid.uuid4(),
+                created_at=_now(),
+                file_name=file_name,
+                scan_status=scan_status,
+            )
+            for number, content in enumerate(contents, start=1)
+        ]
+        state = _SourceState(
+            id=source_id,
+            workspace_id=workspace_id,
+            agent_id=agent_id,
+            source_type=source_type,
+            title=title,
+            versions=versions,
+            active_version_id=None if active_index is None else versions[active_index].id,
+        )
+        self._sources[source_id] = state
+        return source_id
+
     # --- tenancy plumbing every knowledge route depends on -----------------
 
     async def get_membership(self, workspace_id: uuid.UUID, user_id: uuid.UUID) -> MembershipRow | None:

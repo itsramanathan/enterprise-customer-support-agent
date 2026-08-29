@@ -188,9 +188,20 @@ def test_parse_timeout_must_be_below_job_lease_and_max_chars_below_max_content_c
     settings = Settings(session_secret="a" * 32, knowledge_job_lease_seconds=60, knowledge_parse_timeout_s=59)
     assert settings.knowledge_parse_timeout_s == 59
 
+    # TASK-0013 (§17.1): knowledge_preview_text_max_chars carries the same
+    # `<=` refusal against knowledge_max_content_chars, and its default
+    # (2000) exceeds the 100 these cases lower the ceiling to — so it is
+    # overridden alongside, exactly as knowledge_parse_max_chars once had
+    # to be in test_knowledge_config_fields.py.
     with pytest.raises(ValueError, match="knowledge_parse_max_chars"):
-        Settings(session_secret="a" * 32, knowledge_max_content_chars=100, knowledge_parse_max_chars=101)
-    settings = Settings(session_secret="a" * 32, knowledge_max_content_chars=100, knowledge_parse_max_chars=100)
+        Settings(
+            session_secret="a" * 32, knowledge_max_content_chars=100,
+            knowledge_preview_text_max_chars=100, knowledge_parse_max_chars=101,
+        )
+    settings = Settings(
+        session_secret="a" * 32, knowledge_max_content_chars=100,
+        knowledge_preview_text_max_chars=100, knowledge_parse_max_chars=100,
+    )
     assert settings.knowledge_parse_max_chars == 100
 
 

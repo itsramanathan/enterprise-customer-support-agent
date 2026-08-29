@@ -60,6 +60,7 @@ export const AGENT_NAV: NavGroup[] = [
       { label: "Security", segment: "security" },
       { label: "Webhooks", segment: "webhooks" },
       { label: "Notifications", segment: "notifications" },
+      { label: "Storage", segment: "storage" },
     ],
   },
 ];

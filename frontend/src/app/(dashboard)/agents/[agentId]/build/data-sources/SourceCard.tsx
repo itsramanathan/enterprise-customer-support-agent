@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { ConfirmDialog } from "@/components/states/ConfirmDialog";
 import {
   activeVersionIndicator,
   describeJobStatus,
   describeSourceStatus,
+  describeSourceType,
   isJobTerminal,
   needsTraining,
   shouldRefreshOnJobUpdate,
@@ -23,17 +24,22 @@ import {
   trainSourceAction,
   updateSourceAction,
 } from "./actions";
+import { FileActionsSlotContext, FileSourceRow } from "./FileSourceRow";
 import { SourceForm, SourceFormSubmitValue } from "./SourceForm";
+import { VersionPreview } from "./VersionPreview";
 
 interface SourceCardProps {
   agentId: string;
   source: KnowledgeSource;
   canMutate: boolean;
+  // TASK-0013.3 mount point, threaded through from SourcesBoard — see FileSourceRow.tsx's own
+  // doc comment. Default (undefined) renders nothing.
+  fileActionsSlot?: (ctx: FileActionsSlotContext) => ReactNode;
 }
 
 const POLL_INTERVAL_MS = 1000;
 
-export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
+export function SourceCard({ agentId, source, canMutate, fileActionsSlot }: SourceCardProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [confirmingDisable, setConfirmingDisable] = useState(false);
   const [job, setJob] = useState<IngestionJob | null>(null);
@@ -150,7 +156,7 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
         >
           {statusLabel}
         </span>
-        <span className="source-card__type">{source.source_type === "text" ? "Text" : "Q&A"}</span>
+        <span className="source-card__type">{describeSourceType(source.source_type)}</span>
         <span className="source-card__title" data-testid="source-title">
           {source.title}
         </span>
@@ -162,6 +168,29 @@ export function SourceCard({ agentId, source, canMutate }: SourceCardProps) {
       </p>
 
       <p className="source-card__updated">Updated {source.updated_at}</p>
+
+      {source.file ? (
+        <>
+          <FileSourceRow
+            sourceId={source.id}
+            file={source.file}
+            latestVersion={source.latest_version}
+            activeVersion={source.active_version}
+            fileActionsSlot={fileActionsSlot}
+          />
+          {/* §17.2: never render latest_version under an "Active" heading when active is
+              null (EXP-0010) — the Active disclosure only appears once an active version
+              actually exists; a missing pointer is the backend's 409, not a UI substitution. */}
+          <div className="version-preview-group" data-testid="version-preview-group">
+            {source.latest_version ? (
+              <VersionPreview agentId={agentId} sourceId={source.id} which="latest" />
+            ) : null}
+            {source.active_version ? (
+              <VersionPreview agentId={agentId} sourceId={source.id} which="active" />
+            ) : null}
+          </div>
+        </>
+      ) : null}
 
       {errorText ? (
         <p className="source-card__error" data-testid="source-error">

@@ -1,0 +1,265 @@
+task: TASK-0013
+subtasks:
+- id: '0013.1'
+  title: Backend preview route GET /sources/{sid}/preview?which=latest|active
+  owned_paths:
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/config.py
+  - .env.example
+  - tests/api/test_knowledge_source_preview.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/_knowledge_fake_repository.py
+  - docs/specs/phase2-contracts.md
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_knowledge_config_fields.py
+  brief: .harness/briefs/TASK-0013.1.md
+  agent: opus st-0013-1
+  model: opus
+  status: done
+  commits:
+  - 109ad9a
+  - 9b2e234
+  - 3bbd5b6
+  - 34d2da5
+  - 557a96f
+  - b122595
+  proof:
+  - tests/api/test_knowledge_source_preview.py
+  blocking_reason:
+  updated_at: '2026-08-29T17:30:00+00:00'
+  summary_plain: Adds a backend endpoint that shows the first part of a knowledge file's
+    text, letting the app display the version that is live to the agent and the newer 
+    version that is not yet live side by side, without ever mislabelling one as the 
+    other.
+- id: '0013.2'
+  title: 'Frontend file rows: name/size/type, scan badge, latest-vs-active labels, filters,
+    translated errors'
+  owned_paths:
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-file-filters.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/globals.css
+  brief: .harness/briefs/TASK-0013.2.md
+  agent: sonnet st-0013-2
+  model: sonnet
+  status: done
+  blocking_reason:
+  blocking_reason_plain:
+  summary_plain: Added file source rows (name, size, type, scan badge), latest-vs-active
+    version labels with a working preview disclosure, and type/status/scan filters to 
+    the data-sources page, plus every shared client method and server action the upload 
+    and storage subtasks will need, and their empty hand-off slots. Manual browser check
+    (not just green gates, EXP-0002) caught and fixed a pre-existing bug where the 
+    source-type badge showed "Q&A" for file sources. Fixed a review-found RSC crash — 
+    page.tsx (server component) had been handing a function prop across the 
+    server/client boundary into SourcesBoard; a new DataSourcesBoardClient wrapper now 
+    builds that closure client-side instead. Verified 200 (was 500) both via a scripted 
+    login+fetch and in a real browser after rebuilding the docker image.
+  commits:
+  - 62c0900
+  - 6cbada7
+  - fdde818
+  - 87b6337
+  - d261ead
+  - a4623cd
+  - 3f83c2f
+  - 61df9d9
+  - 2abca07
+  proof:
+  - frontend/src/lib/knowledge-file-filters.test.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  updated_at: '2026-08-29T18:30:00+00:00'
+- id: '0013.3'
+  title: Frontend upload control (drag/drop + input, keyboard) + new-version upload + 
+    download
+  owned_paths:
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts
+  - frontend/src/app/api/knowledge/download/route.ts
+  - frontend/src/lib/knowledge-upload.ts
+  - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/app/api/knowledge/_relay.ts
+  - frontend/src/app/api/knowledge/upload/route.ts
+  brief: .harness/briefs/TASK-0013.3.md
+  agent: sonnet st-0013-3
+  model: sonnet
+  status: done
+  commits:
+  - 2b6a2d1
+  - f526408
+  - 1b7487c
+  - 38928b9
+  - '9210740'
+  - fe0c3d5
+  - dc83cf8
+  - d9d0982
+  - 6a7c637
+  - 73ba6e3
+  - 1e78f88
+  - e13e844
+  - c83f7ef
+  - e17d1a9
+  - df41258
+  - d288232
+  - 011b9ea
+  - 63489d5
+  - f0b7f6a
+  - 384cade
+  proof:
+  - frontend/src/lib/knowledge-upload.test.ts
+  blocking_reason:
+  updated_at: '2026-08-29T17:30:00+00:00'
+  summary_plain: 'Review-fix round: fixed traversal (strict UUID validation on ws/agent/source/version
+    before fetch, encodeURIComponent, Cache-Control: no-store) in the download relay; added
+    app/api/knowledge/upload/route.ts (new, owned) streaming POST/PUT relay -- request.body
+    forwarded unbuffered to fetch with duplex: half, same UUID validation, 411/errors relayed
+    verbatim; UploadControl now posts via client fetch to this relay + router.refresh() instead
+    of the buffering server action; multi-file drop shows "only the first file is used". Extracted
+    shared isValidUuid (knowledge-upload.ts) and _relay.ts helpers (new, owned) used by both
+    routes. All RED-then-GREEN, own files only. vitest 164/164, typecheck 0, lint 0, pytest
+    tests/invariants 205/205.'
+  blocking_reason_plain:
+- id: '0013.4'
+  title: Storage bar (agent) + Settings › Storage card (workspace, admin/owner)
+  owned_paths:
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+  - frontend/src/components/nav/agent-nav.ts
+  - frontend/src/lib/storage-display.ts
+  - frontend/src/lib/storage-display.test.ts
+  brief: .harness/briefs/TASK-0013.4.md
+  agent: sonnet st-0013-4
+  model: sonnet
+  status: done
+  commits:
+  - 758cd28
+  - 26c590d
+  - dc23f89
+  - ddc75cb
+  - 3c4c7f8
+  proof:
+  - frontend/src/lib/storage-display.test.ts
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-29T17:58:00+00:00'
+  summary_plain: |-
+    Added the agent-scope storage bar ("N stored files · X used", no invented
+    percentage — the agent scope has no quota_bytes) on the Build > Data sources page
+    (StorageBar in .2's StorageSlot hand-off) and a new Settings > Storage page
+    (/agents/{id}/settings/storage) showing workspace used-vs-quota percent, finalized vs.
+    used-including-reservations labelled separately per §12.7, and a by_agent table (with an
+    empty-state row), admin/owner-gated entirely by the backend's 403 (no client-authored
+    refusal). Added the Storage tab to both settings/layout.tsx's SETTINGS_TABS and
+    agent-nav.ts's Settings children (two hand-maintained lists, EXP-0004). Corrected
+    completion claim: at dc23f89, `npm run test`/`typecheck` were red workspace-wide because
+    sibling subtask 0013.3 had a concurrent RED commit checked out at that sha in the shared
+    worktree -- my own owned files typechecked/linted/tested green throughout, but the
+    dc23f89 entry did not say so and should have. Review round (ddc75cb RED / 3c4c7f8 GREEN)
+    fixed: usedFraction/formatPercent/describeStorage now treat NaN, Infinity, and negative
+    inputs as invalid (fraction 0, label "unavailable", never "NaN%" or "-500 B"); formatPercent
+    renders "<1%" instead of "1%" for a nonzero sub-1% fraction; StorageBar has no invented
+    fullness (agent scope has no quota, so no filled track -- bytes + version count only) and
+    catches its own fetch failure into an inline ErrorState so a storage-bar failure cannot
+    take down the rest of the Data-sources page; the dead quotaLabel field was removed; the
+    Settings > Storage card's top line now reads percentLabel/fraction from the single
+    describeStorage call instead of a second, separately-formatted quota_bytes read, so the
+    bar and its text can never disagree at the "unavailable"/"<1%" extremes. vitest 144/144
+    green (includes 0013.3's tests, landed independently), typecheck 0 errors, lint 0 errors.
+    tests/invariants/test_page_routes_have_browser_coverage.py is 1 failed / 6 passed as
+    predicted -- test_every_data_rendering_page_at_head_has_a_covering_e2e_spec reports the new
+    /agents/[agentId]/settings/storage route as uncovered, expected, and blocking on 0013.5's
+    Playwright page.goto of that route.
+- id: '0013.5'
+  title: Headed Playwright proofs at 1280/390 with screenshots + accessibility checks
+  owned_paths:
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - e2e/tests/knowledge-file-journey-steps.ts
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts
+  brief: .harness/briefs/TASK-0013.5.md
+  agent: sonnet st-0013-5
+  model: sonnet
+  status: done
+  commits:
+  - caf89f0
+  - 68d62e3
+  - 88498f7
+  proof:
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts
+  blocking_reason:
+  blocking_reason_plain:
+  summary_plain: |-
+    RED landed for the three new spec files (upload/preview/filters/download/storage/viewer
+    journey + a11y keyboard/labelling/scan-badge/upload-error proofs, caf89f0). Ran headed
+    against the then-merged .1-.4 tree and hit a real page.tsx defect (a closure passed across
+    the RSC boundary into "use client" SourcesBoard, 500ing every /build/data-sources request) --
+    reported to the orchestrator and recorded blocked at 68d62e3, not fixed here (outside
+    owned_paths). The orchestrator's follow-up landed the fix plus an upload-path change (client
+    now streams through app/api/knowledge/upload/route.ts instead of a server action) and a
+    download-relay UUID-validation hardening, final at 78387bd. Added the two requested checks
+    (Tab-to-upload-label focus ring on .upload-control's computed outline; a non-UUID `source` on
+    /api/knowledge/download refused 400) and rebuilt the compose image at that sha. First headed
+    run against the rebuild surfaced five more REDs, all in this subtask's own test code, none in
+    app code: (1) badge text check used innerText, which returns the CSS text-transform:uppercase
+    rendering, not the real DOM text -- switched to textContent; (2) a hydration race -- Tab/
+    setInputFiles/click fired immediately after `goto` can hit the SSR-rendered-but-not-yet-
+    hydrated markup, so the action resolves against nothing listening yet -- added a real-element
+    wait before each such action; (3) the PUT .../upload (new version) route has no explicit
+    status_code, so it returns 200, not 201 like the POST route -- corrected the assertion; (4)
+    the latest-vs-active test wrongly expected the staged, untrained v2's preview to contain real
+    text -- the preview route reads version.content, populated only once THAT version has been
+    parsed by the ingestion (train) pipeline, so an honestly untrained version previewing as ""
+    ("Not parsed yet.") is correct product behaviour, not a bug -- rewrote the assertion to prove
+    the real claim (active shows real parsed text, latest honestly shows unparsed, never
+    swapped); (5) the scan-filter test polled scan_status hoping it would leave "pending" without
+    ever training the source -- the malware scan only runs inside the ingestion pipeline, never
+    on plain upload -- added a train+wait step. GREEN landed at 88498f7. Definition of done, all
+    verified this session: `npx playwright test tests` (INV-QA-0002's exact command) 58 passed, 0
+    skipped; `npx playwright test tests --headed --workers=1` (the gate run) 58 passed, 0 skipped,
+    1.8m -- this is the browser_qa gate evidence line; `pytest tests/invariants/
+    test_page_routes_have_browser_coverage.py` 7 passed (green, was red since .4 landed);
+    `pytest tests/invariants` 205 passed. Screenshot dir holds all 15 files this brief names
+    (01-files-empty through 10-upload-error), alongside knowledge-sources-visual.spec.ts's own
+    12 -- 27 total. Compose stack rebuilt at >=78387bd for the final run, torn down after
+    (`docker compose down`). Neither of the two sanctioned gate-loop flakes recorded for
+    TASK-0011/0012 appeared in either full-suite run. Final re-verification (orchestrator's
+    2abca07 RSC fix + relay minors, HEAD 0989cf7+): rebuilt the compose image at HEAD (this
+    branch already had 2abca07 as an ancestor), re-ran `npx playwright test tests --headed
+    --workers=1` -- 58 passed, 0 skipped, 1.9m -- and ran a one-off ad-hoc check (not committed)
+    confirming the live relay end to end: POST upload 201, PUT new-version 200, GET download
+    200 with sha256-identical bytes, and a viewer's GET on the same relay URL 403. Stack torn
+    down after.
+  updated_at: '2026-08-29T18:40:00+00:00'
+- id: '0013.6'
+  title: 'Endgame: risk/analysis records, retrieve, gates, review, reconcile; re-gate the
+    11 stale tasks'
+  owned_paths:
+  - .harness/tasks/TASK-0013.yaml
+  - .harness/tasks/TASK-0013.risk.yaml
+  - .harness/tasks/TASK-0013.analysis.yaml
+  brief:
+  agent: fable-5 orchestrator
+  model: fable
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason:
+  updated_at: '2026-08-29T15:40:00+00:00'
