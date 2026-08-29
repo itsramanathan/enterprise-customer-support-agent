@@ -36,6 +36,27 @@ _ISOLATION_LIBS = frozenset({"subprocess", "multiprocessing", "resource"})
 # `python-docx` imports as `docx`, `beautifulsoup4` imports as `bs4`.
 _PARSER_LIBRARIES = frozenset({"pypdf", "docx", "openpyxl", "bs4", "defusedxml"})
 
+# Per-library allow-list for the check below: which modules may import
+# each of `_PARSER_LIBRARIES`' five names. All five default to
+# `parser_sandbox.py` only. `defusedxml` ALSO has a second, narrowly-
+# scoped exemption (TASK-0014.5, owner decision 2026-08-29): sitemap XML
+# is small structural remote content parsed in the worker; defusedxml is
+# the hardening layer there, not a document parser -- it is not the
+# "full structural parse of hostile bytes outside the isolated child"
+# this invariant exists to catch, which is why the exemption is scoped
+# to `defusedxml` alone and does not extend to `pypdf`/`docx`/
+# `openpyxl`/`bs4`.
+_PARSER_LIBRARY_ALLOWED_MODULES: dict[str, frozenset[str]] = {
+    lib: frozenset({"adapters/knowledge/parser_sandbox.py"}) for lib in _PARSER_LIBRARIES
+} | {
+    "defusedxml": frozenset(
+        {
+            "adapters/knowledge/parser_sandbox.py",
+            "adapters/knowledge/sitemap.py",
+        }
+    )
+}
+
 # The child entry-point module (`parser_sandbox.py`) must never import
 # any of these -- the shape a leaked DB connection, credential, or
 # storage handle would take reaching the child's address space.
@@ -159,12 +180,16 @@ def test_parser_libraries_are_imported_only_in_the_child_entry_point() -> None:
     answers both questions (and the DOCX/XLSX equivalent) by magic bytes
     only for PDF's own magic prefix, deferring encryption/page-count to
     the child; this pins that none of the five libraries reappear in the
-    parent, or anywhere else, ever."""
+    parent, or anywhere else, ever -- except `defusedxml`'s second,
+    narrowly-scoped exemption for `sitemap.py`
+    (`_PARSER_LIBRARY_ALLOWED_MODULES`, TASK-0014.5)."""
     hits = _parser_library_hits()
-    violations = {path: libs for path, libs in hits.items() if path not in _ALLOWED_MODULES}
-    assert not violations, (
-        f"parser library imported outside the allowed module(s) {sorted(_ALLOWED_MODULES)}: {violations}"
-    )
+    violations: dict[str, set[str]] = {}
+    for path, libs in hits.items():
+        disallowed = {lib for lib in libs if path not in _PARSER_LIBRARY_ALLOWED_MODULES.get(lib, frozenset())}
+        if disallowed:
+            violations[path] = disallowed
+    assert not violations, f"parser library imported outside its allowed module(s): {violations}"
     # And parser_sandbox.py itself DOES import at least one -- otherwise
     # the allowlist would be proving nothing either.
     assert any(lib in hits.get("adapters/knowledge/parser_sandbox.py", set()) for lib in _PARSER_LIBRARIES)
@@ -183,7 +208,7 @@ def test_a_parser_library_import_outside_the_child_is_detected_red(tmp_path: Pat
     tree = ast.parse(rogue.read_text(encoding="utf-8"), filename=str(rogue))
     found = _imported_top_level_names(tree) & _PARSER_LIBRARIES
     assert found == {"pypdf"}, "fixture must actually import a parser library for this test to mean anything"
-    assert "adapters/knowledge/rogue_policy.py" not in _ALLOWED_MODULES
+    assert "adapters/knowledge/rogue_policy.py" not in _PARSER_LIBRARY_ALLOWED_MODULES["pypdf"]
 
 
 def _parser_sandbox_import_names() -> set[str]:

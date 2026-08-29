@@ -12,23 +12,28 @@ of its own -- `tests/invariants/test_outbound_fetch_single_egress.py` is
 the mechanical proof. It implements no canonicalisation or address-policy
 rule of its own: `resolve_relative`/`dedupe_by_canonical` do that work.
 
-**Deviation, reported, not silently taken:** the brief for this module
-calls for `defusedxml` ("already a runtime dependency... plain
-`xml.etree` is not acceptable"), but `tests/invariants/
-test_knowledge_parser_isolation.py::
-test_parser_libraries_are_imported_only_in_the_child_entry_point` --
+XML is parsed with `defusedxml` (external entities and entity expansion
+forbidden by the library), belt-and-braces with `_parse_xml_safely`'s
+own refusal of any document that declares a DOCTYPE or an entity BEFORE
+it ever reaches the parser -- a sitemap, per the sitemaps.org schema,
+never legitimately has either.
+
+**Reported, resolved by the task owner (2026-08-29), not silently
+taken:** `tests/invariants/test_knowledge_parser_isolation.py`'s
+`test_parser_libraries_are_imported_only_in_the_child_entry_point` --
 pre-existing (TASK-0012), outside this subtask's `owned_paths` -- AST-
-scans ALL of `src/` and fails the build if `defusedxml` (or `pypdf`,
-`docx`, `openpyxl`, `bs4`) is imported anywhere except
-`parser_sandbox.py`'s isolated child. Reported to the orchestrator
-rather than widened unilaterally (`.harness/tasks/
-TASK-0014.subtasks.yaml`'s `0014.5` entry). Until/unless that invariant
-is amended, this module gets the same property (external entities and
-entity expansion forbidden) a different way: `_parse_xml_safely` refuses
-any document containing a `<!DOCTYPE` or `<!ENTITY` declaration BEFORE
-handing it to `xml.etree.ElementTree.fromstring` -- a sitemap, per the
-sitemaps.org schema, never legitimately has either, so this is a refusal
-of well-formed-but-hostile input, not a compatibility narrowing."""
+scans ALL of `src/` and fails the build if `pypdf`/`docx`/`openpyxl`/
+`bs4`/`defusedxml` is imported anywhere except `parser_sandbox.py`'s
+isolated child. Flagged to the orchestrator rather than widened
+unilaterally; the owner's decision was to use `defusedxml` here AND add
+a second, narrowly-scoped exemption to that invariant covering
+`defusedxml` alone (not the other four) for this module --
+`_PARSER_LIBRARY_ALLOWED_MODULES` in the invariant test, with the
+rationale recorded there: sitemap XML is small structural remote
+content parsed in the worker, and `defusedxml` here is a hardening
+layer, not a document parser reaching for the "full structural parse of
+hostile bytes outside the isolated child" that invariant exists to
+catch."""
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
