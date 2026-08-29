@@ -129,14 +129,19 @@ export type BlobState = "reserved" | "written" | "finalized" | "orphaned" | "del
 export type ScanStatus = "pending" | "clean" | "flagged" | "skipped";
 
 // TASK-0011 §12.1 "`Source` JSON gains `file: {name, mime_type, byte_size, scan_status,
-// blob_state} | null`". Field names mirror `_serialize_file` in
-// src/enterprise_support_agent/api/routes/knowledge.py exactly — do not rename or restructure.
+// blob_state} | null`". TASK-0012 §13.1 adds `scan_engine`, `scan_signature_version`, and
+// `scanned_at` — all null until a scan (or rescan) has actually run. Field names mirror
+// `_serialize_file` in src/enterprise_support_agent/api/routes/knowledge.py exactly — do not
+// rename or restructure.
 export interface FileSourceSummary {
   name: string;
   mime_type: string;
   byte_size: number;
   scan_status: ScanStatus;
   blob_state: BlobState;
+  scan_engine: string | null;
+  scan_signature_version: string | null;
+  scanned_at: string | null;
 }
 
 // Derived server-side, never stored (§6): disabled > active > failed > staged > empty.

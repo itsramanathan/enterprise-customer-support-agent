@@ -1,5 +1,6 @@
 import {
   BlobState,
+  FileSourceSummary,
   IngestionJob,
   IngestionJobStatus,
   KnowledgeSource,
@@ -159,4 +160,20 @@ export function describeFileSource(source: KnowledgeSource): string | null {
   }
   const { name, byte_size, scan_status, blob_state } = source.file;
   return `${name} · ${formatByteSize(byte_size)} · ${BLOB_STATE_WORD[blob_state]} · ${SCAN_STATUS_WORD[scan_status]}`;
+}
+
+/**
+ * Pure formatter for a file source's scan result (§13.1's `scan_engine`/`scan_signature_version`
+ * additions to `Source.file`), e.g. "scan clean · clamav (signatures 1.2.3)". Exported now so
+ * TASK-0013's upload UI has a single, vitest-pinned source of truth for the wording rather than
+ * growing its own ad hoc formatting; it does no date formatting of `scanned_at` — that stays
+ * TASK-0013's concern. Both `scan_engine` and `scan_signature_version` are null until a scan (or
+ * rescan) has actually run, so both are omitted from the rendered string in that case.
+ */
+export function describeScan(
+  file: Pick<FileSourceSummary, "scan_status" | "scan_engine" | "scan_signature_version">,
+): string {
+  const { scan_status, scan_engine, scan_signature_version } = file;
+  const base = scan_engine ? `${SCAN_STATUS_WORD[scan_status]} · ${scan_engine}` : SCAN_STATUS_WORD[scan_status];
+  return scan_signature_version ? `${base} (signatures ${scan_signature_version})` : base;
 }
