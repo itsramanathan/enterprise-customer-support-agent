@@ -413,10 +413,12 @@ surfaces:
     verified_sha: f93e2d914f96efd239728d11c71664f64c5fde91
     proof_amended:
       reason: file grew across (b) c323493 (parse/scanner Settings refusals + drift), 
-        the (b) follow-up 3bd76aa (timeout default 30 per §13.7 revision) and (c) 
-        b7dc13c (KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT refusal per §13.7 revision); 
-        assertions were added or tightened to the amended contract, none removed or 
-        loosened
+        the (b) follow-up 3bd76aa (timeout default 30 per §13.7 revision), (c) b7dc13c 
+        (KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT refusal per §13.7 revision) and 70b6ea2 (the
+        defaults-drift test constructs Settings(_env_file=None) so an operator .env 
+        override is not read as drift — found by the first gate run on a host whose .env
+        points clamd at loopback); assertions were added or tightened to the amended 
+        contract, none removed or loosened
       direction: strengthened
   - claim: "every new mark_job_failed site in the scan/parse stages crosses translate, and
       the eight new kinds are members of the closed IngestionFailureKind set with static user-visible
@@ -787,4 +789,4 @@ surfaces:
 production_impacting: true
 
 created_at: "2026-08-29T05:30:00Z"
-updated_at: "2026-08-29T09:07:15.189537+00:00"
+updated_at: "2026-08-29T10:55:00Z"
