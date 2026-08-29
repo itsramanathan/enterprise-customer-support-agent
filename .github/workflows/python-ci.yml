@@ -85,4 +85,4 @@ jobs:
       # bites when mypy is pointed at tests/ — narrower scope would let the
       # guard exist without CI ever checking it.
       - name: Run type check
-        run: python3 -m mypy src tools/harness tests
+        run: python3 -m mypy src tools/harness tools/controlplane tests

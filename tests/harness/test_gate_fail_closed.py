@@ -296,7 +296,15 @@ def test_developer_loop_backend_commands_match_ci(tmp_path, monkeypatch):
     gate.run_developer_loop(dry_run=False)
 
     assert [sys.executable, "-m", "pytest", "-q"] in seen
-    assert [sys.executable, "-m", "mypy", "src", "tools/harness", "tests"] in seen
+    assert [
+        sys.executable,
+        "-m",
+        "mypy",
+        "src",
+        "tools/harness",
+        "tools/controlplane",
+        "tests",
+    ] in seen
 
 
 def test_developer_loop_fails_on_skipped_blocking_even_with_exit_code_zero(tmp_path, monkeypatch):

@@ -119,7 +119,7 @@ _GATE_PY_OWNED_GATES = ("developer_loop", "browser_qa")
 # not the full list, for exactly this reason.
 BACKEND_DEV_LOOP_COMMANDS: list[list[str]] = [
     [sys.executable, "-m", "pytest", "-q"],
-    [sys.executable, "-m", "mypy", "src", "tools/harness", "tests"],
+    [sys.executable, "-m", "mypy", "src", "tools/harness", "tools/controlplane", "tests"],
 ]
 
 # Substring `tests/api/conftest.py`'s `_skip_blocking` fixture writes into
