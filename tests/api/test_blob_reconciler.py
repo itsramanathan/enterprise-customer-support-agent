@@ -258,6 +258,108 @@ def test_reconciler_releases_stale_reservations_orphans_missing_objects_and_neve
     asyncio.run(_run())
 
 
+# ---------------------------------------------------------------------------
+# TASK-0011 (g) fix (EXP-0012 class): a reconcile run is scopable by
+# workspace. Root cause this closes: `run_blob_reconcile` swept EVERY
+# workspace's finalized rows, so `test_reconciler_releases_stale_
+# reservations_...` above (which uses its own `tmp_path`-backed
+# `LocalBlobStore`, with no view of any OTHER workspace's REAL objects on
+# disk) failed `risk verify` — it saw the seeded demo workspace's genuine
+# finalized rows as "object missing" and marked them `orphaned`,
+# destructively and cross-tenant, purely as a side effect of sharing a
+# dev database with other tests/e2e runs. `workspace_id` is now a
+# REQUIRED (no default) keyword on `run_blob_reconcile` and both
+# `RepositoryForReconciler` list methods — `None` means "every
+# workspace" (the pipeline dispatch's own case, §12.4: "a reconcile spans
+# workspaces"), a concrete id scopes both stages to just that workspace.
+# ---------------------------------------------------------------------------
+
+
+def test_reconciler_run_scoped_to_one_workspace_never_touches_another_workspaces_rows(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path: Path
+) -> None:
+    workspace_a = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+    store = LocalBlobStore(str(tmp_path / "blobs"))
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_a = await _insert_agent(setup, workspace_a, "reconcile-scope-a")
+            workspace_b = await _insert_workspace(setup, f"reconcile-scope-b-{uuid.uuid4()}")
+            agent_b = await _insert_agent(setup, workspace_b, "reconcile-scope-b")
+        finally:
+            await setup.close()
+
+        try:
+            async with infra_repository(infra_settings) as repo:
+                # Workspace A: a stale reserved row with a temp object this test's OWN store
+                # wrote — the in-scope candidate a reconcile run scoped to A must transition.
+                stale_a = await repo.reserve_blob(
+                    workspace_a, agent_a, expected_bytes=5, content_type="text/plain", quota_bytes=1_000_000
+                )
+                async with store.open_write(f"{stale_a.key}.tmp") as writer:
+                    await writer.write(b"hello")
+
+                # Workspace B: a FINALIZED row whose final-key object was never written to
+                # THIS test's store (same shape as the real defect: this test's `tmp_path`
+                # store has no way to see another workspace's real objects) — from an
+                # unscoped reconcile's point of view this looks exactly like "object
+                # missing", so it is the sharpest possible proof that scoping actually
+                # excludes it, not just that this test happens not to look for it.
+                finalized_b = await repo.reserve_blob(
+                    workspace_b, agent_b, expected_bytes=4, content_type="text/plain", quota_bytes=1_000_000
+                )
+                await repo.mark_blob_written(finalized_b.id, actual_bytes=4, sha256="e" * 64)
+                await repo.finalize_file_source(
+                    workspace_b,
+                    agent_b,
+                    blob_id=finalized_b.id,
+                    title="Other Workspace Doc",
+                    file_name="other.txt",
+                    mime_type="text/plain",
+                    actor_user_id=user_id,
+                    reason=None,
+                    request_id="r-scope-b",
+                    rename=_noop_rename,  # never actually writes the final-key object
+                )
+
+                # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating -- see the
+                # sibling tests above for why.
+                counts_by_workspace = await run_blob_reconcile(
+                    repo,
+                    store,
+                    orphan_age_seconds=3600,
+                    batch_limit=50,
+                    now=stale_a.created_at + timedelta(seconds=3601),
+                    workspace_id=workspace_a,
+                )
+
+                assert set(counts_by_workspace) == {
+                    workspace_a
+                }, "a reconcile run scoped to workspace A must never surface workspace B in its counts"
+                assert counts_by_workspace[workspace_a].deleted == 1
+
+                reread_stale_a = await repo.get_blob(workspace_a, agent_a, stale_a.id)
+                assert reread_stale_a is not None
+                assert reread_stale_a.state == "deleted"
+
+                reread_finalized_b = await repo.get_blob(workspace_b, agent_b, finalized_b.id)
+                assert reread_finalized_b is not None
+                assert reread_finalized_b.state == "finalized", (
+                    "workspace B's row (missing object, but out of scope) must never be "
+                    "orphaned by a reconcile run scoped to workspace A"
+                )
+        finally:
+            teardown = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await teardown.execute("DELETE FROM workspaces WHERE id = $1", workspace_b)
+            finally:
+                await teardown.close()
+
+    asyncio.run(_run())
+
+
 def test_reconciler_run_twice_changes_nothing_the_second_time(
     infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path: Path
 ) -> None:
