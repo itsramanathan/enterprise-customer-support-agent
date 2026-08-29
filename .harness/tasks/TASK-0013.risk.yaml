@@ -108,7 +108,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: a non-member gets a 404 indistinguishable from a workspace that does not 
       exist, on every workspace-scoped route at HEAD including the preview route — 
       non-membership never leaks existence
@@ -117,7 +117,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: a viewer sees the file rows and the preview but no upload control and no 
       download link — read access with no write affordance rendered at all
     proof: e2e/tests/knowledge-file-journey.spec.ts::a viewer sees file rows and the 
@@ -125,7 +125,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: a raw-API-caller sending a non-UUID source id to the same-origin download 
       relay is refused 400 by the relay before the backend fetch is ever made — the 
       caller cannot reach the backend with an id the UI never constructs
@@ -134,7 +134,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: 'the preview panel labels the two versions Latest (not yet live) and Active (what
       the agent uses) and never swaps them: a latest version is never shown as active, and
       an active version is never shown as latest'
@@ -144,7 +144,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: an editor uploads a file through the drag-and-drop control and the row shows 
       its name, size, type and a scan badge
     proof: e2e/tests/knowledge-file-journey.spec.ts::editor uploads a file through the 
@@ -152,7 +152,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: an editor downloads a version through the same-origin link and gets the 
       stored filename back
     proof: e2e/tests/knowledge-file-journey.spec.ts::an editor downloads a version 
@@ -160,7 +160,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: the storage bar on data sources and the Settings > Storage card both render 
       for an admin, and Settings > Storage is reachable from the tab strip
     proof: e2e/tests/knowledge-file-journey.spec.ts::the storage bar on data sources and
@@ -169,7 +169,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: type and status filters narrow the source list to file sources and to a 
       chosen scan status
     proof: e2e/tests/knowledge-file-journey.spec.ts::type and status filters narrow the 
@@ -177,7 +177,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: data sources and Settings > Storage render without horizontal overflow at 
       1280 and at 390
     proof: e2e/tests/knowledge-file-journey.spec.ts::data sources and Settings > Storage
@@ -185,7 +185,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: an upload failure is announced in a live region carrying the backend's 
       message and support code verbatim — no client-authored error text is ever rendered
     proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::an upload failure is announced
@@ -193,7 +193,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: the upload control is reachable by Tab, activates with Enter, and shows a 
       visible focus ring — the keyboard path to a production-impacting upload is proven,
       not assumed
@@ -202,7 +202,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: Tab reaches the upload label and its computed outline shows a visible focus 
       ring
     proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::Tab reaches the upload label 
@@ -210,28 +210,28 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: every filter select and the upload input has an accessible name
     proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::every filter select and the 
       upload input has an accessible name
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: 'the scan badge is not colour-only: its text states the scan status'
     proof: 'e2e/tests/knowledge-file-journey-a11y.spec.ts::the scan badge is not colour-only:
       its text states the scan status'
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: a path-traversal payload in an id is rejected by the shared UUID validation 
       both the upload and the download relay use before either builds a backend URL
     proof: frontend/src/lib/knowledge-upload.test.ts::rejects a path-traversal payload
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: the client refuses a zero-byte file before any upload request is made, so an 
       empty file never becomes a stored version
     proof: frontend/src/lib/knowledge-upload.test.ts::rejects a zero-byte file with 
@@ -239,7 +239,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: the latest-version label is the fixed string 'Latest (not yet live)', 
       authored in one place so the panel and the row can never disagree about which 
       version is live
@@ -248,7 +248,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: a stale scan filter never survives a type change away from file, so the list 
       can never show a scan filter that no longer applies
     proof: frontend/src/lib/knowledge-file-filters.test.ts::a stale scan filter never 
@@ -256,7 +256,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: the storage figures never emit NaN or a negative byte figure for a non-finite
       or negative input — an unavailable quota reads as unavailable, never as a number
     proof: frontend/src/lib/storage-display.test.ts::never emits NaN or a negative byte 
@@ -264,7 +264,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS is the contract's env var name and its 
       default is pinned against .env.example and the docstring, so the preview cap 
       cannot drift silently
@@ -273,7 +273,7 @@ surfaces:
     kind: static
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
   - claim: 'at the API, which=active resolves from active_version_id with no fallback: the
       active version is returned, not the latest, so a latest version is never shown as active
       and an active version is never shown as latest'
@@ -422,4 +422,4 @@ surfaces:
     verified_sha:
 production_impacting: true
 created_at: '2026-08-29T18:45:00Z'
-updated_at: '2026-08-29T18:45:00Z'
+updated_at: '2026-08-29T17:26:20.100790+00:00'
