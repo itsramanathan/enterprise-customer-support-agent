@@ -110,7 +110,8 @@ retrieval:
   skills:
   - verify-a-user-outcome
 worktree:
-agent:
+agent: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+  TASK-0014.subtasks.yaml (opus st-0014-1/3/4, sonnet st-0014-2/5)
 gates:
   developer_loop:
     status: pass
