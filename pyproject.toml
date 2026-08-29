@@ -15,6 +15,9 @@ dependencies = [
     "redis>=5.0",            # async Redis client for the readiness check
     "alembic>=1.13",         # schema migration tool targeting Postgres+pgvector
     "psycopg[binary]>=3.1",  # sync Postgres driver alembic uses to run migrations
+    "python-multipart>=0.0.9", # streaming multipart/form-data parser (TASK-0011 §12.3/§12.8):
+                                # api/multipart_stream.py drives its raw callback API directly
+                                # from request.stream() -- never request.form()/UploadFile
 ]
 
 [project.optional-dependencies]

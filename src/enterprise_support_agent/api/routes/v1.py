@@ -287,6 +287,39 @@ async def list_agents(
     return {"agents": [_serialize_agent(agent) for agent in agents], "total": total}
 
 
+@router.get("/workspaces/{workspace_id}/storage")
+async def workspace_storage(
+    workspace_id: uuid.UUID,
+    membership: MembershipRow = Depends(require_membership("admin")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    """TASK-0011 (`docs/specs/phase2-contracts.md` §12.7 workspace
+    scope). `by_agent` is restricted to "agents the caller can read" —
+    this codebase has no per-agent membership narrower than the
+    workspace-level role `require_membership` already checked, so every
+    agent in the workspace is readable to any member who reached this
+    handler at all; `list_agents` (unpaginated, every row) is the
+    existing helper for that, the same one `GET .../agents` uses with no
+    pagination params."""
+    agents = await repository.list_agents(workspace_id)
+    summary = await repository.workspace_storage_summary(
+        workspace_id, readable_agent_ids=[agent.id for agent in agents]
+    )
+    return {
+        "used_bytes": summary.used_bytes,
+        "quota_bytes": summary.quota_bytes,
+        "finalized_bytes": summary.finalized_bytes,
+        "by_agent": [
+            {
+                "agent_id": str(entry.agent_id),
+                "finalized_bytes": entry.finalized_bytes,
+                "version_count": entry.version_count,
+            }
+            for entry in summary.by_agent
+        ],
+    }
+
+
 @router.get("/workspaces/{workspace_id}/agents/{agent_id}")
 async def get_agent(
     workspace_id: uuid.UUID,

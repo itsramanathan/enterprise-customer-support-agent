@@ -47,6 +47,18 @@ _Kind = Literal[
     # `source_sync`/`agent_sync` row before TASK-0015/0016 land.
     "lease_expired",
     "unsupported_job_kind",
+    # TASK-0011 (contracts §12.3's closed `reason_kind` set). These five
+    # are written to BOTH the HTTP error response (via the matching
+    # `AppError` subclass in `api/errors.py`) and, for the four release-
+    # path reasons, `knowledge_blobs`/`release_blob`'s
+    # `knowledge_source.upload_refused` audit event — the same string
+    # feeds both, so the audited `reason_kind` can never drift from the
+    # message a caller actually saw.
+    "upload_too_large",
+    "storage_quota_exceeded",
+    "length_required",
+    "multipart_invalid",
+    "blob_not_available",
 ]
 
 
@@ -62,6 +74,11 @@ class IngestionFailureKind:
     INTERNAL: _Kind = "internal"
     LEASE_EXPIRED: _Kind = "lease_expired"
     UNSUPPORTED_JOB_KIND: _Kind = "unsupported_job_kind"
+    UPLOAD_TOO_LARGE: _Kind = "upload_too_large"
+    STORAGE_QUOTA_EXCEEDED: _Kind = "storage_quota_exceeded"
+    LENGTH_REQUIRED: _Kind = "length_required"
+    MULTIPART_INVALID: _Kind = "multipart_invalid"
+    BLOB_NOT_AVAILABLE: _Kind = "blob_not_available"
 
 
 class IngestionFailureInjected(RuntimeError):
@@ -129,6 +146,28 @@ USER_MESSAGES: dict[_Kind, str] = {
     IngestionFailureKind.UNSUPPORTED_JOB_KIND: (
         "This job type is not yet supported by this deployment. "
         "Try again later, and contact support if it keeps happening."
+    ),
+    # TASK-0011 (§12.3/§12.9): upload refusal messages. Written for the
+    # HTTP caller, not a builder watching a job — no exception names, no
+    # header names, no internal component names.
+    IngestionFailureKind.UPLOAD_TOO_LARGE: (
+        "This file is larger than the maximum upload size allowed. "
+        "Try again with a smaller file."
+    ),
+    IngestionFailureKind.STORAGE_QUOTA_EXCEEDED: (
+        "This workspace has reached its storage limit. "
+        "Free up space or contact your workspace admin, then try again."
+    ),
+    IngestionFailureKind.LENGTH_REQUIRED: (
+        "This upload request is missing its content length, which is required before it can "
+        "be accepted. Try uploading again."
+    ),
+    IngestionFailureKind.MULTIPART_INVALID: (
+        "This upload could not be read as a valid file upload. Try uploading again."
+    ),
+    IngestionFailureKind.BLOB_NOT_AVAILABLE: (
+        "This file is not currently available. Try again in a moment, and contact support if "
+        "it keeps happening."
     ),
 }
 

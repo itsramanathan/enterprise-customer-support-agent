@@ -38,6 +38,7 @@ import asyncpg
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
 from enterprise_support_agent.adapters.knowledge.embedding_deterministic import (
     select_embedding_provider,
 )
@@ -69,6 +70,16 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         min_size=settings.database_pool_min_size,
         max_size=settings.database_pool_max_size,
     )
+    # TASK-0011 (§12.2/§12.8): constructed here, not eagerly in
+    # `create_app()`, for the same reason the pool is — `LocalBlobStore.
+    # __init__` touches the filesystem (`os.makedirs` under
+    # `KNOWLEDGE_BLOB_ROOT`), and `create_app()` itself must stay safe to
+    # call offline (most of `tests/api/` builds an app with a fake
+    # repository and never runs this lifespan at all; those tests
+    # override `routes/knowledge.py::get_blob_store` with their own
+    # `LocalBlobStore` under `tmp_path` instead, exactly like `pool`/
+    # `get_repository_for_tenancy` above).
+    app.state.blob_store = LocalBlobStore(settings.knowledge_blob_root)
     try:
         yield
     finally:

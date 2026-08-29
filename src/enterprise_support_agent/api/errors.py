@@ -69,6 +69,57 @@ class NotFoundError(AppError):
     code = "not_found"
 
 
+class LengthRequiredError(AppError):
+    """TASK-0011 (`docs/specs/phase2-contracts.md` §12.3): a multipart
+    upload with no `Content-Length` header — the reservation needs an
+    upper bound before any byte is read, so this is refused before the
+    body is touched at all."""
+
+    status_code = status.HTTP_411_LENGTH_REQUIRED
+    code = "length_required"
+
+
+class UploadTooLargeError(AppError):
+    """TASK-0011 (§12.3): `Content-Length` over
+    `KNOWLEDGE_UPLOAD_MAX_BYTES` (refused before any body byte is read)
+    or a file part that overruns its declared/max bytes mid-stream
+    (refused there, with the temp object deleted and the reservation
+    released)."""
+
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    code = "upload_too_large"
+
+
+class StorageQuotaExceededHttpError(AppError):
+    """TASK-0011 (§12.3): `used_bytes + expected_bytes > quota_bytes`
+    under `workspace_storage`'s row lock — distinct `code` from the
+    generic `ConflictError` ("conflict") because §12.9's proofs pin the
+    specific string `storage_quota_exceeded`, not just a 409 status."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "storage_quota_exceeded"
+
+
+class BlobNotAvailableHttpError(AppError):
+    """TASK-0011 (§12.3/§12.5): a blob that is not in the state a caller
+    needs (finalize's `reconcile || finalize` race; a download request
+    for a non-`finalized` blob). Distinct `code` from `ConflictError` for
+    the same reason `StorageQuotaExceededHttpError` is."""
+
+    status_code = status.HTTP_409_CONFLICT
+    code = "blob_not_available"
+
+
+class MultipartInvalidHttpError(AppError):
+    """TASK-0011 (§12.3): a missing/invalid multipart boundary, malformed
+    framing, an oversized non-file field, or zero/multiple file parts —
+    `api/multipart_stream.py::MultipartInvalidError`'s HTTP-layer
+    translation."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    code = "multipart_invalid"
+
+
 def _envelope(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
     body: dict[str, Any] = {"code": code, "message": message, "request_id": get_request_id()}
     if details is not None:

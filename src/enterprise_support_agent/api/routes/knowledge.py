@@ -22,6 +22,7 @@ synchronously inside the request").
 """
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Annotated, Any
 
@@ -32,10 +33,28 @@ from pydantic import BaseModel, model_validator
 from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import (
     FixedWindowChunkingStrategy,
 )
+from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureKind, translate
+from enterprise_support_agent.adapters.knowledge.filenames import normalise_filename
 from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
 from enterprise_support_agent.api.config import Environment, Settings, get_request_settings
-from enterprise_support_agent.api.errors import ConflictError, NotFoundError
+from enterprise_support_agent.api.errors import (
+    BlobNotAvailableHttpError,
+    ConflictError,
+    LengthRequiredError,
+    MultipartInvalidHttpError,
+    NotFoundError,
+    StorageQuotaExceededHttpError,
+    UploadTooLargeError,
+)
+from enterprise_support_agent.api.multipart_stream import (
+    MultipartInvalidError,
+    ParsedFilePart,
+    stream_multipart_file,
+)
 from enterprise_support_agent.api.repository import (
+    BlobNotAvailableError,
+    BlobRow,
+    FileSourceSummary,
     IngestionJobConflictError,
     IngestionJobRow,
     KnowledgeSourceRow,
@@ -43,6 +62,7 @@ from enterprise_support_agent.api.repository import (
     SourceDisabledError,
     SourceNotFoundError,
     SourceVersionRow,
+    StorageQuotaExceededError,
     WorkspaceAgentRepository,
 )
 from enterprise_support_agent.api.request_context import get_request_id
@@ -55,6 +75,7 @@ from enterprise_support_agent.api.routes.v1 import (
 from enterprise_support_agent.api.tenancy import get_repository_for_tenancy as get_repository
 from enterprise_support_agent.api.tenancy import require_membership
 from enterprise_support_agent.domain.knowledge import ChunkingOptions, derive_source_status
+from enterprise_support_agent.ports.blob_store import BlobStore, temp_key_for
 
 # §1: "1..500 pairs, each field 1..4000 chars" — contract literals, not
 # `Settings`-configured (unlike `KNOWLEDGE_MAX_CONTENT_CHARS`, which IS a
@@ -65,6 +86,25 @@ _QA_MAX_PAIRS = 500
 _QA_FIELD_MAX_CHARS = 4000
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/agents/{agent_id}/knowledge")
+
+# TASK-0011 (§12.3): the cap on any NON-FILE multipart field (only
+# `title`, POST-only, exists today) — a pure IO-shape constant, same
+# discipline `blob_store_local.py`'s `READ_CHUNK_BYTES` documents for
+# itself, not a product limit `Settings` needs to expose: nothing in this
+# codebase's UI ever sends a `title` anywhere near this size, and a field
+# this large is a malformed/hostile request regardless of what any future
+# UI might want, so it is never deployment-tunable.
+_MAX_UPLOAD_FIELD_BYTES = 4096
+
+
+def get_blob_store(request: Request) -> BlobStore:
+    """TASK-0011 (§12.2/§12.8): same shape as `api/tenancy.py`'s
+    `get_repository_for_tenancy` — reads `request.app.state.blob_store`
+    (constructed in `api/main.py`'s lifespan) rather than a process-wide
+    singleton, so offline tests can override this dependency with their
+    own `LocalBlobStore` under `tmp_path` exactly like they already
+    override `get_repository_for_tenancy`."""
+    return request.app.state.blob_store
 
 
 def _validation_error(loc: tuple[str, ...], msg: str) -> RequestValidationError:
@@ -222,6 +262,18 @@ def _serialize_job_summary(js: Any) -> dict[str, object] | None:
     }
 
 
+def _serialize_file(f: FileSourceSummary | None) -> dict[str, object] | None:
+    if f is None:
+        return None
+    return {
+        "name": f.name,
+        "mime_type": f.mime_type,
+        "byte_size": f.byte_size,
+        "scan_status": f.scan_status,
+        "blob_state": f.blob_state,
+    }
+
+
 def _serialize_source(row: KnowledgeSourceRow) -> dict[str, object]:
     # `JobSummary.status` is plain `str` at the repository layer (the DB
     # CHECK constraint enforces the enum, not mypy — same shape
@@ -244,6 +296,7 @@ def _serialize_source(row: KnowledgeSourceRow) -> dict[str, object]:
         "active_version": _serialize_active_version(row.active_version),
         "latest_version": _serialize_latest_version(row.latest_version),
         "latest_job": _serialize_job_summary(row.latest_job),
+        "file": _serialize_file(row.file),
         "disabled_at": row.disabled_at.isoformat() if row.disabled_at else None,
         "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat(),
@@ -462,6 +515,19 @@ async def train_source(
 ) -> dict[str, object]:
     await _require_agent(repository, workspace_id, agent_id)
 
+    # TASK-0011 (§12.1's closing rule / §12.9): a file source has no
+    # extracted text until TASK-0012's parse stage lands — activating an
+    # empty version would serve a chunkless version (EXP-0010). Checked
+    # BEFORE any job row is created, same "validate against loaded state
+    # before touching the repository" shape this module's docstring
+    # describes for every other mutating handler here.
+    existing_source = await repository.get_source(workspace_id, agent_id, source_id)
+    if existing_source is not None and existing_source.source_type == "file":
+        raise ConflictError(
+            "This source is a file source; training will be available once file parsing "
+            "(a later release) is supported."
+        )
+
     if body.inject_failure and not (
         settings.knowledge_ingestion_failure_injection
         and settings.environment in (Environment.development, Environment.test)
@@ -605,3 +671,263 @@ async def retrieval_preview(
         )
 
     return {"chunks": results}
+
+
+# --- TASK-0011: file storage foundation (§12, ADR 0039) ---------------------
+
+
+class _MidStreamOverrun(Exception):
+    """Internal sentinel raised from inside `_on_file_chunk` when the
+    file part's bytes exceed either the declared `Content-Length` or
+    `KNOWLEDGE_UPLOAD_MAX_BYTES` — caught by `_stream_upload` to run the
+    §12.3 step 6 release path, never allowed to reach a caller as a bare
+    exception."""
+
+
+async def _abort_writer(writer_cm: Any) -> None:
+    """Exits `blob_store.open_write`'s context manager WITH an exception,
+    which is what makes `LocalBlobStore.open_write` (`ports/blob_store.py`'s
+    own contract) delete the partial temp object itself — this function
+    never calls `blob_store.delete` a second time; that would be redundant
+    with the adapter's own abort-on-exception cleanup, not a second
+    safety net worth the extra parameter."""
+    try:
+        await writer_cm.__aexit__(RuntimeError, RuntimeError("upload aborted"), None)
+    except Exception:  # noqa: BLE001 - best-effort cleanup, never masks the original refusal
+        pass
+
+
+async def _stream_upload(
+    *,
+    request: Request,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    membership: Any,
+    repository: WorkspaceAgentRepository,
+    settings: Settings,
+    blob_store: BlobStore,
+) -> tuple[dict[str, str], BlobRow, str, str]:
+    """Contracts §12.3 steps 1-4 (pre-read refusals through
+    `mark_blob_written`), shared by the POST and PUT upload routes below.
+    Returns `(fields, blob, file_name, mime_type)` on success — `blob` is
+    the WRITTEN row (post `mark_blob_written`; its `.key` is what the
+    caller's `rename=` callback passes to `blob_store.rename`), and
+    `file_name` is already `normalise_filename`d.
+    Every refusal path releases the reservation (`release_blob`, which
+    writes the `knowledge_source.upload_refused` audit event with EXACTLY
+    `{reason_kind, byte_size, mime_declared}` — never the filename) before
+    raising; the temp object's own deletion is the blob-store writer's
+    own abort-on-exception behaviour (`_abort_writer` above), not a
+    second explicit `blob_store.delete` call here."""
+    content_length_header = request.headers.get("content-length")
+    content_length: int | None = None
+    if content_length_header is not None:
+        try:
+            content_length = int(content_length_header)
+        except ValueError:
+            content_length = None
+    if content_length is None or content_length < 0:
+        raise LengthRequiredError(translate(IngestionFailureKind.LENGTH_REQUIRED, get_request_id()))
+    if content_length > settings.knowledge_upload_max_bytes:
+        raise UploadTooLargeError(translate(IngestionFailureKind.UPLOAD_TOO_LARGE, get_request_id()))
+
+    assert content_length is not None  # narrowed above; mypy needs the explicit assert
+
+    upload_state: dict[str, Any] = {}
+
+    async def _on_file_start(file_part: ParsedFilePart) -> None:
+        declared_content_type = file_part.content_type or "application/octet-stream"
+        try:
+            blob = await repository.reserve_blob(
+                workspace_id,
+                agent_id,
+                expected_bytes=content_length,
+                content_type=declared_content_type,
+                quota_bytes=settings.knowledge_storage_quota_bytes,
+            )
+        except StorageQuotaExceededError as exc:
+            raise StorageQuotaExceededHttpError(
+                translate(IngestionFailureKind.STORAGE_QUOTA_EXCEEDED, get_request_id())
+            ) from exc
+        upload_state["blob"] = blob
+        upload_state["declared_file_name"] = file_part.file_name
+        upload_state["declared_content_type"] = declared_content_type
+        upload_state["hasher"] = hashlib.sha256()
+        upload_state["written_bytes"] = 0
+        writer_cm = blob_store.open_write(temp_key_for(blob.key))
+        upload_state["writer_cm"] = writer_cm
+        upload_state["writer"] = await writer_cm.__aenter__()
+
+    async def _on_file_chunk(chunk: bytes) -> None:
+        written = upload_state["written_bytes"] + len(chunk)
+        if written > content_length or written > settings.knowledge_upload_max_bytes:
+            raise _MidStreamOverrun()
+        upload_state["written_bytes"] = written
+        upload_state["hasher"].update(chunk)
+        await upload_state["writer"].write(chunk)
+
+    async def _release_after_writer_abort(reason_kind: str) -> None:
+        writer_cm = upload_state.get("writer_cm")
+        if writer_cm is not None:
+            await _abort_writer(writer_cm)
+        blob = upload_state.get("blob")
+        if blob is not None:
+            await repository.release_blob(
+                blob.id,
+                reason_kind=reason_kind,
+                byte_size=upload_state.get("written_bytes", 0),
+                mime_declared=upload_state.get("declared_content_type", ""),
+                actor_user_id=membership.user_id,
+                request_id=get_request_id(),
+            )
+
+    try:
+        fields = await stream_multipart_file(
+            request,
+            max_field_bytes=_MAX_UPLOAD_FIELD_BYTES,
+            on_file_start=_on_file_start,
+            on_file_chunk=_on_file_chunk,
+        )
+    except _MidStreamOverrun:
+        await _release_after_writer_abort(IngestionFailureKind.UPLOAD_TOO_LARGE)
+        raise UploadTooLargeError(translate(IngestionFailureKind.UPLOAD_TOO_LARGE, get_request_id())) from None
+    except MultipartInvalidError as exc:
+        await _release_after_writer_abort(IngestionFailureKind.MULTIPART_INVALID)
+        raise MultipartInvalidHttpError(
+            translate(IngestionFailureKind.MULTIPART_INVALID, get_request_id())
+        ) from exc
+
+    blob = upload_state["blob"]
+    await upload_state["writer_cm"].__aexit__(None, None, None)
+    written = await repository.mark_blob_written(
+        blob.id, actual_bytes=upload_state["written_bytes"], sha256=upload_state["hasher"].hexdigest()
+    )
+    file_name = normalise_filename(
+        upload_state.get("declared_file_name"), max_chars=settings.knowledge_filename_max_chars
+    )
+    return fields, written, file_name, upload_state["declared_content_type"]
+
+
+@router.post("/sources/upload", status_code=201)
+async def upload_source(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    request: Request,
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+    blob_store: BlobStore = Depends(get_blob_store),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+
+    fields, blob, file_name, mime_type = await _stream_upload(
+        request=request,
+        workspace_id=workspace_id,
+        agent_id=agent_id,
+        membership=membership,
+        repository=repository,
+        settings=settings,
+        blob_store=blob_store,
+    )
+
+    raw_title = fields.get("title")
+    if raw_title is None or not raw_title.strip():
+        # The blob was already written by the time a multipart body's
+        # fields are fully known (streaming order, module docstring) —
+        # release it the same way any other post-write refusal does
+        # rather than leaving it dangling for the reconciler.
+        await blob_store.delete(temp_key_for(blob.key))
+        await repository.release_blob(
+            blob.id,
+            reason_kind=IngestionFailureKind.MULTIPART_INVALID,
+            byte_size=blob.actual_bytes or 0,
+            mime_declared=mime_type,
+            actor_user_id=membership.user_id,
+            request_id=get_request_id(),
+        )
+        raise _validation_error(("body", "title"), "title is required and must not be blank")
+    title = _reject_blank(raw_title)
+
+    try:
+        source = await repository.finalize_file_source(
+            workspace_id,
+            agent_id,
+            blob_id=blob.id,
+            title=title,
+            file_name=file_name,
+            mime_type=mime_type,
+            actor_user_id=membership.user_id,
+            reason=fields.get("reason"),
+            request_id=get_request_id(),
+            rename=lambda: blob_store.rename(temp_key_for(blob.key), blob.key),
+        )
+    except BlobNotAvailableError as exc:
+        raise BlobNotAvailableHttpError(translate(IngestionFailureKind.BLOB_NOT_AVAILABLE, get_request_id())) from exc
+    return {"source": _serialize_source(source)}
+
+
+@router.put("/sources/{source_id}/upload")
+async def upload_source_version(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    request: Request,
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+    blob_store: BlobStore = Depends(get_blob_store),
+) -> dict[str, object]:
+    await _require_agent(repository, workspace_id, agent_id)
+    existing = await repository.get_source(workspace_id, agent_id, source_id)
+    if existing is None:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.")
+    if existing.disabled_at is not None or existing.source_type != "file":
+        raise ConflictError("This source cannot accept a new file upload.")
+
+    fields, blob, file_name, mime_type = await _stream_upload(
+        request=request,
+        workspace_id=workspace_id,
+        agent_id=agent_id,
+        membership=membership,
+        repository=repository,
+        settings=settings,
+        blob_store=blob_store,
+    )
+
+    try:
+        version = await repository.finalize_file_version(
+            workspace_id,
+            agent_id,
+            source_id,
+            blob_id=blob.id,
+            file_name=file_name,
+            mime_type=mime_type,
+            actor_user_id=membership.user_id,
+            reason=fields.get("reason"),
+            request_id=get_request_id(),
+            rename=lambda: blob_store.rename(temp_key_for(blob.key), blob.key),
+        )
+    except BlobNotAvailableError as exc:
+        raise BlobNotAvailableHttpError(translate(IngestionFailureKind.BLOB_NOT_AVAILABLE, get_request_id())) from exc
+    except SourceDisabledError as exc:
+        raise ConflictError("A disabled source cannot be edited.") from exc
+    if version is None:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.")
+
+    refreshed = await repository.get_source(workspace_id, agent_id, source_id)
+    assert refreshed is not None  # just mutated above under the same tenancy scope
+    return {"source": _serialize_source(refreshed)}
+
+
+@router.get("/storage")
+async def agent_storage(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    membership=Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    """§12.7 agent scope: `{finalized_bytes, version_count}` — finalized
+    rows only, this agent only. Read-only, no audit event."""
+    await _require_agent(repository, workspace_id, agent_id)
+    summary = await repository.agent_storage_summary(workspace_id, agent_id)
+    return {"finalized_bytes": summary.finalized_bytes, "version_count": summary.version_count}
