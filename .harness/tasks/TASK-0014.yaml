@@ -179,22 +179,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: f27f7dcd82a23b3ee0799b71a104da37c0de6106
-    head_sha: d83f326098ab70dde8d2a8910639f7523a635c00
+    head_sha: b1bfd2d0d697ad7a53399cbe95cb1d923e18269a
     tree_clean: true
     command: review.py TASK-0014 --verdict pass --range f27f7dc..HEAD --reviewer opus 
       agentic-0014 (independent task reviewer)
-    evidence: 390 pass/4 pre-existing infra skips, mypy clean at HEAD. 27/27 blocking 
-      claims bind live node ids (2 e2e deferred to 0016). Redirect hops re-canonicalise 
-      + re-run full policy; sitemap <loc> canonicalised pre-fetch; robots uses the 
-      injected fetcher+UA. No bypass, no test weakened, merges correct. 5 reviewer 
-      adversarial e2e cases pass (127.1 redirect, punycode, metadata <loc>, 5MB/chunked 
-      robots).
-    evidence_digest: 661a3a9f65c6d3f5bc9c0442d69f38d2724015c659d3683f9395c28fa03876f1
-    diff_sha256: 3c101e729145ef6e575c745345ac4e7949ca8d6104333dfbb90617a852882726
+    evidence: "390 pass/4 pre-existing infra skips, mypy clean. 27/27 blocking claims bind
+      live node ids (2 e2e deferred to 0016). Redirect hops re-run full policy; sitemap <loc>
+      canonicalised pre-fetch; robots uses injected fetcher+UA. No bypass, no weakened test,
+      merges correct. 5 adversarial cases pass. advisory: _domain_admitted omits rstrip('.'),
+      fail-closed; advisory: sitemap seed uncounted vs max_fetches."
+    evidence_digest: 3af33d101b72d0ce835a31c92edd5b72ac411e1d4a63acbdb4f917d205b63aaf
+    diff_sha256: 07b300c27685e1f49159cae03220f585116eec370ee42c5bb8cfa9add7c4d09f
     reviewer: opus agentic-0014 (independent task reviewer)
     implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
       TASK-0014.subtasks.yaml (opus st-0014-1/3/4, sonnet st-0014-2/5)
-    ran_at: '2026-08-29T22:09:08.781455+00:00'
+    ran_at: '2026-08-29T22:10:24.976263+00:00'
   browser_qa:
     status: pass
     base_sha: 1d10074909a230aea656816eb9bf923a4d0474c7
@@ -383,4 +382,4 @@ reconciliation:
   unpredicted_contracts: []
   ran_at:
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-29T22:09:08.781455+00:00'
+updated_at: '2026-08-29T22:10:24.976263+00:00'
