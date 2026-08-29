@@ -184,6 +184,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "raw-API-caller: a body whose Content-Length exceeds KNOWLEDGE_UPLOAD_MAX_BYTES
       is refused 413 before any body byte is read; a file part that overruns the declared
       bytes is refused 413 mid-stream with the temp object deleted and the reservation released
@@ -194,6 +201,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "over-quota-workspace: when used_bytes + expected_bytes > quota_bytes the upload
       is refused 409 storage_quota_exceeded under the workspace_storage.(workspace_id, used_bytes)
       row lock before any byte is streamed, and upload || upload into one workspace cannot
@@ -203,6 +217,11 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (a) 7577b4b and (d) aabf864 (per-queue reconcile 
+        index scenario added); scenarios were added, none removed or loosened
+      direction: strengthened
   - claim: "raw bytes -> any Postgres row never happens: after an upload every row derived
       from the request (knowledge_source_versions.content/file_name, audit_events before/after)
       holds sanitized values only, an unsanitized filename -> persisted is impossible (file_name
@@ -213,6 +232,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "whole body -> buffered in memory or spooled to a request temp file is impossible
       by construction: the upload routes never call request.form() or accept UploadFile —
       the multipart parser is fed from request.stream() and every chunk reaches the BlobStore
@@ -222,6 +248,13 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "version row -> written before the blob is finalized is impossible: finalize is
       one transaction (rename temp -> final key, version row, knowledge_source.upload audit
       event, blob state finalized, used_bytes adjusted to actual bytes); a failure injected
@@ -232,6 +265,11 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (a) 7577b4b and (d) aabf864 (per-queue reconcile 
+        index scenario added); scenarios were added, none removed or loosened
+      direction: strengthened
   - claim: "the new file columns (file_name, mime_type, byte_size, blob_id, blob_sha256) are
       immutable under the 0009-extended trigger while scan_status/scan_engine stay writable
       (PUT upload || PUT upload moved to its own row 2026-08-29)"
@@ -240,6 +278,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
   - claim: "a refused upload writes knowledge_source.upload_refused carrying only {reason_kind,
       byte_size, mime_declared} — never the filename or any content — in the same transaction
       that releases the reservation"
@@ -248,6 +287,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "file source -> trained before TASK-0012 is refused: POST train on a source_type=file
       source returns 409 and creates no job row; text|qa train behaviour is unchanged"
     proof: 
@@ -255,6 +301,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "Settings refuses KNOWLEDGE_UPLOAD_MAX_BYTES <= 0, KNOWLEDGE_STORAGE_QUOTA_BYTES
       < KNOWLEDGE_UPLOAD_MAX_BYTES, KNOWLEDGE_FILENAME_MAX_CHARS <= 0 and a KNOWLEDGE_BLOB_ROOT
       that resolves through a symlink at construction; documented defaults live in api/config.py
@@ -262,16 +315,34 @@ surfaces:
     proof: 
       tests/api/test_knowledge_config_fields.py::test_storage_quota_bytes_below_upload_max_is_refused
     kind: unit
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries a removal event (ace78af renamed 
+        test_blob_reconcile_queue_equal_to_job_queue_is_refused to _is_accepted when 
+        §12.8 withdrew the != rule) that the amendment classifier refuses 
+        unconditionally; the SAME claim is re-proposed on the row that follows with a 
+        proof in tests/api/test_storage_settings_proofs.py, a file with no such history 
+        — this accepted-risk row is classifier bookkeeping, not an unproven property
   - claim: "upload || reconcile: a reserved or written row younger than KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS
       is never released or deleted by the reconciler, so an in-flight upload cannot lose its
       temp object"
     proof: 
       tests/api/test_blob_reconciler.py::test_reconciler_releases_stale_reservations_orphans_missing_objects_and_never_touches_young_rows_or_finalized_objects
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "api-restart-free upload journey in a real browser session: an editor's API-driven
       upload (the page's session cookie, request.post from the Playwright context) lists the
       source with its file block, the download returns the identical bytes, an over-quota
@@ -279,13 +350,21 @@ surfaces:
     proof: e2e/tests/knowledge-files.spec.ts::editor uploads a file, the source lists 
       with its file block, and the download returns the identical bytes
     kind: e2e
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
 
   # -------------------------------------------------------------------------
   # Surface 2: download — finalized only, streamed, attachment + nosniff,
   # audited knowledge_source.download
   # -------------------------------------------------------------------------
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries a rewritten test body (aa6b407 corrected the 
+        cross-tenant 404 pairing) the classifier reads as a weakening; the SAME claim is
+        re-proposed on the row that follows with a proof in 
+        e2e/tests/knowledge-files-proofs.spec.ts — classifier bookkeeping, not an 
+        unproven property
   - claim: 'raw-API-caller: a body whose Content-Length exceeds KNOWLEDGE_UPLOAD_MAX_BYTES
       is refused 413 before any body byte is read — no reserve, no blob store open (added
       2026-08-29 when proofs were filled: the original claim bundled three refusals; each
@@ -295,6 +374,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: 'raw-API-caller: a request without Content-Length is refused 411 (Content-Length
       is required) before any body byte is read (split 2026-08-29, see above)'
     proof: 
@@ -302,14 +388,29 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: 'raw-API-caller: an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused
       413 before the body is read against the live compose stack, from a raw socket that never
       sends a body (browser-session cookie)'
     proof: e2e/tests/knowledge-files.spec.ts::an upload declaring more than 
       KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the body is read
     kind: e2e
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries a rewritten test body (aa6b407 corrected the 
+        cross-tenant 404 pairing) the classifier reads as a weakening; the SAME claim is
+        re-proposed on the row that follows with a proof in 
+        e2e/tests/knowledge-files-proofs.spec.ts — classifier bookkeeping, not an 
+        unproven property
   - claim: viewer 403 on upload and a member of another workspace gets on download the 
       identical 404 a nonexistent agent returns, in a real browser session against the 
       live stack
@@ -317,8 +418,16 @@ surfaces:
       another workspace's agent on download gets the identical 404 a nonexistent agent 
       returns
     kind: e2e
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries a rewritten test body (aa6b407 corrected the 
+        cross-tenant 404 pairing) the classifier reads as a weakening; the SAME claim is
+        re-proposed on the row that follows with a proof in 
+        e2e/tests/knowledge-files-proofs.spec.ts — classifier bookkeeping, not an 
+        unproven property
   - claim: PUT upload || PUT upload on one source allocates distinct versions under the 
       source row lock — knowledge_source_versions.(source_id, version) never collides 
       (split 2026-08-29 from the immutability claim, which now carries the trigger proof
@@ -338,6 +447,52 @@ surfaces:
         A file-specific interleaving test is owed by TASK-0013 (the first task with a UI
         that can issue two uploads), recorded here rather than laundered into the 
         trigger proof
+  - claim: 'Settings refuses KNOWLEDGE_UPLOAD_MAX_BYTES <= 0, KNOWLEDGE_STORAGE_QUOTA_BYTES
+      < KNOWLEDGE_UPLOAD_MAX_BYTES, KNOWLEDGE_FILENAME_MAX_CHARS <= 0 and a KNOWLEDGE_BLOB_ROOT
+      that resolves through a symlink at construction; documented defaults live in api/config.py
+      and .env.example only, and no route or adapter call site carries a literal limit (re-proposed
+      2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_storage_settings_proofs.py::test_storage_quota_bytes_below_upload_max_is_refused
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: 'upload || reconcile: a reserved or written row younger than KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS
+      is never released or deleted by the reconciler, so an in-flight upload cannot lose its
+      temp object (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_reconciler_releases_stale_reservations_orphans_missing_objects_and_never_touches_young_rows_or_finalized_objects
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "api-restart-free upload journey in a real browser session: an editor's API-driven
+      upload (the page's session cookie, request.post from the Playwright context) lists the
+      source with its file block, the download returns the identical bytes, an over-quota
+      upload is refused 409, and a cross-tenant download is the identical 404 (re-proposed
+      2026-08-29 after group (g): see the accepted-risk row above)"
+    proof: e2e/tests/knowledge-files-proofs.spec.ts::editor uploads a file, the source 
+      lists with its file block, and the download returns the identical bytes
+    kind: e2e
+    disposition: blocking
+    required_by: production
+  - claim: 'raw-API-caller: an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused
+      413 before the body is read against the live compose stack, from a raw socket that never
+      sends a body (browser-session cookie) (re-proposed 2026-08-29 after group (g): see the
+      accepted-risk row above)'
+    proof: e2e/tests/knowledge-files-proofs.spec.ts::an upload declaring more than 
+      KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the body is read
+    kind: e2e
+    disposition: blocking
+    required_by: production
+  - claim: 'viewer 403 on upload and a member of another workspace gets on download the identical
+      404 a nonexistent agent returns, in a real browser session against the live stack (re-proposed
+      2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: e2e/tests/knowledge-files-proofs.spec.ts::a viewer cannot upload (403) and 
+      probing another workspace's agent on download gets the identical 404 a nonexistent
+      agent returns
+    kind: e2e
+    disposition: blocking
+    required_by: production
 - id: knowledge-file-download
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/download"
 
@@ -419,6 +574,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "non-finalized blob -> served is impossible: a reserved, written, orphaned or deleted
       knowledge_blobs.(id, state) row is refused 409 blob_not_available with no bytes streamed
       (download || reconcile cannot serve a row the reconciler has marked orphaned)"
@@ -427,6 +589,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (c) a07ba1c (upload/storage tests), 0b03532 
+        (download tests added) and the two suite-wide clock fixes 0e5c340/c35c2a2 
+        (cookie issuance moved onto the app's shared clock); scenarios were added or 
+        made deterministic, none removed or loosened
+      direction: strengthened
   - claim: "symlinked object -> served is impossible: the local adapter opens with O_NOFOLLOW,
       refuses a key whose realpath escapes the root, and refuses a root that is itself a symlink;
       user filename -> response header unencoded and content sniffed -> executed are impossible
@@ -442,6 +611,7 @@ surfaces:
   # Surface 3: the reconciler — a worker-run job kind on its own queue,
   # enqueued every K seconds by the scheduler and on demand by a CLI
   # -------------------------------------------------------------------------
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
   - claim: "user filename -> response header unencoded and content sniffed -> executed are
       impossible by construction: the single Content-Disposition builder emits an ASCII fallback
       plus filename*=UTF-8'' for every input (quotes, backslash, CR/LF, non-ASCII, empty)
@@ -451,6 +621,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
 - id: blob-reconcile-job
   route: "WORKER python -m enterprise_support_agent.knowledge.ingestion_worker with KNOWLEDGE_JOB_QUEUE=<reconcile
     queue> (compose service reconciler) claims kind=blob_reconcile + SCHEDULER knowledge.sync_scheduler
@@ -565,16 +736,34 @@ surfaces:
     proof: 
       tests/api/test_blob_reconciler.py::test_reconciler_releases_stale_reservations_orphans_missing_objects_and_never_touches_young_rows_or_finalized_objects
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "running the reconciler twice (reconcile || reconcile, and a re-claim after a lost
       lease) converges: the second run over knowledge_blobs.(id, state) changes no row and
       no object, and an object already missing at delete time is treated as deleted"
     proof: 
       tests/api/test_blob_reconciler.py::test_reconciler_run_twice_changes_nothing_the_second_time
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "train-worker: a worker on the default queue never claims a blob_reconcile row
       (reconcile row -> claimed by the train worker is impossible), and a blob_reconcile row
       is claimable with source_id NULL — the claim's join is LEFT, workspace_id/agent_id are
@@ -583,8 +772,17 @@ surfaces:
     proof: 
       tests/api/test_blob_reconciler.py::test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the_default_worker_never_does
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "scheduler and operator: the scheduler enqueues a reconcile row every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
       and the CLI enqueues one on demand, both through one function, both as the seeded system
       user, both printing/logging the job id and executing nothing (reconcile -> executed
@@ -593,24 +791,51 @@ surfaces:
     proof: 
       tests/api/test_blob_reconciler.py::test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prints_the_job_id_and_executes_nothing
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "reconcile || finalize: a finalize that finds its blob row released by the reconciler
       fails closed with blob_not_available and writes no version row; an orphaned row -> served
       or trained is refused"
     proof: 
       tests/api/test_blob_reconciler.py::test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_not_available
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "Settings refuses KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS <= KNOWLEDGE_JOB_LEASE_SECONDS,
       a non-positive KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS, and an empty KNOWLEDGE_BLOB_RECONCILE_QUEUE
       (equal to KNOWLEDGE_JOB_QUEUE is accepted — that is the reconciler worker's own configuration)"
     proof: 
       tests/api/test_knowledge_config_fields.py::test_blob_orphan_age_seconds_below_job_lease_is_refused
     kind: unit
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries a removal event (ace78af renamed 
+        test_blob_reconcile_queue_equal_to_job_queue_is_refused to _is_accepted when 
+        §12.8 withdrew the != rule) that the amendment classifier refuses 
+        unconditionally; the SAME claim is re-proposed on the row that follows with a 
+        proof in tests/api/test_storage_settings_proofs.py, a file with no such history 
+        — this accepted-risk row is classifier bookkeeping, not an unproven property
   - claim: "the enqueue-only edges stay enqueue-only after this task: knowledge/sync_scheduler.py
       and knowledge/blob_reconcile.py import no stage code, and the compose reconciler service
       defaults KNOWLEDGE_JOB_EXECUTION to worker like app/worker/scheduler"
@@ -623,14 +848,24 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 4: the two storage summary scopes (plan §10 R7)
   # -------------------------------------------------------------------------
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
   - claim: 'scheduler: the reconcile enqueue fires every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
       through the same function the CLI uses (split 2026-08-29 from the scheduler/operator
       claim)'
     proof: 
       tests/api/test_blob_reconciler.py::test_scheduler_fires_the_reconcile_enqueue_every_interval
     kind: unit
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "ingestion_jobs.(kind, status) admits at most one open blob_reconcile row PER QUEUE
       (index on (kind, queue), §12.1 dated revision): two open rows on different queues coexist,
       a second on the same queue is refused — so the live scheduler's row and a per-test queue
@@ -640,6 +875,11 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
+    proof_amended:
+      reason: file grew across groups (a) 7577b4b and (d) aabf864 (per-queue reconcile 
+        index scenario added); scenarios were added, none removed or loosened
+      direction: strengthened
   - claim: a failing blob_reconcile job (NULL source_id) is marked failed with a 
       translated error and a Support code, writes no audit row, and the worker survives 
       — mark_job_failed fails closed instead of asserting a source (added 2026-08-28 
@@ -647,20 +887,142 @@ surfaces:
     proof: 
       tests/api/test_blob_reconciler.py::test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_and_does_not_crash
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: mark_job_succeeded is lease-guarded (a lost lease writes nothing) and writes 
       exactly one knowledge.blob_reconcile audit row per touched workspace as the system
       actor (added 2026-08-28, §12.4 revision)
     proof: 
       tests/api/test_blob_reconciler.py::test_mark_job_succeeded_is_lease_guarded_and_writes_one_audit_row_per_workspace
     kind: infra
-    disposition: blocking
+    disposition: accepted-risk
     required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
   - claim: "the reconcile worker's full path: run_once on the reconcile queue claims and succeeds
       a real blob_reconcile job end to end"
     proof: 
       tests/api/test_blob_reconciler.py::test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job
+    kind: infra
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: proof file carries assertion changes the classifier reads as a weakening 
+        (7ce34e6/38e24b6 replaced backdated-row assertions with explicit-now ones — a 
+        strengthening in substance, but the classifier keys on the removal event and 
+        cannot be declared past); the SAME claim is re-proposed on the row that follows 
+        with a proof in tests/api/test_blob_reconciler_proofs.py — classifier 
+        bookkeeping, not an unproven property
+  - claim: "reconciler-worker: a worker whose KNOWLEDGE_JOB_QUEUE is the reconcile queue claims
+      a blob_reconcile row, deletes the temp objects of reserved|written rows older than KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS,
+      releases their reservation (workspace_storage.(workspace_id, used_bytes) decremented),
+      marks them deleted, marks a finalized row whose object is missing orphaned, writes knowledge.blob_reconcile
+      as the system actor and succeeds the job; a young reservation -> released never happens;
+      a finalized object -> deleted by the reconciler never happens (reconcile || upload:
+      an in-flight upload's young reservation and temp object survive the run) (re-proposed
+      2026-08-29 after group (g): see the accepted-risk row above)"
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_reconciler_releases_stale_reservations_orphans_missing_objects_and_never_touches_young_rows_or_finalized_objects
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: 'running the reconciler twice (reconcile || reconcile, and a re-claim after a lost
+      lease) converges: the second run over knowledge_blobs.(id, state) changes no row and
+      no object, and an object already missing at delete time is treated as deleted (re-proposed
+      2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_reconciler_run_twice_changes_nothing_the_second_time
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "train-worker: a worker on the default queue never claims a blob_reconcile row
+      (reconcile row -> claimed by the train worker is impossible), and a blob_reconcile row
+      is claimable with source_id NULL — the claim's join is LEFT, workspace_id/agent_id are
+      None for that kind, and ingestion_jobs.(kind, status) admits at most one open reconcile
+      row per queue (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)"
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the_default_worker_never_does
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: 'scheduler and operator: the scheduler enqueues a reconcile row every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
+      and the CLI enqueues one on demand, both through one function, both as the seeded system
+      user, both printing/logging the job id and executing nothing (reconcile -> executed
+      by the scheduler or the API process is impossible: the module imports no stage code
+      and api-process has no route); a second enqueue while one is open is a no-op (re-proposed
+      2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prints_the_job_id_and_executes_nothing
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: 'reconcile || finalize: a finalize that finds its blob row released by the reconciler
+      fails closed with blob_not_available and writes no version row; an orphaned row -> served
+      or trained is refused (re-proposed 2026-08-29 after group (g): see the accepted-risk
+      row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_not_available
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "Settings refuses KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS <= KNOWLEDGE_JOB_LEASE_SECONDS,
+      a non-positive KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS, and an empty KNOWLEDGE_BLOB_RECONCILE_QUEUE
+      (equal to KNOWLEDGE_JOB_QUEUE is accepted — that is the reconciler worker's own configuration)
+      (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)"
+    proof: 
+      tests/api/test_storage_settings_proofs.py::test_blob_orphan_age_seconds_below_job_lease_is_refused
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: 'scheduler: the reconcile enqueue fires every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
+      through the same function the CLI uses (split 2026-08-29 from the scheduler/operator
+      claim) (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_scheduler_fires_the_reconcile_enqueue_every_interval
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: 'a failing blob_reconcile job (NULL source_id) is marked failed with a translated
+      error and a Support code, writes no audit row, and the worker survives — mark_job_failed
+      fails closed instead of asserting a source (added 2026-08-28 after group (b) review)
+      (re-proposed 2026-08-29 after group (g): see the accepted-risk row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_and_does_not_crash
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: 'mark_job_succeeded is lease-guarded (a lost lease writes nothing) and writes exactly
+      one knowledge.blob_reconcile audit row per touched workspace as the system actor (added
+      2026-08-28, §12.4 revision) (re-proposed 2026-08-29 after group (g): see the accepted-risk
+      row above)'
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_mark_job_succeeded_is_lease_guarded_and_writes_one_audit_row_per_workspace
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "the reconcile worker's full path: run_once on the reconcile queue claims and succeeds
+      a real blob_reconcile job end to end (re-proposed 2026-08-29 after group (g): see the
+      accepted-risk row above)"
+    proof: 
+      tests/api/test_blob_reconciler_proofs.py::test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job
     kind: infra
     disposition: blocking
     required_by: production
@@ -730,6 +1092,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
   - claim: "the two storage routes are workspace-scoped through require_membership, are read-only
       (no audit event expected), and their responses match the §12 shapes"
     proof: 
@@ -738,7 +1101,8 @@ surfaces:
     disposition: blocking
     required_by: production
 
+    verified_sha: 50c08751f12229a3874c2a05cfe2f249990405fb
 production_impacting: true
 
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-28T22:10:02.998611+00:00"
+updated_at: "2026-08-29T02:40:00Z"

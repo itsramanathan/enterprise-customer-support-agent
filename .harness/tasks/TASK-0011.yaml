@@ -204,16 +204,16 @@ commits:
 # create_pool call-site allowlist (blob_reconcile.py undeclared) — fixed
 # 7f17960 (the invariant itself was the RED). Final at 7f17960: 1225
 # passed, 82 infra (worker + reconciler live), mypy clean (248 files).
-- 0538315
+- "0538315"
 - 7fc1fbe
 - 531a793
-- 4321220
+- "4321220"
 - 4fb1587
 - ace78af
 - e30088f
 - f3cf519
 - 3e6b1e2
-- 5272717
+- "5272717"
 - 7f17960
 # Group (c) — filenames policy, streaming multipart parser, upload/download/
 # storage routes, train-on-file 409, begin_download (FOR SHARE + audit),
@@ -297,4 +297,162 @@ learned:
 - EXP-0013
 - INV-KNOW-0005
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-28T22:17:00Z"
+updated_at: "2026-08-29T02:00:50.011074+00:00"
+reconciliation:
+  predicted_files:
+  - migrations/versions/0009_knowledge_files_and_blobs.py
+  - tests/harness/test_migration_immutability.py
+  - src/enterprise_support_agent/ports/blob_store.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+  - src/enterprise_support_agent/adapters/knowledge/filenames.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/knowledge/blob_reconcile.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/main.py
+  - docker-compose.yml
+  - pyproject.toml
+  - .env.example
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_knowledge_blobs.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_knowledge_storage.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/adapters/test_blob_store_local.py
+  - tests/adapters/test_filenames.py
+  - tests/invariants/_discovery.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_knowledge_api_never_executes_jobs.py
+  - .harness/learned/repo-model/index.yaml
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - e2e/tests/knowledge-files.spec.ts
+  - e2e/tests/helpers.ts
+  actual_files:
+  - .env.example
+  - .harness/learned/experiences/EXP-0013.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0011.risk.yaml
+  - .harness/tasks/TASK-0011.yaml
+  - docker-compose.yml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/helpers.ts
+  - e2e/tests/knowledge-files.spec.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/types.ts
+  - migrations/versions/0009_knowledge_files_and_blobs.py
+  - pyproject.toml
+  - src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/filenames.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/errors.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/multipart_stream.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/tenancy.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/knowledge/blob_reconcile.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - src/enterprise_support_agent/ports/blob_store.py
+  - tests/adapters/test_blob_store_local.py
+  - tests/adapters/test_filenames.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_agent_config_and_lifecycle.py
+  - tests/api/test_agents_pagination.py
+  - tests/api/test_agents_pagination_authz.py
+  - tests/api/test_agents_pagination_interleaving.py
+  - tests/api/test_agents_routes.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_knowledge_blobs.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_storage.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_tenancy.py
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_api_never_executes_jobs.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_persistent_entities_workspace_scoped.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/learned/experiences/EXP-0013.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/tasks/TASK-0011.risk.yaml
+  - .harness/tasks/TASK-0011.yaml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/errors.py
+  - src/enterprise_support_agent/api/multipart_stream.py
+  - src/enterprise_support_agent/api/tenancy.py
+  - tests/api/test_agent_config_and_lifecycle.py
+  - tests/api/test_agents_pagination.py
+  - tests/api/test_agents_pagination_authz.py
+  - tests/api/test_agents_pagination_interleaving.py
+  - tests/api/test_agents_routes.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_tenancy.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_persistent_entities_workspace_scoped.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - "docs/specs/phase2-contracts.md §12 (new dated amendment — file domain: source_type gains
+    file; version file columns; knowledge_blobs ledger and lifecycle; workspace_storage with
+    row-locked quota; streaming BlobStore port; upload protocol reserve -> temp key -> written
+    -> finalize; reconciler as a worker-run job kind on its own queue; upload/download/storage
+    routes; filename policy; refused-upload audit shape)"
+  - "KnowledgeSource.source_type closed enum widens by one member: file (additive; text|qa
+    behaviour unchanged)"
+  - "Source JSON gains file: {name, mime_type, byte_size, scan_status, blob_state} | null
+    (additive; null for text|qa)"
+  - "ingestion_jobs.kind CHECK gains blob_reconcile; source_id becomes nullable for that kind
+    only (train|source_sync|agent_sync rows still always name a source)"
+  - "POST /knowledge/sources/{sid}/train: 409 for a source_type=file source until TASK-0012
+    (a file version has no extracted text yet; activating it would serve a chunkless version
+    — EXP-0010)"
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T02:00:50.011074+00:00'

@@ -183,7 +183,10 @@ impact:
   # --- invariants + discovery ---
   - path: tests/invariants/_discovery.py
     role: sibling
-    in_scope: true
+    in_scope: false
+    reason: no rule change was needed — persistent_entities already parses op.execute 
+      CREATE TABLE; scheduled_work deliberately does not see blob_reconcile.py 
+      (INV-KNOW-0004 names it explicitly)
   - path: tests/invariants/test_knowledge_raw_bytes_boundary.py
     role: primary
     in_scope: true
@@ -203,7 +206,9 @@ impact:
   # --- frontend: Source.file shape only (upload UI is TASK-0013) ---
   - path: frontend/src/lib/api-client.ts
     role: sibling
-    in_scope: true
+    in_scope: false
+    reason: the Source type lives in frontend/src/lib/types.ts (predicted path was 
+      wrong; corrected in the sites list)
   - path: frontend/src/lib/knowledge-source-display.ts
     role: sibling
     in_scope: true
@@ -215,6 +220,66 @@ impact:
     role: primary
     in_scope: true
   - path: e2e/tests/helpers.ts
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/multipart_stream.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/errors.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/tenancy.py
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/types.ts
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_tenancy.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agent_config_and_lifecycle.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_routes.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_pagination.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_pagination_authz.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_pagination_interleaving.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_train_failure_injection.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_retrieval_preview.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_sync_due.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_discovery_categories_fix02b.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_knowledge_job_stages_idempotent.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_persistent_entities_workspace_scoped.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_pool_size_config_boundary.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_provider_adapters_reachable_conform.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_authz.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_indistinguishability.py
     role: sibling
     in_scope: true
   contracts:
@@ -275,4 +340,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: '2026-08-28T22:06:24.625619+00:00'
-updated_at: '2026-08-28T22:15:00Z'
+updated_at: '2026-08-29T02:10:00Z'
