@@ -275,6 +275,8 @@ commits:
 - 092ce3e
 - 2e39ef4
 pr:
-learned: []
+learned:
+- EXP-0013
+- INV-KNOW-0005
 created_at: "2026-08-28T22:05:00Z"
 updated_at: "2026-08-28T22:17:00Z"
