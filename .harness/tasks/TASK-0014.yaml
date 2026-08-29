@@ -1,0 +1,35 @@
+id: TASK-0014
+phase: 2
+title: "URL security kernel — canonicaliser, address policy, SafeHttpFetcher with injected resolver/connector, redirect policy, robots/sitemap limits; no runtime bypass"
+status: proposed
+user_outcome: "No user-visible screen yet: this task lands the trusted outbound-fetch boundary that TASK-0015/0016 build URL sources on. Observable to the owner: every fetch to a private/loopback/link-local/metadata/ambiguous-numeric address is refused before a socket opens; redirects are re-policied each hop and confined to allowed domains; the success path is proven with an injected resolver and connector against a local server through the byte-identical production policy; an adversarial table of ≥40 cases is green."
+contracts_touched:
+- "docs/specs/phase2-contracts.md §14 (new dated amendment — outbound fetch kernel)"
+- "ADR/0040 (new — outbound fetch posture; SafeHttpFetcher owns resolve+connect)"
+predicted_files:
+- docs/specs/phase2-contracts.md
+- ADR/0040-outbound-fetch-posture.md
+- src/enterprise_support_agent/knowledge/url/__init__.py
+- src/enterprise_support_agent/knowledge/url/canonical.py
+- src/enterprise_support_agent/knowledge/url/address_policy.py
+- src/enterprise_support_agent/knowledge/url/fetcher.py
+- src/enterprise_support_agent/knowledge/url/robots.py
+- src/enterprise_support_agent/knowledge/url/sitemap.py
+- src/enterprise_support_agent/ports/resolver.py
+- src/enterprise_support_agent/ports/connector.py
+- src/enterprise_support_agent/api/config.py
+- tests/knowledge/url/
+risk: TASK-0014.risk.yaml
+retrieval: null
+worktree: ../wt/TASK-0014
+agent: "fable-5 orchestrator (session 011ysyjm); subtask agents per TASK-0014.subtasks.yaml"
+gates:
+  developer_loop:
+    status: pending
+  agentic_loop:
+    status: pending
+  browser_qa:
+    status: skipped
+commits: []
+created_at: "2026-08-29T15:40:00+00:00"
+updated_at: "2026-08-29T15:40:00+00:00"

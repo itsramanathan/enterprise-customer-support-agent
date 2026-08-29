@@ -1,0 +1,68 @@
+task: TASK-0014
+subtasks:
+- id: "0014.1"
+  title: "Contracts amendment §14 + ADR 0040 + risk.yaml (outbound-fetch, production_impacting) + analysis.yaml"
+  owned_paths: [docs/specs/phase2-contracts.md, ADR/0040-outbound-fetch-posture.md, .harness/tasks/TASK-0014.risk.yaml, .harness/tasks/TASK-0014.analysis.yaml]
+  brief: .harness/briefs/TASK-0014.1.md
+  agent: null
+  model: opus
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0014.2"
+  title: "Canonicaliser (pure) + tracking-param deny list + dedupe by canonical form"
+  owned_paths: [src/enterprise_support_agent/knowledge/url/canonical.py, tests/knowledge/url/test_canonical.py]
+  brief: .harness/briefs/TASK-0014.2.md
+  agent: null
+  model: sonnet
+  status: planned
+  commits: []
+  proof: [tests/knowledge/url/test_canonical.py]
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0014.3"
+  title: "Address policy: forbidden ranges incl. mapped/ambiguous numeric forms; ≥40-case adversarial table"
+  owned_paths: [src/enterprise_support_agent/knowledge/url/address_policy.py, tests/knowledge/url/test_address_policy.py]
+  brief: .harness/briefs/TASK-0014.3.md
+  agent: null
+  model: opus
+  status: planned
+  commits: []
+  proof: [tests/knowledge/url/test_address_policy.py]
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0014.4"
+  title: "SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 re-policied; trust_env=False; config wiring"
+  owned_paths: [src/enterprise_support_agent/knowledge/url/fetcher.py, src/enterprise_support_agent/ports/resolver.py, src/enterprise_support_agent/ports/connector.py, src/enterprise_support_agent/adapters/url/, src/enterprise_support_agent/api/config.py, tests/knowledge/url/test_fetcher.py]
+  brief: .harness/briefs/TASK-0014.4.md
+  agent: null
+  model: opus
+  status: planned
+  commits: []
+  proof: [tests/knowledge/url/test_fetcher.py]
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0014.5"
+  title: "robots.txt (fixed UA, per-host cache) + sitemap (depth ≤2, gzip cap, cross-domain drop) via SafeHttpFetcher"
+  owned_paths: [src/enterprise_support_agent/knowledge/url/robots.py, src/enterprise_support_agent/knowledge/url/sitemap.py, tests/knowledge/url/test_robots.py, tests/knowledge/url/test_sitemap.py]
+  brief: .harness/briefs/TASK-0014.5.md
+  agent: null
+  model: sonnet
+  status: planned
+  commits: []
+  proof: [tests/knowledge/url/test_robots.py, tests/knowledge/url/test_sitemap.py]
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
+- id: "0014.6"
+  title: "Endgame: retrieve, gates, review, reconcile"
+  owned_paths: [.harness/tasks/TASK-0014.yaml]
+  brief: null
+  agent: fable-5 orchestrator
+  model: fable
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason: null
+  updated_at: "2026-08-29T15:40:00+00:00"
