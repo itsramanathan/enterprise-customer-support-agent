@@ -274,6 +274,24 @@ commits:
 - d96585d
 - 092ce3e
 - 2e39ef4
+# Groups (e)+(f) — Source.file type + describeFileSource helper (vitest);
+# e2e/tests/knowledge-files.spec.ts (API-driven upload → list → byte-
+# identical download with attachment/RFC 5987/nosniff; 413 before the body
+# via a raw socket; viewer 403 + cross-workspace 404 identical to a
+# nonexistent agent; both storage scopes) + multipartUpload helper. Fable
+# review 2026-08-29: RED 21523c6 red at parent (8 failed/83 passed vitest in
+# a worktree with node_modules linked); RED a0f2fed red at parent (spec ran
+# against helpers.ts without the export — three failures with artefacts);
+# vitest 91, tests/invariants 183, headless 35/35 (0 leaked), headed 4/4.
+# Note: the type landed in frontend/src/lib/types.ts (predicted:
+# api-client.ts) — reconciliation records it. The Playwright requiresSeed
+# 2+-element array quirk is documented in the spec, not worked around by
+# weakening the declaration.
+- 21523c6
+- 0d75de8
+- a0f2fed
+- aa6b407
+- 6a66314
 pr:
 learned:
 - EXP-0013

@@ -179,7 +179,8 @@ surfaces:
       naming it, and 200 from PUT upload with version N+1; a viewer gets 403; a non-member
       gets the identical 404 a nonexistent agent would return; a missing session cookie fails
       401"
-    proof:
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_editor_uploads_201_and_new_version_200_viewer_403_non_member_404_no_cookie_401
     kind: api
     disposition: blocking
     required_by: production
@@ -188,7 +189,8 @@ surfaces:
       bytes is refused 413 mid-stream with the temp object deleted and the reservation released
       (oversized body -> stored is impossible; no version row exists afterwards); a request
       without Content-Length is refused 411 (Content-Length is required)"
-    proof:
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_a_part_that_overruns_the_declared_bytes_is_refused_413_mid_stream_with_temp_deleted_and_reservation_released
     kind: api
     disposition: blocking
     required_by: production
@@ -196,7 +198,8 @@ surfaces:
       is refused 409 storage_quota_exceeded under the workspace_storage.(workspace_id, used_bytes)
       row lock before any byte is streamed, and upload || upload into one workspace cannot
       both pass — the second reserve sees the first's reservation"
-    proof:
+    proof: 
+      tests/api/test_knowledge_blobs.py::test_reserve_refuses_over_quota_under_the_row_lock_and_two_uploads_cannot_both_pass
     kind: infra
     disposition: blocking
     required_by: production
@@ -205,7 +208,8 @@ surfaces:
       holds sanitized values only, an unsanitized filename -> persisted is impossible (file_name
       is normalised, capped by KNOWLEDGE_FILENAME_MAX_CHARS and sanitized), and the only place
       the raw body lands is the object under KNOWLEDGE_BLOB_ROOT"
-    proof:
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_no_raw_bytes_or_unsanitized_filename_reach_any_row
     kind: api
     disposition: blocking
     required_by: production
@@ -213,8 +217,9 @@ surfaces:
       by construction: the upload routes never call request.form() or accept UploadFile —
       the multipart parser is fed from request.stream() and every chunk reaches the BlobStore
       writer; no `-> bytes` read API exists on the port"
-    proof:
-    kind: static
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_upload_routes_never_call_request_form_or_take_uploadfile
+    kind: unit
     disposition: blocking
     required_by: production
   - claim: "version row -> written before the blob is finalized is impossible: finalize is
@@ -222,28 +227,31 @@ surfaces:
       event, blob state finalized, used_bytes adjusted to actual bytes); a failure injected
       after the stream and before finalize leaves knowledge_blobs.(id, state) at written with
       no version row and no audit event"
-    proof:
+    proof: 
+      tests/api/test_knowledge_blobs.py::test_finalize_is_one_transaction_and_a_failure_before_it_leaves_written_with_no_version_row
     kind: infra
     disposition: blocking
     required_by: production
-  - claim: "PUT upload || PUT upload on one source allocates distinct versions under the source
-      row lock — knowledge_source_versions.(source_id, version) never collides — and the new
-      file columns (file_name, mime_type, byte_size, blob_id, blob_sha256) are immutable under
-      the 0009-extended trigger while scan_status/scan_engine stay writable"
-    proof:
+  - claim: "the new file columns (file_name, mime_type, byte_size, blob_id, blob_sha256) are
+      immutable under the 0009-extended trigger while scan_status/scan_engine stay writable
+      (PUT upload || PUT upload moved to its own row 2026-08-29)"
+    proof: 
+      tests/api/test_knowledge_migration_infra.py::test_0009_file_columns_are_immutable_and_scan_columns_are_writable
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "a refused upload writes knowledge_source.upload_refused carrying only {reason_kind,
       byte_size, mime_declared} — never the filename or any content — in the same transaction
       that releases the reservation"
-    proof:
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_upload_refused_audit_carries_only_reason_kind_byte_size_and_mime_declared
     kind: api
     disposition: blocking
     required_by: production
   - claim: "file source -> trained before TASK-0012 is refused: POST train on a source_type=file
       source returns 409 and creates no job row; text|qa train behaviour is unchanged"
-    proof:
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_train_on_a_file_source_is_409_and_creates_no_job
     kind: api
     disposition: blocking
     required_by: production
@@ -251,14 +259,16 @@ surfaces:
       < KNOWLEDGE_UPLOAD_MAX_BYTES, KNOWLEDGE_FILENAME_MAX_CHARS <= 0 and a KNOWLEDGE_BLOB_ROOT
       that resolves through a symlink at construction; documented defaults live in api/config.py
       and .env.example only, and no route or adapter call site carries a literal limit"
-    proof:
+    proof: 
+      tests/api/test_knowledge_config_fields.py::test_storage_quota_bytes_below_upload_max_is_refused
     kind: unit
     disposition: blocking
     required_by: production
   - claim: "upload || reconcile: a reserved or written row younger than KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS
       is never released or deleted by the reconciler, so an in-flight upload cannot lose its
       temp object"
-    proof:
+    proof: 
+      tests/api/test_blob_reconciler.py::test_reconciler_releases_stale_reservations_orphans_missing_objects_and_never_touches_young_rows_or_finalized_objects
     kind: infra
     disposition: blocking
     required_by: production
@@ -266,8 +276,9 @@ surfaces:
       upload (the page's session cookie, request.post from the Playwright context) lists the
       source with its file block, the download returns the identical bytes, an over-quota
       upload is refused 409, and a cross-tenant download is the identical 404"
-    proof:
-    kind: browser
+    proof: e2e/tests/knowledge-files.spec.ts::editor uploads a file, the source lists 
+      with its file block, and the download returns the identical bytes
+    kind: e2e
     disposition: blocking
     required_by: production
 
@@ -275,6 +286,58 @@ surfaces:
   # Surface 2: download — finalized only, streamed, attachment + nosniff,
   # audited knowledge_source.download
   # -------------------------------------------------------------------------
+  - claim: 'raw-API-caller: a body whose Content-Length exceeds KNOWLEDGE_UPLOAD_MAX_BYTES
+      is refused 413 before any body byte is read — no reserve, no blob store open (added
+      2026-08-29 when proofs were filled: the original claim bundled three refusals; each
+      now has its own node id)'
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_content_length_over_max_is_refused_413_before_the_body_is_read
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: 'raw-API-caller: a request without Content-Length is refused 411 (Content-Length
+      is required) before any body byte is read (split 2026-08-29, see above)'
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_missing_content_length_is_411
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: 'raw-API-caller: an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused
+      413 before the body is read against the live compose stack, from a raw socket that never
+      sends a body (browser-session cookie)'
+    proof: e2e/tests/knowledge-files.spec.ts::an upload declaring more than 
+      KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the body is read
+    kind: e2e
+    disposition: blocking
+    required_by: production
+  - claim: viewer 403 on upload and a member of another workspace gets on download the 
+      identical 404 a nonexistent agent returns, in a real browser session against the 
+      live stack
+    proof: e2e/tests/knowledge-files.spec.ts::a viewer cannot upload (403) and probing 
+      another workspace's agent on download gets the identical 404 a nonexistent agent 
+      returns
+    kind: e2e
+    disposition: blocking
+    required_by: production
+  - claim: PUT upload || PUT upload on one source allocates distinct versions under the 
+      source row lock — knowledge_source_versions.(source_id, version) never collides 
+      (split 2026-08-29 from the immutability claim, which now carries the trigger proof
+      alone)
+    proof:
+    kind: interleaving
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 orchestrator (session 013KFAVk)
+      date: '2026-08-29'
+      reason: no dedicated PUT||PUT interleaving test exists; the property is 
+        DB-enforced by 0006's UNIQUE (source_id, version) and the version number is 
+        allocated inside finalize_file_version under the same FOR UPDATE on the source 
+        row that the text/qa PUT path uses (its race is covered by 
+        tests/api/test_ingestion_activation.py::test_concurrent_trains_on_racing_versions_yield_exactly_one_winner).
+        A file-specific interleaving test is owed by TASK-0013 (the first task with a UI
+        that can issue two uploads), recorded here rather than laundered into the 
+        trigger proof
 - id: knowledge-file-download
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/download"
 
@@ -351,15 +414,17 @@ surfaces:
       nosniff, and one knowledge_source.download audit event; a viewer gets 403; a non-member
       and a cross-agent-caller get the identical 404; a missing session cookie fails 401;
       version_id is required to belong to the source"
-    proof:
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_editor_downloads_identical_bytes_with_attachment_rfc5987_nosniff_and_one_audit_event_viewer_403_non_member_and_cross_agent_404
     kind: api
     disposition: blocking
     required_by: production
   - claim: "non-finalized blob -> served is impossible: a reserved, written, orphaned or deleted
       knowledge_blobs.(id, state) row is refused 409 blob_not_available with no bytes streamed
       (download || reconcile cannot serve a row the reconciler has marked orphaned)"
-    proof:
-    kind: infra
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_download_of_a_non_finalized_blob_is_409_blob_not_available
+    kind: api
     disposition: blocking
     required_by: production
   - claim: "symlinked object -> served is impossible: the local adapter opens with O_NOFOLLOW,
@@ -367,7 +432,8 @@ surfaces:
       user filename -> response header unencoded and content sniffed -> executed are impossible
       by construction (the header builder is the single site and emits filename* plus nosniff
       for every input, including control characters, quotes and non-ASCII)"
-    proof:
+    proof: 
+      tests/adapters/test_blob_store_local.py::test_open_refuses_symlinks_and_keys_whose_realpath_escapes_the_root
     kind: unit
     disposition: blocking
     required_by: production
@@ -376,6 +442,15 @@ surfaces:
   # Surface 3: the reconciler — a worker-run job kind on its own queue,
   # enqueued every K seconds by the scheduler and on demand by a CLI
   # -------------------------------------------------------------------------
+  - claim: "user filename -> response header unencoded and content sniffed -> executed are
+      impossible by construction: the single Content-Disposition builder emits an ASCII fallback
+      plus filename*=UTF-8'' for every input (quotes, backslash, CR/LF, non-ASCII, empty)
+      and the route sets nosniff (split 2026-08-29 from the symlink claim)"
+    proof: 
+      tests/adapters/test_filenames.py::test_content_disposition_encodes_every_input_safely
+    kind: unit
+    disposition: blocking
+    required_by: production
 - id: blob-reconcile-job
   route: "WORKER python -m enterprise_support_agent.knowledge.ingestion_worker with KNOWLEDGE_JOB_QUEUE=<reconcile
     queue> (compose service reconciler) claims kind=blob_reconcile + SCHEDULER knowledge.sync_scheduler
@@ -487,14 +562,16 @@ surfaces:
       as the system actor and succeeds the job; a young reservation -> released never happens;
       a finalized object -> deleted by the reconciler never happens (reconcile || upload:
       an in-flight upload's young reservation and temp object survive the run)"
-    proof:
+    proof: 
+      tests/api/test_blob_reconciler.py::test_reconciler_releases_stale_reservations_orphans_missing_objects_and_never_touches_young_rows_or_finalized_objects
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "running the reconciler twice (reconcile || reconcile, and a re-claim after a lost
       lease) converges: the second run over knowledge_blobs.(id, state) changes no row and
       no object, and an object already missing at delete time is treated as deleted"
-    proof:
+    proof: 
+      tests/api/test_blob_reconciler.py::test_reconciler_run_twice_changes_nothing_the_second_time
     kind: infra
     disposition: blocking
     required_by: production
@@ -502,8 +579,9 @@ surfaces:
       (reconcile row -> claimed by the train worker is impossible), and a blob_reconcile row
       is claimable with source_id NULL — the claim's join is LEFT, workspace_id/agent_id are
       None for that kind, and ingestion_jobs.(kind, status) admits at most one open reconcile
-      row"
-    proof:
+      row per queue"
+    proof: 
+      tests/api/test_blob_reconciler.py::test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the_default_worker_never_does
     kind: infra
     disposition: blocking
     required_by: production
@@ -512,35 +590,80 @@ surfaces:
       user, both printing/logging the job id and executing nothing (reconcile -> executed
       by the scheduler or the API process is impossible: the module imports no stage code
       and api-process has no route); a second enqueue while one is open is a no-op"
-    proof:
+    proof: 
+      tests/api/test_blob_reconciler.py::test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prints_the_job_id_and_executes_nothing
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "reconcile || finalize: a finalize that finds its blob row released by the reconciler
       fails closed with blob_not_available and writes no version row; an orphaned row -> served
       or trained is refused"
-    proof:
+    proof: 
+      tests/api/test_blob_reconciler.py::test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_not_available
     kind: infra
     disposition: blocking
     required_by: production
   - claim: "Settings refuses KNOWLEDGE_BLOB_ORPHAN_AGE_SECONDS <= KNOWLEDGE_JOB_LEASE_SECONDS,
       a non-positive KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS, and an empty KNOWLEDGE_BLOB_RECONCILE_QUEUE
       (equal to KNOWLEDGE_JOB_QUEUE is accepted — that is the reconciler worker's own configuration)"
-    proof:
+    proof: 
+      tests/api/test_knowledge_config_fields.py::test_blob_orphan_age_seconds_below_job_lease_is_refused
     kind: unit
     disposition: blocking
     required_by: production
   - claim: "the enqueue-only edges stay enqueue-only after this task: knowledge/sync_scheduler.py
       and knowledge/blob_reconcile.py import no stage code, and the compose reconciler service
       defaults KNOWLEDGE_JOB_EXECUTION to worker like app/worker/scheduler"
-    proof:
-    kind: static
+    proof: 
+      tests/invariants/test_knowledge_api_never_executes_jobs.py::test_enqueue_only_modules_import_no_stage_code
+    kind: unit
     disposition: blocking
     required_by: production
 
   # -------------------------------------------------------------------------
   # Surface 4: the two storage summary scopes (plan §10 R7)
   # -------------------------------------------------------------------------
+  - claim: 'scheduler: the reconcile enqueue fires every KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS
+      through the same function the CLI uses (split 2026-08-29 from the scheduler/operator
+      claim)'
+    proof: 
+      tests/api/test_blob_reconciler.py::test_scheduler_fires_the_reconcile_enqueue_every_interval
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "ingestion_jobs.(kind, status) admits at most one open blob_reconcile row PER QUEUE
+      (index on (kind, queue), §12.1 dated revision): two open rows on different queues coexist,
+      a second on the same queue is refused — so the live scheduler's row and a per-test queue
+      never collide (reconcile || reconcile)"
+    proof: 
+      tests/api/test_knowledge_blobs.py::test_two_open_reconcile_rows_on_different_queues_coexist_but_not_on_the_same_queue
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: a failing blob_reconcile job (NULL source_id) is marked failed with a 
+      translated error and a Support code, writes no audit row, and the worker survives 
+      — mark_job_failed fails closed instead of asserting a source (added 2026-08-28 
+      after group (b) review)
+    proof: 
+      tests/api/test_blob_reconciler.py::test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_and_does_not_crash
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: mark_job_succeeded is lease-guarded (a lost lease writes nothing) and writes 
+      exactly one knowledge.blob_reconcile audit row per touched workspace as the system
+      actor (added 2026-08-28, §12.4 revision)
+    proof: 
+      tests/api/test_blob_reconciler.py::test_mark_job_succeeded_is_lease_guarded_and_writes_one_audit_row_per_workspace
+    kind: infra
+    disposition: blocking
+    required_by: production
+  - claim: "the reconcile worker's full path: run_once on the reconcile queue claims and succeeds
+      a real blob_reconcile job end to end"
+    proof: 
+      tests/api/test_blob_reconciler.py::test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job
+    kind: infra
+    disposition: blocking
+    required_by: production
 - id: knowledge-storage-summaries
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/storage (agent scope; viewer+)
     + GET /api/v1/workspaces/{ws}/storage (workspace scope; admin+)"
@@ -602,13 +725,15 @@ surfaces:
       and 403 on the workspace scope; admin gets 200 on both with by_agent covering only agents
       they can read; a non-member gets the identical 404 on both; a missing session cookie
       fails 401; another workspace's bytes -> reported never happens"
-    proof:
+    proof: 
+      tests/api/test_knowledge_storage.py::test_agent_scope_viewer_and_editor_200_finalized_only_workspace_scope_admin_200_by_agent_limited_non_member_404
     kind: api
     disposition: blocking
     required_by: production
   - claim: "the two storage routes are workspace-scoped through require_membership, are read-only
       (no audit event expected), and their responses match the §12 shapes"
-    proof:
+    proof: 
+      tests/api/test_knowledge_storage.py::test_storage_routes_are_read_only_and_membership_scoped
     kind: api
     disposition: blocking
     required_by: production
