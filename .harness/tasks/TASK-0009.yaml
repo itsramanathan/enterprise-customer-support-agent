@@ -102,21 +102,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 0ec829fa88073fa364be6a4cb58d2f2e02627dcb
-    head_sha: e9880f18fc1ddc47ec08549cc4e5e875d8c78bf1
+    head_sha: 035600de43a99c20f55dc368a1039716b556babc
     tree_clean: true
     command: review.py TASK-0009 --verdict pass --range 
-      0ec829fa88073fa364be6a4cb58d2f2e02627dcb..e9880f18fc1ddc47ec08549cc4e5e875d8c78bf1
+      0ec829fa88073fa364be6a4cb58d2f2e02627dcb..035600de43a99c20f55dc368a1039716b556babc
       --reviewer reviewer-fable
-    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
-      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
-      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
-      re-ran every RED at its parent.'
-    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
-    diff_sha256: 9cff3b459921ec0fe6892eaebc064d3d98e5391d90ae8f8ddc33091fbfd408f3
+    evidence: 'Re-verdict after TASK-0012 secure file processing (2026-08-29): 1410 pytest
+      (2 skipped: pre-existing + infra-gated memory ceiling), mypy clean, 99 vitest, e2e 45/45
+      headless + knowledge-file-processing headed 6/6, risk verify 24/24 at f93e2d9, live
+      clamd EICAR proof under the compose clamd profile; reviewer re-ran every group RED at
+      its parent in a scratchpad worktree and inspected every diff (see TASK-0012.yaml group
+      notes); reviewer != implementer (sonnet t12-a..g).'
+    evidence_digest: e1c93a78a2c940cdd9f5b988f1fb24baa6200674a49d66dcd66ba20a3b1c602f
+    diff_sha256: b4c43ba2874612ccee4e613172e9ae8317ad892b3a774c40f3c83b79ca071f37
     reviewer: reviewer-fable
     implementer: sonnet implementer t9-p2-038 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-29T03:08:12.789527+00:00'
+    ran_at: '2026-08-29T09:10:53.104294+00:00'
   browser_qa:
     status: pass
     base_sha: 2339b9c0cdda9a553ebc32ed0f5ae98802a7615a
@@ -267,7 +269,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-29T03:35:11.134852+00:00"
+updated_at: "2026-08-29T09:10:53.104294+00:00"
 reconciliation:
   predicted_files:
   - frontend/src/app/globals.css
