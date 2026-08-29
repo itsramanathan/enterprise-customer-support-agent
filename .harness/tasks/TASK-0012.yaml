@@ -1,0 +1,208 @@
+# TASK-0012 — Phase 2 remaining work, task 3 of 7 (docs/phase2-remaining-plan.md
+# revision 2, §1 table row 3, §4 spec, §8.3 poisoned-content boundary, §10
+# R3/R10). Secure file processing: a train job on a file source performs
+# scan -> parse -> sanitize before chunk; parsing runs in a resource-limited
+# child process that returns text only; MIME/magic/encryption/polyglot/
+# encoding/XML policy; a MalwareScanner port with none/clamd adapters; scan
+# metadata + a rescan job kind. No parent record — slice identity lives in
+# the plan's §1 table (files = TASK-0011–0013). Analysis in
+# TASK-0012.analysis.yaml (kind: feature, tier: full); risk in
+# TASK-0012.risk.yaml (production_impacting: true).
+#
+# Contract amendment lands in docs/specs/phase2-contracts.md as a NEW dated
+# top-level section §13 (the plan's ownership table says "§10"; §12 is
+# TASK-0011's amendment by the same next-free-number rule, and the heading
+# carries the plan mapping). ADR 0041 records the isolated-parser posture
+# (0040 stays reserved for TASK-0014's SSRF kernel per the plan). Migration
+# is 0010_knowledge_scan_metadata (0009 is applied and immutable —
+# tests/harness/test_migration_immutability.py MANIFEST).
+#
+# Design decision settled before dispatch (launch prompt "Design questions"):
+# the version row's `content` is written ONCE by a one-shot allowance in the
+# 0006/0009 immutability trigger (`'' -> text`, only while blob_id IS NOT
+# NULL and status = 'staged'), performed by exactly one repository method
+# (`record_parse_result`, lease-guarded, CAS on `content = ''`), NOT by a
+# new version row: the train job row names ONE source_version_id (0008's
+# CHECK), a re-claim after a lost lease must converge rather than mint
+# version N+2, and `Source.file` reads the LATEST version. ADR 0041
+# supersedes ADR 0039 §2.5's sentence "never UPDATE content afterwards"
+# explicitly — plan rev 2 §4 moved parsing off the request path after that
+# sentence was written.
+id: TASK-0012
+phase: 2
+title: "Secure file processing — scan -> parse -> sanitize as train stages on the worker,
+  parser isolated in a resource-limited child process, MIME/magic/encryption/polyglot/encoding/XML
+  policy, MalwareScanner port (none|clamd), scan metadata + rescan job kind; train on a file
+  source un-409'd"
+status: proposed
+user_outcome: "An editor who uploaded a file (TASK-0011) trains the source and, once the worker's
+  train job finishes, the retrieval preview returns chunks of the file's extracted text. The
+  API request never parses: the worker's train job runs scan -> parse -> sanitize -> chunk
+  -> embed -> stage -> activate for a file source. Parsing happens in a child process that
+  is killed past a wall-clock timeout and bounded in address space, CPU seconds, decompressed
+  bytes, pages and output characters; the parent receives only a string or a typed ParseError
+  — never an exception object, never bytes. A file whose declared MIME is outside the allow-list,
+  whose magic bytes disagree with its declared type, that is an encrypted PDF/DOCX, a nested
+  archive, or whose parse yields no text is refused with a user-visible translated failure
+  on the job (never a traceback) and the version stays staged — nothing chunkless is ever
+  activated. Malware scanning runs before parsing through a port: the `none` adapter records
+  `skipped` and is refused outside development/test unless the operator says so explicitly;
+  the `clamd` adapter (compose profile) records clean|flagged with engine and signature version;
+  a flagged file fails the job, is never parsed, and its bytes can no longer be downloaded.
+  An admin can enqueue a rescan of a version after a signature update; a rescan rewrites only
+  the scan columns. Every limit is env-backed and fail-closed; every DB row derived from the
+  file is sanitized before persist; raw bytes still have exactly one home, with the parse
+  stage the second and last reader. The upload UI is TASK-0013."
+contracts_touched:
+- "docs/specs/phase2-contracts.md §13 (new dated amendment — file processing: scan/parse/sanitize
+  train stages for source_type=file; the one-shot content write and its single repository
+  site; MalwareScanner port and adapters; parser child-process isolation and limits; MIME
+  allow-list/magic/encrypted/polyglot/encoding/XML policy; failure kinds; scan metadata columns;
+  rescan job kind and its enqueue-only admin route; download refuses flagged; Settings)"
+- "ADR 0039 §2.5 sentence 'TASK-0012 must feed its parse result into finalize, never UPDATE
+  content afterwards' is SUPERSEDED by ADR 0041 (parsing is a train stage per plan rev 2 §4;
+  content is written once by a trigger-guarded one-shot from '' at a single lease-guarded
+  repository site)"
+- "knowledge_source_versions: scan_signature_version text NULL, scanned_at timestamptz NULL
+  (mutable, like scan_status/scan_engine); immutability trigger gains the one-shot content
+  allowance (content and content_sha256 change together, only from content = '' while blob_id
+  IS NOT NULL and status = 'staged')"
+- "ingestion_jobs.kind CHECK gains rescan (source_id and source_version_id required for that
+  kind, like train)"
+- "POST /knowledge/sources/{sid}/train: the TASK-0011 409 for a source_type=file source is
+  WITHDRAWN — a file source trains like text|qa; the job's stages differ"
+- "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan
+  (admin+; enqueue-only; 202 with the job; 409 conflict while any job is open for the source
+  — 0008's one-open-job-per-source index is (source_id) only)"
+- "GET …/versions/{vid}/download: additionally 409 blob_not_available when scan_status = 'flagged'
+  (pending|clean|skipped still served — TASK-0011's download proofs are unchanged)"
+- "adapters/knowledge/errors.py closed set gains: malware_flagged, scanner_unavailable, parse_timeout,
+  parse_limit_exceeded, content_encrypted, content_type_mismatch, unsupported_media_type,
+  empty_extraction (plan §4's 'content_unprocessable: encrypted' is rendered as the distinct
+  kind content_encrypted so the message is static per kind — recorded as a decision)"
+- "Source JSON `file` block gains scan_engine, scan_signature_version, scanned_at (additive)"
+predicted_files:
+- migrations/versions/0010_knowledge_scan_metadata.py
+- tests/harness/test_migration_immutability.py
+- src/enterprise_support_agent/ports/malware_scanner.py
+- src/enterprise_support_agent/adapters/knowledge/malware_scanner_none.py
+- src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+- src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+- src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+- src/enterprise_support_agent/adapters/knowledge/file_processing.py
+- src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
+- src/enterprise_support_agent/knowledge/ingestion_worker.py
+- src/enterprise_support_agent/api/repository.py
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/routes/v1.py
+- src/enterprise_support_agent/api/config.py
+- src/enterprise_support_agent/api/errors.py
+- .env.example
+- docker-compose.yml
+- pyproject.toml
+- tests/api/test_knowledge_file_processing.py
+- tests/api/test_knowledge_rescan.py
+- tests/api/test_parser_sandbox.py
+- tests/api/test_parser_policy.py
+- tests/api/test_malware_scanner.py
+- tests/api/test_file_processing_settings.py
+- tests/api/test_repository_asyncpg.py
+- tests/api/test_knowledge_upload_download.py
+- tests/api/test_knowledge_sources.py
+- tests/fixtures/poison/README.md
+- tests/invariants/_discovery.py
+- tests/invariants/test_knowledge_raw_bytes_boundary.py
+- tests/invariants/test_knowledge_job_stages_idempotent.py
+- tests/invariants/test_knowledge_parser_isolation.py
+- tests/invariants/test_knowledge_content_written_once.py
+- tests/invariants/test_knowledge_poisoned_content_boundary.py
+- tests/invariants/test_job_errors_are_translated.py
+- frontend/src/lib/types.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- e2e/tests/knowledge-file-processing.spec.ts
+- e2e/tests/knowledge-files-steps.ts
+risk: TASK-0012.risk.yaml
+# Filled from `python3 -m tools.harness.retrieve TASK-0012` (2026-08-29T05:19Z):
+# EXP-0012 scored 27 (partition keys; grep test names against every claim);
+# EXP-0006 23 (guards that discard their own signal — the parser policy and
+# the allowlist proofs must fail on absence of coverage); EXP-0004 19 (shared
+# tree); EXP-0013 17 (clock seams; live worker/scheduler/reconciler share the
+# DB; review in a worktree with PYTHONPATH); EXP-0010 16 (derived rows must
+# exist for the pointer's target — why empty extraction fails the job rather
+# than activating); EXP-0008/0007 (doubles must not encode the defect; verify
+# by re-running); EXP-0005 (migrations); EXP-0011 (promote only on gate
+# exit); EXP-0009 (fixtures). Criticals printed unconditionally:
+# INV-AUTHZ/DATA-0001/DB/KNOW-0002..0005/SEC. INV-QA-0002 is stale at HEAD
+# (withheld until re-verified by this task's re-gate).
+retrieval:
+  experiences:
+  - EXP-0012
+  - EXP-0006
+  - EXP-0004
+  - EXP-0013
+  - EXP-0010
+  - EXP-0008
+  - EXP-0007
+  - EXP-0005
+  - EXP-0011
+  - EXP-0009
+  invariants:
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-DB-0001
+  - INV-DATA-0001
+  - INV-AUTHZ-0001
+  - INV-SEC-0001
+  - INV-QA-0001
+  - INV-QA-0002
+  skills:
+  - add-migration
+  - add-api-route
+  - verify-a-user-outcome
+worktree:
+agent:
+gates:
+  developer_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+    reason_code:
+  agentic_loop:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    diff_sha256:
+    reviewer:
+    implementer:
+    ran_at:
+  browser_qa:
+    status: pending
+    base_sha:
+    head_sha:
+    tree_clean:
+    command:
+    evidence:
+    evidence_digest:
+    reviewer:
+    implementer:
+    ran_at:
+commits: []
+pr:
+learned: []
+created_at: "2026-08-29T05:18:00Z"
+updated_at: "2026-08-29T05:18:00Z"
