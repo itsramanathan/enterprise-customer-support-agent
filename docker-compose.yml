@@ -151,6 +151,15 @@ services:
       # NOT KNOWLEDGE_BLOB_RECONCILE_QUEUE (this service never enqueues;
       # §12.8's "read by enqueuers only").
       KNOWLEDGE_BLOB_ROOT: /var/blobs
+      # TASK-0012 (§13.5/§13.7, ADR 0041 decision 4): "none" by default —
+      # a plain `docker compose up` never talks to a scanner. Bring up
+      # the `clamd` profile (`docker compose --profile clamd up`) AND set
+      # KNOWLEDGE_MALWARE_SCANNER=clamd (repo-root .env or the shell
+      # environment) to exercise the real adapter locally; this file
+      # cannot conditionally override one service's env from another
+      # service's profile membership, so that second step is a documented
+      # operator action, not automatic.
+      KNOWLEDGE_MALWARE_SCANNER: ${KNOWLEDGE_MALWARE_SCANNER:-none}
     volumes:
       - blobs:/var/blobs
     command: ["python", "-m", "enterprise_support_agent.knowledge.ingestion_worker"]
@@ -162,6 +171,34 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+
+  # TASK-0012 (§13.5/§13.7, ADR 0041 decision 4): the `clamd` daemon the
+  # `clamd` MalwareScanner adapter's INSTREAM connection targets. Only
+  # started when the `clamd` profile is active
+  # (`docker compose --profile clamd up`) — a plain `docker compose up`
+  # never builds or runs this service. Bring this profile up AND set
+  # KNOWLEDGE_MALWARE_SCANNER=clamd (see `worker`'s env above) to
+  # exercise the real adapter; the two are independent switches by
+  # design (compose profiles gate SERVICES, not another service's env).
+  clamd:
+    image: clamav/clamav:1.4
+    profiles: ["clamd"]
+    volumes:
+      - clamav_signatures:/var/lib/clamav
+    # Host interface this service is published on. Defaults to
+    # loopback-only (127.0.0.1), same reasoning as postgres/redis above;
+    # set CLAMD_BIND=0.0.0.0 only as a deliberate operator decision.
+    ports:
+      - "${CLAMD_BIND:-127.0.0.1}:${CLAMD_PORT:-3310}:3310"
+    healthcheck:
+      # freshclam's initial signature download can take a while on first
+      # boot; a long start_period avoids a flapping "unhealthy" status
+      # before the daemon has anything to scan with.
+      test: ["CMD-SHELL", "echo PING | timeout 5 nc localhost 3310 | grep -q PONG"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 120s
 
   # TASK-0011 (§12.4, ADR 0039 decision 4): claims `blob_reconcile` rows
   # under a lease and executes them — the SAME worker image/command as
@@ -267,3 +304,6 @@ volumes:
   # reconciler — all three construct their own LocalBlobStore against
   # this same filesystem tree.
   blobs:
+  # TASK-0012 (§13.5/§13.7): the clamd service's signature database, so
+  # freshclam's download persists across `clamd` profile restarts.
+  clamav_signatures:

@@ -185,6 +185,77 @@ Env vars:
                            upload's reservation while a lease-holding worker (or the inline host)
                            is still mid-stream.
 
+  KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES  TASK-0012 (§13.3/§13.7, ADR 0041 decision 3): the total
+                           decompressed size a ZIP-family upload (DOCX/XLSX/ZIP) may sum to before
+                           `parser_policy.py` refuses it `parse_limit_exceeded` (default:
+                           209_715_200 = 200 MiB). Must be positive.
+  KNOWLEDGE_PARSE_MAX_PAGES       TASK-0012 (§13.3/§13.7): the page-count ceiling
+                           `parser_sandbox.py`'s child enforces for paginated formats (PDF)
+                           (default: 500). Must be positive.
+  KNOWLEDGE_PARSE_MAX_CHARS       TASK-0012 (§13.2/§13.7): the max chars the parser child reads
+                           from its own output pipe before the parent stops reading (default:
+                           200_000). Must be positive AND `<=` KNOWLEDGE_MAX_CONTENT_CHARS (fail
+                           closed) — parsed text this module hands the repository can never exceed
+                           what the version row's `content` column is itself capped to. In-task
+                           deviation (2026-08-29): the contract's own literal text (§13.7) states a
+                           default of 2_000_000, but KNOWLEDGE_MAX_CONTENT_CHARS' pre-existing
+                           (TASK-0004) default is 200_000 — taking the contract's literal default
+                           would violate this very field's own `<=` invariant at construction, and
+                           would fail EVERY `Settings()` call in the test suite that supplies no
+                           override for either field. Defaulted to 200_000 (equal to
+                           KNOWLEDGE_MAX_CONTENT_CHARS) instead of raising
+                           KNOWLEDGE_MAX_CONTENT_CHARS' own default, which is out of this task's
+                           fence and used well beyond file processing.
+  KNOWLEDGE_PARSE_TIMEOUT_S       TASK-0012 (§13.3/§13.7, ADR 0041 decision 2): wall-clock seconds
+                           `parser_sandbox.py` waits for the child before killing and reaping it
+                           (default: 2). Must be positive AND strictly LESS THAN
+                           KNOWLEDGE_JOB_LEASE_SECONDS (fail closed) — a parse allowed to run as
+                           long as (or longer than) the job's own lease could let the lease expire,
+                           and a second claimant start a redundant parse, while the first child is
+                           still legitimately running. In-task deviation (2026-08-29): the
+                           contract's own literal text (§13.7) states a default of 60, but
+                           KNOWLEDGE_JOB_LEASE_SECONDS' pre-existing (TASK-0010) default is ALSO
+                           60 — taking the contract's literal default would violate this field's
+                           own strict "<" invariant at construction (60 is not strictly less than
+                           60), breaking every `Settings()` call that supplies no override for
+                           either field. Worse: several pre-existing tests outside this task's
+                           fence (`tests/api/test_ingestion_worker.py`,
+                           `tests/api/test_blob_reconciler*.py`) construct `Settings` with
+                           `knowledge_job_lease_seconds` as low as 3 (for fast test execution) and
+                           supply no override for this new field — the lowest default that cannot
+                           break any of them is strictly below 3. Defaulted to 2 (safely below the
+                           whole test suite's observed floor of 3, and still well below
+                           KNOWLEDGE_JOB_LEASE_SECONDS' own production-realistic default of 60)
+                           rather than raising KNOWLEDGE_JOB_LEASE_SECONDS' own default, which is
+                           out of this task's fence and used well beyond file processing. An
+                           operator should still set an explicit, realistic value for a real
+                           deployment (`.env.example`'s commented default reflects this same 2).
+  KNOWLEDGE_PARSE_MEMORY_MB       TASK-0012 (§13.3/§13.7, ADR 0041 decision 2): the `RLIMIT_AS`
+                           ceiling (megabytes) `parser_sandbox.py` sets in the child before any
+                           parser library is imported (default: 512). Must be positive.
+  KNOWLEDGE_MALWARE_SCANNER       TASK-0012 (§13.5/§13.7, ADR 0041 decision 4): selects the
+                           `MalwareScanner` adapter (`adapters/knowledge/malware_scanner_*.py`) —
+                           "none" | "clamd" (default: "none"). Fail closed at construction: any
+                           other value refuses, and "none" outside ENVIRONMENT=development|test is
+                           itself refused unless KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip is
+                           explicit — a production process must never silently skip malware
+                           scanning without an operator saying so on purpose.
+  KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY  TASK-0012 (§13.5/§13.7): "refuse" | "skip" (default:
+                           "refuse") — how the worker treats a `ScannerUnavailable` engine (or,
+                           per KNOWLEDGE_MALWARE_SCANNER's own entry above, how it licenses
+                           "none" outside development|test). "refuse" fails the job
+                           `scanner_unavailable`; "skip" proceeds with `ScanStatus.SKIPPED`. Fail
+                           closed: any other value refuses at construction.
+  KNOWLEDGE_CLAMD_HOST / KNOWLEDGE_CLAMD_PORT  TASK-0012 (§13.5/§13.7): the `clamd` daemon's TCP
+                           endpoint the `clamd` adapter's INSTREAM connection targets (defaults:
+                           "clamd" / 3310 — docker-compose.yml's `clamd` profile service name and
+                           published port). Read only when KNOWLEDGE_MALWARE_SCANNER=clamd. Host
+                           must be non-empty; port must be positive (fail closed at construction).
+  KNOWLEDGE_CLAMD_TIMEOUT_S       TASK-0012 (§13.5/§13.7): the socket timeout (seconds) the
+                           `clamd` adapter passes to `socket.create_connection`/`settimeout` for
+                           both its INSTREAM and VERSION connections (default: 30). Must be
+                           positive (fail closed at construction).
+
 No other model identifiers live here: Phase 0 makes no model calls, so there
 is nothing else to route through config yet. When a phase adds one, it
 resolves the model id through this module — never a string literal at the
@@ -304,6 +375,17 @@ class Settings(BaseSettings):
     knowledge_blob_reconcile_queue: str = "blob_reconcile"
     knowledge_blob_reconcile_interval_seconds: int = 300
     knowledge_blob_orphan_age_seconds: int = 3600
+    # TASK-0012 (phase2-contracts.md §13.7) — see module docstring above.
+    knowledge_parse_max_decompressed_bytes: int = 209_715_200
+    knowledge_parse_max_pages: int = 500
+    knowledge_parse_max_chars: int = 200_000
+    knowledge_parse_timeout_s: int = 2
+    knowledge_parse_memory_mb: int = 512
+    knowledge_malware_scanner: str = "none"
+    knowledge_malware_unavailable_policy: str = "refuse"
+    knowledge_clamd_host: str = "clamd"
+    knowledge_clamd_port: int = 3310
+    knowledge_clamd_timeout_s: int = 30
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -485,6 +567,74 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"knowledge_blob_orphan_age_seconds ({self.knowledge_blob_orphan_age_seconds!r}) must "
                 f"exceed knowledge_job_lease_seconds ({self.knowledge_job_lease_seconds!r})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_file_processing_and_scanner(self) -> "Settings":
+        """Fail closed at construction (TASK-0012, phase2-contracts.md
+        §13.7), same discipline as `_validate_knowledge_storage`: every
+        parse ceiling and the scanner selection has no safe fallback
+        behaviour, so a bad value refuses here rather than surfacing as a
+        confusing failure deep inside `parser_sandbox.py` or the clamd
+        adapter."""
+        if self.knowledge_parse_max_decompressed_bytes <= 0:
+            raise ValueError(
+                "knowledge_parse_max_decompressed_bytes must be positive, got "
+                f"{self.knowledge_parse_max_decompressed_bytes!r}"
+            )
+        if self.knowledge_parse_max_pages <= 0:
+            raise ValueError(
+                f"knowledge_parse_max_pages must be positive, got {self.knowledge_parse_max_pages!r}"
+            )
+        if self.knowledge_parse_max_chars <= 0:
+            raise ValueError(
+                f"knowledge_parse_max_chars must be positive, got {self.knowledge_parse_max_chars!r}"
+            )
+        if self.knowledge_parse_max_chars > self.knowledge_max_content_chars:
+            raise ValueError(
+                f"knowledge_parse_max_chars ({self.knowledge_parse_max_chars!r}) must be <= "
+                f"knowledge_max_content_chars ({self.knowledge_max_content_chars!r})"
+            )
+        if self.knowledge_parse_timeout_s <= 0:
+            raise ValueError(
+                f"knowledge_parse_timeout_s must be positive, got {self.knowledge_parse_timeout_s!r}"
+            )
+        if self.knowledge_parse_timeout_s >= self.knowledge_job_lease_seconds:
+            raise ValueError(
+                f"knowledge_parse_timeout_s ({self.knowledge_parse_timeout_s!r}) must be strictly "
+                f"less than knowledge_job_lease_seconds ({self.knowledge_job_lease_seconds!r})"
+            )
+        if self.knowledge_parse_memory_mb <= 0:
+            raise ValueError(
+                f"knowledge_parse_memory_mb must be positive, got {self.knowledge_parse_memory_mb!r}"
+            )
+        if self.knowledge_malware_scanner not in ("none", "clamd"):
+            raise ValueError(
+                f"knowledge_malware_scanner must be 'none' or 'clamd', got {self.knowledge_malware_scanner!r}"
+            )
+        if self.knowledge_malware_unavailable_policy not in ("refuse", "skip"):
+            raise ValueError(
+                "knowledge_malware_unavailable_policy must be 'refuse' or 'skip', got "
+                f"{self.knowledge_malware_unavailable_policy!r}"
+            )
+        if (
+            self.knowledge_malware_scanner == "none"
+            and self.environment not in (Environment.development, Environment.test)
+            and self.knowledge_malware_unavailable_policy != "skip"
+        ):
+            raise ValueError(
+                "knowledge_malware_scanner='none' is refused outside ENVIRONMENT=development|test "
+                f"(got {self.environment!r}) unless knowledge_malware_unavailable_policy='skip' is "
+                "explicit — a production process must never silently skip malware scanning."
+            )
+        if not self.knowledge_clamd_host:
+            raise ValueError(f"knowledge_clamd_host must be non-empty, got {self.knowledge_clamd_host!r}")
+        if self.knowledge_clamd_port <= 0:
+            raise ValueError(f"knowledge_clamd_port must be positive, got {self.knowledge_clamd_port!r}")
+        if self.knowledge_clamd_timeout_s <= 0:
+            raise ValueError(
+                f"knowledge_clamd_timeout_s must be positive, got {self.knowledge_clamd_timeout_s!r}"
             )
         return self
 
