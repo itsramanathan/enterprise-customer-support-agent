@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activeVersionIndicator,
+  describeFileSource,
   describeJobStatus,
   describeSourceStatus,
   isJobTerminal,
@@ -8,7 +9,7 @@ import {
   shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "./knowledge-source-display";
-import { IngestionJob, KnowledgeSource } from "./types";
+import { FileSourceSummary, IngestionJob, KnowledgeSource } from "./types";
 
 function makeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
   return {
@@ -20,9 +21,21 @@ function makeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
     active_version: null,
     latest_version: null,
     latest_job: null,
+    file: null,
     disabled_at: null,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeFile(overrides: Partial<FileSourceSummary> = {}): FileSourceSummary {
+  return {
+    name: "report.pdf",
+    mime_type: "application/pdf",
+    byte_size: 1_258_291, // ~1.2 MB
+    scan_status: "pending",
+    blob_state: "finalized",
     ...overrides,
   };
 }
@@ -202,5 +215,77 @@ describe("shouldRefreshOnJobUpdate", () => {
 
   it("treats a superseded job as terminal for refresh purposes", () => {
     expect(shouldRefreshOnJobUpdate(makeJob({ status: "superseded" }), null)).toBe(true);
+  });
+});
+
+// TASK-0011 (e), §12.1: `Source.file` is populated only for source_type "file". This module
+// renders it as a single human-readable line; it does not decide WHETHER a source has a file
+// block (that's the backend's `_serialize_file`) and it adds no component/UI — the upload UI
+// and its rendering are TASK-0013.
+describe("describeFileSource", () => {
+  it("is null for a text source (file is null)", () => {
+    expect(describeFileSource(makeSource({ source_type: "text", file: null }))).toBeNull();
+  });
+
+  it("is null for a qa source (file is null)", () => {
+    expect(describeFileSource(makeSource({ source_type: "qa", file: null }))).toBeNull();
+  });
+
+  it("formats name, size, blob state, and pending scan status for a finalized file source", () => {
+    const source = makeSource({
+      source_type: "file",
+      file: makeFile({ name: "report.pdf", byte_size: 1_258_291, scan_status: "pending", blob_state: "finalized" }),
+    });
+    expect(describeFileSource(source)).toBe("report.pdf · 1.2 MB · finalized · scan pending");
+  });
+
+  it("says 'scan clean' rather than 'scan pending' once scanned clean", () => {
+    const source = makeSource({
+      source_type: "file",
+      file: makeFile({ scan_status: "clean" }),
+    });
+    expect(describeFileSource(source)).toContain("scan clean");
+  });
+
+  it("says 'scan flagged' for a flagged scan", () => {
+    const source = makeSource({ source_type: "file", file: makeFile({ scan_status: "flagged" }) });
+    expect(describeFileSource(source)).toContain("scan flagged");
+  });
+
+  it("says 'scan skipped' for a skipped scan", () => {
+    const source = makeSource({ source_type: "file", file: makeFile({ scan_status: "skipped" }) });
+    expect(describeFileSource(source)).toContain("scan skipped");
+  });
+
+  it("renders each non-finalized blob state distinctly (reconciler-visible states)", () => {
+    expect(describeFileSource(makeSource({ source_type: "file", file: makeFile({ blob_state: "reserved" }) }))).toContain(
+      "reserved",
+    );
+    expect(describeFileSource(makeSource({ source_type: "file", file: makeFile({ blob_state: "written" }) }))).toContain(
+      "written",
+    );
+    expect(describeFileSource(makeSource({ source_type: "file", file: makeFile({ blob_state: "orphaned" }) }))).toContain(
+      "orphaned",
+    );
+    expect(describeFileSource(makeSource({ source_type: "file", file: makeFile({ blob_state: "deleted" }) }))).toContain(
+      "deleted",
+    );
+  });
+
+  // Byte formatting boundaries — bytes < 1 KB stay in bytes, then KB, then MB, then GB. Uses
+  // a fixed set of exact boundary values rather than a loose regex, so a formatting regression
+  // (off-by-one power of 1024, wrong rounding) fails loudly.
+  it("formats byte sizes across unit boundaries", () => {
+    const describe = (byte_size: number) =>
+      describeFileSource(makeSource({ source_type: "file", file: makeFile({ byte_size }) }));
+
+    expect(describe(0)).toContain("0 B");
+    expect(describe(1)).toContain("1 B");
+    expect(describe(1023)).toContain("1023 B");
+    expect(describe(1024)).toContain("1.0 KB");
+    expect(describe(1_536)).toContain("1.5 KB");
+    expect(describe(1_048_576)).toContain("1.0 MB");
+    expect(describe(1_258_291)).toContain("1.2 MB");
+    expect(describe(1_073_741_824)).toContain("1.0 GB");
   });
 });

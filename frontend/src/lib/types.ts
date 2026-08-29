@@ -115,7 +115,29 @@ export interface AgentConfigVersionSummary {
 // Field names mirror the frozen wire shapes in §6 exactly (src/enterprise_support_agent/api/
 // routes/knowledge.py's `_serialize_*` functions) — do not rename or restructure.
 
-export type KnowledgeSourceType = "text" | "qa";
+// TASK-0011 §12.1: source_type CHECK widened to include "file" — a source backed by an
+// uploaded blob (contracts §12.3). URL is a later amendment, not this one.
+export type KnowledgeSourceType = "text" | "qa" | "file";
+
+// TASK-0011 §12.1/§12.3: the ledger row's blob lifecycle. Upload's own path only ever reaches
+// "finalized" or never persists a version at all (a refusal releases before any version row
+// exists); "reserved"/"written"/"orphaned"/"deleted" are states the reconciler (§12.4) can leave
+// a row in, visible here for completeness even though a Source's `file` block is only ever
+// populated once a version row exists (which requires the upload to have reached finalize).
+export type BlobState = "reserved" | "written" | "finalized" | "orphaned" | "deleted";
+
+export type ScanStatus = "pending" | "clean" | "flagged" | "skipped";
+
+// TASK-0011 §12.1 "`Source` JSON gains `file: {name, mime_type, byte_size, scan_status,
+// blob_state} | null`". Field names mirror `_serialize_file` in
+// src/enterprise_support_agent/api/routes/knowledge.py exactly — do not rename or restructure.
+export interface FileSourceSummary {
+  name: string;
+  mime_type: string;
+  byte_size: number;
+  scan_status: ScanStatus;
+  blob_state: BlobState;
+}
 
 // Derived server-side, never stored (§6): disabled > active > failed > staged > empty.
 export type KnowledgeSourceStatus = "empty" | "staged" | "active" | "failed" | "disabled";
@@ -162,6 +184,10 @@ export interface KnowledgeSource {
   active_version: ActiveVersionSummary | null;
   latest_version: LatestVersionSummary | null;
   latest_job: LatestJobSummary | null;
+  // TASK-0011 §12.1: null for source_type "text"|"qa"; populated once a file source has a
+  // version row (i.e. always non-null once source_type is "file" — the upload route never
+  // persists a version until finalize).
+  file: FileSourceSummary | null;
   disabled_at: string | null;
   created_at: string;
   updated_at: string;
