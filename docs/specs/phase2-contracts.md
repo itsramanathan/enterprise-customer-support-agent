@@ -1304,9 +1304,22 @@ Depth alone does not bound work: a shallow index may name arbitrarily many
 sitemaps. Sitemap collection therefore also carries a **fetch budget**,
 `max_fetches` (default 50) across one collection, and exceeding it is the
 refusal `fetch_budget_exceeded` — a refusal, like every other limit in this
-amendment, never a silent truncation of the URL set. *(Declared here by this
-amendment; landing in subtask .5 — unlike the rest of §14.7–§14.8 above, it
-is not yet implemented at the time of writing.)*
+amendment, never a silent truncation of the URL set. Implemented in commit
+`21c9ed1` as a `max_fetches` argument to sitemap collection (default 50),
+counted across the whole collection so a wide index cannot spend the budget
+in fetches before any URL cap applies.
+
+Every way a sitemap entry or document can be rejected is a member of the
+closed vocabulary `SITEMAP_PROBLEM_KINDS`, so a drop is always attributable
+and assertable rather than a silent absence:
+
+    canonicalisation_failed | cross_domain | decompression_refused |
+    depth_exceeded | empty_loc | fetch_budget_exceeded | fetch_refused |
+    malformed_xml | truncated_body
+
+Closed for the same reason §14.2's `FORBIDDEN_REASONS` and §14.6's
+canonicalisation kinds are: an open reason string drifts into free text and
+the refusal stops being provable.
 
 Sitemap `<loc>` entries whose host is not in `allowed_domains` are
 **dropped** — a sitemap is remote input, and an origin that can list URLs
