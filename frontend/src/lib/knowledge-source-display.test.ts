@@ -3,13 +3,14 @@ import {
   activeVersionIndicator,
   describeFileSource,
   describeJobStatus,
+  describeScan,
   describeSourceStatus,
   isJobTerminal,
   needsTraining,
   shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "./knowledge-source-display";
-import { FileSourceSummary, IngestionJob, KnowledgeSource } from "./types";
+import { FileSourceSummary, IngestionJob, KnowledgeSource, ScanStatus } from "./types";
 
 function makeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
   return {
@@ -36,6 +37,9 @@ function makeFile(overrides: Partial<FileSourceSummary> = {}): FileSourceSummary
     byte_size: 1_258_291, // ~1.2 MB
     scan_status: "pending",
     blob_state: "finalized",
+    scan_engine: null,
+    scan_signature_version: null,
+    scanned_at: null,
     ...overrides,
   };
 }
@@ -287,5 +291,52 @@ describe("describeFileSource", () => {
     expect(describe(1_048_576)).toContain("1.0 MB");
     expect(describe(1_258_291)).toContain("1.2 MB");
     expect(describe(1_073_741_824)).toContain("1.0 GB");
+  });
+});
+
+// TASK-0012 (f), §13.1: `Source.file` gains `scan_engine`, `scan_signature_version`,
+// `scanned_at`. `describeScan` is exported now so TASK-0013's upload UI has a single, already
+// vitest-pinned source of truth for the scan-engine/signature words — it does not format
+// `scanned_at` (that's TASK-0013's date-formatting concern) and it does not decide when a scan
+// is present (that's the backend's `_serialize_file`, null until a scan has actually run).
+describe("describeScan", () => {
+  const STATUSES: ScanStatus[] = ["pending", "clean", "flagged", "skipped"];
+  const STATUS_WORD: Record<ScanStatus, string> = {
+    pending: "scan pending",
+    clean: "scan clean",
+    flagged: "scan flagged",
+    skipped: "scan skipped",
+  };
+
+  it("renders just the status word when engine and signature version are both absent", () => {
+    for (const status of STATUSES) {
+      expect(describeScan(makeFile({ scan_status: status, scan_engine: null, scan_signature_version: null }))).toBe(
+        STATUS_WORD[status],
+      );
+    }
+  });
+
+  it("appends the engine name when present", () => {
+    for (const status of STATUSES) {
+      expect(
+        describeScan(makeFile({ scan_status: status, scan_engine: "clamav", scan_signature_version: null })),
+      ).toBe(`${STATUS_WORD[status]} · clamav`);
+    }
+  });
+
+  it("appends the signature version (without an engine) when only the signature version is present", () => {
+    for (const status of STATUSES) {
+      expect(
+        describeScan(makeFile({ scan_status: status, scan_engine: null, scan_signature_version: "1.2.3" })),
+      ).toBe(`${STATUS_WORD[status]} (signatures 1.2.3)`);
+    }
+  });
+
+  it("appends both the engine and the signature version when both are present", () => {
+    for (const status of STATUSES) {
+      expect(
+        describeScan(makeFile({ scan_status: status, scan_engine: "clamav", scan_signature_version: "1.2.3" })),
+      ).toBe(`${STATUS_WORD[status]} · clamav (signatures 1.2.3)`);
+    }
   });
 });
