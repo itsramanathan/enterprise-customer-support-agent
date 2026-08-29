@@ -44,7 +44,12 @@ _DEFAULTS = {
 
 
 def test_parse_and_scanner_defaults_match_the_contract() -> None:
-    settings = Settings(session_secret="a" * 32)
+    # _env_file=None (pydantic-settings' documented bypass): a defaults
+    # test must not observe the operator's repo-root .env — e.g. a dev
+    # host that sets KNOWLEDGE_CLAMD_HOST=127.0.0.1 because the compose
+    # `clamd` profile is reachable on loopback would otherwise make this
+    # test fail on that machine even though nothing is broken.
+    settings = Settings(_env_file=None, session_secret="a" * 32)  # type: ignore[call-arg]
     for field, expected in _DEFAULTS.items():
         assert getattr(settings, field) == expected, field
 
