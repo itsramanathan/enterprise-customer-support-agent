@@ -60,6 +60,17 @@ export function buildDownloadHref(params: DownloadHrefParams): string {
   return `/api/knowledge/download?${query.toString()}`;
 }
 
+// Shared by both relay routes (app/api/knowledge/download, app/api/knowledge/upload). Review
+// finding (rejected 0013.3 at fe0c3d5): ws/agent/source/version query params were interpolated
+// raw into an upstream URL — a traversal or embedded-URL payload must never reach `fetch`, not
+// merely fail once it gets there. Every one of these ids is a `uuid.UUID` path parameter on the
+// backend (routes/knowledge.py), so a strict UUID pattern excludes nothing valid.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
 export function titleFromFilename(name: string): string {
   const trimmed = name.trim();
   const lastDot = trimmed.lastIndexOf(".");
