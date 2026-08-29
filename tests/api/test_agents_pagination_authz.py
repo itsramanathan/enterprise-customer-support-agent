@@ -112,7 +112,7 @@ def _app_and_repo() -> tuple[FastAPI, _FakeRepository]:
 
 def _authed_client(app: FastAPI) -> TestClient:
     client = TestClient(app)
-    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS, now=lambda: _NOW)
+    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS)
     client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client
 

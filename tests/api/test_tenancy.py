@@ -69,7 +69,7 @@ class _FakeRepository:
 
 
 def _cookie_for(user_id: uuid.UUID) -> str:
-    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=SETTINGS, now=lambda: NOW)
+    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=SETTINGS)
 
 
 def _client_for_v1(repository: _FakeRepository) -> TestClient:

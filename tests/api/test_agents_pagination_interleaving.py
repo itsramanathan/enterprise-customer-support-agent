@@ -98,7 +98,7 @@ def _client(repository: _MutableRepository) -> TestClient:
     app = create_app(SETTINGS)
     app.dependency_overrides[get_repository] = lambda: repository
     client = TestClient(app)
-    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS, now=lambda: _NOW)
+    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS)
     client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client
 

@@ -329,7 +329,7 @@ def _client(repository: _FakeRepository, *, settings: Settings = SETTINGS) -> Te
 
 
 def _cookie_for(user_id: uuid.UUID, *, settings: Settings = SETTINGS) -> str:
-    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=settings, now=lambda: NOW)
+    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=settings)
 
 
 def _draft_body(**overrides: Any) -> dict[str, Any]:
