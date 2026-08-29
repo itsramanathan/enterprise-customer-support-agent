@@ -112,25 +112,22 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: 95b0db728ad6af5a7537d0754b21cd03097adc30
+    head_sha: 9d611fc3058e12f9b1df9378df478af046cc9b4e
     tree_clean: true
     command: review.py TASK-0002 --verdict pass --range 
-      84167cf8f268e66cc2556af020aa173b578b0b0f..95b0db728ad6af5a7537d0754b21cd03097adc30
-      --reviewer reviewer-fable (fable-5, session 65e36f28)
-    evidence: Re-gate after TASK-0010 (durable job execution) landed on phase-2. This 
-      task's own files are unchanged in the range except shared test files amended 
-      additively (declared as strengthened in TASK-0010.risk.yaml) and ledger/invariant 
-      stamps; the full backend, frontend and browser suites were re-run at HEAD by the 
-      orchestrating Fable session (pytest 1182, mypy clean, vitest 83, Playwright 31/31 
-      headless via the invariant command and headed by the gate). Reviewer is 
-      independent of every task's recorded agent.
-    evidence_digest: 19d3a9a4858ad505c269b81951d4d87ca50038e472aff2cf0f2569c9aec29c9c
-    diff_sha256: e7920143063c5f6c5ff6660e098c71256c27caa5d957a9ee26ad3070453c7111
-    reviewer: reviewer-fable (fable-5, session 65e36f28)
+      84167cf8f268e66cc2556af020aa173b578b0b0f..9d611fc3058e12f9b1df9378df478af046cc9b4e
+      --reviewer reviewer-fable
+    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
+      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
+      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
+      re-ran every RED at its parent.'
+    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
+    diff_sha256: 5d6abc47e5fa0ca4a8a4bda2e0be9ad5a5fbf63dbee93831ce000ecb0ff75f6d
+    reviewer: reviewer-fable
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-28T21:01:41.794910+00:00'
+    ran_at: '2026-08-29T03:08:11.509564+00:00'
   browser_qa:
     status: pass
     base_sha: 2245bc6ae9c4eca773a261d2eb983a8704384ace
@@ -282,4 +279,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-28T21:09:10.327159+00:00'
+updated_at: '2026-08-29T03:08:11.509564+00:00'
