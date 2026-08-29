@@ -1,7 +1,7 @@
 id: TASK-0013
 phase: 2
 title: "File product journey — upload → train → latest-vs-active preview → storage UI, headed, accessible"
-status: proposed
+status: in-progress
 user_outcome: "An editor uploads a file (drag/drop or picker, keyboard operable) as a knowledge source or a new version of one, sees it as a row with name/size/type/scan badge and a latest-vs-active version indicator, previews either version without confusing which is live, downloads it, and sees the agent's storage bar; an admin sees the workspace Settings › Storage card. Errors are translated. Proven headed at 1280 and 390 with screenshots."
 contracts_touched:
 - "docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy, summaries) — consumed"
