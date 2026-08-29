@@ -214,6 +214,92 @@ impact:
     role: sibling
     in_scope: false
     reason: "TASK-0013 owns the upload/scan-status UI; this task adds display words only"
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+    role: sibling
+    in_scope: true
+    reason: inline dev/test host threads the same file-processing deps (group d)
+  - path: src/enterprise_support_agent/domain/knowledge.py
+    role: sibling
+    in_scope: true
+    reason: SourceVersion gains scan_signature_version/scanned_at (group a)
+  - path: tests/api/test_file_processing.py
+    role: primary
+    in_scope: true
+    reason: file_processing orchestration proofs (group c)
+  - path: tests/api/_knowledge_fake_repository.py
+    role: sibling
+    in_scope: true
+    reason: offline fake mirrors 
+      record_parse_result/record_scan_result/enqueue_rescan_job (groups a, d)
+  - path: tests/adapters/test_ingestion_pipeline.py
+    role: sibling
+    in_scope: true
+    reason: _FakeSource doubles gain source_type (group d)
+  - path: tests/adapters/test_ingestion_runner.py
+    role: sibling
+    in_scope: true
+    reason: _FakeSource doubles gain source_type (group d)
+  - path: tests/api/test_blob_reconciler.py
+    role: sibling
+    in_scope: true
+    reason: lease-lowering fixture passes an explicit parse timeout (group b follow-up)
+  - path: tests/api/test_ingestion_worker.py
+    role: sibling
+    in_scope: true
+    reason: lease-lowering tests pass an explicit parse timeout (group b follow-up)
+  - path: tests/api/test_knowledge_config_fields.py
+    role: sibling
+    in_scope: true
+    reason: staging/production Settings pass the scanner kwarg; parse cap lowered with 
+      the content cap (group b follow-up)
+  - path: tests/api/test_identity_provider.py
+    role: sibling
+    in_scope: true
+    reason: production Settings pass the scanner kwarg (group b follow-up)
+  - path: tests/api/test_knowledge_train_failure_injection.py
+    role: sibling
+    in_scope: true
+    reason: production Settings pass the scanner kwarg (group b follow-up)
+  - path: tests/api/test_seed.py
+    role: sibling
+    in_scope: true
+    reason: staging/production Settings pass the scanner kwarg (group b follow-up)
+  - path: tests/invariants/test_provider_adapters_reachable_conform.py
+    role: sibling
+    in_scope: true
+    reason: reachable-adapter floor gains the two scanner adapters (group d)
+  - path: tests/invariants/test_route_authz.py
+    role: sibling
+    in_scope: true
+    reason: route-count floor +1 for the rescan route (group d)
+  - path: tests/invariants/test_route_indistinguishability.py
+    role: sibling
+    in_scope: true
+    reason: route-count floor +1 for the rescan route (group d)
+  - path: tests/fixtures/files/generate.py
+    role: sibling
+    in_scope: true
+    reason: deterministic fixture generator + 14 generated fixtures (group c)
+  - path: tests/fixtures/poison/entity_bomb.xml
+    role: sibling
+    in_scope: true
+    reason: poison corpus, data only (group e)
+  - path: tests/fixtures/poison/polyglot.gif
+    role: sibling
+    in_scope: true
+    reason: poison corpus, data only (group e)
+  - path: tests/fixtures/poison/prompt_injection.txt
+    role: sibling
+    in_scope: true
+    reason: poison corpus, data only (group e)
+  - path: tests/fixtures/poison/script_and_links.html
+    role: sibling
+    in_scope: true
+    reason: poison corpus, data only (group e)
+  - path: frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+    role: sibling
+    in_scope: true
+    reason: source-text proof that chunk text is a JSX text child (group e)
   contracts:
   - "docs/specs/phase2-contracts.md §13 (new dated amendment; the plan's §10)"
   - "ADR 0039 §2.5 'never UPDATE content afterwards' superseded by ADR 0041 (one-shot, trigger-guarded,
@@ -303,4 +389,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: '2026-08-29T05:18:54.869233+00:00'
-updated_at: '2026-08-29T05:30:00Z'
+updated_at: '2026-08-29T09:40:00Z'

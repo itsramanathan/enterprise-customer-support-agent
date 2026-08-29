@@ -123,6 +123,27 @@ predicted_files:
 - frontend/src/lib/knowledge-source-display.test.ts
 - e2e/tests/knowledge-file-processing.spec.ts
 - e2e/tests/knowledge-files-steps.ts
+- src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+- src/enterprise_support_agent/domain/knowledge.py
+- tests/api/test_file_processing.py
+- tests/api/_knowledge_fake_repository.py
+- tests/adapters/test_ingestion_pipeline.py
+- tests/adapters/test_ingestion_runner.py
+- tests/api/test_blob_reconciler.py
+- tests/api/test_ingestion_worker.py
+- tests/api/test_knowledge_config_fields.py
+- tests/api/test_identity_provider.py
+- tests/api/test_knowledge_train_failure_injection.py
+- tests/api/test_seed.py
+- tests/invariants/test_provider_adapters_reachable_conform.py
+- tests/invariants/test_route_authz.py
+- tests/invariants/test_route_indistinguishability.py
+- tests/fixtures/files/generate.py
+- tests/fixtures/poison/entity_bomb.xml
+- tests/fixtures/poison/polyglot.gif
+- tests/fixtures/poison/prompt_injection.txt
+- tests/fixtures/poison/script_and_links.html
+- frontend/src/lib/knowledge-chunk-text-rendering.test.ts
 risk: TASK-0012.risk.yaml
 # Filled from `python3 -m tools.harness.retrieve TASK-0012` (2026-08-29T05:19Z):
 # EXP-0012 scored 27 (partition keys; grep test names against every claim);
@@ -371,4 +392,241 @@ learned:
 - INV-KNOW-0007
 - INV-KNOW-0008
 created_at: "2026-08-29T05:18:00Z"
-updated_at: "2026-08-29T05:50:00Z"
+updated_at: "2026-08-29T09:02:23.792217+00:00"
+reconciliation:
+  predicted_files:
+  - migrations/versions/0010_knowledge_scan_metadata.py
+  - tests/harness/test_migration_immutability.py
+  - src/enterprise_support_agent/ports/malware_scanner.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_none.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+  - src/enterprise_support_agent/adapters/knowledge/file_processing.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/errors.py
+  - .env.example
+  - docker-compose.yml
+  - pyproject.toml
+  - tests/api/test_knowledge_file_processing.py
+  - tests/api/test_knowledge_rescan.py
+  - tests/api/test_parser_sandbox.py
+  - tests/api/test_parser_policy.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_repository_asyncpg.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_knowledge_sources.py
+  - tests/fixtures/poison/README.md
+  - tests/invariants/_discovery.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - tests/invariants/test_knowledge_content_written_once.py
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - e2e/tests/knowledge-file-processing.spec.ts
+  - e2e/tests/knowledge-files-steps.ts
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - tests/api/test_file_processing.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_seed.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  - tests/fixtures/files/generate.py
+  - tests/fixtures/poison/entity_bomb.xml
+  - tests/fixtures/poison/polyglot.gif
+  - tests/fixtures/poison/prompt_injection.txt
+  - tests/fixtures/poison/script_and_links.html
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  actual_files:
+  - .env.example
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/experiences/EXP-0014.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/tasks/TASK-0012.analysis.yaml
+  - .harness/tasks/TASK-0012.risk.yaml
+  - .harness/tasks/TASK-0012.yaml
+  - ADR/0039-blob-ledger-and-file-storage-posture.md
+  - ADR/0041-isolated-parser-and-file-processing-posture.md
+  - docker-compose.yml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-file-processing.spec.ts
+  - e2e/tests/knowledge-files-steps.ts
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/types.ts
+  - migrations/versions/0010_knowledge_scan_metadata.py
+  - pyproject.toml
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/file_processing.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_none.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/ports/malware_scanner.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_file_processing.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_file_processing.py
+  - tests/api/test_knowledge_rescan.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_parser_policy.py
+  - tests/api/test_parser_sandbox.py
+  - tests/api/test_repository_asyncpg.py
+  - tests/api/test_seed.py
+  - tests/fixtures/files/document.docx
+  - tests/fixtures/files/eicar.txt
+  - tests/fixtures/files/encrypted.pdf
+  - tests/fixtures/files/encrypted_synthetic.docx
+  - tests/fixtures/files/entity_bomb.html
+  - tests/fixtures/files/external_entity.xml
+  - tests/fixtures/files/generate.py
+  - tests/fixtures/files/markdown.md
+  - tests/fixtures/files/nested.zip
+  - tests/fixtures/files/oversized_members.zip
+  - tests/fixtures/files/plain.txt
+  - tests/fixtures/files/plain.zip
+  - tests/fixtures/files/polyglot.txt
+  - tests/fixtures/files/tiny.pdf
+  - tests/fixtures/files/utf16.txt
+  - tests/fixtures/poison/README.md
+  - tests/fixtures/poison/entity_bomb.xml
+  - tests/fixtures/poison/polyglot.gif
+  - tests/fixtures/poison/prompt_injection.txt
+  - tests/fixtures/poison/script_and_links.html
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/test_knowledge_content_written_once.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/experiences/EXP-0014.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/tasks/TASK-0012.analysis.yaml
+  - .harness/tasks/TASK-0012.risk.yaml
+  - .harness/tasks/TASK-0012.yaml
+  - ADR/0039-blob-ledger-and-file-storage-posture.md
+  - ADR/0041-isolated-parser-and-file-processing-posture.md
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - tests/fixtures/files/document.docx
+  - tests/fixtures/files/eicar.txt
+  - tests/fixtures/files/encrypted.pdf
+  - tests/fixtures/files/encrypted_synthetic.docx
+  - tests/fixtures/files/entity_bomb.html
+  - tests/fixtures/files/external_entity.xml
+  - tests/fixtures/files/markdown.md
+  - tests/fixtures/files/nested.zip
+  - tests/fixtures/files/oversized_members.zip
+  - tests/fixtures/files/plain.txt
+  - tests/fixtures/files/plain.zip
+  - tests/fixtures/files/polyglot.txt
+  - tests/fixtures/files/tiny.pdf
+  - tests/fixtures/files/utf16.txt
+  predicted_contracts:
+  - "docs/specs/phase2-contracts.md §13 (new dated amendment — file processing: scan/parse/sanitize
+    train stages for source_type=file; the one-shot content write and its single repository
+    site; MalwareScanner port and adapters; parser child-process isolation and limits; MIME
+    allow-list/magic/encrypted/polyglot/encoding/XML policy; failure kinds; scan metadata
+    columns; rescan job kind and its enqueue-only admin route; download refuses flagged; Settings)"
+  - "ADR 0039 §2.5 sentence 'TASK-0012 must feed its parse result into finalize, never UPDATE
+    content afterwards' is SUPERSEDED by ADR 0041 (parsing is a train stage per plan rev 2
+    §4; content is written once by a trigger-guarded one-shot from '' at a single lease-guarded
+    repository site)"
+  - "knowledge_source_versions: scan_signature_version text NULL, scanned_at timestamptz NULL
+    (mutable, like scan_status/scan_engine); immutability trigger gains the one-shot content
+    allowance (content and content_sha256 change together, only from content = '' while blob_id
+    IS NOT NULL and status = 'staged')"
+  - "ingestion_jobs.kind CHECK gains rescan (source_id and source_version_id required for
+    that kind, like train)"
+  - "POST /knowledge/sources/{sid}/train: the TASK-0011 409 for a source_type=file source
+    is WITHDRAWN — a file source trains like text|qa; the job's stages differ"
+  - "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan
+    (admin+; enqueue-only; 202 with the job; 409 conflict while any job is open for the source
+    — 0008's one-open-job-per-source index is (source_id) only)"
+  - "GET …/versions/{vid}/download: additionally 409 blob_not_available when scan_status =
+    'flagged' (pending|clean|skipped still served — TASK-0011's download proofs are unchanged)"
+  - "adapters/knowledge/errors.py closed set gains: malware_flagged, scanner_unavailable,
+    parse_timeout, parse_limit_exceeded, content_encrypted, content_type_mismatch, unsupported_media_type,
+    empty_extraction (plan §4's 'content_unprocessable: encrypted' is rendered as the distinct
+    kind content_encrypted so the message is static per kind — recorded as a decision)"
+  - "Source JSON `file` block gains scan_engine, scan_signature_version, scanned_at (additive)"
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T09:02:23.792217+00:00'
