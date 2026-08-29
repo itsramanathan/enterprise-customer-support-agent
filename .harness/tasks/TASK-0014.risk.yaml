@@ -148,6 +148,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'raw-API-caller: a port outside crawl_config.allowed_ports is refused at admission,
       with the scheme defaults implicitly allowed — a config supplied by an editor narrows
       the fetch and can never widen it past the policy'
@@ -156,6 +157,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'raw-API-caller: a redirect hop outside allowed_domains -> a returned body is impossible
       — the hop is refused and no body is returned, so an allowed host named in crawl_config.allowed_domains
       cannot be used as an open proxy into the rest of the network'
@@ -164,6 +166,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: "hostile-origin: every redirect hop named by a Location header re-runs the whole
       policy — admission, resolution, classification of every candidate and a fresh pinned
       connection — so a hop carries none of the first hop's trust"
@@ -172,6 +175,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'compose-env: a body -> returned from a connection opened through an ambient proxy
       is impossible — HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY set in the process environment
       do not change which socket is opened (trust_env=False)'
@@ -179,6 +183,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'a resolved and approved address -> a different address at connect is impossible:
       the socket is opened to the approved IP while the Host header, the TLS SNI and the certificate
       verification all keep the original hostname — pinning closes the rebinding window without
@@ -188,6 +193,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'a forbidden candidate in a mixed answer set -> an allowed fetch is impossible:
       a host resolving to one public and one forbidden address is refused as a whole set,
       and the returned verdict is the first forbidden one'
@@ -196,12 +202,14 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'a sixth redirect hop -> followed is impossible: at most five hops are followed
       and the sixth is refused rather than truncated into a partial result'
     proof: tests/api/test_safe_http_fetcher.py::test_sixth_redirect_is_refused
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'a userinfo URL -> resolved is impossible: userinfo is refused before any resolution
       happens, and refused rather than stripped, because a URL whose authority reads as one
       host and connects to another is not repairable into a safe one'
@@ -210,12 +218,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'a robots disallowed path -> fetched is impossible: respect_robots is always true
       and a path the origin disallows is never requested'
     proof: tests/api/test_robots_and_sitemap.py::test_disallowed_path_is_not_fetched
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: "a gzip sitemap over the decompression cap -> extracted is impossible: the sitemap
       is refused under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES (TASK-0012's cap, reused deliberately),
       never truncated"
@@ -224,6 +234,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'a cross domain sitemap entry -> crawled is impossible: a <loc> whose host is not
       in allowed_domains is dropped, so an origin that can list URLs cannot enumerate the
       crawler across arbitrary hosts'
@@ -232,6 +243,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: "two page fetches for one host || the first robots.txt fetch for that host within
       one sync: robots is fetched exactly once per host per sync and the entry is cached for
       the sync's duration, so a second page fetch reads the cache instead of issuing another
@@ -241,6 +253,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: "KNOWLEDGE_CRAWL_CONTACT has no default and is required to be non-empty before
       any fetch: fetcher construction and crawl_user_agent() both fail without it, because
       the User-Agent is built as f'{ua} (+{contact})' and an unattributed crawler must never
@@ -251,6 +264,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: every crawl setting fails closed at Settings construction rather than being 
       clamped — KNOWLEDGE_CRAWL_MAX_REDIRECTS outside 1..5, 
       KNOWLEDGE_CRAWL_MAX_BODY_BYTES non-positive, KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH 
@@ -261,6 +275,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: crawl_config.allowed_domains and crawl_config.allowed_ports reach the fetcher
       as a frozen CrawlPolicy and a host spelled with a trailing dot or in its IDNA form
       normalises to the identical policy decision, so one host cannot be two policy 
@@ -270,6 +285,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'the adversarial address table covers at least forty literals: every forbidden
       range (loopback, link-local, metadata 169.254.169.254, RFC1918 private, IPv6 ULA, multicast,
       reserved, unspecified, broadcast), every ::ffff: mapped form, every decimal/octal/hex/short
@@ -278,6 +294,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: every member of the closed FORBIDDEN_REASONS vocabulary is exercised by at 
       least one case, so a range that silently stops being checked fails a test instead 
       of passing
@@ -286,6 +303,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: the canonical form applies the eight §14.6 rules in order — scheme and host 
       lowercased, IDNA, default port removed, percent-encoding normalised, dot-segments 
       resolved, fragment removed, query keys sorted with the tracking parameters removed
@@ -293,6 +311,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: the tracking-parameter deny list is a closed enumerated frozen set, not a 
       utm_* pattern — a pattern cannot be asserted as complete and would silently 
       swallow a future meaningful parameter
@@ -301,12 +320,14 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'dedupe is by canonical form and order preserving: equivalent spellings of one
       page collapse to a single entry and the first occurrence wins'
     proof: tests/adapters/test_url_canonical.py::test_dedupe_collapses_equivalent_forms
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: userinfo is refused at canonicalisation itself, so no downstream caller can 
       receive a canonical URL that still carries it
     proof: 
@@ -314,6 +335,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: a response body is read only up to max_body_bytes and the result is marked 
       truncated at the cap, so a crawler reading from a host it does not control has a 
       memory bound
@@ -321,6 +343,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'there is exactly ONE egress point, proven structurally rather than by review:
       no module under src/ opens an outbound socket outside the connector adapter, so no future
       call site can reintroduce a second unpoliced path'
@@ -329,6 +352,7 @@ surfaces:
     kind: static
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: robots.txt is fetched through SafeHttpFetcher only and requested with the 
       fixed User-Agent EnterpriseSupportAgent-Crawler/1.0 (+contact), never through a 
       shortcut client that would be a second egress path
@@ -337,12 +361,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: sitemap index recursion stops at depth two; a deeper index is not followed
     proof: 
       tests/api/test_robots_and_sitemap.py::test_sitemap_index_recursion_stops_at_depth_two
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: 'transport-failure injection: the REAL resolver, with nothing injected, refuses
       a decoy host that resolves to loopback — the refusal path is proven without the two
       test seams the success path uses'
@@ -351,6 +377,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 98aa6feb12f9a8b849daf06b1a522612dcfaf946
   - claim: role-variant journey over the corpus-management surface (an editor configures
       a crawl, a viewer cannot, a non-member sees the tenancy 404)
     proof:
@@ -369,4 +396,4 @@ surfaces:
       rendered surface
 production_impacting: true
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-29T17:40:00Z'
+updated_at: '2026-08-29T17:47:09.286443+00:00'
