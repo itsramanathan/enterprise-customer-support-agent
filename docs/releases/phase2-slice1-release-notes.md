@@ -2,7 +2,7 @@
 
 **Revision 6 (2026-08-29).** Cumulative record of everything Phase 2 has shipped, in the order it landed: slice 1 (TASK-0004, revision 1), the handoff defect batch (TASK-0006–0009, revision 2), durable job execution (TASK-0010, revision 3), file storage foundation (TASK-0011, revisions 4–5; revision 5 is the post-endgame correction of revision 4's numbers and adds group (g)). Earlier revisions of this file remain in git (`6aa9b52` rev 1, `953db66` rev 2) and in the artifact's version history.
 
-**Branch:** `phase-2`, NOT pushed at the revision-6 commit (`dev` stays the baseline at `ab5d8a0`). Harness `check.py`: 0 blocking findings expected at the TASK-0012 re-gate commit — see `.harness/tasks/TASK-0012.yaml`'s gate blocks for the authoritative record.
+**Branch:** `phase-2`, pushed after the TASK-0012 endgame (`dev` stays the baseline at `ab5d8a0`). Harness `check.py`: **0 blocking findings** at `db1a249` (the `complete` promotion); the docs commits after it (dream, this revision, the progress/learning documents) re-stale the eleven gates by design — TASK-0013's endgame re-gates once. Revision 6 also adds `.gitattributes` (test fixtures are `-diff`; `review.py` computes its range diff as text) and `docs/dreams/2026-08-29-task-0012-file-processing-dream.md`.
 
 ---
 
