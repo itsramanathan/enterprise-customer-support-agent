@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.routes.v1 import DEFAULT_GUARDRAILS, DEFAULT_INSTRUCTIONS, DEFAULT_TEMPERATURE
 
@@ -77,3 +79,76 @@ def test_migration_0008_max_attempts_backfill_matches_settings_default() -> None
         f"Settings.knowledge_job_max_attempts' default ({settings_default}) and both must equal "
         "the contract's documented default of 3 (docs/specs/phase2-contracts.md §11.3)"
     )
+
+
+# ---------------------------------------------------------------------------
+# TASK-0013 (phase2-contracts.md §17.1): KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS.
+#
+# Placed here rather than in test_file_processing_settings.py (which the
+# brief named) because that file is outside subtask 0013.1's owned_paths;
+# the substance — default pin, .env.example/docstring agreement, and the
+# fail-closed refusals — is identical, and mirrors that file's shape.
+# ---------------------------------------------------------------------------
+
+CONFIG_PY = REPO_ROOT / "src" / "enterprise_support_agent" / "api" / "config.py"
+ENV_EXAMPLE = REPO_ROOT / ".env.example"
+
+# field name -> the ONE value that must appear identically in three places:
+# the Settings default, `.env.example`'s commented line, and config.py's
+# module-docstring "(default: N)" entry. §17.1 forbids a fourth copy at the
+# call site.
+_PINNED_SETTINGS_DEFAULTS = {
+    "knowledge_preview_text_max_chars": 2000,
+}
+
+
+def test_pinned_settings_defaults_match_the_contract() -> None:
+    settings = Settings(session_secret="a" * 32)
+    for field, expected in _PINNED_SETTINGS_DEFAULTS.items():
+        assert getattr(settings, field) == expected, field
+
+
+def test_pinned_settings_defaults_match_env_example_and_docstring() -> None:
+    env_text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    config_text = CONFIG_PY.read_text(encoding="utf-8")
+    for field, expected in _PINNED_SETTINGS_DEFAULTS.items():
+        env_var = field.upper()
+        match = re.search(rf"^# {env_var}=(.+)$", env_text, re.MULTILINE)
+        assert match, f"{env_var} has no commented default line in .env.example"
+        assert match.group(1).strip() == str(expected), field
+
+        doc = re.search(rf"{env_var}\b.*?\(default:\s*([^)]+)\)", config_text, re.DOTALL)
+        assert doc, f"no docstring '(default: ...)' entry found for {env_var}"
+        assert doc.group(1).strip() == str(expected), field
+
+
+def test_preview_text_max_chars_env_var_name_is_the_contract_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS", "17")
+    assert Settings(session_secret="a" * 32).knowledge_preview_text_max_chars == 17
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_non_positive_preview_text_max_chars_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_preview_text_max_chars"):
+        Settings(session_secret="a" * 32, knowledge_preview_text_max_chars=value)
+
+
+def test_preview_text_max_chars_above_max_content_chars_is_refused() -> None:
+    """Fail closed, exactly like KNOWLEDGE_PARSE_MAX_CHARS' own `<=`
+    refusal (§13.7): a preview cap above the ceiling on stored content
+    could never bind, so accepting it would promise a preview larger than
+    any version can hold."""
+    # knowledge_parse_max_chars carries the same `<=` refusal against
+    # knowledge_max_content_chars and its default (200_000) would trip
+    # first, so it is lowered alongside — this test is about the preview
+    # cap's refusal, not about re-proving §13.7's.
+    with pytest.raises(ValueError, match="knowledge_preview_text_max_chars"):
+        Settings(
+            session_secret="a" * 32, knowledge_max_content_chars=100,
+            knowledge_parse_max_chars=100, knowledge_preview_text_max_chars=101,
+        )
+    settings = Settings(
+        session_secret="a" * 32, knowledge_max_content_chars=100,
+        knowledge_parse_max_chars=100, knowledge_preview_text_max_chars=100,
+    )
+    assert settings.knowledge_preview_text_max_chars == 100
