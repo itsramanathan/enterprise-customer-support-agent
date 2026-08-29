@@ -236,8 +236,10 @@ impact:
   - "INV-KNOW-0003 (lease-guarded post-claim writes — record_scan_result and record_parse_result
     are new post-claim writes the static proof must see; record_parse_result is additionally
     a CAS on content = '')"
-  - "INV-KNOW-0004 (enqueue-only edges — the rescan route enqueues only; the API never imports
-    parser_sandbox/file_processing; compose gains a clamd profile, no new executor)"
+  - "INV-KNOW-0004 (enqueue-only edges — the rescan route enqueues only; no route calls the
+    parser (parse_in_child/process_file_bytes_for_version have no call site outside the stage
+    modules) and the API reaches stages only through the guarded InlineIngestionRunner; compose
+    gains a clamd profile, no new executor)"
   - "INV-KNOW-0005 (raw-bytes boundary — open_read allowlist gains file_processing.py in the
     same group; the scanner port and parser child receive bytes from that one caller; no repository
     insert takes bytes)"

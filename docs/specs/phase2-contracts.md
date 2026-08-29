@@ -1059,7 +1059,10 @@ bomb / external entity inert; encoding re-coded (unit); empty extraction
 fails before activation (api); scanner before parser, flagged never parsed,
 `scan_flagged` audited, `none` → `skipped` (api); clamd clean/flagged with
 signature version, unreachable → `scanner_unavailable` or `skipped` by
-policy (infra); API process imports no sandbox/processing module;
+policy (infra); no route calls the parser — `parse_in_child` /
+`process_file_bytes_for_version` have no call site outside the stage
+modules, and the API reaches stages only through the guarded inline
+runner (static; INV-KNOW-0004);
 `subprocess|multiprocessing|resource` only in `parser_sandbox.py` (static);
 `open_read` allowlist = download route + `file_processing.py`; no
 `bytes`-typed repository parameter; parser output crosses `sanitize` before

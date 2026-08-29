@@ -76,8 +76,10 @@ surfaces:
       the version stays staged (content '' if parse never wrote, scan columns as far as scanning
       got), no chunk rows exist for it, the previously active version is untouched"
     illegal_transitions:
-    - "API request -> parse (the API process never imports parser_sandbox/file_processing
-      and never opens a blob for parsing; parsing runs only inside the worker's claimed job)"
+    - "API request -> parse (no route calls the parser: parse_in_child and process_file_bytes_for_version
+      have no call site outside file_processing.py/ingestion_pipeline.py, and the API reaches
+      stages only through the execution-mode-guarded InlineIngestionRunner — INV-KNOW-0004;
+      parsing runs only inside a claimed job)"
     - "parser child -> exception object or bytes in the parent (the IPC value is str | ParseError,
       a frozen dataclass with a failure kind and no message text; a child crash, kill or rlimit
       breach surfaces as ParseError(parse_timeout|parse_limit_exceeded|internal))"
@@ -246,9 +248,11 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-  - claim: "API request -> parse is impossible: the API process imports neither parser_sandbox
-      nor file_processing (static, over the app's import graph), and every subprocess/multiprocessing/resource
-      import under adapters/knowledge lives in parser_sandbox.py alone"
+  - claim: "API request -> parse is impossible: parse_in_child and process_file_bytes_for_version
+      have no call site under src/ outside file_processing.py and ingestion_pipeline.py respectively
+      (static, AST), every InlineIngestionRunner construction in api/ is dominated by the execution-mode
+      guard (INV-KNOW-0004), and every subprocess/multiprocessing/resource import under adapters/knowledge
+      lives in parser_sandbox.py alone"
     proof:
     kind: unit
     disposition: blocking
