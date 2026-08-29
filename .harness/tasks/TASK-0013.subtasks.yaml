@@ -196,40 +196,52 @@ subtasks:
   brief: .harness/briefs/TASK-0013.5.md
   agent: sonnet st-0013-5
   model: sonnet
-  status: blocked
-  commits: []
+  status: done
+  commits:
+  - caf89f0
+  - 68d62e3
+  - 88498f7
   proof:
   - e2e/tests/knowledge-file-journey.spec.ts
   - e2e/tests/knowledge-file-journey-a11y.spec.ts
-  blocking_reason: |-
-    page.tsx passes fileActionsSlot (a plain closure) as a prop into the client component
-    SourcesBoard from a server component; Next.js refuses to serialize a function across the RSC
-    boundary and every /agents/{id}/build/data-sources request crashes.
-  blocking_reason_plain: |-
-    The Data sources page cannot load at all right now. The server-side page.tsx handed a plain
-    JavaScript function down into a client-side component; Next.js does not allow that (functions
-    can only cross that boundary as proper Server Actions), so every visit to Build > Data
-    sources errors out with "Something went wrong / Minified React error #441" instead of
-    showing the file list.
+  blocking_reason:
+  blocking_reason_plain:
   summary_plain: |-
     RED landed for the three new spec files (upload/preview/filters/download/storage/viewer
-    journey + a11y keyboard/labelling/scan-badge/upload-error proofs). Brought the compose stack
-    up (shifted ports 3200/8200/55632/6579/3510 per this worktree's .env) and ran them headed
-    against the merged .1-.4 tree: all 11 fail at the very first page.goto to /build/data-sources,
-    because the page itself 500s. `docker compose logs frontend` shows the real (non-minified)
-    cause: page.tsx passes `fileActionsSlot={(ctx) => <VersionDownloadLink ... />}` -- a plain
-    closure, not a Server Action -- as a prop into <SourcesBoard>, a "use client" component;
-    Next.js 16 refuses to serialize a function across the server/client boundary ("Functions
-    cannot be passed directly to Client Components unless ... marking it with 'use server'",
-    digest 2749476798). This is not a missing data-testid or a spec bug -- page.tsx (owned by .2;
-    SourcesBoard.tsx, also owned by .2, is the "use client" component receiving it) is outside my
-    owned_paths and Files-NOT-to-touch (frontend/src/**), so I have not edited it. Blocked until
-    page.tsx's fileActionsSlot wiring is fixed (the render-prop needs to be evaluated
-    server-side into a ReactNode per source/row before being passed down, or restructured so no
-    closure crosses the RSC boundary). All three spec files are RED-committed (caf89f0) and ready
-    to run the instant the fix lands -- no further changes needed on my side. Stack torn down
-    after diagnosis (`docker compose down`).
-  updated_at: '2026-08-29T15:40:00+00:00'
+    journey + a11y keyboard/labelling/scan-badge/upload-error proofs, caf89f0). Ran headed
+    against the then-merged .1-.4 tree and hit a real page.tsx defect (a closure passed across
+    the RSC boundary into "use client" SourcesBoard, 500ing every /build/data-sources request) --
+    reported to the orchestrator and recorded blocked at 68d62e3, not fixed here (outside
+    owned_paths). The orchestrator's follow-up landed the fix plus an upload-path change (client
+    now streams through app/api/knowledge/upload/route.ts instead of a server action) and a
+    download-relay UUID-validation hardening, final at 78387bd. Added the two requested checks
+    (Tab-to-upload-label focus ring on .upload-control's computed outline; a non-UUID `source` on
+    /api/knowledge/download refused 400) and rebuilt the compose image at that sha. First headed
+    run against the rebuild surfaced five more REDs, all in this subtask's own test code, none in
+    app code: (1) badge text check used innerText, which returns the CSS text-transform:uppercase
+    rendering, not the real DOM text -- switched to textContent; (2) a hydration race -- Tab/
+    setInputFiles/click fired immediately after `goto` can hit the SSR-rendered-but-not-yet-
+    hydrated markup, so the action resolves against nothing listening yet -- added a real-element
+    wait before each such action; (3) the PUT .../upload (new version) route has no explicit
+    status_code, so it returns 200, not 201 like the POST route -- corrected the assertion; (4)
+    the latest-vs-active test wrongly expected the staged, untrained v2's preview to contain real
+    text -- the preview route reads version.content, populated only once THAT version has been
+    parsed by the ingestion (train) pipeline, so an honestly untrained version previewing as ""
+    ("Not parsed yet.") is correct product behaviour, not a bug -- rewrote the assertion to prove
+    the real claim (active shows real parsed text, latest honestly shows unparsed, never
+    swapped); (5) the scan-filter test polled scan_status hoping it would leave "pending" without
+    ever training the source -- the malware scan only runs inside the ingestion pipeline, never
+    on plain upload -- added a train+wait step. GREEN landed at 88498f7. Definition of done, all
+    verified this session: `npx playwright test tests` (INV-QA-0002's exact command) 58 passed, 0
+    skipped; `npx playwright test tests --headed --workers=1` (the gate run) 58 passed, 0 skipped,
+    1.8m -- this is the browser_qa gate evidence line; `pytest tests/invariants/
+    test_page_routes_have_browser_coverage.py` 7 passed (green, was red since .4 landed);
+    `pytest tests/invariants` 205 passed. Screenshot dir holds all 15 files this brief names
+    (01-files-empty through 10-upload-error), alongside knowledge-sources-visual.spec.ts's own
+    12 -- 27 total. Compose stack rebuilt at >=78387bd for the final run, torn down after
+    (`docker compose down`). Neither of the two sanctioned gate-loop flakes recorded for
+    TASK-0011/0012 appeared in either full-suite run.
+  updated_at: '2026-08-29T18:15:00+00:00'
 - id: '0013.6'
   title: 'Endgame: risk/analysis records, retrieve, gates, review, reconcile; re-gate the
     11 stale tasks'
