@@ -17,28 +17,11 @@ def _two_projects(make_repo: Callable[..., FixtureRepo]) -> tuple[FixtureRepo, F
     alpha = make_repo("alpha")
     beta = make_repo("beta")
 
-    a_sha = alpha.commit({"src/a.py": "a\n"}, message="feat: a")
-    alpha.write_task(
-        "TASK-0001",
-        status="verified",
-        title="alpha task",
-        gates=alpha.full_gates(head_sha=a_sha),
-        commits=[a_sha],
-        agent="alpha-implementer",
-    )
-    alpha.commit(message="harness(gates): TASK-0001 gated")
-
-    b_sha = beta.commit({"src/b.py": "b\n"}, message="feat: b")
-    beta.write_task(
-        "TASK-0001",
-        status="in-progress",
-        title="beta task",
-        gates={},
-        commits=[b_sha],
-        agent="beta-implementer",
-    )
-    beta.commit(message="harness: TASK-0001 in progress")
-
+    # factory.yaml is committed FIRST, deliberately: `.harness/factory.yaml`
+    # matches neither the task-ledger floor nor the attestation allowlist, so
+    # committing it AFTER a task was gated would stale that task's gates — the
+    # correct behaviour, and a real consequence of adding the file to a live
+    # repo, but not what these tests are about.
     alpha.write_yaml(
         ".harness/factory.yaml",
         {
@@ -62,6 +45,28 @@ def _two_projects(make_repo: Callable[..., FixtureRepo]) -> tuple[FixtureRepo, F
         },
     )
     alpha.commit(message="harness: factory.yaml")
+
+    a_sha = alpha.commit({"src/a.py": "a\n"}, message="feat: a")
+    alpha.write_task(
+        "TASK-0001",
+        status="verified",
+        title="alpha task",
+        gates=alpha.full_gates(head_sha=a_sha),
+        commits=[a_sha],
+        agent="alpha-implementer",
+    )
+    alpha.commit(message="harness(gates): TASK-0001 gated")
+
+    b_sha = beta.commit({"src/b.py": "b\n"}, message="feat: b")
+    beta.write_task(
+        "TASK-0001",
+        status="in-progress",
+        title="beta task",
+        gates={},
+        commits=[b_sha],
+        agent="beta-implementer",
+    )
+    beta.commit(message="harness: TASK-0001 in progress")
     return alpha, beta
 
 

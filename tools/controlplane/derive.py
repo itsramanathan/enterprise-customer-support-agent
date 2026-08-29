@@ -17,8 +17,10 @@ current derivation.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Iterable, Sequence, Union
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence, Union
 
 from tools.controlplane.model import (
     Confidence,
@@ -30,7 +32,12 @@ from tools.controlplane.model import (
     TestCounts,
     Unavailable,
 )
-from tools.harness._gate_provenance import REQUIRED_GATES
+from tools.harness._gate_provenance import (
+    GATE_PROVENANCE_FIELDS,
+    REQUIRED_GATES,
+    _diff_sha256_matches,
+    recorded_head_is_fresh_detailed,
+)
 
 # Re-exported so callers never re-declare which gates are required: the harness
 # owns that list, and a gate the harness stops requiring must stop being
@@ -326,6 +333,156 @@ def _accumulate(
     if word == "skipped":
         return passed, failed, skipped + number, errors
     return passed, failed, skipped, errors + number
+
+
+# --- timestamps ---------------------------------------------------------
+
+
+def parse_timestamp(value: str | None) -> datetime | None:
+    """Parse any timestamp shape the ledger and git produce into aware UTC.
+
+    Three shapes coexist in this repo: `2026-08-29T09:56:08.002324+00:00`
+    (gate `ran_at`), `2026-08-29T05:18:00Z` (task `created_at`), and git's
+    strict ISO with a numeric offset. A naive datetime slipping into a `max()`
+    beside an aware one raises, so everything is normalized here or reported
+    unparseable — never guessed.
+    """
+    if not value:
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            parsed = datetime.strptime(text, "%Y-%m-%d")
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def latest_timestamp(values: Iterable[str | None]) -> str | Unavailable:
+    """The newest parseable timestamp, normalized to UTC ISO-8601."""
+    parsed = [(p, v) for v in values if (p := parse_timestamp(v)) is not None]
+    if not parsed:
+        return Unavailable("no parseable timestamp among the recorded values")
+    return max(parsed, key=lambda pair: pair[0])[1] or Unavailable("empty timestamp")
+
+
+# --- gate observation (design.md §2) ------------------------------------
+
+_EVIDENCE_EXCERPT_CHARS = 400
+
+
+def observe_gate(
+    *,
+    name: str,
+    raw: Mapping[str, Any] | None,
+    required: bool,
+    current_head: str | None,
+    repo_root: Path,
+) -> GateObservation:
+    """Merge one gate block's CLAIM with what git can OBSERVE about it now.
+
+    Freshness and the diff-hash recomputation both come from
+    `tools.harness._gate_provenance` rather than being reimplemented here:
+    two independent notions of "valid pass" is the exact defect class that
+    module was created to close, and a dashboard that disagreed with the gate
+    it is displaying would be worse than no dashboard.
+    """
+    if raw is None:
+        return GateObservation(
+            name=name,
+            required=required,
+            status_claim=None,
+            provenance_complete=False,
+            missing_fields=GATE_PROVENANCE_FIELDS,
+            fresh=None,
+            freshness_reason="no gate block recorded",
+            offending_commit=None,
+            offending_path=None,
+            diff_sha256_matches=None,
+            diff_sha256_reason="",
+            reason_code=None,
+            ran_at=Unavailable("no gate block recorded"),
+            reviewer=Unavailable("no gate block recorded"),
+            implementer=Unavailable("no gate block recorded"),
+            base_sha=Unavailable("no gate block recorded"),
+            head_sha=Unavailable("no gate block recorded"),
+            evidence_excerpt=Unavailable("no gate block recorded"),
+            evidence_artifacts=None,
+            tests=parse_test_counts(None, gate_name=name),
+        )
+
+    status = raw.get("status")
+    status_claim = str(status) if status is not None else None
+    missing = tuple(f for f in GATE_PROVENANCE_FIELDS if raw.get(f) in (None, ""))
+    recorded_head = raw.get("head_sha")
+    head_text = str(recorded_head) if recorded_head else None
+
+    freshness = recorded_head_is_fresh_detailed(head_text, current_head, repo_root)
+    fresh: bool | None = freshness.fresh if head_text else None
+    offending = freshness.offending if head_text else None
+
+    diff_matches: bool | None = None
+    diff_reason = ""
+    if name == AGENTIC_GATE and raw.get("diff_sha256"):
+        diff_matches, diff_reason = _diff_sha256_matches(dict(raw), repo_root)
+
+    artifacts = raw.get("evidence_artifacts")
+    artifacts_dict = artifacts if isinstance(artifacts, dict) else None
+    artifact_present: bool | None = None
+    if artifacts_dict and artifacts_dict.get("path"):
+        artifact_present = (repo_root / str(artifacts_dict["path"])).exists()
+
+    evidence = raw.get("evidence")
+    evidence_text = str(evidence) if evidence else None
+
+    observation = GateObservation(
+        name=name,
+        required=required,
+        status_claim=status_claim,
+        provenance_complete=not missing,
+        missing_fields=missing,
+        fresh=fresh,
+        freshness_reason=freshness.reason,
+        offending_commit=offending[0] if offending else None,
+        offending_path=offending[1] if offending else None,
+        diff_sha256_matches=diff_matches,
+        diff_sha256_reason=diff_reason,
+        reason_code=str(raw["reason_code"]) if raw.get("reason_code") else None,
+        ran_at=_maybe(raw.get("ran_at"), "gate records no `ran_at`"),
+        reviewer=_maybe(raw.get("reviewer"), "gate records no reviewer"),
+        implementer=_maybe(raw.get("implementer"), "gate records no implementer"),
+        base_sha=_maybe(raw.get("base_sha"), "gate records no base_sha"),
+        head_sha=_maybe(raw.get("head_sha"), "gate records no head_sha"),
+        evidence_excerpt=_maybe(
+            evidence_text[:_EVIDENCE_EXCERPT_CHARS] if evidence_text else None,
+            "gate records no evidence text",
+        ),
+        evidence_artifacts=artifacts_dict,
+        tests=parse_test_counts(evidence_text, gate_name=name),
+    )
+
+    failure = classify_failure(
+        gate_name=name,
+        reason_code=observation.reason_code,
+        stale=observation.claimed_pass and fresh is False,
+        diff_sha256_mismatch=diff_matches is False,
+        gate_failed=status_claim == "fail",
+        evidence_artifacts=artifacts_dict,
+        artifact_present=artifact_present,
+    )
+    return replace(observation, failure=failure)
+
+
+def _maybe(value: Any, reason: str) -> Union[str, Unavailable]:
+    if value in (None, ""):
+        return Unavailable(reason)
+    return str(value)
 
 
 # --- the state machine (design.md §3) -----------------------------------
