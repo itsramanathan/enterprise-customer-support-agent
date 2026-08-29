@@ -1028,6 +1028,31 @@ class WorkspaceAgentRepository(Protocol):
         here) and is used directly by this task's own tests."""
         ...
 
+    async def begin_download(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        version_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> tuple[SourceVersionRow, BlobRow]:
+        """§12.5's download-audit transaction (group (c) fence extension,
+        2026-08-29): resolves the version scoped to
+        `(workspace_id, agent_id, source_id)` (raises
+        `SourceNotFoundError` if it does not exist there — the route maps
+        this to the identical 404 an unknown agent returns), reads that
+        version's blob row `FOR SHARE`, raises `BlobNotAvailableError`
+        unless the blob's state is `finalized`, and writes the audit
+        event `knowledge_source.download` (`after={version_id,
+        byte_size}`) — all inside ONE transaction, before returning
+        either row to the caller. The route (group c) streams the
+        response only after this returns successfully; a missing object
+        after this state check is the route's own 404, not this method's
+        concern."""
+        ...
+
     async def agent_storage_summary(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentStorageSummary:
         """§12.7 agent scope: `finalized_bytes`/`version_count` summed
         over `finalized` `knowledge_blobs` rows only for this
@@ -3110,6 +3135,64 @@ class AsyncpgWorkspaceAgentRepository:
                 agent_id,
             )
             return _blob_row(row) if row is not None else None
+        finally:
+            await self.pool.release(connection)
+
+    async def begin_download(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        version_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        request_id: str,
+    ) -> tuple[SourceVersionRow, BlobRow]:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                version_record = await connection.fetchrow(
+                    f"""
+                    SELECT {", ".join(f"v.{c.strip()}" for c in _VERSION_COLUMNS.split(","))}
+                    FROM knowledge_source_versions v
+                    JOIN knowledge_sources s ON s.id = v.source_id
+                    WHERE s.workspace_id = $1 AND s.agent_id = $2 AND s.id = $3 AND v.id = $4
+                    """,
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                    version_id,
+                )
+                if version_record is None:
+                    raise SourceNotFoundError(str(version_id))
+                version = _version_row(version_record)
+                blob_record = (
+                    await connection.fetchrow(
+                        f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                        "WHERE id = $1 AND workspace_id = $2 AND agent_id = $3 FOR SHARE",
+                        version.blob_id,
+                        workspace_id,
+                        agent_id,
+                    )
+                    if version.blob_id is not None
+                    else None
+                )
+                if blob_record is None:
+                    raise BlobNotAvailableError(str(version_id))
+                blob = _blob_row(blob_record)
+                if blob.state != "finalized":
+                    raise BlobNotAvailableError(str(version_id))
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.download",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    after={"version_id": str(version_id), "byte_size": blob.actual_bytes or 0},
+                )
+            return version, blob
         finally:
             await self.pool.release(connection)
 

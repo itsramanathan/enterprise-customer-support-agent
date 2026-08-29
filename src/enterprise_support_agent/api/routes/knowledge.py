@@ -28,13 +28,17 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, model_validator
 
 from enterprise_support_agent.adapters.knowledge.chunking_fixed_window import (
     FixedWindowChunkingStrategy,
 )
 from enterprise_support_agent.adapters.knowledge.errors import IngestionFailureKind, translate
-from enterprise_support_agent.adapters.knowledge.filenames import normalise_filename
+from enterprise_support_agent.adapters.knowledge.filenames import (
+    content_disposition_attachment,
+    normalise_filename,
+)
 from enterprise_support_agent.adapters.knowledge.ingestion_runner import InlineIngestionRunner
 from enterprise_support_agent.api.config import Environment, Settings, get_request_settings
 from enterprise_support_agent.api.errors import (
@@ -917,6 +921,61 @@ async def upload_source_version(
     refreshed = await repository.get_source(workspace_id, agent_id, source_id)
     assert refreshed is not None  # just mutated above under the same tenancy scope
     return {"source": _serialize_source(refreshed)}
+
+
+@router.get("/sources/{source_id}/versions/{version_id}/download")
+async def download_source_version(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    version_id: uuid.UUID,
+    membership=Depends(require_membership("editor")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    blob_store: BlobStore = Depends(get_blob_store),
+) -> StreamingResponse:
+    """§12.5: the version must belong to `(workspace_id, agent_id,
+    source_id)` or the response is the identical 404 a nonexistent agent
+    returns; only a `finalized` blob is served (409 `blob_not_available`
+    otherwise). `repository.begin_download` does the state check, the
+    `FOR SHARE` read, and the `knowledge_source.download` audit write all
+    in one transaction BEFORE this handler streams a single byte. A
+    missing object AFTER that state check (the reconciler's `orphaned`
+    transition races a download that already passed the state check) is
+    this handler's own 404, logged with the request id, never a
+    traceback."""
+    await _require_agent(repository, workspace_id, agent_id)
+    try:
+        version, blob = await repository.begin_download(
+            workspace_id,
+            agent_id,
+            source_id,
+            version_id,
+            actor_user_id=membership.user_id,
+            request_id=get_request_id(),
+        )
+    except SourceNotFoundError as exc:
+        raise NotFoundError(f"Knowledge source version {version_id} was not found.") from exc
+    except BlobNotAvailableError as exc:
+        raise BlobNotAvailableHttpError(
+            translate(IngestionFailureKind.BLOB_NOT_AVAILABLE, get_request_id())
+        ) from exc
+
+    stat = await blob_store.stat(blob.key)
+    if stat is None:
+        raise NotFoundError(f"Knowledge source version {version_id} was not found.")
+
+    mime_type = version.mime_type or "application/octet-stream"
+    byte_size = blob.actual_bytes or 0
+
+    return StreamingResponse(
+        blob_store.open_read(blob.key),
+        media_type=mime_type,
+        headers={
+            "Content-Length": str(byte_size),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": content_disposition_attachment(version.file_name or "upload"),
+        },
+    )
 
 
 @router.get("/storage")
