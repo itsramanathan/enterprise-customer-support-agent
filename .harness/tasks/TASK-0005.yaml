@@ -166,23 +166,20 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: 698f11361e25ee5efd32e14a8a21eaad17c15bbb
+    head_sha: 4d154863aa934c0d0f8afa8181aae9817da06ae3
     tree_clean: true
     command: review.py TASK-0005 --verdict pass --range 
-      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..698f11361e25ee5efd32e14a8a21eaad17c15bbb
-      --reviewer reviewer-fable (fable-5, session 65e36f28)
-    evidence: Re-gate after TASK-0010 (durable job execution) landed on phase-2. This 
-      task's own files are unchanged in the range except shared test files amended 
-      additively (declared as strengthened in TASK-0010.risk.yaml) and ledger/invariant 
-      stamps; the full backend, frontend and browser suites were re-run at HEAD by the 
-      orchestrating Fable session (pytest 1182, mypy clean, vitest 83, Playwright 31/31 
-      headless via the invariant command and headed by the gate). Reviewer is 
-      independent of every task's recorded agent.
-    evidence_digest: 19d3a9a4858ad505c269b81951d4d87ca50038e472aff2cf0f2569c9aec29c9c
-    diff_sha256: 5a01ec530f047f5602d852c288eb0f8aa0f2f3129fd857eb27152650025d1d9b
-    reviewer: reviewer-fable (fable-5, session 65e36f28)
+      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..4d154863aa934c0d0f8afa8181aae9817da06ae3
+      --reviewer reviewer-fable
+    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
+      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
+      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
+      re-ran every RED at its parent.'
+    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
+    diff_sha256: 25ad7bb079bac8169959435ab67741549047cdd4ea2a504e5159cfcf550938e8
+    reviewer: reviewer-fable
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-28T21:01:42.098751+00:00'
+    ran_at: '2026-08-29T03:08:11.944665+00:00'
   browser_qa:
     status: pass
     base_sha: 181d09412fcec37c6de2b4bcb746744567177cb9
@@ -320,7 +317,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-28T21:14:05.191121+00:00'
+updated_at: '2026-08-29T03:08:11.944665+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
