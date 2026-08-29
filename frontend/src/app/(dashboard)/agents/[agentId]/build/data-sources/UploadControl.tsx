@@ -1,17 +1,19 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useId, useRef, useState, useTransition } from "react";
 import {
   buildDownloadHref,
+  buildUploadHref,
   DEFAULT_KNOWLEDGE_UPLOAD_MAX_BYTES,
   titleFromFilename,
   validateFileForUpload,
 } from "@/lib/knowledge-upload";
-import { KnowledgeSource } from "@/lib/types";
-import { uploadSourceAction, uploadSourceVersionAction } from "./actions";
+import { ApiError, ApiErrorEnvelope, KnowledgeSource } from "@/lib/types";
 import { FileActionsSlotContext } from "./FileSourceRow";
 
 interface UploadControlProps {
+  workspaceId: string;
   agentId: string;
   // When set, PUTs a new version onto this existing file source instead of POSTing a new one
   // (§12.3, §1 "edit = new version"). No caller passes this yet — the only mount point wired so
@@ -22,6 +24,16 @@ interface UploadControlProps {
   sourceId?: string;
   maxBytes?: number;
   onUploaded?: (source: KnowledgeSource) => void;
+}
+
+function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    "message" in value &&
+    "request_id" in value
+  );
 }
 
 function formatMaxBytes(bytes: number): string {
@@ -50,11 +62,13 @@ function formatMaxBytes(bytes: number): string {
  * network write as a side effect of merely picking or dropping a file.
  */
 export function UploadControl({
+  workspaceId,
   agentId,
   sourceId,
   maxBytes = DEFAULT_KNOWLEDGE_UPLOAD_MAX_BYTES,
   onUploaded,
 }: UploadControlProps) {
+  const router = useRouter();
   const inputId = useId();
   const hintId = `${inputId}-hint`;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,7 +79,7 @@ export function UploadControl({
   const [status, setStatus] = useState("");
   const [isPending, startTransition] = useTransition();
 
-  function stageFile(candidate: File) {
+  function stageFile(candidate: File, extraNotice?: string) {
     setError(null);
     const validation = validateFileForUpload(candidate, maxBytes);
     if (!validation.ok) {
@@ -86,7 +100,7 @@ export function UploadControl({
     if (!sourceId) {
       setTitle(titleFromFilename(candidate.name));
     }
-    setStatus(`Selected "${candidate.name}". Ready to upload.`);
+    setStatus(`Selected "${candidate.name}". Ready to upload.${extraNotice ? ` ${extraNotice}` : ""}`);
   }
 
   function handleChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -97,8 +111,13 @@ export function UploadControl({
   function handleDrop(event: React.DragEvent<HTMLLabelElement>) {
     event.preventDefault();
     setIsDragOver(false);
-    const candidate = event.dataTransfer.files?.[0];
-    if (candidate) stageFile(candidate);
+    const dropped = event.dataTransfer.files;
+    const candidate = dropped?.[0];
+    if (!candidate) return;
+    // Only ever upload one file at a time (§12.3's `file` part is singular) — a multi-file
+    // drop silently used only the first, which reads as a bug to anyone who dropped a batch.
+    // Say so explicitly rather than staying silent about the rest.
+    stageFile(candidate, dropped.length > 1 ? "Only the first file is used." : undefined);
   }
 
   function reset() {
@@ -113,11 +132,18 @@ export function UploadControl({
     setError(null);
 
     // §12.3/§12.6 + the brief's "Known traps": pass the browser-supplied File straight into a
-    // FormData and hand that whole FormData to fetch as the body (uploadSource(Version)Action
-    // -> apiClient's multipartRequest) so the runtime computes a real Content-Length — the
-    // known 411 `length_required` trap comes from reassembling the body any other way. Never
-    // set a Content-Type here either (apiClient's multipartRequest already omits it so fetch
-    // can set its own boundary-carrying one).
+    // FormData and hand that whole FormData to `fetch` as the body so the runtime computes a
+    // real Content-Length — the known 411 `length_required` trap comes from reassembling the
+    // body any other way. Never set a Content-Type here either — `fetch` sets its own
+    // boundary-carrying one for a FormData body, and setting one manually destroys it
+    // (`multipart_invalid`).
+    //
+    // Review finding (rejected 0013.3 at fe0c3d5): this used to call a Next SERVER action
+    // (uploadSourceAction/uploadSourceVersionAction), which reads the whole multipart body into
+    // memory inside the Next process before the backend ever sees a byte — the opposite of
+    // §12.3's "refused before any body byte is read" / INV-KNOW-0005. Posting straight to
+    // app/api/knowledge/upload/route.ts from the BROWSER means the bytes stream browser ->
+    // Next's edge (no server-action serialization boundary) -> backend.
     const formData = new FormData();
     formData.append("file", file);
     if (!sourceId) {
@@ -125,22 +151,39 @@ export function UploadControl({
     }
 
     const uploadedFileName = file.name;
+    const href = buildUploadHref({ workspaceId, agentId, sourceId });
 
     startTransition(async () => {
+      let response: Response;
       try {
-        const uploaded = sourceId
-          ? await uploadSourceVersionAction(agentId, sourceId, formData)
-          : await uploadSourceAction(agentId, formData);
-        setStatus(`Uploaded "${uploadedFileName}".`);
-        reset();
-        onUploaded?.(uploaded);
-      } catch (cause) {
-        // Same shape as SourceCard.tsx's handleTrain: the backend's translated message (with
-        // its support code, §2.1) reaches the screen unchanged, never re-authored here.
-        const message = cause instanceof Error ? cause.message : "Uploading the file failed.";
+        response = await fetch(href, { method: sourceId ? "PUT" : "POST", body: formData });
+      } catch {
+        const message = "Uploading the file failed — the server could not be reached.";
         setError(message);
         setStatus(message);
+        return;
       }
+
+      const body = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        // Same policy as SourceCard.tsx's handleTrain: the backend's translated message (with
+        // its support code, §2.1) reaches the screen unchanged, never re-authored here.
+        const message = isErrorEnvelope(body)
+          ? new ApiError(body, response.status).message
+          : `Uploading the file failed with status ${response.status}.`;
+        setError(message);
+        setStatus(message);
+        return;
+      }
+
+      setStatus(`Uploaded "${uploadedFileName}".`);
+      reset();
+      onUploaded?.((body as { source: KnowledgeSource }).source);
+      // The relay bypasses every Next server action, so nothing already called
+      // `revalidatePath` for this mutation (actions.ts's uploadSourceAction normally would) —
+      // this is what makes the freshly uploaded source/version show up in the list.
+      router.refresh();
     });
   }
 

@@ -6,11 +6,11 @@
 import { UploadControl } from "./UploadControl";
 
 export function UploadSlot(props: { agentId: string; workspaceId: string; canMutate: boolean }) {
-  // `workspaceId`/`canMutate` are not read here: the upload actions resolve the current
-  // workspace server-side (getCurrentWorkspace() in actions.ts), and SourcesBoard.tsx only
-  // renders this slot inside its own `canMutate` branch (INV-AUTHZ-0001: that client-side gate
-  // is cosmetic anyway — the backend's editor+ check on the upload routes is the real one).
-  void props.workspaceId;
+  // `canMutate` is not read here: SourcesBoard.tsx only renders this slot inside its own
+  // `canMutate` branch (INV-AUTHZ-0001: that client-side gate is cosmetic anyway — the
+  // backend's editor+ check on the upload relay is the real one). `workspaceId` IS needed —
+  // UploadControl posts to the same-origin upload relay (app/api/knowledge/upload/route.ts),
+  // which is workspace-scoped by query param.
   void props.canMutate;
-  return <UploadControl agentId={props.agentId} />;
+  return <UploadControl workspaceId={props.workspaceId} agentId={props.agentId} />;
 }
