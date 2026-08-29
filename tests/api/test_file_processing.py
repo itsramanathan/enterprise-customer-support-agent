@@ -109,6 +109,7 @@ def test_processing_buffers_at_most_byte_size_and_rejects_a_longer_stream() -> N
             "text/plain",
             50,  # declared byte_size is smaller than the actual stream
             scanner,
+            parse=True,
             **_DEFAULT_LIMITS,
         )
 
@@ -133,6 +134,7 @@ def test_flagged_scan_stops_before_the_parser_is_called() -> None:
             "text/plain",
             len(data),
             scanner,
+            parse=True,
             **_DEFAULT_LIMITS,
         )
 
@@ -160,6 +162,7 @@ def test_empty_text_after_sanitize_is_empty_extraction() -> None:
             "text/plain",
             len(data),
             scanner,
+            parse=True,
             **_DEFAULT_LIMITS,
         )
 
@@ -181,6 +184,7 @@ def test_extracted_text_crosses_sanitize_before_return() -> None:
             "text/plain",
             len(data),
             scanner,
+            parse=True,
             **_DEFAULT_LIMITS,
         )
 

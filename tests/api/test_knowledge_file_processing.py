@@ -710,17 +710,23 @@ async def _insert_file_source_version_with_bytes(
     mime_type: str = "text/plain",
     file_name: str = "report.txt",
     finalized: bool = True,
+    initial_content: str = "",
 ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     """Same shape as `_insert_file_source_version` above but writes REAL
     bytes through a real `LocalBlobStore` (`blob_store`) — needed by every
     test below that actually exercises scan/parse, unlike group (a)'s own
-    schema/CAS proofs, which never read the object's bytes."""
+    schema/CAS proofs, which never read the object's bytes.
+
+    `initial_content` (review fix, 2026-08-29): non-empty simulates a
+    version an EARLIER claimant already parsed — a raw `INSERT`, not the
+    `UPDATE` the one-shot trigger guards, so this is a legitimate way to
+    seed a "re-claim" fixture without needing two real pipeline runs."""
     source_id = uuid.uuid4()
     version_id = uuid.uuid4()
     blob_id = uuid.uuid4()
     key = f"{blob_id.hex[:2]}/{blob_id}"
     sha256 = hashlib.sha256(content).hexdigest()
-    empty_sha = hashlib.sha256(b"").hexdigest()
+    content_sha256 = hashlib.sha256(initial_content.encode("utf-8")).hexdigest()
     if finalized:
         async with blob_store.open_write(key) as writer:
             await writer.write(content)
@@ -751,10 +757,11 @@ async def _insert_file_source_version_with_bytes(
         "INSERT INTO knowledge_source_versions "
         "(id, source_id, version, content_sha256, content, status, created_by, "
         " file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine) "
-        "VALUES ($1, $2, 1, $3, '', 'staged', $4, $5, $6, $7, $8, $9, 'pending', NULL)",
+        "VALUES ($1, $2, 1, $3, $4, 'staged', $5, $6, $7, $8, $9, $10, 'pending', NULL)",
         version_id,
         source_id,
-        empty_sha,
+        content_sha256,
+        initial_content,
         user_id,
         file_name,
         mime_type,
@@ -1101,6 +1108,92 @@ def test_reclaim_after_parse_skips_parse_and_stages_the_identical_chunk_set(
             after_job2 = await repo.get_job(workspace_id, agent_id, requeued.id)
             assert after_job2 is not None
             assert after_job2.status == "succeeded", after_job2.error
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_reclaim_with_content_already_written_scans_but_never_spawns_the_parser(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    """§13.4 step 4 (review fix, 2026-08-29): "skip to 6" means skip
+    PARSING on a re-claim whose version already has content — the scan
+    (step 3) still runs every claim, but `parse_in_child` must never see
+    the bytes a second time. A discard-the-result-afterward fix (checking
+    `version.content` only AFTER calling `process_file_bytes_for_version`)
+    would still leave the job's OBSERVABLE outcome (status/content)
+    unchanged from a correct fix — the bug is purely "the parser ran
+    needlessly" — so this proof spies directly on
+    `file_processing.check_policy` (the one call immediately before
+    `parse_in_child`, in the same module `process_file_bytes_for_version`
+    lives in): zero calls proves the parse path was never entered."""
+    from unittest.mock import patch
+
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge import file_processing
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.adapters.knowledge.malware_scanner_none import NoneMalwareScanner
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            # `initial_content` already non-empty simulates an earlier
+            # claimant's parse; `content`/`mime_type` are ordinary and
+            # would parse cleanly if this test's spy did NOT intercept
+            # `check_policy` first -- the spy, not a hostile fixture, is
+            # what proves the parse path is unreachable here.
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"ordinary bytes -- irrelevant to this proof",
+                mime_type="text/plain",
+                initial_content="already parsed on an earlier claim",
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-reclaim-no-parse",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=NoneMalwareScanner(),
+            )
+            with patch.object(
+                file_processing, "check_policy", wraps=file_processing.check_policy
+            ) as policy_spy:
+                claimed = await run_once(deps, lease_owner="worker-reclaim-no-parse-1")
+            assert claimed is True
+            assert policy_spy.call_count == 0, (
+                "check_policy (the gate immediately before parse_in_child) was called on a "
+                "re-claim whose version already had content -- the parser path must never be "
+                "entered a second time (§13.4 step 4)"
+            )
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded", after_job.error
+
+            version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert version is not None
+            assert version.content == "already parsed on an earlier claim"  # unchanged
+            assert version.scan_status == "skipped"  # the scan still ran
+            assert version.status == "active"
 
     asyncio.run(_run())
 
