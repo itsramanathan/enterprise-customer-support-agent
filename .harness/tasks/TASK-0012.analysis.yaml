@@ -21,27 +21,27 @@ why:
     the version row's immutability trigger (0006, extended by 0009) freezes `content`, and
     ADR 0039 §2.5 assumed the parse result would be fed into finalize — an assumption plan
     rev 2 §4 withdrew when it moved parsing onto the worker. This task must therefore decide
-    HOW text reaches an existing row exactly once without reopening the row to arbitrary
-    rewrites, and must keep INV-KNOW-0005's raw-bytes boundary true with a second reader."
+    HOW text reaches an existing row exactly once without reopening the row to arbitrary rewrites,
+    and must keep INV-KNOW-0005's raw-bytes boundary true with a second reader."
   evidence:
   - "docs/phase2-remaining-plan.md §4 (TASK-0012: where parsing runs, limits, policy, malware,
     rescan), §8.3 (poisoned-content claim narrowed to three structural facts), §10 R3/R10"
-  - "docs/specs/phase2-contracts.md §12.1 (content '' with status staged until TASK-0012's parse
-    feeds finalize; scan_status/scan_engine the only mutable version columns), §12.3 step 5
-    (the processing seam), §12.1 (no code path reads the raw object except download and, from
-    TASK-0012, the parse stage), §2.1 (IngestionJob.error content policy)"
+  - "docs/specs/phase2-contracts.md §12.1 (content '' with status staged until TASK-0012's
+    parse feeds finalize; scan_status/scan_engine the only mutable version columns), §12.3
+    step 5 (the processing seam), §12.1 (no code path reads the raw object except download
+    and, from TASK-0012, the parse stage), §2.1 (IngestionJob.error content policy)"
   - "ADR/0039 §2.5: 'TASK-0012 must feed its parse result into finalize, never UPDATE content
     afterwards' — written when upload-time processing was assumed; contradicted by plan rev
     2 §4 ('parsing is a train stage, and the version row stores the extracted text once the
     stage succeeds'). ADR 0041 must supersede that sentence explicitly rather than drift past
     it"
   - "migrations/versions/0009_knowledge_files_and_blobs.py: knowledge_source_versions_guard()
-    freezes content/content_sha256 with no allowance; scan_status/scan_engine outside the frozen
-    list; ingestion_jobs.kind CHECK is train|source_sync|agent_sync|blob_reconcile"
+    freezes content/content_sha256 with no allowance; scan_status/scan_engine outside the
+    frozen list; ingestion_jobs.kind CHECK is train|source_sync|agent_sync|blob_reconcile"
   - "migrations/versions/0008_ingestion_jobs_durable.py: ux_ingestion_jobs_one_open_per_source
     is ON (source_id) WHERE status IN ('queued','running') — kind-blind, so an open rescan
-    row and an open train row for one source are mutually exclusive by construction; the
-    rescan route must answer 409 rather than supersede"
+    row and an open train row for one source are mutually exclusive by construction; the rescan
+    route must answer 409 rather than supersede"
   - "src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py::run_claimed_job:
     reads `version` once before chunking, calls activate_version unconditionally after `if
     chunk_texts:` — an empty extraction would activate a chunkless version unless the parse
@@ -218,8 +218,8 @@ impact:
   - "docs/specs/phase2-contracts.md §13 (new dated amendment; the plan's §10)"
   - "ADR 0039 §2.5 'never UPDATE content afterwards' superseded by ADR 0041 (one-shot, trigger-guarded,
     single lease-guarded site)"
-  - "knowledge_source_versions: + scan_signature_version, + scanned_at (mutable); trigger gains
-    the one-shot content allowance"
+  - "knowledge_source_versions: + scan_signature_version, + scanned_at (mutable); trigger
+    gains the one-shot content allowance"
   - "ingestion_jobs.kind: + rescan (source_id and source_version_id required)"
   - "POST .../train: TASK-0011's 409 for source_type=file withdrawn"
   - "New route: POST .../knowledge/sources/{sid}/versions/{vid}/rescan (admin+, enqueue-only,
@@ -231,8 +231,8 @@ impact:
   - "Source JSON file block: + scan_engine, scan_signature_version, scanned_at"
   invariants_affected:
   - "INV-KNOW-0002 (single CAS write site for active_version_id — untouched; the parse stage
-    sits before chunk inside the ONE stage implementation; empty extraction fails the job before
-    activation)"
+    sits before chunk inside the ONE stage implementation; empty extraction fails the job
+    before activation)"
   - "INV-KNOW-0003 (lease-guarded post-claim writes — record_scan_result and record_parse_result
     are new post-claim writes the static proof must see; record_parse_result is additionally
     a CAS on content = '')"
@@ -251,8 +251,10 @@ impact:
     (3)); NEW: content written once (static — exactly one UPDATE site for knowledge_source_versions.content
     under src/, CAS-shaped); NEW: poisoned-content boundary (plan §8.3 (1)–(3))"
   adrs:
-  - ADR 0038 (durable jobs — rescan is one more kind on the train queue, claimed by the same worker)
-  - ADR 0039 (blob ledger — §2.5's finalize-feeds sentence superseded by ADR 0041; everything else stands)
+  - ADR 0038 (durable jobs — rescan is one more kind on the train queue, claimed by the 
+    same worker)
+  - ADR 0039 (blob ledger — §2.5's finalize-feeds sentence superseded by ADR 0041; 
+    everything else stands)
   - ADR 0041 (new — isolated-parser posture; 0040 reserved for TASK-0014's SSRF kernel)
   sole_instance: false
   sole_instance_reason:
@@ -261,36 +263,38 @@ strategy: "Close the class structurally: (1) migration 0010 adds scan_signature_
   may change exactly once — from '' to non-empty while blob_id IS NOT NULL and status = 'staged'
   — with a real downgrade restoring 0009's body verbatim and the MANIFEST re-pinned. (2) One
   repository method, record_parse_result, performs that write as a lease-guarded CAS (WHERE
-  content = '' AND status = 'staged' AND the job's lease is live) returning bool; a second claimant
-  or a re-claim after parse finds content already populated and skips the stage (idempotent
-  convergence, INV-KNOW-0003's shape). record_scan_result writes the four scan columns under the
-  same guard. A static invariant pins record_parse_result as the ONLY UPDATE site of content under
-  src/, so the trigger's one-shot cannot be burnt by another path. (3) The parser is a child
-  process (multiprocessing spawn) under resource.setrlimit for address space and CPU seconds, a
-  wall-clock kill, and an output cap; the only IPC value is str | ParseError (a frozen dataclass
-  carrying a failure kind and no message text); every subprocess/multiprocessing/resource import
-  under adapters/knowledge lives in parser_sandbox.py and a static invariant proves it. (4) Policy
-  runs before the child: declared MIME in the allow-list, magic agreement, encrypted PDF/DOCX refused,
-  nested archives refused with ZIP member sizes summed against KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES
-  before extraction, bounded encoding detection re-encoded to UTF-8, XML/HTML with entity expansion
-  and external entities disabled. (5) file_processing.py is the single new open_read caller: it
-  buffers at most byte_size bytes (rejecting a longer stream), hands the bytes to the MalwareScanner
-  port and then to the parser child, and returns sanitized text to the pipeline; the pipeline's
-  train path for source_type=file is scan -> parse -> sanitize -> (existing) chunk -> embed -> stage
-  -> activate, with empty extraction failing the job as empty_extraction before any activation.
-  (6) The MalwareScanner port with none (skipped; refused outside development|test unless
-  KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip) and clamd (INSTREAM over a socket; compose profile
-  clamd) adapters; flagged fails the job as malware_flagged, is never parsed, and download refuses
-  the version. (7) rescan is a job kind on the train queue: an admin-only enqueue route (409 while
-  any job is open for the source — 0008's index is kind-blind), the worker runs scan only and rewrites
-  the scan columns; the failure kinds are additive members of the closed set and every failure
-  crosses translate. (8) Every limit is Settings/env with fail-closed validation, KNOWLEDGE_PARSE_TIMEOUT_S
-  < KNOWLEDGE_JOB_LEASE_SECONDS, drift-pinned defaults, never a literal at a call site. (9) Invariants:
-  INV-KNOW-0005's allowlist extended in the same group; INV-KNOW-0003's proof sees the two new
-  lease-guarded writes; three new static invariants (parser isolation, content written once,
-  poisoned-content boundary); discovery sees the scanner port/adapters structurally. Each dispatch
-  group is RED then GREEN in separate commits; Fable re-runs every RED at its parent in a scratchpad
-  worktree with PYTHONPATH=<worktree>/src and greps test names against every risk claim."
+  content = '' AND status = 'staged' AND the job's lease is live) returning bool; a second
+  claimant or a re-claim after parse finds content already populated and skips the stage (idempotent
+  convergence, INV-KNOW-0003's shape). record_scan_result writes the four scan columns under
+  the same guard. A static invariant pins record_parse_result as the ONLY UPDATE site of content
+  under src/, so the trigger's one-shot cannot be burnt by another path. (3) The parser is
+  a child process (multiprocessing spawn) under resource.setrlimit for address space and CPU
+  seconds, a wall-clock kill, and an output cap; the only IPC value is str | ParseError (a
+  frozen dataclass carrying a failure kind and no message text); every subprocess/multiprocessing/resource
+  import under adapters/knowledge lives in parser_sandbox.py and a static invariant proves
+  it. (4) Policy runs before the child: declared MIME in the allow-list, magic agreement,
+  encrypted PDF/DOCX refused, nested archives refused with ZIP member sizes summed against
+  KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES before extraction, bounded encoding detection re-encoded
+  to UTF-8, XML/HTML with entity expansion and external entities disabled. (5) file_processing.py
+  is the single new open_read caller: it buffers at most byte_size bytes (rejecting a longer
+  stream), hands the bytes to the MalwareScanner port and then to the parser child, and returns
+  sanitized text to the pipeline; the pipeline's train path for source_type=file is scan ->
+  parse -> sanitize -> (existing) chunk -> embed -> stage -> activate, with empty extraction
+  failing the job as empty_extraction before any activation. (6) The MalwareScanner port with
+  none (skipped; refused outside development|test unless KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip)
+  and clamd (INSTREAM over a socket; compose profile clamd) adapters; flagged fails the job
+  as malware_flagged, is never parsed, and download refuses the version. (7) rescan is a job
+  kind on the train queue: an admin-only enqueue route (409 while any job is open for the
+  source — 0008's index is kind-blind), the worker runs scan only and rewrites the scan columns;
+  the failure kinds are additive members of the closed set and every failure crosses translate.
+  (8) Every limit is Settings/env with fail-closed validation, KNOWLEDGE_PARSE_TIMEOUT_S <
+  KNOWLEDGE_JOB_LEASE_SECONDS, drift-pinned defaults, never a literal at a call site. (9)
+  Invariants: INV-KNOW-0005's allowlist extended in the same group; INV-KNOW-0003's proof
+  sees the two new lease-guarded writes; three new static invariants (parser isolation, content
+  written once, poisoned-content boundary); discovery sees the scanner port/adapters structurally.
+  Each dispatch group is RED then GREEN in separate commits; Fable re-runs every RED at its
+  parent in a scratchpad worktree with PYTHONPATH=<worktree>/src and greps test names against
+  every risk claim."
 reviewer_attestation:
   reviewer:
   head_sha:
