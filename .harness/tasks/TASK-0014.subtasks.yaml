@@ -3,6 +3,11 @@ subtasks:
 - id: "0014.1"
   title: "Contracts amendment §14 + ADR 0040 + risk.yaml (outbound-fetch, production_impacting)
     + analysis.yaml"
+  summary_plain: 'Writes the paperwork that lets the URL-fetching work start: the rule book
+    saying how the server may fetch a web address without being tricked into calling its own
+    private network, the decision record explaining why, and the two ledger files listing
+    every safety claim and the test that will have to prove it. No program code is written
+    in this step.'
   owned_paths: ["docs/specs/phase2-contracts.md", "ADR/0040-outbound-fetch-and-url-security-posture.md",
     ".harness/tasks/TASK-0014.yaml", ".harness/tasks/TASK-0014.risk.yaml", ".harness/tasks/TASK-0014.analysis.yaml"]
   brief: .harness/briefs/TASK-0014.1.md
@@ -13,7 +18,7 @@ subtasks:
   - 7523aa1
   proof: []
   blocking_reason:
-  updated_at: "2026-08-29T16:45:00+00:00"
+  updated_at: "2026-08-29T17:05:00+00:00"
 - id: "0014.2"
   title: "Canonicaliser (pure) + tracking-param deny list + dedupe by canonical form"
   owned_paths: ["src/enterprise_support_agent/knowledge/url/__init__.py", "src/enterprise_support_agent/knowledge/url/canonical.py",
