@@ -83,4 +83,16 @@ describe("GET /api/knowledge/download", () => {
     expect(calledUrl).toContain(`/knowledge/sources/${VALID_UUID}/versions/${OTHER_VALID_UUID}/download`);
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
+
+  // Review minor (accepted 63489d5, "relay error codes"): jsonError used to hardcode
+  // code: "invalid_request" for every locally-originated error, including this 502 — a
+  // caller filtering on `code` can't tell "you sent a bad id" from "the backend is down".
+  it("reports code upstream_unreachable (not invalid_request) when the backend cannot be reached", async () => {
+    fetchMock.mockRejectedValue(new Error("connection refused"));
+    const req = makeRequest(validParams());
+    const response = await GET(req);
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.code).toBe("upstream_unreachable");
+  });
 });

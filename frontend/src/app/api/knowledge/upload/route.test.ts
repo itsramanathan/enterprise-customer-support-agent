@@ -123,6 +123,27 @@ describe("POST /api/knowledge/upload", () => {
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // Review minors (accepted 63489d5, "relay error codes"):
+  it("reports code upstream_unreachable (not invalid_request) when the backend cannot be reached", async () => {
+    fetchMock.mockRejectedValue(new Error("connection refused"));
+    const req = makeUploadRequest({ method: "POST", params: { ws: VALID_UUID, agent: OTHER_VALID_UUID } });
+    const response = await POST(req);
+    expect(response.status).toBe(502);
+    const body = await response.json();
+    expect(body.code).toBe("upstream_unreachable");
+  });
+
+  it("relays a 2xx upstream response verbatim even when its body is not JSON", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("not json", { status: 201, headers: { "content-type": "text/plain" } }),
+    );
+    const req = makeUploadRequest({ method: "POST", params: { ws: VALID_UUID, agent: OTHER_VALID_UUID } });
+    const response = await POST(req);
+    expect(response.status).toBe(201);
+    const text = await response.text();
+    expect(text).toBe("not json");
+  });
 });
 
 describe("PUT /api/knowledge/upload", () => {
