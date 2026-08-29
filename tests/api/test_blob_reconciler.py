@@ -58,21 +58,27 @@ async def _noop_rename() -> None:
     return None
 
 
-async def _clear_open_blob_reconcile_jobs(database_url: str | None) -> None:
-    """`ux_ingestion_jobs_one_open_reconcile` (contracts §12.1) is a
-    GLOBAL partial unique index over `kind = 'blob_reconcile' AND status
-    IN ('queued', 'running')` — deliberately NOT queue-scoped (§12.1: "at
-    most one open reconcile row", system-wide, unlike the per-source
-    index). A test that claims or enqueues a `blob_reconcile` row and
-    leaves it non-terminal would otherwise block every later test's own
-    enqueue, regardless of queue name — so any test that creates one
-    cleans up with this helper rather than relying on a fresh per-test
-    queue (which the reconcile index does not honour)."""
+async def _clear_open_blob_reconcile_jobs(database_url: str | None, *, queue: str) -> None:
+    """TASK-0011 (g) fix: `ux_ingestion_jobs_one_open_reconcile` (contracts
+    §12.1, in-task revision 2026-08-29, `migrations/versions/
+    0009_knowledge_files_and_blobs.py`) is now scoped `(kind, queue)`, NOT
+    `kind` alone — every queue gets its OWN "at most one open reconcile
+    row" slot, precisely so a per-test queue (§11.1) can never collide
+    with the live compose scheduler's queue, or with another test's
+    queue. This helper used to clear EVERY open `blob_reconcile` row
+    system-wide under the (now stale) assumption that the index was
+    global; doing that today would be destructive to whatever else
+    legitimately owns an open row on some OTHER queue (the live
+    scheduler's own in-flight enqueue, for instance) — a real consumer's
+    row this caller has no business touching. It now clears only rows on
+    THIS caller's own `queue`, which is the only defensive cleanup a
+    per-test queue could ever actually need."""
     connection = await asyncpg.connect(database_url)
     try:
         await connection.execute(
             "UPDATE ingestion_jobs SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL "
-            "WHERE kind = 'blob_reconcile' AND status IN ('queued', 'running')"
+            "WHERE kind = 'blob_reconcile' AND queue = $1 AND status IN ('queued', 'running')",
+            queue,
         )
     finally:
         await connection.close()
@@ -657,7 +663,7 @@ def test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the
         finally:
             await conn.close()
 
-        await _clear_open_blob_reconcile_jobs(infra_settings.database_url)
+        await _clear_open_blob_reconcile_jobs(infra_settings.database_url, queue=queue)
 
     asyncio.run(_run())
 
@@ -844,9 +850,10 @@ def test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prin
     queue = f"reconcile-cli-{uuid.uuid4().hex[:10]}"
 
     async def _setup_and_enqueue_twice() -> None:
-        # Defensive — see `_clear_open_blob_reconcile_jobs`'s docstring:
-        # the reconcile queue's uniqueness is GLOBAL, not per-queue.
-        await _clear_open_blob_reconcile_jobs(infra_settings.database_url)
+        # Defensive — see `_clear_open_blob_reconcile_jobs`'s docstring: the reconcile
+        # queue's uniqueness is scoped `(kind, queue)`, so this only ever clears THIS
+        # test's own queue, never another consumer's row on a different queue.
+        await _clear_open_blob_reconcile_jobs(infra_settings.database_url, queue=queue)
 
         settings = Settings(
             session_secret="a" * 32,
@@ -899,7 +906,7 @@ def test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prin
                 os.environ[key] = value
     assert exit_code == 0
 
-    asyncio.run(_clear_open_blob_reconcile_jobs(infra_settings.database_url))
+    asyncio.run(_clear_open_blob_reconcile_jobs(infra_settings.database_url, queue=queue))
 
     captured = capsys.readouterr()
     assert "already queued" in captured.out

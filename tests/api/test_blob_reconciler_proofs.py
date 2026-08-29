@@ -600,7 +600,7 @@ def test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the
         finally:
             await conn.close()
 
-        await _clear_open_blob_reconcile_jobs(infra_settings.database_url)
+        await _clear_open_blob_reconcile_jobs(infra_settings.database_url, queue=queue)
 
     asyncio.run(_run())
 
@@ -730,9 +730,10 @@ def test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prin
     queue = f"reconcile-cli-proofs-{uuid.uuid4().hex[:10]}"
 
     async def _setup_and_enqueue_twice() -> None:
-        # Defensive — see `_clear_open_blob_reconcile_jobs`'s docstring:
-        # the reconcile queue's uniqueness is GLOBAL, not per-queue.
-        await _clear_open_blob_reconcile_jobs(infra_settings.database_url)
+        # Defensive — see `_clear_open_blob_reconcile_jobs`'s docstring: the reconcile
+        # queue's uniqueness is scoped `(kind, queue)`, so this only ever clears THIS
+        # test's own queue, never another consumer's row on a different queue.
+        await _clear_open_blob_reconcile_jobs(infra_settings.database_url, queue=queue)
 
         settings = Settings(
             session_secret="a" * 32,
@@ -785,7 +786,7 @@ def test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prin
                 os.environ[key] = value
     assert exit_code == 0
 
-    asyncio.run(_clear_open_blob_reconcile_jobs(infra_settings.database_url))
+    asyncio.run(_clear_open_blob_reconcile_jobs(infra_settings.database_url, queue=queue))
 
     captured = capsys.readouterr()
     assert "already queued" in captured.out
