@@ -89,21 +89,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf
-    head_sha: c8668b8e2a08959b7e1a1dcb6dc8a38aa21d0c30
+    head_sha: 622f22effbc7092011cff8790ea396ad9e303b49
     tree_clean: true
     command: review.py TASK-0007 --verdict pass --range 
-      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..c8668b8e2a08959b7e1a1dcb6dc8a38aa21d0c30
+      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..622f22effbc7092011cff8790ea396ad9e303b49
       --reviewer reviewer-fable
-    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
-      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
-      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
-      re-ran every RED at its parent.'
-    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
-    diff_sha256: e19defd394bc9c6e0e959d48602c77926ab33e9dee79b14b6afcbc8b8c269423
+    evidence: 'Re-verdict after TASK-0012 secure file processing (2026-08-29): 1410 pytest
+      (2 skipped: pre-existing + infra-gated memory ceiling), mypy clean, 99 vitest, e2e 45/45
+      headless + knowledge-file-processing headed 6/6, risk verify 24/24 at f93e2d9, live
+      clamd EICAR proof under the compose clamd profile; reviewer re-ran every group RED at
+      its parent in a scratchpad worktree and inspected every diff (see TASK-0012.yaml group
+      notes); reviewer != implementer (sonnet t12-a..g).'
+    evidence_digest: e1c93a78a2c940cdd9f5b988f1fb24baa6200674a49d66dcd66ba20a3b1c602f
+    diff_sha256: 7c8cc94257beb962e843a69109cd04e54079353a89605047e555502dcd477a8e
     reviewer: reviewer-fable
     implementer: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-29T03:08:12.370501+00:00'
+    ran_at: '2026-08-29T09:10:52.768735+00:00'
   browser_qa:
     status: pass
     base_sha: 6a0fa188318a6b0b67a21312487c9b1b39c29010
@@ -252,7 +254,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-29T03:45:06.908043+00:00"
+updated_at: "2026-08-29T09:10:52.768735+00:00"
 reconciliation:
   predicted_files:
   - docker-compose.yml
