@@ -75,11 +75,11 @@ CANONICALISATION_ERROR_KINDS: frozenset[str] = frozenset(
 # VERBATIM from the contract (not a `utm_*` pattern — see the contract's
 # own reasoning: a pattern cannot be asserted against and would silently
 # swallow a future meaningful parameter). `ref` is deliberately absent:
-# an owner decision (`docs/specs/phase2-contracts.md` §14 amendment
-# note, 2026-08-29) withdrew the brief's original bare `ref` entry
-# because it is meaningful navigation state on many sites, not tracking
-# noise. Where this module and the brief that proposed it disagree, the
-# contract wins.
+# §14.6 never listed a bare `ref` entry; the brief that proposed this
+# subtask did, and an owner decision on 2026-08-29 (commit 5535606)
+# withdrew it from the brief because it is meaningful navigation state
+# on many sites, not tracking noise. Where this module and that brief
+# disagree, the contract (§14.6, as landed by commit 5535606) wins.
 TRACKING_PARAMS: frozenset[str] = frozenset(
     {
         "utm_source",
@@ -124,6 +124,22 @@ _UNRESERVED = frozenset(
 )
 _HEX_DIGITS = frozenset("0123456789ABCDEFabcdef")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+# RFC 3986 sub-delims, and the raw-character allow-lists for path/query
+# (review defect f): a raw character OUTSIDE these sets is percent-
+# encoded before `_normalize_percent_encoding` runs, so a raw space and
+# its already-percent-encoded spelling canonicalise to the same string.
+_SUB_DELIMS = frozenset("!$&'()*+,;=")
+_ALLOWED_RAW_PATH = _UNRESERVED | _SUB_DELIMS | frozenset(":@/")
+_ALLOWED_RAW_QUERY = _UNRESERVED | _SUB_DELIMS | frozenset(":@/?")
+
+# RFC 3986 §3.2.2 reg-name = *( unreserved / pct-encoded / sub-delims ).
+# Applied AFTER IDNA encoding (review defect c): IDNA's per-label
+# ToASCII passes an all-ASCII label through unchanged even when it
+# contains a character reg-name forbids (a raw space, for example,
+# does not raise from `"ex ample".encode("idna")`), so IDNA success
+# alone does not prove the host is a well-formed reg-name.
+_ALLOWED_HOST_CHARS = _UNRESERVED | _SUB_DELIMS | frozenset("%.")
 
 
 class CanonicalisationError(ValueError):
@@ -188,26 +204,87 @@ def _normalize_percent_encoding(s: str) -> str:
     return "".join(out)
 
 
+def _percent_encode_disallowed(s: str, allowed: frozenset[str]) -> str:
+    """Percent-encode every character NOT in `allowed`, leaving an
+    already-well-formed `%XX` escape untouched (it is normalised
+    separately by `_normalize_percent_encoding`). Runs BEFORE that
+    normalisation step so a raw disallowed character (a literal space,
+    say) and its already-percent-encoded spelling converge on the same
+    canonical string (`docs/specs/phase2-contracts.md` §14.6 rule 4,
+    owner decision 2026-08-29)."""
+    out: list[str] = []
+    i, n = 0, len(s)
+    while i < n:
+        ch = s[i]
+        if (
+            ch == "%"
+            and i + 2 < n
+            and s[i + 1] in _HEX_DIGITS
+            and s[i + 2] in _HEX_DIGITS
+        ):
+            out.append(s[i : i + 3])
+            i += 3
+            continue
+        if ch in allowed:
+            out.append(ch)
+        else:
+            for byte in ch.encode("utf-8"):
+                out.append("%%%02X" % byte)
+        i += 1
+    return "".join(out)
+
+
 def _resolve_dot_segments(path: str) -> str:
     """RFC 3986 §5.2.4 dot-segment removal, applied AFTER percent-
     decoding (`%2e`/`%2E` decode to literal `.` because `.` is itself in
     the unreserved set) — so `/a/%2e%2e/b` collapses exactly like
     `/a/../b`. Doing dot-segment resolution before decoding would leave
-    the encoded form un-collapsed."""
-    segments = path.split("/")
-    stack: list[str] = []
-    for seg in segments:
-        if seg == ".":
-            continue
-        if seg == "..":
-            if stack:
-                stack.pop()
-            continue
-        stack.append(seg)
-    result = "/".join(stack)
-    if not result.startswith("/"):
-        result = "/" + result
-    return result
+    the encoded form un-collapsed.
+
+    This is a literal transcription of the RFC 3986 §5.2.4 pseudocode
+    (cases A-E), NOT a naive split-on-"/"-and-stack approach: the naive
+    approach loses the distinction between a `..`/`.` segment that ends
+    the path (which must leave a TRAILING SLASH behind — `/a/b/..` ->
+    `/a/`, not `/a`) and one that doesn't. Review defect (d), TASK-
+    0014.2, caught this: the first implementation shipped here dropped
+    the trailing slash in exactly this case."""
+    output = ""
+    while path:
+        if path.startswith("../"):
+            path = path[3:]
+        elif path.startswith("./"):
+            path = path[2:]
+        elif path.startswith("/./"):
+            path = "/" + path[3:]
+        elif path == "/.":
+            path = "/"
+        elif path.startswith("/../"):
+            path = "/" + path[4:]
+            if "/" in output:
+                output = output[: output.rindex("/")]
+            else:
+                output = ""
+        elif path == "/..":
+            path = "/"
+            if "/" in output:
+                output = output[: output.rindex("/")]
+            else:
+                output = ""
+        elif path in (".", ".."):
+            path = ""
+        else:
+            if path.startswith("/"):
+                idx = path.find("/", 1)
+            else:
+                idx = path.find("/")
+            if idx == -1:
+                seg, path = path, ""
+            else:
+                seg, path = path[:idx], path[idx:]
+            output += seg
+    if not output.startswith("/"):
+        output = "/" + output
+    return output
 
 
 def _idna_encode_host(host_literal: str) -> str:
@@ -334,12 +411,26 @@ def canonicalise(raw: str) -> str:  # noqa: C901 - single linear pipeline, delib
                 raise CanonicalisationError("host", "host is only a dot")
         # Step 5: IDNA (per label, with the xn-- round-trip rule).
         host_out = _idna_encode_host(host_literal)
+        # reg-name charset check, AFTER IDNA (review defect c): IDNA's
+        # per-label ToASCII passes an all-ASCII label through unchanged
+        # even when it contains a character reg-name forbids (a raw
+        # space does not raise from `.encode("idna")`), so IDNA success
+        # alone does not prove `host_out` is a well-formed reg-name.
+        for ch in host_out:
+            if ch not in _ALLOWED_HOST_CHARS:
+                raise CanonicalisationError(
+                    "host", "host contains a character outside the reg-name charset"
+                )
 
     # Step 6: port. Scheme default removed; anything else validated
-    # and kept.
+    # and kept. `str.isdigit()` is true for non-ASCII Unicode digits
+    # (e.g. U+00B2 SUPERSCRIPT TWO, Arabic-Indic digits) that `int()`
+    # cannot parse and raises a bare ValueError for — review defect
+    # (a)/(b). `isascii()` first makes this fail closed with a clean
+    # CanonicalisationError instead of leaking a ValueError.
     port_out: int | None
     if port_str is not None:
-        if port_str == "" or not port_str.isdigit():
+        if port_str == "" or not (port_str.isascii() and port_str.isdigit()):
             raise CanonicalisationError("port", "port is not a positive integer")
         port_val = int(port_str)
         if port_val < 1 or port_val > 65535:
@@ -361,9 +452,12 @@ def canonicalise(raw: str) -> str:  # noqa: C901 - single linear pipeline, delib
     if path_part == "":
         path_part = "/"
 
-    # Step 7: path. Percent-encoding normalised, THEN dot-segments
-    # resolved (order matters — see `_resolve_dot_segments`'s docstring).
-    decoded_path = _normalize_percent_encoding(path_part)
+    # Step 7: path. A raw disallowed character is percent-encoded FIRST
+    # (review defect f), then percent-encoding is normalised, THEN
+    # dot-segments are resolved (order matters — see
+    # `_resolve_dot_segments`'s docstring).
+    raw_encoded_path = _percent_encode_disallowed(path_part, _ALLOWED_RAW_PATH)
+    decoded_path = _normalize_percent_encoding(raw_encoded_path)
     path_out = _resolve_dot_segments(decoded_path)
     if path_out == "":
         path_out = "/"
@@ -380,8 +474,12 @@ def canonicalise(raw: str) -> str:  # noqa: C901 - single linear pipeline, delib
                 key, _, value = token.partition("=")
             else:
                 key, value = token, ""
-            key_norm = _normalize_percent_encoding(key)
-            value_norm = _normalize_percent_encoding(value)
+            key_norm = _normalize_percent_encoding(
+                _percent_encode_disallowed(key, _ALLOWED_RAW_QUERY)
+            )
+            value_norm = _normalize_percent_encoding(
+                _percent_encode_disallowed(value, _ALLOWED_RAW_QUERY)
+            )
             if key_norm.lower() in TRACKING_PARAMS:
                 continue
             pairs.append((key_norm, value_norm))

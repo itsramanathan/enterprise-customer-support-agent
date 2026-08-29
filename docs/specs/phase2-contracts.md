@@ -1215,7 +1215,9 @@ A URL is reduced to its canonical form by these rules, **in this order**:
 2. host lowercased and IDNA-encoded (and its trailing dot stripped, §14.5);
 3. the scheme's default port removed;
 4. percent-encoding normalised (unreserved characters decoded, the remaining
-   escapes upper-cased);
+   escapes upper-cased). Raw characters outside the RFC 3986 allowed set in
+   path/query are percent-encoded before normalisation (owner decision,
+   2026-08-29, TASK-0014.2 review);
 5. dot-segments (`.`, `..`) resolved;
 6. the fragment removed;
 7. query keys sorted, with the tracking-parameter deny list below removed;
