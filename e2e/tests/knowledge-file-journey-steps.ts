@@ -27,8 +27,17 @@ export const OTHER_WORKSPACE_ID = "00000000-0000-0000-0000-000000000003";
 export const DESKTOP = { width: 1280, height: 900 };
 export const NARROW = { width: 390, height: 844 };
 
+// Screenshots default OUTSIDE the repository — same convention as
+// knowledge-sources-visual.spec.ts and knowledge-durable-jobs.spec.ts, and enforced by
+// tests/invariants/test_e2e_screenshot_dir_outside_repo.py. A __dirname-relative default put
+// them under e2e/, so every headed run dirtied the tree the harness reports `tree_clean` for.
+// The gate points E2E_SCREENSHOT_DIR at this run's
+// .harness/evidence/<task_id>-<run_id>/screenshots/ (gitignored, named by run id, so the proof
+// is durable and attributable instead of being overwritten by the next run); this fallback
+// applies only to a bare `npx playwright test`.
 export const SCREENSHOT_DIR =
-  process.env.E2E_SCREENSHOT_DIR ?? path.join(__dirname, "..", "screenshots-0013");
+  process.env.E2E_SCREENSHOT_DIR ??
+  "/private/tmp/claude-501/-Users-Ramanathan-1-Projects-AI-Career-Antern-enterprise-customer-support-agent/e628243b-609f-4959-80a6-0e98320ccc34/scratchpad/screenshots-0013";
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
 function shot(name: string): string {
