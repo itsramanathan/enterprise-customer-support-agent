@@ -1098,13 +1098,29 @@ class WorkspaceAgentRepository(Protocol):
         above."""
         ...
 
-    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]:
+    async def list_stale_unfinalized_blobs(
+        self, *, older_than_seconds: int, limit: int, now: datetime
+    ) -> list[BlobRow]:
         """§12.4 reconciler stage 1's candidate set: every `reserved` or
-        `written` row with `created_at < now() - older_than_seconds`,
+        `written` row with `created_at < now - older_than_seconds`,
         oldest first, capped at `limit`. Read-only — the reconciler locks
         and re-checks each row itself (`mark_blob_deleted_and_release`
         below) before acting, since age can change between this read and
-        that write."""
+        that write.
+
+        `now` is REQUIRED, no default (TASK-0011 (c) fix, 2026-08-29,
+        EXP-0012 class): the caller (the worker/pipeline host) passes
+        real wall-clock time; a test passes a synthetic `now` computed
+        from a FRESH row's own `created_at` + the orphan age it wants to
+        simulate, rather than backdating `created_at` itself. Backdating
+        a fixture row made it indistinguishable from a genuinely stale
+        row to any OTHER process reading real wall-clock time against the
+        same table — including a live compose reconciler worker sharing
+        the dev database, which would race the test's own row and
+        legitimately reconcile it out from under the test. Threading an
+        explicit `now` through this method (rather than the SQL's own
+        `now()`) closes that class: a fixture's row is never actually old
+        by any clock but the one the test itself supplies."""
         ...
 
     async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
@@ -3282,14 +3298,17 @@ class AsyncpgWorkspaceAgentRepository:
         finally:
             await self.pool.release(connection)
 
-    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]:
+    async def list_stale_unfinalized_blobs(
+        self, *, older_than_seconds: int, limit: int, now: datetime
+    ) -> list[BlobRow]:
         connection = await self.pool.acquire()
         try:
             rows = await connection.fetch(
                 f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
                 "WHERE state IN ('reserved', 'written') "
-                "AND created_at < now() - make_interval(secs => $1::double precision) "
-                "ORDER BY created_at LIMIT $2",
+                "AND created_at < $1::timestamptz - make_interval(secs => $2::double precision) "
+                "ORDER BY created_at LIMIT $3",
+                now,
                 older_than_seconds,
                 limit,
             )

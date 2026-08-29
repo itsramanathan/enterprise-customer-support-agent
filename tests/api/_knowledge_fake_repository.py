@@ -727,8 +727,8 @@ class FakeKnowledgeRepository:
         )
         return job_id
 
-    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]:
-        cutoff = _now().timestamp() - older_than_seconds
+    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int, now) -> list[BlobRow]:
+        cutoff = now.timestamp() - older_than_seconds
         candidates = [
             b for b in self._blobs.values()
             if b.state in ("reserved", "written") and b.created_at.timestamp() < cutoff

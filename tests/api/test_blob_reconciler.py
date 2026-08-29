@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import asyncpg
@@ -162,15 +163,31 @@ def test_reconciler_releases_stale_reservations_orphans_missing_objects_and_neve
                 rename=_noop_rename,  # never actually writes the final-key object
             )
 
-            backdate = await asyncpg.connect(infra_settings.database_url)
-            try:
-                await _backdate_blob(backdate, stale.id, seconds_ago=7200)
-            finally:
-                await backdate.close()
-
+            # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating
+            # -- every row above has its REAL `created_at` (whenever
+            # `reserve_blob` actually ran, seconds ago at most), which a
+            # live compose reconciler worker (real wall-clock `now`,
+            # sharing this dev database) would never treat as stale
+            # inside a 3600s window. Only THIS call's own synthetic `now`
+            # discriminates stale-from-young, and it is derived from the
+            # rows' own REAL timestamps rather than an arbitrary offset:
+            # `young` is created strictly after `stale` above (real time
+            # order), so `now = young.created_at + orphan_age_seconds`
+            # puts `stale` (older than `young` by construction) just past
+            # the threshold and `young` exactly AT it -- `created_at <
+            # now - interval` is false for a row exactly at the boundary,
+            # so `young` survives by the same "<" the reconciler's own
+            # query uses, not a hand-picked gap.
             before_summary = await repo.workspace_storage_summary(workspace_id, readable_agent_ids=[agent_id])
 
-            counts_by_workspace = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
+            orphan_age_seconds = 3600
+            counts_by_workspace = await run_blob_reconcile(
+                repo,
+                store,
+                orphan_age_seconds=orphan_age_seconds,
+                batch_limit=50,
+                now=young.created_at + timedelta(seconds=orphan_age_seconds),
+            )
 
             # One workspace touched -> exactly one entry in the mapping
             # (contracts §12.4 in-task revision: per-workspace counts).
@@ -269,16 +286,20 @@ def test_reconciler_run_twice_changes_nothing_the_second_time(
             async with store.open_write(f"{stale.key}.tmp") as writer:
                 await writer.write(b"hello")
 
-            backdate = await asyncpg.connect(infra_settings.database_url)
-            try:
-                await _backdate_blob(backdate, stale.id, seconds_ago=7200)
-            finally:
-                await backdate.close()
-
-            first = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
+            # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating
+            # -- `stale.created_at` is real; only this call's synthetic
+            # `now` (well past its own real creation moment) makes it
+            # stale, so a live reconciler using real wall-clock time never
+            # sees this fresh row as a candidate.
+            reconcile_now = stale.created_at + timedelta(seconds=3601)
+            first = await run_blob_reconcile(
+                repo, store, orphan_age_seconds=3600, batch_limit=50, now=reconcile_now
+            )
             assert first[workspace_id].deleted == 1
 
-            second = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
+            second = await run_blob_reconcile(
+                repo, store, orphan_age_seconds=3600, batch_limit=50, now=reconcile_now
+            )
             assert second == {}, "the second run must touch nothing — no workspace should appear at all"
 
             reread = await repo.get_blob(workspace_id, agent_id, stale.id)
@@ -308,13 +329,15 @@ def test_finalize_after_the_reconciler_released_the_row_fails_closed_with_blob_n
             )
             await repo.mark_blob_written(blob.id, actual_bytes=4, sha256="d" * 64)
 
-            backdate = await asyncpg.connect(infra_settings.database_url)
-            try:
-                await _backdate_blob(backdate, blob.id, seconds_ago=7200)
-            finally:
-                await backdate.close()
-
-            counts_by_workspace = await run_blob_reconcile(repo, store, orphan_age_seconds=3600, batch_limit=50)
+            # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating
+            # -- see the sibling tests above for why.
+            counts_by_workspace = await run_blob_reconcile(
+                repo,
+                store,
+                orphan_age_seconds=3600,
+                batch_limit=50,
+                now=blob.created_at + timedelta(seconds=3601),
+            )
             assert counts_by_workspace[workspace_id].deleted == 1
 
             with pytest.raises(BlobNotAvailableError):

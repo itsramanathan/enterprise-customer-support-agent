@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import Protocol, cast
 
 from enterprise_support_agent.adapters.knowledge.blob_reconciler import (
@@ -239,6 +240,19 @@ async def run_claimed_job(
     blob_store: BlobStore | None = None,
     blob_reconcile_orphan_age_seconds: int | None = None,
     blob_reconcile_batch_limit: int | None = None,
+    # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): threaded through to
+    # `run_blob_reconcile`'s own required `now`. Optional here (unlike
+    # `run_blob_reconcile`'s own param) for the same reason the three
+    # params above are optional — widening this to required would break
+    # every 'train' call site, which has no reconcile-shaped `now` to
+    # supply and does not need one. `None` (every real worker/inline host
+    # call for a 'train' row, and the default for anyone who forgets it
+    # on a 'blob_reconcile' row) means "real wall clock", resolved HERE
+    # rather than defaulted inside `run_blob_reconcile` itself — that
+    # method's own "no literal limits" discipline is for callers that
+    # HAVE a `now` to supply, not an excuse to smuggle a hidden default
+    # back in one layer up.
+    now: datetime | None = None,
 ) -> None:
     row: IngestionJobRow = job.job
     workspace_id = job.workspace_id
@@ -297,6 +311,7 @@ async def run_claimed_job(
                 blob_store,
                 orphan_age_seconds=blob_reconcile_orphan_age_seconds,
                 batch_limit=blob_reconcile_batch_limit,
+                now=now if now is not None else datetime.now(timezone.utc),
             )
             # `cast`, not a structural Protocol member — see
             # `_RepositoryForReconcileJobSuccess`'s docstring above for

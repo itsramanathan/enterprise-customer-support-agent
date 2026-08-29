@@ -46,6 +46,7 @@ import logging
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from enterprise_support_agent.domain.knowledge import BlobRow
@@ -84,7 +85,9 @@ class RepositoryForReconciler(Protocol):
     WorkspaceAgentRepository` this module depends on — same discipline
     `ingestion_pipeline.py`'s own `_RepositoryForPipeline` already uses."""
 
-    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int) -> list[BlobRow]: ...
+    async def list_stale_unfinalized_blobs(
+        self, *, older_than_seconds: int, limit: int, now: datetime
+    ) -> list[BlobRow]: ...
 
     async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]: ...
 
@@ -99,6 +102,7 @@ async def run_blob_reconcile(
     *,
     orphan_age_seconds: int,
     batch_limit: int,
+    now: datetime,
 ) -> dict[uuid.UUID, ReconcileCounts]:
     """Runs both reconciler stages once and returns the counts of rows
     actually transitioned, keyed by `workspace_id` — a reconcile run is
@@ -106,16 +110,31 @@ async def run_blob_reconcile(
     (2026-08-28) makes the audit event per-workspace rather than one
     aggregate. Only workspaces with at least one actual transition appear
     in the returned mapping (`ReconcileCounts.is_empty()` is never a
-    value here). `orphan_age_seconds`/`batch_limit` are REQUIRED, no
-    default — same "no literal limits" discipline every other
+    value here). `orphan_age_seconds`/`batch_limit`/`now` are REQUIRED,
+    no default — same "no literal limits" discipline every other
     Settings-derived bound in this codebase follows; the caller (the
     pipeline dispatch, `ingestion_pipeline.py`) passes
-    `Settings.knowledge_blob_orphan_age_seconds` and a batch size."""
+    `Settings.knowledge_blob_orphan_age_seconds`, a batch size, and real
+    wall-clock time for `now`.
+
+    `now` (TASK-0011 (c) fix, 2026-08-29, EXP-0012 class): threaded
+    straight through to `list_stale_unfinalized_blobs` rather than left
+    for that method's SQL to read via Postgres's own `now()` — a test
+    exercising "stale after `orphan_age_seconds`" now creates a FRESH row
+    and passes `now = created_at + orphan_age_seconds + 1` instead of
+    backdating the row's `created_at` itself. A backdated row was
+    indistinguishable from a genuinely stale row to any OTHER process
+    reading real wall-clock time against the same table — including a
+    live compose reconciler worker sharing the dev database, which would
+    race the test's own fixture row and reconcile it out from under the
+    test (the flakiness class this fix closes, not a timing coincidence)."""
     released: dict[uuid.UUID, int] = defaultdict(int)
     deleted: dict[uuid.UUID, int] = defaultdict(int)
     orphaned: dict[uuid.UUID, int] = defaultdict(int)
 
-    stale = await repository.list_stale_unfinalized_blobs(older_than_seconds=orphan_age_seconds, limit=batch_limit)
+    stale = await repository.list_stale_unfinalized_blobs(
+        older_than_seconds=orphan_age_seconds, limit=batch_limit, now=now
+    )
     for blob in stale:
         # Delete the objects BEFORE flipping the row's state: a crash or
         # lost lease between here and the write below leaves the row
