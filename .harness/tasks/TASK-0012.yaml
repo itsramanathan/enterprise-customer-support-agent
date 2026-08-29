@@ -34,7 +34,7 @@ title: "Secure file processing — scan -> parse -> sanitize as train stages on 
   parser isolated in a resource-limited child process, MIME/magic/encryption/polyglot/encoding/XML
   policy, MalwareScanner port (none|clamd), scan metadata + rescan job kind; train on a file
   source un-409'd"
-status: in-progress
+status: complete
 user_outcome: "An editor who uploaded a file (TASK-0011) trains the source and, once the worker's
   train job finishes, the retrieval preview returns chunks of the file's extracted text. The
   API request never parses: the worker's train job runs scan -> parse -> sanitize -> chunk
@@ -433,6 +433,31 @@ gates:
 # skip-blocking — review script fixed. Implementer's `now` parameter on
 # record_parse_result is unused by design (no timestamp column on that
 # write) — accepted, documented in its docstring.
+# Endgame 2026-08-29 (Fable): reconcile 0ff2a63..HEAD → risk verify 24/24
+# blocking claims at f93e2d9 and again at 9f21293 after 70b6ea2 (ancestry
+# lines are warnings; two parser-policy rows are classifier bookkeeping
+# paired with the clean-file re-proposal 85a2e12) → check --write → eleven
+# verdicts (reviewer-fable), redone once because the first gate run found a
+# real test defect (the defaults-drift test read the operator .env —
+# 70b6ea2) → eleven gates committed only on rc 0 → check 0 blocking at
+# 3f5d05f. Gate-loop failures, none laundered: TASK-0001 run 1 —
+# tests/api/test_blob_reconciler_proofs.py::test_reconciler_releases_stale_
+# reservations_... `ConnectionError: PostgreSQL server at "localhost:55432"
+# rejected SSL upgrade` (TASK-0011's asyncpg flake, again on a long
+# consecutive full-suite run) + the real drift-test defect above; TASK-0006
+# run 2 — e2e build-coming-next.spec.ts `Tearing down "agents" exceeded the
+# test timeout of 30000ms` (fixture teardown hang on the 6th consecutive
+# full run; passes standalone x2; teardown recovered the leaked agent); the
+# immediate re-gates passed. Also once, by an implementer:
+# tests/api/test_ingestion_worker.py::test_a_job_crashed_mid_stage_is_
+# recovered_to_the_identical_chunk_set. All recommended for the between-
+# tasks sanctioned-limitation batch with TASK-0011's two; plus a new entry:
+# the infra-gated memory-ceiling proof cannot run on Darwin (§13.7).
+# Environment notes for the next session: clamd runs only under
+# DOCKER_DEFAULT_PLATFORM=linux/amd64 (no arm64 image); local .env sets
+# KNOWLEDGE_CLAMD_HOST=127.0.0.1 and KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT=none;
+# .gitattributes marks tests/fixtures/** -diff (review.py needs a UTF-8 diff);
+# .git/info/exclude hides the owner's docs/learning/ + docs/progress-overview.md.
 commits:
 - 8dd5384
 - 1c735e5
@@ -583,7 +608,7 @@ learned:
 - INV-KNOW-0007
 - INV-KNOW-0008
 created_at: "2026-08-29T05:18:00Z"
-updated_at: "2026-08-29T09:56:08.002324+00:00"
+updated_at: "2026-08-29T10:00:00Z"
 reconciliation:
   predicted_files:
   - migrations/versions/0010_knowledge_scan_metadata.py
