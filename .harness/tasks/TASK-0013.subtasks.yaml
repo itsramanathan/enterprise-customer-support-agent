@@ -187,16 +187,39 @@ subtasks:
   brief: .harness/briefs/TASK-0013.5.md
   agent: sonnet st-0013-5
   model: sonnet
-  status: running
+  status: blocked
   commits: []
   proof:
   - e2e/tests/knowledge-file-journey.spec.ts
   - e2e/tests/knowledge-file-journey-a11y.spec.ts
-  blocking_reason:
-  summary_plain: RED landed for the three new spec files 
-    (upload/preview/filters/download/storage/viewer journey + a11y 
-    keyboard/labelling/scan-badge/upload-error proofs); bringing the compose stack up to
-    run them headed next.
+  blocking_reason: |-
+    page.tsx passes fileActionsSlot (a plain closure) as a prop into the client component
+    SourcesBoard from a server component; Next.js refuses to serialize a function across the RSC
+    boundary and every /agents/{id}/build/data-sources request crashes.
+  blocking_reason_plain: |-
+    The Data sources page cannot load at all right now. The server-side page.tsx handed a plain
+    JavaScript function down into a client-side component; Next.js does not allow that (functions
+    can only cross that boundary as proper Server Actions), so every visit to Build > Data
+    sources errors out with "Something went wrong / Minified React error #441" instead of
+    showing the file list.
+  summary_plain: |-
+    RED landed for the three new spec files (upload/preview/filters/download/storage/viewer
+    journey + a11y keyboard/labelling/scan-badge/upload-error proofs). Brought the compose stack
+    up (shifted ports 3200/8200/55632/6579/3510 per this worktree's .env) and ran them headed
+    against the merged .1-.4 tree: all 11 fail at the very first page.goto to /build/data-sources,
+    because the page itself 500s. `docker compose logs frontend` shows the real (non-minified)
+    cause: page.tsx passes `fileActionsSlot={(ctx) => <VersionDownloadLink ... />}` -- a plain
+    closure, not a Server Action -- as a prop into <SourcesBoard>, a "use client" component;
+    Next.js 16 refuses to serialize a function across the server/client boundary ("Functions
+    cannot be passed directly to Client Components unless ... marking it with 'use server'",
+    digest 2749476798). This is not a missing data-testid or a spec bug -- page.tsx (owned by .2;
+    SourcesBoard.tsx, also owned by .2, is the "use client" component receiving it) is outside my
+    owned_paths and Files-NOT-to-touch (frontend/src/**), so I have not edited it. Blocked until
+    page.tsx's fileActionsSlot wiring is fixed (the render-prop needs to be evaluated
+    server-side into a ReactNode per source/row before being passed down, or restructured so no
+    closure crosses the RSC boundary). All three spec files are RED-committed (caf89f0) and ready
+    to run the instant the fix lands -- no further changes needed on my side. Stack torn down
+    after diagnosis (`docker compose down`).
   updated_at: '2026-08-29T15:40:00+00:00'
 - id: '0013.6'
   title: 'Endgame: risk/analysis records, retrieve, gates, review, reconcile; re-gate the
