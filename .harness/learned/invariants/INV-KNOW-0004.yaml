@@ -1,11 +1,13 @@
 id: INV-KNOW-0004
-statement: 'The edges that create work never execute it: `knowledge/sync_due.py` and `knowledge/sync_scheduler.py`
-  (the scheduled-work modules) import no ingestion-stage code (`ingestion_pipeline`, `ingestion_runner`,
-  `ingestion_worker`, `embedding_*`, `chunking_*`), every `InlineIngestionRunner` construction
+statement: 'The edges that create work never execute it: `knowledge/sync_due.py`, `knowledge/sync_scheduler.py`
+  and (since TASK-0011) `knowledge/blob_reconcile.py` — the enqueue-only modules; the last
+  is named explicitly because it is not `*_scheduler.py`-shaped and the discovery rule does
+  not see it — import no ingestion-stage code (`ingestion_pipeline`, `ingestion_runner`, `ingestion_worker`,
+  `blob_reconciler`, `embedding_*`, `chunking_*`), every `InlineIngestionRunner` construction
   in the API process is dominated by an early-return guard on `settings.knowledge_job_execution`,
-  and the compose `app`, `worker` and `scheduler` services all default `KNOWLEDGE_JOB_EXECUTION`
-  to `worker` — so neither the scheduler nor the API process (outside the development/test
-  inline mode) can ever run a job stage; only a lease-holding worker does.
+  and the compose `app`, `worker`, `scheduler` and `reconciler` services all default `KNOWLEDGE_JOB_EXECUTION`
+  to `worker` — so neither the scheduler, the reconcile CLI nor the API process (outside the
+  development/test inline mode) can ever run a job stage; only a lease-holding worker does.
 
   '
 severity: critical
@@ -21,7 +23,11 @@ origin: 'TASK-0010 groups (c)/(d) (docs/specs/phase2-contracts.md §11.3–§11.
   row appears; the API returns 202 `queued` in worker mode and the job completes only through
   the worker — is `tests/api/test_sync_due.py` (`@pytest.mark.infra`) and `tests/api/test_knowledge_sources.py`''s
   worker-mode route tests, referenced by TASK-0010.risk.yaml''s two surfaces rather than duplicated
-  here.
+  here. Extended 2026-08-29 by TASK-0011 groups (b)/(d) (contracts §12.4, ADR 0039 §2.4):
+  `knowledge/blob_reconcile.py` (CLI enqueue) and the compose `reconciler` service joined
+  the checked sets. The live half — the CLI enqueues one row and executes nothing; the reconciler
+  worker on its own queue is the only claimant — is `tests/api/test_blob_reconciler.py` (`@pytest.mark.infra`),
+  referenced by TASK-0011.risk.yaml''s blob-reconcile-job surface.
 
   '
 proof:
