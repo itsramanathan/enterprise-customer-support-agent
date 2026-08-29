@@ -35,6 +35,9 @@ import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import dataclass
 
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import fromstring as _defused_fromstring
+
 from enterprise_support_agent.knowledge.url.canonical import (
     CanonicalisationError,
     dedupe_by_canonical,
@@ -186,12 +189,14 @@ def _decompress_gzip_bounded(body: bytes, max_decompressed_bytes: int) -> bytes 
 
 
 def _parse_xml_safely(data: bytes) -> ET.Element | None:
-    """Decodes and parses `data` as XML, refusing anything that declares
-    a DOCTYPE or an entity -- the billion-laughs/external-entity surface
-    -- before `xml.etree.ElementTree` ever sees it (see the module
-    docstring's reported deviation). Returns `None` on any decode or
-    parse failure, or on a document this module refuses outright; never
-    raises."""
+    """Decodes and parses `data` as XML with `defusedxml` (external
+    entities and entity expansion forbidden by the library itself), AND
+    -- belt and braces -- refuses anything that declares a DOCTYPE or an
+    entity BEFORE handing it to the parser at all: a sitemap, per the
+    sitemaps.org schema, never legitimately has either, so a document
+    that does is refused outright rather than merely defended against.
+    Returns `None` on any decode or parse failure, or on a document this
+    module refuses; never raises."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -199,8 +204,8 @@ def _parse_xml_safely(data: bytes) -> ET.Element | None:
     if "<!DOCTYPE" in text or "<!ENTITY" in text:
         return None
     try:
-        return ET.fromstring(text)  # noqa: S314 - DOCTYPE/ENTITY refused above
-    except ET.ParseError:
+        return _defused_fromstring(text)
+    except (ET.ParseError, DefusedXmlException):
         return None
 
 
