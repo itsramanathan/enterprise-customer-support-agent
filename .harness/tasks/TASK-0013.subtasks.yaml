@@ -88,13 +88,30 @@ subtasks:
   brief: .harness/briefs/TASK-0013.3.md
   agent: sonnet st-0013-3
   model: sonnet
-  status: running
-  commits: []
+  status: done
+  commits:
+  - 2b6a2d1
+  - f526408
+  - 1b7487c
+  - 38928b9
+  - '9210740'
+  - fe0c3d5
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T16:00:00+00:00'
-  summary_plain: 'Starting: upload control, download relay, knowledge-upload lib.'
+  updated_at: '2026-08-29T16:20:00+00:00'
+  summary_plain: 'Upload control (drag/drop + keyboard-operable input), same-origin download
+    relay (/api/knowledge/download), knowledge-upload.ts (validateFileForUpload, titleFromFilename,
+    buildDownloadHref) with tests, UploadSlot wired. Skipped upload-actions.ts per brief fallback
+    -- uploadSourceAction/uploadSourceVersionAction already take FormData, imported directly
+    from ./actions. Found no per-version mount point for the download link at start; flagged
+    to orchestrator, who routed fileActionsSlot into .2 (commit 87b6337) -- VersionDownloadLink
+    now consumes it (exported from UploadControl.tsx, no new file in owned_paths). vitest/typecheck/lint
+    green; pytest tests/invariants green except .4-owned pre-existing route-coverage red (not
+    mine). Manual browser click-through and docker compose deferred to .5 per brief (shared
+    stack). Remaining: page.tsx (owned by .2) still needs one line wiring fileActionsSlot={(ctx)
+    => <VersionDownloadLink ctx={ctx} workspaceId={workspaceId} agentId={agentId} canMutate={mutable}
+    />} onto <SourcesBoard> for the download link to actually mount in the running app.'
 - id: '0013.4'
   title: Storage bar (agent) + Settings › Storage card (workspace, admin/owner)
   owned_paths:
