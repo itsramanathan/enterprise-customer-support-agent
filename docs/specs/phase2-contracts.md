@@ -1259,6 +1259,31 @@ re-fetching per page would multiply requests against the origin, and caching
 across syncs would ignore an operator who changed the file. A `Sitemap:` line
 is resolved and canonicalised like any other URL (§14.6).
 
+**Status semantics, fail-closed (amended in-task 2026-08-29, as implemented
+by subtask .5).** What a `robots.txt` fetch *returns* decides the host's
+posture for the rest of the sync:
+
+- **404 or 410 → allow-all.** An absent `robots.txt` restricts nothing
+  (RFC 9309 §2.3.1.3). This is the one case where a non-2xx opens the host.
+- **403, any other 4xx, any 5xx → deny-all for that host, for this sync.**
+  A robots file we are refused, or that the origin cannot serve, is not the
+  same as one that does not exist; treating "I can't tell you the rules" as
+  "there are no rules" is the wrong default when the fetch is outbound.
+- **A redirect that leaves policy, or any `FetchRefused` → deny-all.** The
+  policy refusals of §14.1–§14.5 reach this layer as `FetchRefused`, so a
+  robots fetch that the address policy stopped denies the host rather than
+  falling through to a permissive default.
+- Only an actually-parsed 2xx body yields rules; the result records whether
+  it was genuinely fetched, so "allowed because absent" and "allowed because
+  the file said so" stay distinguishable.
+
+The cache key is the **origin — (scheme, host, port)** — so exactly one
+`robots.txt` fetch happens per origin per sync, with concurrent callers for
+one origin collapsing onto that single fetch rather than racing into several.
+Sitemap discovery is by `Sitemap:` lines only, each canonicalised (§14.6) and
+**dropped if it leaves `allowed_domains`** — a `Sitemap:` line is not a
+licence to leave the allowed set any more than a `<loc>` entry is (§14.8).
+
 `respect_robots` is **always true**. Revision 1's per-source override is
 withdrawn — it contradicted this section in the same document, and a
 configurable "ignore robots" flag is a setting whose only purpose is to be
@@ -1274,6 +1299,14 @@ deliberately**, not a new knob: a gzip bomb served as a sitemap and a gzip
 bomb inside an uploaded archive are the same defect with the same bound, and
 two independently-tunable caps for one class is how one of them ends up
 unset. Over the cap is a refusal, never a truncation.
+
+Depth alone does not bound work: a shallow index may name arbitrarily many
+sitemaps. Sitemap collection therefore also carries a **fetch budget**,
+`max_fetches` (default 50) across one collection, and exceeding it is the
+refusal `fetch_budget_exceeded` — a refusal, like every other limit in this
+amendment, never a silent truncation of the URL set. *(Declared here by this
+amendment; landing in subtask .5 — unlike the rest of §14.7–§14.8 above, it
+is not yet implemented at the time of writing.)*
 
 Sitemap `<loc>` entries whose host is not in `allowed_domains` are
 **dropped** — a sitemap is remote input, and an origin that can list URLs
