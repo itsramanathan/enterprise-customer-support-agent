@@ -724,6 +724,124 @@ def test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_a
     asyncio.run(_run())
 
 
+# ---------------------------------------------------------------------------
+# TASK-0011 (g) fix (EXP-0012 class): a reconcile JOB (not just a direct
+# run_blob_reconcile call) carries an optional workspace scope. Verified
+# defect: test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_
+# reconcile_job's own audit_row["workspace_id"] assertion got the SEEDED
+# demo workspace instead of the fixture's own workspace, under `risk
+# verify` — the job's enqueue had no way to say "scope to my workspace",
+# so `run_once` -> `run_claimed_job`'s dispatch always swept every
+# workspace, exactly the class `run_blob_reconcile`'s own workspace_id
+# parameter (this file's earlier tests) closed for a DIRECT call but not
+# for one reached via a real queued job.
+# ---------------------------------------------------------------------------
+
+
+def test_a_reconcile_job_scoped_to_a_workspace_reconciles_only_that_workspace(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path: Path
+) -> None:
+    workspace_a = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+    store = LocalBlobStore(str(tmp_path / "blobs"))
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_a = await _insert_agent(setup, workspace_a, "reconcile-job-scope-a-proofs")
+            workspace_b = await _insert_workspace(setup, f"reconcile-job-scope-b-proofs-{uuid.uuid4()}")
+            agent_b = await _insert_agent(setup, workspace_b, "reconcile-job-scope-b-proofs")
+        finally:
+            await setup.close()
+
+        queue = f"reconcile-job-scope-proofs-{uuid.uuid4().hex[:10]}"
+
+        try:
+            async with infra_repository(infra_settings) as repo:
+                # Workspace A: a stale reserved row with a temp object this test's OWN store
+                # wrote — the in-scope candidate a job scoped to A must transition.
+                stale_a = await repo.reserve_blob(
+                    workspace_a, agent_a, expected_bytes=5, content_type="text/plain", quota_bytes=1_000_000
+                )
+                async with store.open_write(f"{stale_a.key}.tmp") as writer:
+                    await writer.write(b"hello")
+
+                # Workspace B: a FINALIZED row whose final-key object was never written to
+                # THIS test's store — an unscoped job would see this as "object missing" and
+                # orphan it; a job scoped to A must leave it untouched.
+                finalized_b = await repo.reserve_blob(
+                    workspace_b, agent_b, expected_bytes=4, content_type="text/plain", quota_bytes=1_000_000
+                )
+                await repo.mark_blob_written(finalized_b.id, actual_bytes=4, sha256="2" * 64)
+                await repo.finalize_file_source(
+                    workspace_b,
+                    agent_b,
+                    blob_id=finalized_b.id,
+                    title="Other Workspace Job-Scope Doc (proofs)",
+                    file_name="other-job-scope-proofs.txt",
+                    mime_type="text/plain",
+                    actor_user_id=user_id,
+                    reason=None,
+                    request_id="r-job-scope-b-proofs",
+                    rename=_noop_rename,  # never actually writes the final-key object
+                )
+
+                job_id = await repo.enqueue_blob_reconcile(
+                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=workspace_a
+                )
+                assert job_id is not None
+
+                deps = WorkerDeps(
+                    repository=repo,
+                    embedding_provider=_UnusedEmbeddingProvider(),
+                    settings=_blob_reconcile_worker_settings(queue=queue),
+                    blob_store=store,
+                )
+                # TASK-0011 (c) fix (2026-08-29, EXP-0012 class): no backdating -- see the
+                # sibling tests above for why.
+                claimed_something = await run_once(
+                    deps,
+                    lease_owner="w-job-scope-proofs",
+                    now=lambda: stale_a.created_at + timedelta(seconds=3601),
+                )
+                assert claimed_something is True
+
+            conn = await asyncpg.connect(infra_settings.database_url)
+            try:
+                status = await conn.fetchval("SELECT status FROM ingestion_jobs WHERE id = $1", job_id)
+                assert status == "succeeded"
+                rows = await conn.fetch(
+                    "SELECT workspace_id, actor_user_id, action FROM audit_events WHERE resource_id = $1",
+                    job_id,
+                )
+                assert len(rows) == 1, "only workspace A was touched by a job scoped to A -> exactly one audit row"
+                assert rows[0]["workspace_id"] == workspace_a
+                assert rows[0]["actor_user_id"] == SYSTEM_USER_ID
+                assert rows[0]["action"] == "knowledge.blob_reconcile"
+            finally:
+                await conn.close()
+
+            async with infra_repository(infra_settings) as repo:
+                reread_stale_a = await repo.get_blob(workspace_a, agent_a, stale_a.id)
+                assert reread_stale_a is not None
+                assert reread_stale_a.state == "deleted"
+
+                reread_finalized_b = await repo.get_blob(workspace_b, agent_b, finalized_b.id)
+                assert reread_finalized_b is not None
+                assert reread_finalized_b.state == "finalized", (
+                    "workspace B's row (missing object, but out of scope) must never be "
+                    "orphaned by a reconcile job scoped to workspace A"
+                )
+        finally:
+            teardown = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await teardown.execute("DELETE FROM workspaces WHERE id = $1", workspace_b)
+            finally:
+                await teardown.close()
+
+    asyncio.run(_run())
+
+
 def test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prints_the_job_id_and_executes_nothing(
     infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
