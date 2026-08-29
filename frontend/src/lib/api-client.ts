@@ -6,6 +6,7 @@ import {
   Agent,
   AgentConfigVersion,
   AgentConfigVersionSummary,
+  AgentStorageSummary,
   AuthMeResponse,
   DraftConfigDefaults,
   IngestionJob,
@@ -15,6 +16,8 @@ import {
   PaginatedSources,
   QAPair,
   RetrievalChunk,
+  SourceVersionPreview,
+  WorkspaceStorageSummary,
 } from "./types";
 import { SESSION_COOKIE } from "./auth/session-cookie";
 
@@ -90,6 +93,49 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 function json(body: unknown): RequestInit {
   return { body: JSON.stringify(body) };
+}
+
+// §17/§12.3: upload calls carry a `multipart/form-data` body, so they must NOT go through
+// `request()`/`rawRequest()` — those hardcode `"Content-Type": "application/json"` (line ~62
+// above), which would send a boundary-less content type and break the backend's multipart
+// parser. `fetch` sets its own `Content-Type: multipart/form-data; boundary=...` header when
+// given a `FormData` body and none is supplied here, so this helper must not set one either.
+// Reuses `sessionCookieHeader()` and the same `ApiError` construction as `request()` above —
+// single source of truth for envelope handling.
+async function multipartRequest<T>(
+  path: string,
+  method: "POST" | "PUT",
+  formData: FormData,
+): Promise<T> {
+  const cookieHeader = await sessionCookieHeader();
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}${path}`, {
+      method,
+      body: formData,
+      headers: { ...cookieHeader },
+      cache: "no-store",
+    });
+  } catch (cause) {
+    throw new ApiUnreachableError(cause);
+  }
+  const body = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    if (isErrorEnvelope(body)) {
+      throw new ApiError(body, response.status);
+    }
+    throw new ApiError(
+      {
+        code: "unknown_error",
+        message: `The API returned status ${response.status} without a recognized error envelope.`,
+        request_id: response.headers.get("x-request-id") ?? "unknown",
+      },
+      response.status,
+    );
+  }
+
+  return body as T;
 }
 
 export interface DraftConfigInput {
@@ -256,4 +302,37 @@ export const apiClient = {
       `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/retrieval-preview`,
       { method: "POST", ...json(limit != null ? { query, limit } : { query }) },
     ),
+
+  // --- File product journey (phase2-contracts.md §17) ---
+  // §17.1: read-only, side-effect free (no revalidatePath at the call site either — see
+  // sourceVersionPreviewAction). `which` is passed through verbatim; the backend, not this
+  // client, is the single place that validates it against the enum (422) or resolves the
+  // "no fallback to latest" rule (409) — see §17.2.
+  sourceVersionPreview: (workspaceId: string, agentId: string, sourceId: string, which: "latest" | "active") =>
+    request<SourceVersionPreview>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}/preview?which=${which}`,
+    ),
+  // §12.3: POST creates a new file source (201, version 1); the caller supplies `formData`
+  // with a `title` field and a `file` part. Multipart, so this goes through
+  // `multipartRequest`, not `request`.
+  uploadSource: (workspaceId: string, agentId: string, formData: FormData) =>
+    multipartRequest<{ source: KnowledgeSource }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/upload`,
+      "POST",
+      formData,
+    ),
+  // §12.3: PUT appends version N+1 to an existing file source (200); `formData` carries only
+  // the `file` part (no `title` — §1's edit rules).
+  uploadSourceVersion: (workspaceId: string, agentId: string, sourceId: string, formData: FormData) =>
+    multipartRequest<{ source: KnowledgeSource }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}/upload`,
+      "PUT",
+      formData,
+    ),
+  // §12.7 agent scope (viewer+): finalized-only storage for this agent.
+  agentStorage: (workspaceId: string, agentId: string) =>
+    request<AgentStorageSummary>(`/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/storage`),
+  // §12.7 workspace scope (admin+): workspace totals plus a per-agent breakdown.
+  workspaceStorage: (workspaceId: string) =>
+    request<WorkspaceStorageSummary>(`/api/v1/workspaces/${workspaceId}/storage`),
 };

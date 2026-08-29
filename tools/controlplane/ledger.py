@@ -26,6 +26,20 @@ FACTORY_CONFIG_REL = Path(".harness") / "factory.yaml"
 
 
 @dataclass(frozen=True)
+class WorktreeConfig:
+    """One `worktrees:` entry under a project in `.harness/factory.yaml`.
+
+    `path` is resolved against the project's `root` (matching how `root`
+    itself is resolved against factory.yaml's owning repo) — a worktree is
+    conventionally a sibling checkout, and `worktrees: [{path: ../wt/X}]`
+    reads naturally as "relative to this project".
+    """
+
+    path: Path
+    branch: str
+
+
+@dataclass(frozen=True)
 class ProjectConfig:
     """One entry from `.harness/factory.yaml`, with paths already resolved."""
 
@@ -34,6 +48,7 @@ class ProjectConfig:
     root: Path
     default_branch: str
     harness_dir: Path
+    worktrees: tuple[WorktreeConfig, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -106,6 +121,21 @@ def load_factory_config(repo_root: Path) -> FactoryConfig:
             continue
         root = (base / str(entry.get("root", "."))).resolve()
         ledger_rel = str(entry.get("ledger", ".harness"))
+        worktrees: list[WorktreeConfig] = []
+        raw_worktrees = entry.get("worktrees")
+        if isinstance(raw_worktrees, list):
+            for w in raw_worktrees:
+                if not isinstance(w, dict) or not w.get("path"):
+                    notes.append(f"factory.yaml worktree entry ignored (no `path`): {w!r}")
+                    continue
+                worktrees.append(
+                    WorktreeConfig(
+                        path=(root / str(w["path"])).resolve(),
+                        branch=str(w.get("branch", "")),
+                    )
+                )
+        elif raw_worktrees is not None:
+            notes.append("factory.yaml `worktrees` is present but not a list — ignored")
         projects.append(
             ProjectConfig(
                 project_id=str(entry["id"]),
@@ -113,6 +143,7 @@ def load_factory_config(repo_root: Path) -> FactoryConfig:
                 root=root,
                 default_branch=str(entry.get("default_branch", "main")),
                 harness_dir=(root / ledger_rel).resolve(),
+                worktrees=tuple(worktrees),
             )
         )
 

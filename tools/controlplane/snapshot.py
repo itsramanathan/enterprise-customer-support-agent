@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from tools.controlplane import derive, events as events_mod, gitview, ledger
+from tools.controlplane import derive, events as events_mod, gitview, ledger, subtasks as subtasks_mod
 from tools.controlplane.model import (
     CONTROL_PLANE_LIMITATIONS,
     Agent,
@@ -31,11 +31,13 @@ from tools.controlplane.model import (
     Project,
     Provenance,
     RiskSummary,
+    SubtaskView,
     Task,
     TaskState,
     Unavailable,
     VerifierResult,
     Verification,
+    WorktreeStatus,
 )
 
 VERIFIER_NOT_RUN = VerifierResult(
@@ -90,43 +92,130 @@ def _build_project(*, project_config: ledger.ProjectConfig, verifier: VerifierRe
     head = gitview.current_head(root)
     branch = gitview.current_branch(root)
     remote = gitview.remote_url(root)
-    cache = events_mod.CommitCache(repo_root=root)
+
+    caches: dict[Path, events_mod.CommitCache] = {root: events_mod.CommitCache(repo_root=root)}
+
+    def cache_for(repo: Path) -> events_mod.CommitCache:
+        found = caches.get(repo)
+        if found is None:
+            found = events_mod.CommitCache(repo_root=repo)
+            caches[repo] = found
+        return found
 
     default_branch_head = gitview.resolve(root, project_config.default_branch)
 
+    # --- worktree awareness -------------------------------------------
+    # Each entry in `record_sources` is one task's final chosen record, plus
+    # the checkout it came from (main root, or a worktree path) and that
+    # worktree's declared branch. See docs/controlplane/subtasks.md and the
+    # module docstring for the merge rule.
+    worktree_statuses: list[WorktreeStatus] = []
+    record_sources: dict[str, tuple[dict[str, Any], Path, Path, str | None, str | None]] = {
+        str(record["id"]): (record, root, project_config.harness_dir, None, None)
+        for record in data.tasks
+        if record.get("id")
+    }
+    risk_sources: dict[str, Mapping[str, Any]] = dict(data.risks)
+    analysis_sources: dict[str, Mapping[str, Any]] = dict(data.analyses)
+
+    for wc in project_config.worktrees:
+        display_path = str(wc.path)
+        if not wc.path.is_dir() or not gitview.is_git_repo(wc.path):
+            worktree_statuses.append(
+                WorktreeStatus(
+                    path=display_path,
+                    branch=wc.branch,
+                    available=False,
+                    reason=Unavailable("worktree missing"),
+                )
+            )
+            continue
+        worktree_statuses.append(
+            WorktreeStatus(path=display_path, branch=wc.branch, available=True)
+        )
+        wt_harness_dir = wc.path / ".harness"
+        wt_data = ledger.load_project_ledger(wt_harness_dir)
+        load_errors.extend(f"{display_path}: {err}" for err in wt_data.errors)
+        for wrecord in wt_data.tasks:
+            task_id = str(wrecord.get("id") or "")
+            if not task_id:
+                continue
+            existing = record_sources.get(task_id)
+            take_from_worktree = existing is None
+            if existing is not None:
+                main_status = existing[0].get("status")
+                wt_status = wrecord.get("status")
+                # "further along" is only decidable in the one unambiguous
+                # case design.md's worktree rule names: the main record is
+                # still `proposed` and the worktree's is anything else.
+                take_from_worktree = main_status == "proposed" and wt_status not in (
+                    None,
+                    "proposed",
+                )
+            if take_from_worktree:
+                record_sources[task_id] = (
+                    wrecord,
+                    wc.path,
+                    wt_harness_dir,
+                    display_path,
+                    wc.branch,
+                )
+                if task_id in wt_data.risks:
+                    risk_sources[task_id] = wt_data.risks[task_id]
+                if task_id in wt_data.analyses:
+                    analysis_sources[task_id] = wt_data.analyses[task_id]
+
     observations: dict[str, tuple[GateObservation, ...]] = {}
     tasks: list[Task] = []
-    for record in data.tasks:
-        task_id = str(record.get("id") or "")
-        if not task_id:
+    for task_id, (record, task_repo_root, task_harness_dir, source_worktree, wt_branch) in sorted(
+        record_sources.items()
+    ):
+        if not record.get("id"):
             load_errors.append("a task record has no `id` and was skipped")
             continue
-        gates = _observe_gates(record, current_head=head, repo_root=root)
+        task_head = head if task_repo_root == root else gitview.current_head(task_repo_root)
+        task_default_branch_head = (
+            default_branch_head
+            if task_repo_root == root
+            else gitview.resolve(task_repo_root, project_config.default_branch)
+        )
+        gates = _observe_gates(record, current_head=task_head, repo_root=task_repo_root)
         observations[task_id] = gates
         tasks.append(
             _build_task(
                 record=record,
                 project_id=project_config.project_id,
                 gates=gates,
-                repo_root=root,
-                cache=cache,
-                default_branch_head=default_branch_head,
-                risk=data.risks.get(task_id),
-                analysis=data.analyses.get(task_id),
+                repo_root=task_repo_root,
+                cache=cache_for(task_repo_root),
+                default_branch_head=task_default_branch_head,
+                risk=risk_sources.get(task_id),
+                analysis=analysis_sources.get(task_id),
                 verifier=verifier,
+                source_worktree=source_worktree,
+                branch=wt_branch,
+                harness_dir=task_harness_dir,
             )
         )
 
+    main_cache = cache_for(root)
+    # Events are built only from the main checkout's own task records — a
+    # worktree-sourced task still appears in the ledger table and detail
+    # page, but its event stream is derived against its own repo elsewhere
+    # (gate observations, verification), not folded into this project-wide
+    # event log, which `events.py` assumes is single-repo.
     project_events = events_mod.build_events(
         repo_root=root,
         project_id=project_config.project_id,
         tasks=data.tasks,
-        observations=observations,
+        observations={tid: obs for tid, obs in observations.items() if tid in {
+            str(r.get("id")) for r in data.tasks
+        }},
         invariants=data.invariants,
         checkpoints_text=data.checkpoints_text,
         branch=branch,
         repository=remote,
-        cache=cache,
+        cache=main_cache,
     )
     runs = events_mod.build_runs(
         project_id=project_config.project_id,
@@ -136,8 +225,8 @@ def _build_project(*, project_config: ledger.ProjectConfig, verifier: VerifierRe
 
     states = [t.status_derived for t in tasks]
     first = gitview.first_commit(root)
-    first_meta = cache.meta(first) if first else None
-    head_meta = cache.meta(head) if head else None
+    first_meta = main_cache.meta(first) if first else None
+    head_meta = main_cache.meta(head) if head else None
 
     return Project(
         project_id=project_config.project_id,
@@ -163,6 +252,7 @@ def _build_project(*, project_config: ledger.ProjectConfig, verifier: VerifierRe
         health=_build_health(tasks),
         next_planned_note=_next_planned_note(data.kickoff, tasks),
         load_errors=tuple(load_errors),
+        worktrees_configured=tuple(worktree_statuses),
     )
 
 
@@ -212,6 +302,9 @@ def _build_task(
     risk: Mapping[str, Any] | None,
     analysis: Mapping[str, Any] | None,
     verifier: VerifierResult,
+    source_worktree: str | None = None,
+    branch: str | None = None,
+    harness_dir: Path | None = None,
 ) -> Task:
     task_id = str(record["id"])
     rel_path = f".harness/tasks/{task_id}.yaml"
@@ -276,6 +369,19 @@ def _build_task(
         offending_path=derived.offending_path,
         affected_gates=tuple(g.name for g in derived.affected_gates),
         blocking_findings=tuple(findings),
+        source_worktree=(
+            source_worktree
+            if source_worktree is not None
+            else Unavailable("task record is in the main checkout")
+        ),
+        branch=branch if branch is not None else Unavailable("no worktree recorded for this task"),
+        subtasks=(
+            subtasks_mod.load_subtask_views(
+                harness_dir=harness_dir, task_id=task_id, repo_root=repo_root
+            )
+            if harness_dir is not None
+            else ()
+        ),
     )
 
 
@@ -528,7 +634,13 @@ def _build_limitations(recorded: Sequence[Mapping[str, Any]]) -> tuple[Limitatio
 
 
 def _build_attention(project_id: str, tasks: Sequence[Task]) -> tuple[AttentionItem, ...]:
-    """design.md §13 — five questions, each answered or explicitly unavailable."""
+    """design.md §13 — five questions, each answered or explicitly unavailable.
+
+    Also surfaces every subtask whose CLAIMED status is `blocked` or `failed`
+    (sidecar §B) — a subtask claim is a claim like any other, and a blocked
+    subtask needing a decision must not be silently absorbed into its
+    parent task's own (possibly fine) derived state.
+    """
     items: list[AttentionItem] = []
     for state in _ATTENTION_STATES:
         for task in tasks:
@@ -554,6 +666,36 @@ def _build_attention(project_id: str, tasks: Sequence[Task]) -> tuple[AttentionI
                         "supports, and the ledger stays exit-1"
                     ),
                     severity=state.value,
+                )
+            )
+    for task in tasks:
+        for sub in task.subtasks:
+            claim = sub.status_claim
+            if not isinstance(claim, str) or claim not in ("blocked", "failed"):
+                continue
+            items.append(
+                AttentionItem(
+                    task_id=f"{task.task_id}.{sub.subtask_id}",
+                    project_id=project_id,
+                    what_happened=f"subtask {sub.subtask_id} claims status={claim}",
+                    why_unresolvable=(
+                        "the control plane observes only; it cannot re-run a gate, edit a "
+                        "record, or decide a policy question"
+                    ),
+                    what_was_tried=(
+                        f"{len(sub.commits)} commit(s) recorded"
+                        if sub.commits
+                        else Unavailable("no commits recorded on this subtask")
+                    ),
+                    decision_required=(
+                        sub.blocking_reason
+                        if isinstance(sub.blocking_reason, str)
+                        else "clear the subtask's blocking_reason or reassign it"
+                    ),
+                    if_nothing_is_done=(
+                        "the parent task's work stays incomplete for the paths this subtask owns"
+                    ),
+                    severity=claim.upper(),
                 )
             )
     return tuple(items)

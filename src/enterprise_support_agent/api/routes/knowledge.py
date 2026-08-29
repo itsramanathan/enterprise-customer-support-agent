@@ -429,6 +429,94 @@ async def get_source(
     }
 
 
+# TASK-0013 (§17.1): the two things a version can be to a reader. They are
+# NOT interchangeable — §17.2 requires the UI to label them "Latest (not yet
+# live)" and "Active (what the agent uses)" and never show one as the other.
+_PREVIEW_WHICH = ("latest", "active")
+
+
+@router.get("/sources/{source_id}/preview")
+async def preview_source_version(
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    source_id: uuid.UUID,
+    which: str | None = None,
+    membership=Depends(require_membership("viewer")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+    settings: Settings = Depends(get_request_settings),
+) -> dict[str, object]:
+    """§17.1 — first `KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS` chars of the chosen
+    version's extracted text, plus that version's number, so the UI can
+    label latest and active without ever conflating them.
+
+    The §6 rule "content is NOT echoed in lists; GET /sources/{sid}
+    includes content of latest_version only" holds elsewhere; this route is
+    that rule's narrow, capped exception, and the only place the *active*
+    version's text is readable.
+
+    EXP-0010: `which=active` resolves from `knowledge_sources
+    .active_version_id` alone. Never "the newest row whose status is
+    active", and never a fallback to latest when the pointer is unset — a
+    fallback would render the staged draft under the "what the agent uses"
+    label, which is exactly the lie §17.2 forbids. Absent pointer is a 409,
+    not a substitution.
+
+    A `flagged` scan status does not refuse here: §13.6 scopes its refusal
+    to `GET .../versions/{vid}/download` (raw bytes), and §13.5 leaves a
+    flagged active version serving. Reads only — like `retrieval_preview`
+    and the `/storage` routes, this writes no audit event.
+    """
+    # Order matters: membership (the dependency) and then `_require_agent`
+    # run BEFORE `which` is validated, so a non-member or a caller naming
+    # another workspace's agent gets I2's 404 rather than a 422. Validating
+    # the query param first would make a malformed `which` answer 422 where
+    # a well-formed one answers 404 — a workspace-existence oracle.
+    await _require_agent(repository, workspace_id, agent_id)
+    if which not in _PREVIEW_WHICH:
+        raise _validation_error(
+            ("query", "which"),
+            f"which must be one of: {', '.join(_PREVIEW_WHICH)}",
+        )
+
+    source = await repository.get_source(workspace_id, agent_id, source_id)
+    if source is None:
+        raise NotFoundError(f"Knowledge source {source_id} was not found.")
+
+    version: SourceVersionRow | None
+    if which == "active":
+        if source.active_version_id is None:
+            raise ConflictError("This source has no active version yet.")
+        version = await repository.get_source_version(
+            workspace_id, agent_id, source_id, source.active_version_id
+        )
+        if version is None:
+            # The pointer names a row that is not readable here: report the
+            # same "no active version" conflict rather than quietly serving
+            # a different version's text.
+            raise ConflictError("This source has no active version yet.")
+    else:
+        versions = await repository.list_source_versions(workspace_id, agent_id, source_id)
+        if not versions:
+            raise ConflictError("This source has no versions yet.")
+        version = versions[-1]
+
+    # `content` is "" for a file version that is uploaded but not yet
+    # parsed (INV-KNOW-0002) — a legitimate empty preview the UI renders as
+    # "not parsed yet", never an error and never a fallback to another row.
+    # The text comes from the DB column; INV-KNOW-0005 keeps the raw bytes
+    # out of this path entirely (no BlobStore here).
+    limit = settings.knowledge_preview_text_max_chars
+    char_count = len(version.content)
+    return {
+        "which": which,
+        "version": version.version,
+        "version_id": str(version.id),
+        "text": version.content[:limit],
+        "truncated": char_count > limit,
+        "char_count": char_count,
+    }
+
+
 @router.put("/sources/{source_id}")
 async def update_source(
     workspace_id: uuid.UUID,

@@ -1,0 +1,237 @@
+id: TASK-0013
+tier: full
+kind: feature
+why:
+  statement: 'Phase 2 landed the whole file pipeline underneath the product — blob storage
+    and versioned uploads (TASK-0011, contracts 12) and secure scan/parse/sanitize processing
+    (TASK-0012, contracts 13) — but nothing above it: an editor had no way to put a file in,
+    see what state it was in, tell which version the agent is actually answering from, get
+    the bytes back out, or see how much of the workspace quota the files consume. Capability
+    without an operable surface is not a product outcome, and the single confusion this journey
+    has to design away is latest-vs-active: a staged, untrained version and the version the
+    agent is really using look identical unless the UI says which is which, every time, in
+    one authored place.'
+  evidence:
+  - docs/phase2-remaining-plan.md section 5 (the file product journey and the preview 
+    route it names)
+  - '.harness/briefs/TASK-0013.overview.md (property framing: the preview 409/422/404 table,
+    the latest-vs-active labelling rule, non-membership 404, flagged-preview-not-refused,
+    error text never client-authored)'
+  - docs/specs/phase2-contracts.md section 12 (file storage, storage summaries) and 
+    section 13 (scan status, flagged download refusal) — both consumed, neither amended
+  - TASK-0011 and TASK-0012 (the storage and processing surfaces this task makes 
+    operable)
+  - EXP-0002 (green gates are not a browser check — a manual browser pass in 0013.2 
+    caught a source-type badge showing Q&A for file sources that every green suite had 
+    missed)
+  - EXP-0004 (two hand-maintained lists — settings/layout.tsx SETTINGS_TABS and 
+    agent-nav.ts — must be edited together; and two agents must never share one file in 
+    one worktree)
+  reproduction:
+class: 'Every place a user-facing surface has to state WHICH version of a knowledge source
+  it is showing, and every place the browser must reach the backend across an origin boundary
+  that the session cookie does not span. Both are one class: a fact the backend owns (active_version_id;
+  the error message and support code; the 403/404 authorization answer) must be resolved in
+  exactly one authored place and rendered verbatim, never re-derived, defaulted, or re-authored
+  client-side. Every latest-vs-active label, every same-origin relay that forwards ws/agent/source/version
+  ids, and every error surface belongs to it.'
+impact:
+  sites:
+  - path: .env.example
+    role: sibling
+    in_scope: true
+  - path: docs/releases/phase2-slice1-release-notes.md
+    role: sibling
+    in_scope: false
+    reason: phase-2 slice-1 release notes are written once at the end of the slice 
+      (after TASK-0014/0015/0016), not per task — predicted at proposal time, 
+      deliberately not touched by TASK-0013's commits
+  - path: docs/specs/phase2-contracts.md
+    role: sibling
+    in_scope: true
+  - path: e2e/tests/knowledge-file-journey-a11y.spec.ts
+    role: sibling
+    in_scope: true
+  - path: e2e/tests/knowledge-file-journey-steps.ts
+    role: sibling
+    in_scope: true
+  - path: e2e/tests/knowledge-file-journey.spec.ts
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageBar.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/StorageSlot.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadSlot.tsx
+    role: sibling
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/upload-actions.ts
+    role: sibling
+    in_scope: false
+    reason: the buffering server action this path was predicted to need was replaced 
+      during 0013.3's review round by a client fetch through the streaming relay 
+      frontend/src/app/api/knowledge/upload/route.ts, so the glue file was never needed
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/settings/layout.tsx
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/settings/storage/page.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/api/knowledge/_relay.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/api/knowledge/download/route.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/api/knowledge/download/route.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/api/knowledge/upload/route.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/api/knowledge/upload/route.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/globals.css
+    role: sibling
+    in_scope: true
+  - path: frontend/src/components/nav/agent-nav.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/api-client.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-file-filters.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-file-filters.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-upload.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-upload.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/storage-display.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/storage-display.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/types.ts
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/config.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: primary
+    in_scope: true
+  - path: tests/api/_knowledge_fake_repository.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_config_defaults_drift.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_file_processing_settings.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_config_fields.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_source_preview.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_authz.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_indistinguishability.py
+    role: sibling
+    in_scope: true
+  contracts:
+  - docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy,
+    summaries) — consumed
+  - docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — 
+    consumed
+  - 'docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)'
+  invariants_affected:
+  - INV-API-0001
+  - INV-AUTHZ-0001
+  - INV-KNOW-0005
+  - INV-QA-0001
+  - INV-QA-0002
+  adrs:
+  - ADR-0039 (blob ledger and file storage posture — the storage summaries and version 
+    semantics this journey renders)
+  - ADR-0041 (isolated parser and file processing posture — why an unparsed version 
+    previews as empty rather than as another version's text, and why a flagged version's
+    preview is not refused while its raw-byte download is)
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Close the class in one authored place per fact, not per screen. (1) One backend
+  route, GET sources/{sid}/preview?which=latest|active, resolves which=active from active_version_id
+  with no fallback, so no client ever computes 'which version is live'. (2) One display module
+  (frontend/src/lib/knowledge-source-display.ts) owns the two label strings 'Latest (not yet
+  live)' and 'Active (what the agent uses)', so a row and a panel cannot disagree. (3) One
+  shared relay helper (frontend/src/app/api/knowledge/_relay.ts) plus one shared isValidUuid
+  (frontend/src/lib/knowledge-upload.ts) serve BOTH the upload and the download relay, so
+  id validation and cookie forwarding are written once rather than twice — the traversal defect
+  0013.3's review found in the download relay could not then exist only in one of them. (4)
+  No error string is authored on the client at all: ApiError.message and requestId are rendered
+  verbatim, failure_kind drives tone only. (5) The subtask partition (six disjoint owned_paths
+  sets, .2 landing every shared file and two null slot components in advance) is the same
+  class applied to the work itself — one writer per file at a time, per EXP-0004."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: '2026-08-29T18:45:00Z'
+updated_at: '2026-08-29T18:45:00Z'

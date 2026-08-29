@@ -37,7 +37,16 @@ import pytest
 
 from enterprise_support_agent.api.config import Settings
 
-REAL_PORT = os.environ.get("POSTGRES_PORT", "55432")
+# The port is resolved through `Settings` — the SAME single authoritative
+# path the application itself uses (process env, then repo-root `.env`, then
+# the compose defaults; see api/config.py's docstring and
+# tests/invariants/test_database_resolver_parity.py). Never a literal
+# default: a hardcoded fallback here is a second resolver for a setting that
+# is contracted to have exactly one, and it silently pointed this suite at a
+# different database instance than the API under test in any checkout whose
+# `.env` names another port (TASK-0013 endgame FIX 1;
+# tests/invariants/test_postgres_port_resolution_parity.py is the repro).
+REAL_PORT = str(Settings().postgres_port)
 
 
 def _skip_blocking(reason: str) -> None:

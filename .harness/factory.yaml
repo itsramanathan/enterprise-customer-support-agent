@@ -17,6 +17,15 @@
 # recorded before it — the same as any other non-attestation file. That is the
 # declared behaviour, not an oversight; widening the allowlist is an owner
 # decision, not one this file may make for itself.
+#
+# `worktrees:` (optional, per project) — sibling checkouts the panel also
+# reads: `[{path: ../wt/TASK-0013, branch: task/0013-file-journey}]`, `path`
+# resolved against this project's `root`. For a task id present only in a
+# listed worktree, or whose main-checkout record is still `status: proposed`
+# while the worktree's is further along, the panel takes that task's record
+# — and ALL git queries for it (commits, ancestry, freshness) — from the
+# worktree instead. See docs/controlplane/subtasks.md for the sidecar
+# convention worktree tasks commonly carry alongside them.
 version: 1
 projects:
 - id: enterprise-support-agent
@@ -24,3 +33,8 @@ projects:
   root: .
   default_branch: dev
   ledger: .harness
+  worktrees:
+  - path: ../wt/TASK-0013
+    branch: task/0013-file-journey
+  - path: ../wt/TASK-0014
+    branch: task/0014-url-kernel

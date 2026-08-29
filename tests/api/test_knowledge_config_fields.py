@@ -70,6 +70,10 @@ def test_env_var_names_are_the_contract_names(monkeypatch: pytest.MonkeyPatch) -
     # be <= KNOWLEDGE_MAX_CONTENT_CHARS, which this test lowers to 1000 —
     # explicit override keeps that invariant satisfied.
     monkeypatch.setenv("KNOWLEDGE_PARSE_MAX_CHARS", "1000")
+    # TASK-0013 (§17.1): KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS' default (2000)
+    # carries the same `<=` requirement, so it is overridden for the same
+    # reason.
+    monkeypatch.setenv("KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS", "1000")
     settings = Settings(session_secret="a" * 32)
     assert settings.knowledge_embedding_provider == "deterministic"
     assert settings.knowledge_chunk_window_chars == 500

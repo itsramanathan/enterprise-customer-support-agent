@@ -236,6 +236,41 @@ class Task:
     offending_path: str | None = None
     affected_gates: tuple[str, ...] = ()
     blocking_findings: tuple[str, ...] = ()
+    source_worktree: MaybeStr = Unavailable("task record is in the main checkout")
+    branch: MaybeStr = Unavailable("no worktree recorded for this task")
+    subtasks: tuple["SubtaskView", ...] = ()
+
+
+@dataclass(frozen=True)
+class SubtaskView:
+    """One row of a `TASK-DDDD.subtasks.yaml` sidecar, claim plus observed
+    facts (docs/controlplane/subtasks.md). The harness never reads this file
+    — it is a control-plane-only convention."""
+
+    subtask_id: str
+    title: MaybeStr
+    agent: MaybeStr
+    model: MaybeStr
+    status_claim: MaybeStr
+    blocking_reason: MaybeStr
+    commits: tuple[str, ...]
+    commits_resolve: bool | Unavailable
+    last_commit_at: MaybeStr
+    owned_paths: tuple[str, ...]
+    within_owned_paths: bool | Unavailable
+    offending_paths: tuple[str, ...] = ()
+    blocking_reason_plain: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
+    summary_plain: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
+
+
+@dataclass(frozen=True)
+class WorktreeStatus:
+    """One configured `worktrees:` entry, and whether it was readable."""
+
+    path: str
+    branch: str
+    available: bool
+    reason: MaybeStr = Unavailable("worktree present and readable")
 
 
 @dataclass(frozen=True)
@@ -401,6 +436,7 @@ class Project:
     health: HealthMetrics | None = None
     next_planned_note: MaybeStr = Unavailable("kickoff.yaml names no next task")
     load_errors: tuple[str, ...] = ()
+    worktrees_configured: tuple[WorktreeStatus, ...] = ()
 
 
 @dataclass(frozen=True)

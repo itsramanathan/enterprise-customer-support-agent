@@ -73,6 +73,16 @@ Env vars:
                            200_000, §1).
   KNOWLEDGE_PREVIEW_MAX_LIMIT    Max `limit` accepted by the retrieval-preview route (default:
                            20, §4).
+  KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS  TASK-0013 (§17.1): how many chars of a version's extracted
+                           text `GET .../sources/{sid}/preview?which=latest|active` returns
+                           (default: 2000). The response also carries `char_count`, the length
+                           of the FULL stored text, and `truncated = char_count > this`. Must be
+                           positive AND `<=` KNOWLEDGE_MAX_CONTENT_CHARS (fail closed) — a cap
+                           above the ceiling on stored content could never bind, so accepting it
+                           would silently promise a preview larger than any version can hold.
+                           §17.1 forbids this value appearing as a literal at the call site;
+                           `tests/api/test_config_defaults_drift.py` pins it against
+                           `.env.example` and this docstring.
   KNOWLEDGE_INGESTION_FAILURE_INJECTION  Dev/test-only seam: when true,
                            `adapters/knowledge/ingestion_runner.py`'s
                            `InlineIngestionRunner` deliberately raises before doing any
@@ -403,6 +413,8 @@ class Settings(BaseSettings):
     knowledge_chunk_overlap_chars: int = 100
     knowledge_max_content_chars: int = 200_000
     knowledge_preview_max_limit: int = 20
+    # TASK-0013 (phase2-contracts.md §17.1) — see module docstring above.
+    knowledge_preview_text_max_chars: int = 2000
     knowledge_ingestion_failure_injection: bool = False
     # TASK-0010 (phase2-contracts.md §11.3) — see module docstring above.
     knowledge_job_lease_seconds: int = 60
@@ -506,6 +518,16 @@ class Settings(BaseSettings):
         if self.knowledge_preview_max_limit <= 0:
             raise ValueError(
                 f"knowledge_preview_max_limit must be positive, got {self.knowledge_preview_max_limit!r}"
+            )
+        if self.knowledge_preview_text_max_chars <= 0:
+            raise ValueError(
+                "knowledge_preview_text_max_chars must be positive, got "
+                f"{self.knowledge_preview_text_max_chars!r}"
+            )
+        if self.knowledge_preview_text_max_chars > self.knowledge_max_content_chars:
+            raise ValueError(
+                f"knowledge_preview_text_max_chars ({self.knowledge_preview_text_max_chars!r}) must be <= "
+                f"knowledge_max_content_chars ({self.knowledge_max_content_chars!r})"
             )
         if self.knowledge_ingestion_failure_injection and self.environment not in (
             Environment.development,

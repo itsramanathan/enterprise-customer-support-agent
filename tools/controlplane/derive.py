@@ -719,6 +719,67 @@ def project_status(states: Iterable[TaskState]) -> Union[TaskState, Unavailable]
     return TaskState.ABANDONED
 
 
+# --- plain-language explanations (docs/controlplane, panel A3) ----------
+
+_PLAIN_STATE_TEXT: dict[TaskState, str] = {
+    TaskState.PLANNED: "Written down, not started.",
+    TaskState.READY: "Ready to start.",
+    TaskState.RUNNING: "Being worked on; no checks run yet.",
+    TaskState.WAITING: "Being worked on; no checks run yet.",
+    TaskState.VERIFYING: "Checks are running.",
+    TaskState.AUDITING: "A reviewer is looking at it.",
+    TaskState.VERIFIED: "All checks passed on the current code.",
+    TaskState.STALE: (
+        "Checks passed earlier, but files changed afterwards, so the checks "
+        "must run again before we trust it."
+    ),
+    TaskState.SHIPPED: "Checked and merged to the main branch.",
+    TaskState.ABANDONED: "Dropped on purpose.",
+    # FAILED, BLOCKED, NEEDS_HUMAN are built per-call below — they carry detail.
+}
+
+
+def plain_reason(
+    state: TaskState,
+    failure_class: FailureClass | None = None,
+    offending_path: str | None = None,
+    gate_names: Sequence[str] = (),
+) -> str:
+    """One plain-English sentence for a derived state — no jargon, for a
+    non-engineer reading `/` or `/t/{id}`. `failure_class`/`offending_path`/
+    `gate_names` add detail for FAILED, BLOCKED, NEEDS_HUMAN and STALE where
+    the generic sentence alone would not say what happened or why.
+
+    This mirrors `derive_task_state`'s conclusions in prose; it does not
+    re-derive anything itself, so it must be called with the same task's own
+    `failure`/`offending_path`/gate names, never guessed.
+    """
+    gates_text = ", ".join(gate_names) if gate_names else None
+
+    if state is TaskState.STALE:
+        base = _PLAIN_STATE_TEXT[TaskState.STALE]
+        if offending_path:
+            return base.replace("files changed afterwards", f"files changed afterwards (e.g. {offending_path})")
+        return base
+
+    if state is TaskState.FAILED:
+        if gates_text:
+            return f"A check failed: {gates_text}."
+        return "A check failed."
+
+    if state is TaskState.BLOCKED:
+        if failure_class in (FailureClass.INFRASTRUCTURE, FailureClass.ENVIRONMENT):
+            return "Stopped — something outside the code is missing (e.g. a service or a decision)."
+        return "Stopped — something outside the code is missing (e.g. a service or a decision)."
+
+    if state is TaskState.NEEDS_HUMAN:
+        if gates_text:
+            return f"Needs a decision from a person: unresolved on {gates_text}."
+        return "Needs a decision from a person."
+
+    return _PLAIN_STATE_TEXT.get(state, "Unrecognized state.")
+
+
 def progress(states: Iterable[TaskState]) -> Progress:
     """design.md §3 — ledger-only, stated as a count, never a bare percentage."""
     seen = list(states)

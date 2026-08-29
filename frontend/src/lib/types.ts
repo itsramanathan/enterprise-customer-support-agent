@@ -248,3 +248,42 @@ export interface PaginatedSources {
   sources: KnowledgeSource[];
   total?: number;
 }
+
+// --- File product journey (docs/specs/phase2-contracts.md §17, TASK-0013) -----------------
+// Field names mirror the wire shapes in §17.1/§12.7 exactly (`preview_source_version`,
+// `agent_storage`, `workspace_storage` in src/enterprise_support_agent/api/routes/
+// knowledge.py and v1.py) — do not rename or restructure.
+
+// §17.1: the response of GET .../sources/{sid}/preview?which=latest|active. `text` is capped
+// at KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS; `char_count` is the length of the FULL stored text;
+// `truncated` is `char_count > <that cap>`.
+export interface SourceVersionPreview {
+  which: "latest" | "active";
+  version: number;
+  version_id: string;
+  text: string;
+  truncated: boolean;
+  char_count: number;
+}
+
+// §12.7 agent scope: GET .../knowledge/storage — this agent, finalized rows only.
+export interface AgentStorageSummary {
+  finalized_bytes: number;
+  version_count: number;
+}
+
+// §12.7 workspace scope's `by_agent` entries.
+export interface WorkspaceAgentStorage {
+  agent_id: string;
+  finalized_bytes: number;
+  version_count: number;
+}
+
+// §12.7 workspace scope: GET /api/v1/workspaces/{ws}/storage. `used_bytes` includes live
+// reservations (labelled separately from `finalized_bytes`, "stored files" in the UI).
+export interface WorkspaceStorageSummary {
+  used_bytes: number;
+  quota_bytes: number;
+  finalized_bytes: number;
+  by_agent: WorkspaceAgentStorage[];
+}

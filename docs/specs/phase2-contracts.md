@@ -1441,3 +1441,115 @@ cross-domain sitemap entries being dropped (api). TASK-0014 renders nothing,
 so the adversarial trio's role-variant journey and keyboard-path rows are
 recorded `deferred` to TASK-0016's corpus-management UI — not skipped, and
 never counted as proof.
+## 17. Amendment (2026-08-29, TASK-0013): file product journey
+
+*Plan mapping: `docs/phase2-remaining-plan.md` rev 2 §5 labels this
+amendment "§11" by its own numbering; the contracts file's next-free-number
+rule wins, and §14–§16 are reserved for TASK-0014/0015/0016, so this one is
+**§17**. **No migration — TASK-0013 adds no columns and no tables; `0010`
+stays head.** Nothing in §1–§13 is edited; every change below is additive.*
+
+**Scope.** The file journey a person actually walks: upload a file, see
+what the system made of it, read the text before and after it goes live,
+download the original, and see what it costs. Backend adds exactly one
+route (17.1). The rest is UI over surfaces §12 and §13 already froze, plus
+one same-origin relay on the frontend (17.3) that adds no backend surface.
+
+### 17.1 Version preview route
+
+    GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/preview
+        ?which=latest|active                                        viewer+
+
+    200 -> {which: "latest"|"active", version: int, version_id: str,
+            text: str, truncated: bool, char_count: int}
+
+`text` is the chosen version's extracted text truncated to
+`KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS`; `char_count` is the length of the
+**full** stored text; `truncated` is `char_count > KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS`.
+§6's "content is NOT echoed in lists; GET /sources/{sid} includes content
+of latest_version only" stands — this route is that rule's narrow, capped
+exception, and the only place the **active** version's text is readable.
+
+| Case | Response |
+|---|---|
+| `which=active`, `active_version_id IS NULL` | 409 `conflict` — "This source has no active version yet." |
+| `which=latest`, no version rows | 409 `conflict` — "This source has no versions yet." |
+| `which` omitted, or any value but `latest`/`active` | 422 `validation_error`, loc `("query", "which")` |
+| source/agent not in this workspace | 404 `not_found` |
+| non-member | 404 `not_found`, byte-identical to an unknown workspace (I2) |
+| no session | 401 `unauthenticated` |
+| version's `scan_status = 'flagged'` | **200** — see below |
+| file version still `content = ''` | **200** with `text: ""`, `char_count: 0` |
+
+Two of those are deliberate non-refusals. **Flagged does not refuse
+here:** §13.6 scopes its refusal to `GET .../versions/{vid}/download`
+(raw bytes), and §13.5 leaves a flagged active version active and
+serving; a preview is neither a byte download nor a deactivation. **An
+unparsed file version is not an error:** `content = ''` is §12.3 step 5's
+identity at upload time, so an empty preview is the truthful answer the
+UI renders as "not parsed yet" — never a fallback to another version.
+
+The route is a pure read: no audit event (like `retrieval-preview` and
+the §12.7 storage routes), no `BlobStore` (INV-KNOW-0005 — the text comes
+from `knowledge_source_versions.content`, never from the raw bytes), and
+no repository Protocol method (it composes `get_source`,
+`get_source_version` and `list_source_versions`).
+
+**New Setting.** `KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS`, positive int,
+default **2000**, and `<= KNOWLEDGE_MAX_CONTENT_CHARS` (Settings refuses
+otherwise, fail-closed, the same shape as `KNOWLEDGE_PARSE_MAX_CHARS` in
+§13.7). Per §12.8/§13.7 the default lives in `api/config.py`'s docstring
+and `.env.example` and never as a literal at the call site;
+`tests/api/test_config_defaults_drift.py` pins all three copies.
+
+### 17.2 Latest vs active — the labelling rule
+
+A source can hold two versions a reader cares about at once, and they are
+not interchangeable. The UI labels them **"Latest (not yet live)"** and
+**"Active (what the agent uses)"** and **never shows one as the other**.
+
+`which=active` resolves from `knowledge_sources.active_version_id` alone
+— never "the newest row whose `status` is `active`", and **with no
+fallback to latest** when the pointer is unset. An absent pointer is
+17.1's 409, not a substitution. This is EXP-0010's serving-pointer class:
+a fallback here would render a staged draft under the label "what the
+agent uses", which is precisely the lie this rule exists to forbid.
+
+### 17.3 Same-origin download relay (frontend only)
+
+The browser reaches §12.5's download through **`/api/knowledge/download`
+on the frontend origin**, which forwards the session cookie and streams
+the backend response with `Content-Type`, `Content-Length`,
+`Content-Disposition` and `X-Content-Type-Options` relayed verbatim.
+
+This exists because the session cookie is set on the frontend origin
+(`frontend/src/app/api/session/route.ts`) and `API_BASE_URL` is a
+different origin that is not even resolvable from the browser under
+compose — a direct `<a href>` to the backend would arrive with no cookie.
+
+The relay **changes no backend surface and adds no authorization
+decision**: §12.5's route remains the single place where role, tenancy
+and §13.6's flagged refusal are decided; the relay only carries the
+credential and the bytes.
+
+### 17.4 Storage surfaces get UI
+
+§12.7's two summaries are unchanged on the wire and now rendered:
+
+- **agent scope** (`GET .../knowledge/storage`, viewer+) as a storage bar
+  on **Build › Data sources** — that is where files and quota refusals
+  live; `agents/[agentId]/page.tsx` is a bare `redirect()` and renders
+  nothing;
+- **workspace scope** (`GET /api/v1/workspaces/{ws}/storage`, admin+) on a
+  new page route **`/agents/{id}/settings/storage`**.
+
+Being a new data-rendering `page.tsx`, the latter owes
+`tests/invariants/test_page_routes_have_browser_coverage.py` a Playwright
+`page.goto`, and INV-QA-0001 owes browser-level coverage to every surface
+in 17.1–17.4 — including 17.1's route, which reaches the browser only
+through the version-preview component.
+
+Error text stays authored in the backend (TASK-0008:
+`adapters/knowledge/errors.py::USER_MESSAGES` plus "Support code: <request
+id>"); the UI renders `job.error` / `ApiError.message` verbatim and uses
+`job.failure_kind` for tone and badge only.

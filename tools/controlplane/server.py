@@ -25,6 +25,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from tools.controlplane import gitview, ledger, snapshot as snapshot_mod
 from tools.controlplane.__main__ import _encode
+from tools.controlplane.derive import plain_reason
 from tools.controlplane.model import Factory, Task, Unavailable
 
 CSS = """
@@ -50,6 +51,13 @@ tr:hover td{background:#10151c}
 .badge{display:inline-block;padding:0 .4rem;border-radius:3px;font-size:.72rem;font-weight:700;border:1px solid currentColor}
 footer{border-top:1px solid #21262d;margin-top:2rem;padding:1rem 1.5rem;color:#8b949e}
 footer ul{margin:.3rem 0 0 0;padding-left:1.1rem}
+.plain{color:#8b949e}
+.small{font-size:.78rem;color:#7d8590}
+details.legend{border:1px solid #21262d;background:#0d1117;padding:.5rem .85rem;margin:.5rem 0 1rem 0}
+details.legend summary{cursor:pointer;color:#e6edf3;font-weight:700}
+details.legend dl{margin:.6rem 0 0 0}
+details.legend dt{font-weight:700;color:#e6edf3;margin-top:.4rem}
+details.legend dd{margin:0 0 0 1rem;color:#8b949e}
 """.strip()
 
 _STATE_COLOR = {
@@ -144,7 +152,72 @@ def _find_task(factory: Factory, task_id: str) -> tuple[Any, Task]:
     raise HTTPException(status_code=404, detail=f"no such task: {task_id}")
 
 
+def _plain_for_task(task: Task) -> str:
+    failure_class = task.failure.failure_class if task.failure is not None else None
+    return plain_reason(
+        task.status_derived,
+        failure_class,
+        task.offending_path,
+        task.affected_gates,
+    )
+
+
+_GATE_PLAIN: dict[str, str] = {
+    "developer_loop": "automated tests + type checks",
+    "agentic_loop": "independent code review by another agent",
+    "browser_qa": "real browser run of the user journey",
+}
+
+_LEGEND = """
+<details class="legend">
+  <summary>What does this mean?</summary>
+  <div>Column headings: <b>claim</b> = what the record says. <b>derived</b> = what
+  the panel worked out from git and the checks. <b>verified sha</b> = the code
+  version that passed all checks.</div>
+  <dl>
+    <dt>PLANNED</dt><dd>Written down, not started.</dd>
+    <dt>READY</dt><dd>Ready to start.</dd>
+    <dt>RUNNING / WAITING</dt><dd>Being worked on; no checks run yet.</dd>
+    <dt>VERIFYING</dt><dd>Checks are running.</dd>
+    <dt>AUDITING</dt><dd>A reviewer is looking at it.</dd>
+    <dt>VERIFIED</dt><dd>All checks passed on the current code.</dd>
+    <dt>STALE</dt><dd>Checks passed earlier, but files changed afterwards, so
+    the checks must run again before we trust it.</dd>
+    <dt>SHIPPED</dt><dd>Checked and merged to the main branch.</dd>
+    <dt>FAILED</dt><dd>A check failed.</dd>
+    <dt>BLOCKED</dt><dd>Stopped — something outside the code is missing (e.g.
+    a service or a decision).</dd>
+    <dt>NEEDS_HUMAN</dt><dd>Needs a decision from a person.</dd>
+    <dt>ABANDONED</dt><dd>Dropped on purpose.</dd>
+  </dl>
+</details>
+""".strip()
+
+
 # --- pages ----------------------------------------------------------------
+
+
+def _attention_strip(factory: Factory) -> str:
+    lines: list[str] = []
+    for project in factory.projects:
+        subtasks_by_key = {
+            f"{t.task_id}.{s.subtask_id}": s for t in project.tasks for s in t.subtasks
+        }
+        for item in project.attention:
+            needs = fmt(item.decision_required)
+            sub = subtasks_by_key.get(fmt(item.task_id))
+            plain = sub.blocking_reason_plain if sub is not None else None
+            if isinstance(plain, str):
+                needs_html = f'{esc(plain)} <span class="small">({esc(needs)})</span>'
+            else:
+                needs_html = esc(needs)
+            lines.append(
+                f'<div>{esc(fmt(item.task_id))} — {esc(item.what_happened)} '
+                f'— <b>needs:</b> {needs_html}</div>'
+            )
+    if not lines:
+        return '<div class="box">nothing needs attention</div>'
+    return '<div class="box">' + "".join(lines) + "</div>"
 
 
 def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
@@ -164,24 +237,47 @@ def render_index(factory: Factory, *, cache: "_SnapshotCache") -> str:
         for k, v in counters.items()
     )
 
+    def _subtasks_cell(t: Task) -> str:
+        if not t.subtasks:
+            return "-"
+        done = sum(1 for s in t.subtasks if s.status_claim == "done")
+        total = len(t.subtasks)
+        blocked = sum(1 for s in t.subtasks if s.status_claim in ("blocked", "failed"))
+        text = f"{done}/{total}"
+        if blocked:
+            text += f" &#x26A0; {blocked} blocked/failed"
+        return text
+
     rows = [
         [
             f'<a href="/t/{esc(t.task_id)}">{esc(t.task_id)}</a>',
             esc(fmt(t.title)),
             cell(t.status_claim),
             badge(t.status_derived),
+            f'<span class="plain">{esc(_plain_for_task(t))}</span>',
             cell(t.verified_commit),
             cell(t.last_activity),
             cell(t.blocking_reason),
+            cell(t.source_worktree),
+            cell(t.branch),
+            _subtasks_cell(t),
         ]
         for _p, t in all_tasks
     ]
     ledger_table = table(
-        ["id", "title", "claim", "derived", "verified sha", "last activity", "blocking reason"],
+        [
+            "id", "title", "claim", "derived", "in plain words", "verified sha",
+            "last activity", "blocking reason", "worktree", "branch", "subtasks",
+        ],
         rows,
     )
 
     body = f"""
+{_LEGEND}
+
+<h1>Attention</h1>
+{_attention_strip(factory)}
+
 <h1>Task ledger</h1>
 <div class="counters">{counter_html}</div>
 {ledger_table}
@@ -198,10 +294,11 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
             esc(g.name) + ("" if g.required else ' <span class="unavail">(not required)</span>'),
             cell(g.status_claim if g.status_claim is not None else "unavailable (no status recorded)"),
             "FRESH" if g.fresh is True else "STALE" if g.fresh is False else "unavailable",
+            f'<span class="plain">{esc(_GATE_PLAIN.get(g.name, "(no plain description)"))}</span>',
         ]
         for g in task.gates
     ]
-    gates_table = table(["gate", "claim", "observed freshness"], gate_rows)
+    gates_table = table(["gate", "claim", "observed freshness", "in plain words"], gate_rows)
 
     events = [e for e in project.events if e.task_id == task_id][-25:]
     event_rows = [
@@ -214,11 +311,45 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
         verification.status, "#7d8590"
     )
 
+    def _title_cell(s: Any) -> str:
+        title = cell(s.title)
+        if isinstance(s.summary_plain, str):
+            return f'{title} <span class="plain">— {esc(s.summary_plain)}</span>'
+        return title
+
+    def _blocking_cell(s: Any) -> str:
+        reason = cell(s.blocking_reason)
+        if isinstance(s.blocking_reason_plain, str):
+            return f'{esc(s.blocking_reason_plain)} <span class="small">({reason})</span>'
+        return reason
+
+    subtask_rows = [
+        [
+            esc(s.subtask_id),
+            _title_cell(s),
+            f"{cell(s.agent)} / {cell(s.model)}",
+            cell(s.status_claim),
+            str(len(s.commits)),
+            cell(s.last_commit_at),
+            fmt(s.within_owned_paths) if not isinstance(s.within_owned_paths, bool) else (
+                "yes" if s.within_owned_paths else f"no ({', '.join(s.offending_paths)})"
+            ),
+            _blocking_cell(s),
+        ]
+        for s in task.subtasks
+    ]
+    subtasks_table = table(
+        ["id", "title", "agent/model", "claim status", "commits", "last commit",
+         "within owned paths", "blocking reason"],
+        subtask_rows,
+    )
+
     body = f"""
 <h1>{esc(task.task_id)} — {esc(fmt(task.title))}</h1>
 <div class="box">
   <div>claim {cell(task.status_claim)} — derived {badge(task.status_derived)}</div>
   <div>{esc(task.derived_reason)}</div>
+  <div>worktree: {cell(task.source_worktree)} — branch: {cell(task.branch)}</div>
 </div>
 
 <h2>Verification</h2>
@@ -227,10 +358,14 @@ def render_task(factory: Factory, task_id: str, *, cache: "_SnapshotCache") -> s
   <div>current HEAD: {cell(verification.current_head)}</div>
   <div>verified sha: {cell(verification.verified_sha)}</div>
   <div>reason: {esc(verification.reason)}</div>
+  <div class="plain">in plain words: {esc(_plain_for_task(task))}</div>
 </div>
 
 <h2>Gates (claim / observed)</h2>
 {gates_table}
+
+<h2>Subtasks</h2>
+{subtasks_table}
 
 <h2>Recent events</h2>
 {events_table}
@@ -248,8 +383,12 @@ class _SnapshotCache:
     A background daemon thread also polls every `watch_interval` seconds
     (`watch_interval <= 0` disables it): the key is (git HEAD sha of
     `factory_root`, the max mtime of any file under `.harness/`, skipping
-    `.harness/evidence`). When the key changes since the last build, the
-    snapshot is rebuilt and swapped in under `_lock`. `check_for_changes()`
+    `.harness/evidence`, plus — for every `worktrees:` entry listed under any
+    project in `.harness/factory.yaml` (see `ledger.ProjectConfig.worktrees`)
+    that exists on disk — that worktree's own HEAD sha and its own
+    `.harness/` max mtime, same evidence-skip rule; a worktree missing on
+    disk is skipped silently). When the key changes since the last build,
+    the snapshot is rebuilt and swapped in under `_lock`. `check_for_changes()`
     is that same check exposed as a plain method — tests call it directly
     rather than depending on the thread's timing — and is guarded against
     concurrent rebuilds by `_rebuild_lock` (a non-blocking acquire, so a
@@ -263,7 +402,7 @@ class _SnapshotCache:
         self._lock = threading.Lock()
         self._rebuild_lock = threading.Lock()
         self._factory: Factory | None = None
-        self._key: tuple[str | None, float] | None = None
+        self._key: tuple[str | None, float, tuple[tuple[str | None, float], ...]] | None = None
         self._rebuilding = False
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -285,11 +424,22 @@ class _SnapshotCache:
             assert self._factory is not None
             return self._factory
 
-    def _compute_key(self) -> tuple[str | None, float]:
-        return self.current_head_sha(), self._harness_max_mtime()
+    def _compute_key(self) -> tuple[str | None, float, tuple[tuple[str | None, float], ...]]:
+        worktree_keys: list[tuple[str | None, float]] = []
+        for project in self.config.projects:
+            for wt in project.worktrees:
+                if not wt.path.exists():
+                    continue
+                worktree_keys.append(
+                    (gitview.current_head(wt.path), self._harness_max_mtime(wt.path / ".harness"))
+                )
+        return (
+            self.current_head_sha(),
+            self._harness_max_mtime(self.factory_root / ".harness"),
+            tuple(worktree_keys),
+        )
 
-    def _harness_max_mtime(self) -> float:
-        root = self.factory_root / ".harness"
+    def _harness_max_mtime(self, root: Path) -> float:
         if not root.exists():
             return 0.0
         max_mtime = 0.0

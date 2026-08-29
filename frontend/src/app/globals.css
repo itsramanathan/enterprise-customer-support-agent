@@ -741,6 +741,16 @@ a.agent-card:focus-visible {
   font-weight: 600;
 }
 
+.sources-board__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sources-board__storage {
+  margin-bottom: 4px;
+}
+
 .sources-board__header button {
   font-family: system-ui, sans-serif;
   border-radius: var(--radius);
@@ -891,6 +901,261 @@ a.agent-card:focus-visible {
 .source-card__actions button:focus-visible {
   outline: 2px solid var(--accent-600);
   outline-offset: 2px;
+}
+
+/* --- File source row (TASK-0013) --- */
+
+.file-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+}
+
+.file-row__name {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.file-row__meta {
+  color: var(--ink-500);
+}
+
+.file-row__blob-state {
+  color: var(--ink-300);
+  font-size: 0.8rem;
+  border: 1px solid var(--paper-200);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.file-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scan-badge {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+.scan-badge--pending {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.scan-badge--clean {
+  background: var(--ok-500);
+  color: var(--paper-0);
+}
+
+.scan-badge--flagged {
+  background: var(--danger-100);
+  color: var(--danger-500);
+}
+
+.scan-badge--skipped {
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+/* --- Source filters (TASK-0013) --- */
+
+.source-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+}
+
+.source-filters__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-500);
+}
+
+.source-filters__field select {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  background: var(--paper-0);
+}
+
+.source-filters__field select:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* --- Version preview (TASK-0013 §17.1/§17.2) --- */
+
+.version-preview-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.version-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.version-preview__toggle {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 0.8rem;
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.version-preview__toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.version-preview__toggle:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.version-preview__body {
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 12px;
+  background: var(--paper-100);
+}
+
+.version-preview__heading {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.version-preview__text {
+  margin-top: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  color: var(--ink-700);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.version-preview__truncated {
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: var(--ink-500);
+}
+
+.version-preview__error {
+  color: var(--danger-500);
+  font-size: 0.8rem;
+}
+
+/* --- Upload control (TASK-0013.3 mounts <UploadControl> into .upload-control*; classes
+   landed here so .3 never touches this file) --- */
+
+.upload-control {
+  border: 1px dashed var(--ink-700);
+  border-radius: var(--radius);
+  padding: 16px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+  background: var(--paper-0);
+  cursor: pointer;
+}
+
+.upload-control--dragover {
+  border-color: var(--accent-600);
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.upload-control:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.upload-control:has(:focus-visible) {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.upload-control__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.upload-control__error {
+  color: var(--danger-500);
+  font-size: 0.8rem;
+  margin-top: 6px;
+}
+
+/* --- Storage bar / card (TASK-0013.4 mounts <StorageBar> / the settings storage card;
+   classes landed here so .4 never touches this file) --- */
+
+.storage-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.storage-bar__track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--paper-200);
+  overflow: hidden;
+}
+
+.storage-bar__fill {
+  height: 100%;
+  background: var(--accent-600);
+}
+
+.storage-card {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storage-card__row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.storage-card__row strong {
+  color: var(--ink-900);
 }
 
 /* --- Source form (add/edit) --- */
@@ -1133,6 +1398,15 @@ a.agent-card:focus-visible {
   .sources-board__header {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .sources-board__header-actions {
+    flex-wrap: wrap;
+  }
+
+  .source-filters {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .source-card__header {

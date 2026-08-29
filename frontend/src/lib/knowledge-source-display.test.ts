@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   activeVersionIndicator,
+  describeBlobState,
   describeFileSource,
   describeJobStatus,
   describeScan,
   describeSourceStatus,
+  describeSourceType,
+  describeVersionRole,
+  formatBytes,
   isJobTerminal,
   needsTraining,
+  scanBadge,
   shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "./knowledge-source-display";
-import { FileSourceSummary, IngestionJob, KnowledgeSource, ScanStatus } from "./types";
+import { BlobState, FileSourceSummary, IngestionJob, KnowledgeSource, ScanStatus } from "./types";
 
 function makeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
   return {
@@ -54,6 +59,18 @@ describe("describeSourceStatus", () => {
     expect(describeSourceStatus("active")).toEqual({ label: "Active", tone: "success" });
     expect(describeSourceStatus("failed")).toEqual({ label: "Failed", tone: "danger" });
     expect(describeSourceStatus("disabled")).toEqual({ label: "Disabled", tone: "neutral" });
+  });
+});
+
+// TASK-0013: SourceCard's type badge predated "file" (TASK-0011 §12.1) and used a two-way
+// ternary that mislabelled a file source as "Q&A" — caught by opening the page in a browser
+// with an uploaded file source (EXP-0002). Pinned here so a future source_type addition fails
+// this test instead of silently mislabelling again.
+describe("describeSourceType", () => {
+  it("labels each source_type distinctly", () => {
+    expect(describeSourceType("text")).toBe("Text");
+    expect(describeSourceType("qa")).toBe("Q&A");
+    expect(describeSourceType("file")).toBe("File");
   });
 });
 
@@ -338,5 +355,71 @@ describe("describeScan", () => {
         describeScan(makeFile({ scan_status: status, scan_engine: "clamav", scan_signature_version: "1.2.3" })),
       ).toBe(`${STATUS_WORD[status]} · clamav (signatures 1.2.3)`);
     }
+  });
+});
+
+// TASK-0013 §17.2: the labelling rule — a source can hold two versions a reader cares about at
+// once, and they are not interchangeable. This is the single source of truth for the exact
+// wording; VersionPreview renders it verbatim and never invents its own heading text.
+describe("describeVersionRole", () => {
+  it('labels "latest" as "Latest (not yet live)"', () => {
+    expect(describeVersionRole("latest")).toBe("Latest (not yet live)");
+  });
+
+  it('labels "active" as "Active (what the agent uses)"', () => {
+    expect(describeVersionRole("active")).toBe("Active (what the agent uses)");
+  });
+});
+
+// TASK-0013: an explicit Record<ScanStatus, {label, tone}> lookup (the pattern at :19-29),
+// so a future scan_status addition fails a lookup instead of silently rendering an unreviewed
+// raw enum value (the same rule BLOB_STATE_WORD documents above).
+describe("scanBadge", () => {
+  it("maps each of pending|clean|flagged|skipped to a distinct label and tone", () => {
+    const statuses: ScanStatus[] = ["pending", "clean", "flagged", "skipped"];
+    const results = statuses.map((status) => scanBadge(status));
+    const labels = new Set(results.map((r) => r.label));
+    const tones = new Set(results.map((r) => r.tone));
+    expect(labels.size).toBe(4);
+    // Tones may reuse the shared StatusTone vocabulary, but not collapse every status to one
+    // tone (that would make the badge visually meaningless).
+    expect(tones.size).toBeGreaterThan(1);
+  });
+
+  it('"flagged" has a danger tone', () => {
+    expect(scanBadge("flagged").tone).toBe("danger");
+  });
+});
+
+// TASK-0013: formatByteSize (:118) is currently private — .4's storage bar needs the same
+// 1024-based formatting this module already pins for describeFileSource, so it is exported
+// under the name `formatBytes` rather than duplicated.
+// Review fix (post-0013.2): FileSourceRow.tsx rendered raw `file.blob_state` verbatim instead
+// of going through a lookup, unlike every other enum this module renders (STATUS_DISPLAY,
+// SCAN_BADGE, SOURCE_TYPE_WORD). Same rule: a future blob_state addition fails a lookup
+// instead of silently rendering an unreviewed raw enum value.
+describe("describeBlobState", () => {
+  it("pins the word for each blob_state", () => {
+    const cases: Record<BlobState, string> = {
+      reserved: "reserved",
+      written: "written",
+      finalized: "finalized",
+      orphaned: "orphaned",
+      deleted: "deleted",
+    };
+    for (const [state, word] of Object.entries(cases) as [BlobState, string][]) {
+      expect(describeBlobState(state)).toBe(word);
+    }
+  });
+});
+
+describe("formatBytes", () => {
+  it("is exported and still 1024-based for the existing boundary cases", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1024)).toBe("1.0 KB");
+    expect(formatBytes(1_536)).toBe("1.5 KB");
+    expect(formatBytes(1_048_576)).toBe("1.0 MB");
+    expect(formatBytes(1_073_741_824)).toBe("1.0 GB");
   });
 });
