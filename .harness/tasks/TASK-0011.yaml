@@ -215,6 +215,38 @@ commits:
 - 3e6b1e2
 - 5272717
 - 7f17960
+# Group (c) — filenames policy, streaming multipart parser, upload/download/
+# storage routes, train-on-file 409, begin_download (FOR SHARE + audit),
+# python-multipart dependency, blob store on app state. Fable review
+# 2026-08-29: REDs a07ba1c/0b03532/f9b1760 proven red at parent in worktrees
+# (PYTHONPATH=<worktree>/src; 3 collection errors / 2 failed / 2 failed
+# unexpected kwarg). Diff: no request.form()/UploadFile/.body(); FOR SHARE +
+# knowledge_source.download in one transaction; attachment + filename* +
+# nosniff from one builder; the only numeric literal is a documented
+# non-file-field bound (4096), not a product limit. Live compose: rebuilt
+# image, real multipart upload -> download byte-identical. Two suite-wide
+# defects surfaced and were fixed at the class: (1) session cookies pinned
+# at NOW=2026-08-22 expired against wall-clock verification when the 7-day
+# TTL crossed 2026-08-29T00:00Z — I first misattributed this to the group's
+# GREEN; fixed by a shared app clock seam (create_app(now=), c35c2a2, with a
+# regression test that advances the clock past the TTL); (2) reconciler
+# fixtures backdated created_at and the live compose reconciler swept them —
+# fixed by an explicit `now` on the reconciler/repository/run_once
+# (7ce34e6, f9b1760/38e24b6; grep backdate in tests/api is empty).
+# 0e5c340 was the implementer's first (date-dropping) fix, superseded by
+# c35c2a2. Final at 38e24b6 with a clean tree: 1243 passed, infra 83 (x4
+# after one unnamed single failure while nothing else touched the DB — the
+# queue-agnostic one-open-reconcile index vs the live scheduler's row is the
+# suspected class; fixed in group (d)), mypy clean (253 files).
+- a07ba1c
+- b0cc873
+- 0b03532
+- 122eb36
+- 0e5c340
+- c35c2a2
+- 7ce34e6
+- f9b1760
+- 38e24b6
 pr:
 learned: []
 created_at: "2026-08-28T22:05:00Z"

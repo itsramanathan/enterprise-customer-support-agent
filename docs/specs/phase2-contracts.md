@@ -560,8 +560,13 @@ TASK-0013. Nothing in §1–§11 is edited; every change below is additive.
     ingestion_jobs
       kind CHECK widens to ('train','source_sync','agent_sync','blob_reconcile')
       source_id becomes NULLABLE with CHECK (kind = 'blob_reconcile' OR source_id IS NOT NULL)
-      partial unique index ux_ingestion_jobs_one_open_reconcile ON ((kind))
+      partial unique index ux_ingestion_jobs_one_open_reconcile ON (kind, queue)
         WHERE kind = 'blob_reconcile' AND status IN ('queued','running')
+        -- in-task revision 2026-08-29: was ON ((kind)) alone; at most one open
+        -- reconcile row PER QUEUE, so a per-test queue (§11.1) owns its own
+        -- partition and the live scheduler's row on the deployed queue cannot
+        -- collide with it (EXP-0012). 0009 is edited in place (downgrade →
+        -- edit → upgrade; MANIFEST re-pinned) exactly as 0008 was in TASK-0010.
 
 - **Immutability trigger extended.** `0006`'s trigger function enumerates
   columns explicitly; `0009` replaces it so `file_name`, `mime_type`,
