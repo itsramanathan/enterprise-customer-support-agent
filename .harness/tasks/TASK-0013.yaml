@@ -1,12 +1,19 @@
 id: TASK-0013
 phase: 2
-title: "File product journey — upload → train → latest-vs-active preview → storage UI, headed, accessible"
+title: File product journey — upload → train → latest-vs-active preview → storage UI, 
+  headed, accessible
 status: in-progress
-user_outcome: "An editor uploads a file (drag/drop or picker, keyboard operable) as a knowledge source or a new version of one, sees it as a row with name/size/type/scan badge and a latest-vs-active version indicator, previews either version without confusing which is live, downloads it, and sees the agent's storage bar; an admin sees the workspace Settings › Storage card. Errors are translated. Proven headed at 1280 and 390 with screenshots."
+user_outcome: An editor uploads a file (drag/drop or picker, keyboard operable) as a 
+  knowledge source or a new version of one, sees it as a row with name/size/type/scan 
+  badge and a latest-vs-active version indicator, previews either version without 
+  confusing which is live, downloads it, and sees the agent's storage bar; an admin sees
+  the workspace Settings › Storage card. Errors are translated. Proven headed at 1280 
+  and 390 with screenshots.
 contracts_touched:
-- "docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy, summaries) — consumed"
-- "docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — consumed"
-- "docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)"
+- docs/specs/phase2-contracts.md §12 (upload/download/storage routes, filename policy, 
+  summaries) — consumed
+- docs/specs/phase2-contracts.md §13 (scan status, flagged download refusal) — consumed
+- 'docs/specs/phase2-contracts.md §17-preview (new dated amendment: GET /sources/{sid}/preview?which=latest|active)'
 predicted_files:
 - src/enterprise_support_agent/api/routes/knowledge.py
 - src/enterprise_support_agent/api/config.py
@@ -47,9 +54,10 @@ predicted_files:
 - e2e/tests/knowledge-file-journey-a11y.spec.ts
 - docs/releases/phase2-slice1-release-notes.md
 risk: TASK-0013.risk.yaml
-retrieval: null
+retrieval:
 worktree: ../wt/TASK-0013
-agent: "fable-5 orchestrator (session 011ysyjm); subtask agents per TASK-0013.subtasks.yaml"
+agent: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+  TASK-0013.subtasks.yaml
 gates:
   developer_loop:
     status: pending
@@ -58,5 +66,5 @@ gates:
   browser_qa:
     status: pending
 commits: []
-created_at: "2026-08-29T15:40:00+00:00"
-updated_at: "2026-08-29T15:40:00+00:00"
+created_at: '2026-08-29T15:40:00+00:00'
+updated_at: '2026-08-29T15:40:00+00:00'
