@@ -108,7 +108,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a non-member gets a 404 indistinguishable from a workspace that does not 
       exist, on every workspace-scoped route at HEAD including the preview route — 
       non-membership never leaks existence
@@ -117,7 +117,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a viewer sees the file rows and the preview but no upload control and no 
       download link — read access with no write affordance rendered at all
     proof: e2e/tests/knowledge-file-journey.spec.ts::a viewer sees file rows and the 
@@ -125,7 +125,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a raw-API-caller sending a non-UUID source id to the same-origin download 
       relay is refused 400 by the relay before the backend fetch is ever made — the 
       caller cannot reach the backend with an id the UI never constructs
@@ -134,7 +134,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: 'the preview panel labels the two versions Latest (not yet live) and Active (what
       the agent uses) and never swaps them: a latest version is never shown as active, and
       an active version is never shown as latest'
@@ -144,7 +144,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: an editor uploads a file through the drag-and-drop control and the row shows 
       its name, size, type and a scan badge
     proof: e2e/tests/knowledge-file-journey.spec.ts::editor uploads a file through the 
@@ -152,7 +152,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: an editor downloads a version through the same-origin link and gets the 
       stored filename back
     proof: e2e/tests/knowledge-file-journey.spec.ts::an editor downloads a version 
@@ -160,7 +160,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: the storage bar on data sources and the Settings > Storage card both render 
       for an admin, and Settings > Storage is reachable from the tab strip
     proof: e2e/tests/knowledge-file-journey.spec.ts::the storage bar on data sources and
@@ -169,7 +169,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: type and status filters narrow the source list to file sources and to a 
       chosen scan status
     proof: e2e/tests/knowledge-file-journey.spec.ts::type and status filters narrow the 
@@ -177,7 +177,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: data sources and Settings > Storage render without horizontal overflow at 
       1280 and at 390
     proof: e2e/tests/knowledge-file-journey.spec.ts::data sources and Settings > Storage
@@ -185,7 +185,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: an upload failure is announced in a live region carrying the backend's 
       message and support code verbatim — no client-authored error text is ever rendered
     proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::an upload failure is announced
@@ -193,7 +193,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: the upload control is reachable by Tab, activates with Enter, and shows a 
       visible focus ring — the keyboard path to a production-impacting upload is proven,
       not assumed
@@ -202,7 +202,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: Tab reaches the upload label and its computed outline shows a visible focus 
       ring
     proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::Tab reaches the upload label 
@@ -210,28 +210,28 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: every filter select and the upload input has an accessible name
     proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::every filter select and the 
       upload input has an accessible name
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: 'the scan badge is not colour-only: its text states the scan status'
     proof: 'e2e/tests/knowledge-file-journey-a11y.spec.ts::the scan badge is not colour-only:
       its text states the scan status'
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a path-traversal payload in an id is rejected by the shared UUID validation 
       both the upload and the download relay use before either builds a backend URL
     proof: frontend/src/lib/knowledge-upload.test.ts::rejects a path-traversal payload
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: the client refuses a zero-byte file before any upload request is made, so an 
       empty file never becomes a stored version
     proof: frontend/src/lib/knowledge-upload.test.ts::rejects a zero-byte file with 
@@ -239,7 +239,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: the latest-version label is the fixed string 'Latest (not yet live)', 
       authored in one place so the panel and the row can never disagree about which 
       version is live
@@ -248,7 +248,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a stale scan filter never survives a type change away from file, so the list 
       can never show a scan filter that no longer applies
     proof: frontend/src/lib/knowledge-file-filters.test.ts::a stale scan filter never 
@@ -256,7 +256,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: the storage figures never emit NaN or a negative byte figure for a non-finite
       or negative input — an unavailable quota reads as unavailable, never as a number
     proof: frontend/src/lib/storage-display.test.ts::never emits NaN or a negative byte 
@@ -264,7 +264,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS is the contract's env var name and its 
       default is pinned against .env.example and the docstring, so the preview cap 
       cannot drift silently
@@ -273,7 +273,7 @@ surfaces:
     kind: static
     disposition: blocking
     required_by: production
-    verified_sha: 891bd2950e996ae9e071b99b9055b36fa2d8948c
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: 'at the API, which=active resolves from active_version_id with no fallback: the
       active version is returned, not the latest, so a latest version is never shown as active
       and an active version is never shown as latest'
@@ -297,8 +297,23 @@ surfaces:
         precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
         (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
         which is a code commit and therefore outside this ledger-only endgame step. Recorded
-        here, unlaundered, and reported to the orchestrator."
+        here, unlaundered, and reported to the orchestrator. RESOLVED 2026-08-29 by the TASK-0013
+        endgame: the identical behaviour is re-proposed verbatim on the clean file tests/api/test_knowledge_source_preview_proofs.py
+        (a single commit, so it carries no in-task amendment at all), with RED proven at the
+        task's own RED parent 109ad9a in a scratchpad worktree (6 failed). This row is retained
+        unlaundered as the record of why the re-proposal was needed; the blocking row immediately
+        below it is what is actually proven at HEAD."
     verified_sha:
+  - claim: 'at the API, which=active resolves from active_version_id with no fallback: the
+      active version is returned, not the latest, so a latest version is never shown as active
+      and an active version is never shown as latest (re-proposed 2026-08-29 after the TASK-0013
+      endgame clean-file fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_knowledge_source_preview_proofs.py::test_preview_active_returns_the_active_version_not_the_latest
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: an unparsed version previews as empty text rather than an error, and is never
       previewed as parsed text belonging to another version
     proof: 
@@ -321,8 +336,22 @@ surfaces:
         precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
         (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
         which is a code commit and therefore outside this ledger-only endgame step. Recorded
-        here, unlaundered, and reported to the orchestrator."
+        here, unlaundered, and reported to the orchestrator. RESOLVED 2026-08-29 by the TASK-0013
+        endgame: the identical behaviour is re-proposed verbatim on the clean file tests/api/test_knowledge_source_preview_proofs.py
+        (a single commit, so it carries no in-task amendment at all), with RED proven at the
+        task's own RED parent 109ad9a in a scratchpad worktree (6 failed). This row is retained
+        unlaundered as the record of why the re-proposal was needed; the blocking row immediately
+        below it is what is actually proven at HEAD."
     verified_sha:
+  - claim: 'an unparsed version previews as empty text rather than an error, and is never
+      previewed as parsed text belonging to another version (re-proposed 2026-08-29 after
+      the TASK-0013 endgame clean-file fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_knowledge_source_preview_proofs.py::test_preview_of_an_unparsed_file_version_returns_empty_text_not_an_error
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: 'the which query parameter is required and enum-checked: an unknown which value
       is 422, never a silent default to latest'
     proof: 
@@ -345,8 +374,22 @@ surfaces:
         precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
         (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
         which is a code commit and therefore outside this ledger-only endgame step. Recorded
-        here, unlaundered, and reported to the orchestrator."
+        here, unlaundered, and reported to the orchestrator. RESOLVED 2026-08-29 by the TASK-0013
+        endgame: the identical behaviour is re-proposed verbatim on the clean file tests/api/test_knowledge_source_preview_proofs.py
+        (a single commit, so it carries no in-task amendment at all), with RED proven at the
+        task's own RED parent 109ad9a in a scratchpad worktree (6 failed). This row is retained
+        unlaundered as the record of why the re-proposal was needed; the blocking row immediately
+        below it is what is actually proven at HEAD."
     verified_sha:
+  - claim: 'the which query parameter is required and enum-checked: an unknown which value
+      is 422, never a silent default to latest (re-proposed 2026-08-29 after the TASK-0013
+      endgame clean-file fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_knowledge_source_preview_proofs.py::test_preview_with_an_unknown_which_value_is_422
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a request with no session cookie is 401 fail-closed on the preview route; the
       same-origin relays forward the session cookie set on the frontend origin and never
       mint one
@@ -370,8 +413,23 @@ surfaces:
         precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
         (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
         which is a code commit and therefore outside this ledger-only endgame step. Recorded
-        here, unlaundered, and reported to the orchestrator."
+        here, unlaundered, and reported to the orchestrator. RESOLVED 2026-08-29 by the TASK-0013
+        endgame: the identical behaviour is re-proposed verbatim on the clean file tests/api/test_knowledge_source_preview_proofs.py
+        (a single commit, so it carries no in-task amendment at all), with RED proven at the
+        task's own RED parent 109ad9a in a scratchpad worktree (6 failed). This row is retained
+        unlaundered as the record of why the re-proposal was needed; the blocking row immediately
+        below it is what is actually proven at HEAD."
     verified_sha:
+  - claim: 'a request with no session cookie is 401 fail-closed on the preview route; the
+      same-origin relays forward the session cookie set on the frontend origin and never mint
+      one (re-proposed 2026-08-29 after the TASK-0013 endgame clean-file fix: see the accepted-risk
+      row above)'
+    proof: 
+      tests/api/test_knowledge_source_preview_proofs.py::test_preview_without_a_cookie_is_401
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: a flagged version preview is never refused — contracts 13.6 refuses only the 
       raw-byte download, so the preview of a flagged version still returns its text
     proof: 
@@ -394,8 +452,22 @@ surfaces:
         precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
         (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
         which is a code commit and therefore outside this ledger-only endgame step. Recorded
-        here, unlaundered, and reported to the orchestrator."
+        here, unlaundered, and reported to the orchestrator. RESOLVED 2026-08-29 by the TASK-0013
+        endgame: the identical behaviour is re-proposed verbatim on the clean file tests/api/test_knowledge_source_preview_proofs.py
+        (a single commit, so it carries no in-task amendment at all), with RED proven at the
+        task's own RED parent 109ad9a in a scratchpad worktree (6 failed). This row is retained
+        unlaundered as the record of why the re-proposal was needed; the blocking row immediately
+        below it is what is actually proven at HEAD."
     verified_sha:
+  - claim: 'a flagged version preview is never refused — contracts 13.6 refuses only the raw-byte
+      download, so the preview of a flagged version still returns its text (re-proposed 2026-08-29
+      after the TASK-0013 endgame clean-file fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_knowledge_source_preview_proofs.py::test_preview_of_a_flagged_file_version_still_returns_text
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
   - claim: which=active with no active version is 409 conflict, never a silent fallback 
       to the latest version
     proof: 
@@ -418,8 +490,22 @@ surfaces:
         precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
         (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
         which is a code commit and therefore outside this ledger-only endgame step. Recorded
-        here, unlaundered, and reported to the orchestrator."
+        here, unlaundered, and reported to the orchestrator. RESOLVED 2026-08-29 by the TASK-0013
+        endgame: the identical behaviour is re-proposed verbatim on the clean file tests/api/test_knowledge_source_preview_proofs.py
+        (a single commit, so it carries no in-task amendment at all), with RED proven at the
+        task's own RED parent 109ad9a in a scratchpad worktree (6 failed). This row is retained
+        unlaundered as the record of why the re-proposal was needed; the blocking row immediately
+        below it is what is actually proven at HEAD."
     verified_sha:
+  - claim: 'which=active with no active version is 409 conflict, never a silent fallback to
+      the latest version (re-proposed 2026-08-29 after the TASK-0013 endgame clean-file fix:
+      see the accepted-risk row above)'
+    proof: 
+      tests/api/test_knowledge_source_preview_proofs.py::test_preview_active_with_no_active_version_is_409_conflict
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 2f1c9b5031d03cbe68a05752b80b48d0ef7dfd80
 production_impacting: true
 created_at: '2026-08-29T18:45:00Z'
-updated_at: '2026-08-29T17:26:20.100790+00:00'
+updated_at: '2026-08-29T17:57:47.318046+00:00'
