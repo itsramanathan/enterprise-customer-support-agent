@@ -1,0 +1,251 @@
+task: TASK-0014
+subtasks:
+- id: '0014.1'
+  title: Contracts amendment §14 + ADR 0040 + risk.yaml (outbound-fetch, 
+    production_impacting) + analysis.yaml
+  summary_plain: 'Writes the paperwork that lets the URL-fetching work start: the rule book
+    saying how the server may fetch a web address without being tricked into calling its own
+    private network, the decision record explaining why, and the two ledger files listing
+    every safety claim and the test that will have to prove it. No program code is written
+    in this step.'
+  owned_paths:
+  - docs/specs/phase2-contracts.md
+  - ADR/0040-outbound-fetch-and-url-security-posture.md
+  - .harness/tasks/TASK-0014.yaml
+  - .harness/tasks/TASK-0014.risk.yaml
+  - .harness/tasks/TASK-0014.analysis.yaml
+  - .env.example
+  brief: .harness/briefs/TASK-0014.1.md
+  agent: opus st-0014-1
+  model: opus
+  status: done
+  commits:
+  - 7523aa1
+  proof: []
+  blocking_reason:
+  updated_at: '2026-08-29T17:40:00+00:00'
+- id: '0014.2'
+  title: Canonicaliser (pure) + tracking-param deny list + dedupe by canonical form
+  owned_paths:
+  - src/enterprise_support_agent/knowledge/url/__init__.py
+  - src/enterprise_support_agent/knowledge/url/canonical.py
+  - tests/adapters/test_url_canonical.py
+  brief: .harness/briefs/TASK-0014.2.md
+  agent: sonnet st-0014-2
+  model: sonnet
+  status: done
+  commits:
+  - aea4c2c
+  - be34982
+  - c59525c
+  - 1c82bfb
+  - 5ee97c3
+  - c8b9c74
+  - 5eb4864
+  proof:
+  - tests/adapters/test_url_canonical.py::test_canonical_form_table
+  - tests/adapters/test_url_canonical.py::test_tracking_params_are_a_closed_deny_list
+  - tests/adapters/test_url_canonical.py::test_dedupe_collapses_equivalent_forms
+  - tests/adapters/test_url_canonical.py::test_userinfo_is_refused_at_canonicalisation
+  blocking_reason:
+  updated_at: '2026-08-29T16:39:17+00:00'
+  summary_plain: 'Review defects fixed: ASCII-only port digits, post-IDNA reg-name charset
+    check, RFC-faithful dot-segment trailing slash, raw-char percent-encoding, closed tracking-params
+    set-equality test.'
+  blocking_reason_plain:
+- id: '0014.3'
+  title: 'Address policy: forbidden ranges incl. mapped/ambiguous numeric forms; ≥40-case
+    adversarial table'
+  owned_paths:
+  - src/enterprise_support_agent/knowledge/url/address_policy.py
+  - tests/adapters/test_url_address_policy.py
+  brief: .harness/briefs/TASK-0014.3.md
+  agent: opus st-0014-3
+  model: opus
+  status: done
+  commits:
+  - 336bce1
+  - b2486e2
+  - c564501
+  - 8b643b8
+  - 436b5ea
+  - cdfb693
+  - 715c489
+  proof:
+  - tests/adapters/test_url_address_policy.py::test_adversarial_address_table
+  - tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set
+  - tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised
+  blocking_reason:
+  updated_at: '2026-08-29T19:40:00+00:00'
+  summary_plain: 'The address policy is written and passing: a 91-row adversarial table plus
+    3 tests (94 collected) decide whether one IP may be connected to. Two review findings
+    are closed: addresses with leading zeros, and addresses containing a bare "0x", were both
+    being looked up as website names instead of refused. Anything whose parts all look like
+    numbers is now refused outright, whatever a particular system would make of it.'
+  blocking_reason_plain:
+- id: '0014.4'
+  title: SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 
+    re-policied; trust_env=False; config wiring
+  owned_paths:
+  - src/enterprise_support_agent/ports/url_fetch.py
+  - src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+  - src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/api/config.py
+  - pyproject.toml
+  - tests/api/test_safe_http_fetcher.py
+  - tests/api/test_url_fetch_settings.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  brief: .harness/briefs/TASK-0014.4.md
+  agent: opus st-0014-4
+  model: opus
+  status: done
+  commits:
+  - 5ff96b8
+  - ee2e124
+  - 6082d8c
+  - 2ebd3b5
+  proof:
+  - tests/api/test_safe_http_fetcher.py::test_success_path_with_injected_public_resolver_and_local_connector
+  - tests/api/test_safe_http_fetcher.py::test_real_resolver_refuses_a_loopback_decoy_host
+  - tests/api/test_safe_http_fetcher.py::test_connection_is_opened_to_the_approved_ip_with_the_original_hostname
+  - tests/api/test_safe_http_fetcher.py::test_redirect_hop_re_runs_the_full_policy
+  - tests/api/test_safe_http_fetcher.py::test_redirect_outside_allowed_domains_is_refused
+  - tests/api/test_safe_http_fetcher.py::test_sixth_redirect_is_refused
+  - tests/api/test_safe_http_fetcher.py::test_userinfo_url_is_refused_before_any_resolution
+  - tests/api/test_safe_http_fetcher.py::test_port_outside_allowed_ports_is_refused
+  - tests/api/test_safe_http_fetcher.py::test_trailing_dot_and_idna_hosts_normalise_to_the_same_policy_decision
+  - tests/api/test_safe_http_fetcher.py::test_ambient_proxy_env_is_ignored
+  - tests/api/test_safe_http_fetcher.py::test_body_is_capped_and_marked_truncated
+  - tests/api/test_url_fetch_settings.py::test_crawl_settings_fail_closed
+  - tests/api/test_url_fetch_settings.py::test_contact_is_required_for_the_user_agent
+  - tests/invariants/test_outbound_fetch_single_egress.py::test_no_module_under_src_opens_an_outbound_socket_outside_the_connector
+  blocking_reason:
+  updated_at: '2026-08-29T18:40:00+00:00'
+  summary_plain: 'Built the one place the service is allowed to reach out to a web address
+    a customer named: it looks the name up, checks every address it gets back against the
+    forbidden list, and only then opens the connection - to that exact approved address, while
+    still proving the site is who it claims to be. Redirects are re-checked from scratch,
+    at most five, and never off the allowed sites. Addresses with a password in them, unusual
+    ports and oversized pages are refused or cut short.'
+  notes: 'Deviations from the brief, all deliberate and reported: (1) raw asyncio + a minimal
+    HTTP/1.1 layer instead of httpx (the brief sanctions this fallback), so src/ imports no
+    httpx and pyproject.toml is UNCHANGED - the httpx promotion the brief made this file owned
+    for is not needed, and trust_env=False is satisfied by construction (no client exists
+    to read proxy env; the proxy test proves it empirically). (2) KNOWLEDGE_CRAWL_CONTACT
+    defaults to "" and is required at crawl_user_agent rather than at Settings construction
+    - see tests/api/test_url_fetch_settings.py docstring; a literally-required field would
+    make every Settings() call site in the repo raise, and .env/.env.example/conftest are
+    outside owned_paths. Needs .1 owner acceptance or an in-task contract revision. (3) errors.py
+    carries NINE crawl kinds, not seven: fetch_refused_domain (a seed outside allowed_domains
+    is not a redirect refusal) and fetch_refused_url (canonicalisation refusals: control char,
+    bad host, bad IDNA, malformed port). (4) the single-egress invariant records two pre-existing
+    exemptions - malware_scanner_clamd.py (operator-configured infra socket, TASK-0012) and
+    ingestion_worker.py (socket.gethostname only, pinned narrowly). (5) .env.example is outside
+    owned_paths, so the seven KNOWLEDGE_CRAWL_* lines are documented only in api/config.py;
+    §14.10 also asks for .env.example. (6) two extra tests beyond the 14 proof nodes: chunked-body
+    decoding and the §14.10 env-name pins. REVIEW ROUND 2 (rejected 6deb09e -> fixed at RED
+    6082d8c / GREEN 2ebd3b5): D1 fixed - _read_chunked now reads min(declared_size, remaining
+    allowance) and stops at max_body_bytes+1 decoded bytes, and _BufferedReader holds ONE
+    monotonic whole-response deadline instead of a per-read timeout; head probing reduced
+    to 1 KiB reads so total bytes read stay near the cap. D2 fixed - the egress detector matches
+    urllib.request by full dotted name (urllib.parse stays allowed, since canonical.py uses
+    it) plus urlopen calls; Request is scoped to urllib.request imports only because fastapi.Request
+    is imported across api/. D3 - safe_http_fetcher_for already called crawl_user_agent eagerly,
+    so its new test passed at RED; the call was moved to the first statement of the factory
+    so argument-evaluation order cannot regress it, and the test now pins it. Minor: dead
+    _connect_timeout_s removed from PolicyEnforcingHttpFetcher (the connector owns it).'
+  blocking_reason_plain:
+- id: '0014.5'
+  title: robots.txt (fixed UA, per-host cache) + sitemap (depth ≤2, gzip cap, 
+    cross-domain drop) via SafeHttpFetcher
+  owned_paths:
+  - src/enterprise_support_agent/adapters/knowledge/robots.py
+  - src/enterprise_support_agent/adapters/knowledge/sitemap.py
+  - tests/api/test_robots_and_sitemap.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  brief: .harness/briefs/TASK-0014.5.md
+  agent: sonnet st-0014-5
+  model: sonnet
+  status: done
+  commits:
+  - d43c1eb
+  - 23f5e06
+  - 83e3bfd
+  - 49b9314
+  - 27fe34e
+  - aa3cfde
+  - 21c9ed1
+  proof:
+  - tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent
+  - tests/api/test_robots_and_sitemap.py::test_robots_is_cached_once_per_host_per_sync
+  - tests/api/test_robots_and_sitemap.py::test_disallowed_path_is_not_fetched
+  - tests/api/test_robots_and_sitemap.py::test_sitemap_index_recursion_stops_at_depth_two
+  - tests/api/test_robots_and_sitemap.py::test_gzip_sitemap_over_the_decompression_cap_is_refused
+  - tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped
+  - tests/api/test_robots_and_sitemap.py::test_sitemap_fetch_count_is_bounded_by_a_budget
+  - tests/api/test_robots_and_sitemap.py::test_truncated_sitemap_body_is_a_problem_not_a_parse_failure
+  - tests/api/test_robots_and_sitemap.py::test_empty_loc_is_recorded_as_a_problem
+  - tests/api/test_robots_and_sitemap.py::test_every_sitemap_problem_kind_is_exercised
+  blocking_reason:
+  updated_at: '2026-08-29T21:30:00+00:00'
+  summary_plain: "Done: robots.txt cache + sitemap collector, both reaching the network only
+    through the .4 fetcher. All 6 proof nodes green; tests/api tests/adapters tests/invariants
+    green (921 passed, 1 pre-existing skip unrelated to this subtask); mypy clean. DECISION
+    (team-lead, 2026-08-29): flagged that the brief's defusedxml instruction for sitemap.py
+    conflicted with the pre-existing test_knowledge_parser_isolation.py invariant (defusedxml
+    pinned to parser_sandbox.py only, repo-wide) -- team-lead decided to use defusedxml AND
+    keep the manual DOCTYPE/ENTITY pre-parse refusal belt-and-braces, and granted this file
+    for one change: test_knowledge_parser_isolation.py's parser-library check is now per-library
+    (_PARSER_LIBRARY_ALLOWED_MODULES) rather than one shared module allowlist, with a second
+    exemption scoped to defusedxml ONLY (not pypdf/docx/openpyxl/bs4) covering adapters/knowledge/sitemap.py,
+    comment dated and attributed as instructed. RED (83e3bfd, invariant fails once sitemap.py
+    imports defusedxml, allowlist not yet widened) then GREEN (49b9314, invariant widened
+    + sitemap.py docstring updated to record the resolved decision instead of an open deviation),
+    separate commits as required. FOLLOW-UP DECISION (team-lead, 2026-08-29, 27fe34e): UA-baked-
+    into-the-fetcher posture accepted as final -- dropped the dead `user_agent` constructor
+    argument from RobotsCache (SafeHttpFetcher.fetch has no per-call headers channel, so it
+    was never sendable from here); tightened the invariant comment to the exact wording requested.
+    Re-verified green after: tests/api/test_robots_and_sitemap.py + tests/invariants = 213
+    passed; full tests/api tests/adapters tests/invariants = 921 passed, 1 pre-existing unrelated
+    skip; mypy src tools/harness tools/controlplane tests clean. WATCH ITEM: one full-suite
+    run (before this follow-up, during the first 0014.5 pass) showed a one-off co-failure
+    of 14 tests in tests/api/test_safe_http_fetcher.py plus the single-egress invariant, all
+    passing individually and on 3 immediate full-suite reruns; not reproduced since. Files
+    in this subtask (robots.py, sitemap.py, test_robots_and_sitemap.py) are offline/pure and
+    untouched by that failure set -- recorded here as observed once per team-lead's request;
+    exact pytest output was not captured at the time (only pass/fail counts and the failing
+    test-id list were retained) since it did not recur on rerun. REVIEW FIXES (team-lead,
+    2026-08-29, RED aa3cfde / GREEN 21c9ed1): (1) sitemap.py's fetch COUNT was unbounded (an
+    index with 500 children was 500 fetches) -- added max_fetches (constructor/function arg,
+    default 50, not a new Settings field since api/config.py isn't owned here) and a shared
+    fetch_count counter; the seed's own fetch stays unconditional (the one URL the caller
+    named), child fetches are gated, one FETCH_BUDGET_EXCEEDED problem is recorded and the
+    loop stops rather than spamming one per remaining sibling. (2) the UA proof was circular
+    (asserted the fake's own constructor value against itself) -- replaced with a real proof:
+    RobotsCache driven by the actual safe_http_fetcher_for(settings) product against an injected
+    Resolver/Connector (test_safe_http_fetcher.py's pattern) and a local 127.0.0.1 origin,
+    asserting the literal 'User-Agent: ...' bytes the server received. (3) added test_every_sitemap_problem_kind_is_exercised
+    (set-equality against SITEMAP_PROBLEM_KINDS, now 9 kinds after this batch) -- deliberately
+    self-contained per-test rather than aggregated across the module (avoids order-coupling
+    other invariants in this repo avoid); added a tracemalloc peak<256KB assertion to the
+    gzip cap test (10MB expansion refused). (4) response.truncated is now checked explicitly
+    -> TRUNCATED_BODY problem, before any gzip/XML handling; an empty <loc> now records an
+    EMPTY_LOC problem instead of being silently dropped; _domain_admitted/_host_of were duplicated
+    in both modules -- robots.py keeps the one canonical copy, sitemap.py imports from it.
+    Re-verified: target tests + invariants green, full tests/api tests/adapters tests/invariants
+    = 925 passed (921 + 4 new), 1 pre-existing unrelated skip, stable across 2 consecutive
+    full-suite reruns; mypy src tools/harness tools/controlplane tests clean."
+- id: '0014.6'
+  title: 'Endgame: retrieve, gates, review, reconcile'
+  owned_paths:
+  - .harness/tasks/TASK-0014.yaml
+  brief:
+  agent: fable-5 orchestrator
+  model: fable
+  status: planned
+  commits: []
+  proof: []
+  blocking_reason:
+  updated_at: '2026-08-29T15:40:00+00:00'

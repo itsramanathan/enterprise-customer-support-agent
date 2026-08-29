@@ -1,0 +1,482 @@
+id: TASK-0014
+phase: 2
+title: URL security kernel — SafeHttpFetcher owning resolve AND connect with the 
+  approved address pinned, closed-vocabulary address policy over every forbidden range 
+  and ambiguous numeric form, TLS-preserving pinning, trust_env=False, per-hop redirect 
+  re-policy within allowed_domains, pure canonicaliser with a closed tracking deny list,
+  robots (fixed UA, per-host cache, always respected) and sitemaps (depth <= 2, gzip 
+  capped, cross-domain dropped)
+# owner: user_outcome is owner-observable through the 27 bound proofs plus the 58-test headed browser regression, not through a screen — this task ships no UI by design (the kernel is consumed by TASK-0016's route). All gates pass at head_sha 1d10074 with provenance; reconciliation present.
+status: complete
+user_outcome: "The service can fetch a URL a tenant named without becoming a proxy into its
+  own network. A crawl job hands one component a URL and a policy; that component resolves
+  the host, refuses if ANY candidate address is loopback, link-local, RFC1918, IPv6 ULA, multicast,
+  metadata (169.254.169.254), a ::ffff:-mapped form of any of those, a decimal/octal/hex/short
+  IPv4 spelling of them, or an IPv6 literal with a zone id — and otherwise opens the socket
+  to the exact address it approved, with the Host header, TLS SNI and certificate verification
+  still on the original hostname. There is no separate 'is this URL safe?' predicate a caller
+  could call and then connect on its own, so DNS rebinding has no window to open in. Ambient
+  HTTP_PROXY/HTTPS_PROXY/NO_PROXY/.netrc cannot redirect a fetch. Each of at most five redirect
+  hops is canonicalised and re-runs the entire policy and must stay inside allowed_domains;
+  the sixth is refused. A URL with userinfo, a non-http(s) scheme, or a port outside allowed_ports
+  never reaches resolution. Every URL is reduced to one canonical form under eight ordered
+  rules and a closed tracking-parameter deny list, so the same page named five ways is crawled
+  once. robots.txt is fetched through the same component under a fixed contactable User-Agent,
+  cached once per host per sync, and always obeyed; sitemap indexes recurse at most twice,
+  gzipped sitemaps are bounded by TASK-0012's decompression cap, and cross-domain entries
+  are dropped. Every limit is env-backed and fails closed rather than clamping. No user-visible
+  surface changes in this task: it is the kernel TASK-0015's crawl loop and TASK-0016's corpus
+  management are built on, proven before anything depends on it."
+contracts_touched:
+- docs/specs/phase2-contracts.md §14 (new dated amendment — §14.1 one trusted boundary 
+  owning resolve and connect with no separable policy predicate; §14.2 address policy 
+  and the closed FORBIDDEN_REASONS vocabulary with any-forbidden-rejects; §14.3 
+  connection pinning with Host/SNI/certificate on the original hostname and 
+  trust_env=False; §14.4 redirects <= 5, each re-policied in full and inside 
+  allowed_domains; §14.5 admission — userinfo refused, http/https only, allowed_ports, 
+  IDNA, trailing dot; §14.6 canonical form and the closed tracking-parameter deny list; 
+  §14.7 robots, fixed UA, per-host cache, respect_robots always true; §14.8 sitemaps, 
+  depth <= 2, gzip under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, cross-domain dropped; 
+  §14.9 crawl_config shape; §14.10 Settings; §14.11 proofs)
+- 'ADR 0040 (new — outbound fetch and URL security posture). ADR 0039 is NOT superseded by
+  this task: §14 references it, and does not rewrite it'
+- crawl_config SHAPE is fixed here — {seed_urls[] 1..20, sitemap_urls[] 0..5, 
+  allowed_domains[] defaulting to the seed hosts, path_rules {allow[], deny[]} with deny
+  winning, max_pages 1..KNOWLEDGE_CRAWL_MAX_PAGES, max_depth 0..5, allowed_ports[], 
+  schedule_enabled bool, schedule_hours 24|168}, with respect_robots NOT a field because
+  it is always true. Persistence and route validation are TASK-0016; TASK-0014 consumes 
+  only allowed_domains and allowed_ports, as a frozen dataclass on the fetch port
+- 'NEW ports: Resolver, Connector, SafeHttpFetcher, plus CrawlPolicy / FetchResponse / FetchRefused
+  (ports/url_fetch.py). The two injected seams are what let the production policy path be
+  proven offline'
+- 'NEW Settings, all fail-closed, never clamped: KNOWLEDGE_CRAWL_USER_AGENT, KNOWLEDGE_CRAWL_CONTACT
+  (required, no default), KNOWLEDGE_CRAWL_MAX_REDIRECTS (1..5), KNOWLEDGE_CRAWL_MAX_BODY_BYTES,
+  KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S, KNOWLEDGE_CRAWL_READ_TIMEOUT_S, KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH.
+  KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES is REUSED from TASK-0012, not re-declared'
+- 'NEW static invariant: no module under src/ opens an outbound socket outside the connector
+  adapter — the single-egress guarantee is worth only what mechanically enforces it'
+- NO migration and NO route in this task
+predicted_files:
+- docs/specs/phase2-contracts.md
+- ADR/0040-outbound-fetch-and-url-security-posture.md
+- src/enterprise_support_agent/knowledge/url/__init__.py
+- src/enterprise_support_agent/knowledge/url/canonical.py
+- src/enterprise_support_agent/knowledge/url/address_policy.py
+- src/enterprise_support_agent/ports/url_fetch.py
+- src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+- src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+- src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+- src/enterprise_support_agent/adapters/knowledge/robots.py
+- src/enterprise_support_agent/adapters/knowledge/sitemap.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
+- src/enterprise_support_agent/api/config.py
+- pyproject.toml
+- tests/adapters/test_url_canonical.py
+- tests/adapters/test_url_address_policy.py
+- tests/api/test_safe_http_fetcher.py
+- tests/api/test_url_fetch_settings.py
+- tests/api/test_robots_and_sitemap.py
+- tests/invariants/test_outbound_fetch_single_egress.py
+- .harness/tasks/TASK-0014.risk.yaml
+- .harness/tasks/TASK-0014.analysis.yaml
+- .env.example
+risk: TASK-0014.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0014
+  - EXP-0006
+  - EXP-0004
+  - EXP-0010
+  - EXP-0011
+  - EXP-0013
+  - EXP-0003
+  - EXP-0007
+  - EXP-0009
+  - EXP-0012
+  - EXP-0002
+  - EXP-0005
+  - EXP-0001
+  invariants:
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DB-0001
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-KNOW-0006
+  - INV-KNOW-0007
+  - INV-SEC-0001
+  - INV-QA-0001
+  skills:
+  - verify-a-user-outcome
+worktree:
+agent: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+  TASK-0014.subtasks.yaml (opus st-0014-1/3/4, sonnet st-0014-2/5)
+gates:
+  developer_loop:
+    status: pass
+    base_sha: 1d10074909a230aea656816eb9bf923a4d0474c7
+    head_sha: 1d10074909a230aea656816eb9bf923a4d0474c7
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  3%]\n........................................................................ [ \
+      \ 7%]\n........................................................................ [ 11%]\n\
+      ........................................................................ [ 15%]\n........................................................................
+      [ 19%]\n........................................................................ [ 23%]\n\
+      ........................................................................ [ 27%]\n........................................................................
+      [ 31%]\n...............................................................s........ [ 35%]\n\
+      ........................................................................ [ 38%]\n........................................................................
+      [ 42%]\n........................................................................ [ 46%]\n\
+      ........................................................................ [ 50%]\n........................................................................
+      [ 54%]\n........................................................................ [ 58%]\n\
+      ........................................................................ [ 62%]\n........................................................................
+      [ 66%]\n........................................................................ [ 70%]\n\
+      ........................................................................ [ 74%]\n........................................................................
+      [ 77%]\n........................................................................ [ 81%]\n\
+      ........................................................................ [ 85%]\n........................................................................
+      [ 89%]\n........................................................................ [ 93%]\n\
+      ........................................................................ [ 97%]\n................................................\
+      \                         [100%]\n=============================== warnings summary ===============================\n\
+      ../../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 8 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      1847 passed, 1 skipped, 41 warnings in 158.14s (0:02:38)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 322 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0014/frontend\n\n\n Test Files\
+      \  15 passed (15)\n      Tests  167 passed (167)\n   Start at  14:55:28\n   Duration\
+      \  217ms (transform 409ms, setup 0ms, import 671ms, tests 111ms, environment 1ms)\n\n\
+      \n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 8861f4b60eacbffa3fe1f35731bcbf67735b89b3bc3f1bb96f26b1e7d8d5c650
+    conditions:
+    reviewer:
+    implementer:
+    ran_at: '2026-08-29T21:57:14.438239+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: f27f7dcd82a23b3ee0799b71a104da37c0de6106
+    head_sha: b1bfd2d0d697ad7a53399cbe95cb1d923e18269a
+    tree_clean: true
+    command: review.py TASK-0014 --verdict pass --range f27f7dc..HEAD --reviewer opus 
+      agentic-0014 (independent task reviewer)
+    evidence: "390 pass/4 pre-existing infra skips, mypy clean. 27/27 blocking claims bind
+      live node ids (2 e2e deferred to 0016). Redirect hops re-run full policy; sitemap <loc>
+      canonicalised pre-fetch; robots uses injected fetcher+UA. No bypass, no weakened test,
+      merges correct. 5 adversarial cases pass. advisory: _domain_admitted omits rstrip('.'),
+      fail-closed; advisory: sitemap seed uncounted vs max_fetches."
+    evidence_digest: 3af33d101b72d0ce835a31c92edd5b72ac411e1d4a63acbdb4f917d205b63aaf
+    diff_sha256: 07b300c27685e1f49159cae03220f585116eec370ee42c5bb8cfa9add7c4d09f
+    reviewer: opus agentic-0014 (independent task reviewer)
+    implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
+      TASK-0014.subtasks.yaml (opus st-0014-1/3/4, sonnet st-0014-2/5)
+    ran_at: '2026-08-29T22:10:24.976263+00:00'
+  browser_qa:
+    status: pass
+    base_sha: 1d10074909a230aea656816eb9bf923a4d0474c7
+    head_sha: 1d10074909a230aea656816eb9bf923a4d0474c7
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0014/e2e, 
+      E2E_RUN_ID=fd4ee62b)
+    evidence: "◇ injected env (7) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]\n\
+      e2e preflight: connected to localhost:55732/support_agent#546d4078 (DSN resolved via
+      E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-fd4ee62b-*\ne2e preflight:
+      database identity 8cbced84d53a5637 matches the API's (resolved via E2E_DATABASE_URL)\n\
+      \nRunning 58 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ multiple
+      files { path: ['.env.local', '.env'] }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7
+      › adversarial: publish surface › publishing with an unsaved edit in the form publishes
+      the last-saved draft, not the dirty value (2.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (1.9s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (1.7s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (403ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (9.8s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (11.6s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (10.7s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (727ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (917ms)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (320ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (23ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (379ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (301ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (554ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (3.3s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (287ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (328ms)\n[TASK-0010 f] job 6b0951ea-c70b-4490-af68-20988989870c: status immediately
+      after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
+      (started_at=2026-08-29T21:56:17.479011+00:00, restart issued at=2026-08-29T21:56:17.384Z)
+      — both interleavings are valid proofs of the same claim (the row, not the API process,
+      is what the worker's claim depends on), but only this comparison actually distinguishes
+      them.\n  ✓  18 [chromium] › tests/knowledge-durable-jobs.spec.ts:74:5 › api-restart
+      || running job: a builder's train survives `docker compose restart app`; a viewer sees
+      no Train button and a direct POST is 403 (3.5s)\n  ✓  19 [chromium] › tests/knowledge-durable-jobs.spec.ts:213:5
+      › a transport failure injected mid-train, exe\n... [truncated, 2777 more chars — keeping
+      the first 4000 and last 4000] ...\nre: API upload -> train -> succeeded -> preview returns
+      the PDF's extracted text (1.4s)\n  ✓  36 [chromium] › tests/knowledge-file-processing.spec.ts:261:5
+      › encrypted PDF: train fails content_encrypted, no chunks, no active version (1.1s)\n\
+      \  ✓  37 [chromium] › tests/knowledge-file-processing.spec.ts:298:5 › ZIP declaring
+      a decompressed size over KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES: train fails parse_limit_exceeded,
+      no chunks (1.1s)\n  ✓  38 [chromium] › tests/knowledge-file-processing.spec.ts:342:5
+      › polyglot (PDF magic declared text/plain): train fails content_type_mismatch, no chunks
+      (804ms)\n  ✓  39 [chromium] › tests/knowledge-file-processing.spec.ts:382:5 › viewer
+      cannot train (403); a non-member gets a 404 on train identical to a nonexistent agent's
+      (1.0s)\n  ✓  40 [chromium] › tests/knowledge-files-proofs.spec.ts:44:5 › editor uploads
+      a file, the source lists with its file block, and the download returns the identical
+      bytes (305ms)\n  ✓  41 [chromium] › tests/knowledge-files-proofs.spec.ts:50:5 › an upload
+      declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the body is read
+      (305ms)\n  ✓  42 [chromium] › tests/knowledge-files-proofs.spec.ts:56:5 › a viewer cannot
+      upload (403) and probing another workspace's agent on download gets the identical 404
+      a nonexistent agent returns (586ms)\n  ✓  43 [chromium] › tests/knowledge-files-proofs.spec.ts:62:5
+      › the agent storage summary counts finalized bytes and the workspace summary lists the
+      agent for an admin (538ms)\n  ✓  44 [chromium] › tests/knowledge-files.spec.ts:79:5
+      › editor uploads a file, the source lists with its file block, and the download returns
+      the identical bytes (289ms)\n  ✓  45 [chromium] › tests/knowledge-files.spec.ts:162:5
+      › an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the
+      body is read (308ms)\n  ✓  46 [chromium] › tests/knowledge-files.spec.ts:203:5 › a viewer
+      cannot upload (403) and probing another workspace's agent on download gets the identical
+      404 a nonexistent agent returns (546ms)\n  ✓  47 [chromium] › tests/knowledge-files.spec.ts:279:5
+      › the agent storage summary counts finalized bytes and the workspace summary lists the
+      agent for an admin (630ms)\n  ✓  48 [chromium] › tests/knowledge-sources-visual.spec.ts:32:5
+      › builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (3.1s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.6s)\n  ✓  50 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (5.6s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:88:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.2s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:143:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.3s)\n  ✓  53 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents
+      redirects to /login, and signing in reaches /agents (1.1s)\n  ✓  54 [chromium] › tests/playground-empty-state.spec.ts:13:5
+      › Playground Overview shows the no-published-configuration empty state (748ms)\n  ✓\
+      \  55 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent the fixture creates
+      is named within this run's namespace (375ms)\n  ✓  56 [chromium] › tests/seed-dependence.spec.ts:47:5
+      › a declared requiresSeed mismatch throws, naming the seed and the mismatch, before
+      any test body could run (666ms)\n  ✓  57 [chromium] › tests/seed-dependence.spec.ts:66:5
+      › a declared requiresSeed for a nonexistent id throws, naming the seed (9ms)\n  ✓  58
+      [chromium] › tests/seed-dependence.spec.ts:72:5 › an interrupted run's leaked agent
+      is recovered by the sweep (276ms)\ne2e teardown: run fd4ee62b left nothing behind (0
+      leaked)\n\n  58 passed (1.8m)\n\n\n[conditions] row counts before -> after\n  tables
+      observed: 13\n  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n\
+      \    audit_events: 361 -> 555\n    knowledge_blobs: 4 -> 8\n    knowledge_source_versions:
+      4 -> 8\n    knowledge_sources: 4 -> 8"
+    evidence_digest: 91ea98b26b459c1e0d21b679e04e41422798ce7f6a2464bfab7204af7893d073
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55732/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 2
+          alembic_version: 1
+          audit_events: 361
+          ingestion_jobs: 78
+          knowledge_blobs: 4
+          knowledge_chunks: 0
+          knowledge_source_versions: 4
+          knowledge_sources: 4
+          users: 3
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 2
+        fingerprint: localhost:55732/support_agent#546d4078
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55732/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 2
+          alembic_version: 1
+          audit_events: 555
+          ingestion_jobs: 78
+          knowledge_blobs: 8
+          knowledge_chunks: 0
+          knowledge_source_versions: 8
+          knowledge_sources: 8
+          users: 3
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 2
+        fingerprint: localhost:55732/support_agent#546d4078
+      run_id: fd4ee62b
+      api_base_url: http://localhost:8300
+      database_identity: 8cbced84d53a5637
+    reviewer:
+    implementer:
+    ran_at: '2026-08-29T21:57:14.438239+00:00'
+commits:
+- 7523aa113e63ef67d937e57c18c77abddd5ac794
+- 553560686bc8949bda55154e89684d38d395173f
+- 336bce1aa4acba9db875a965d521e1c7414ca384
+- aea4c2cec5c4419cde0f4bed0292745da81cd253
+- b2486e2ae19250ce1d8ec3204e66ed2fbf18c3f7
+- be34982c700abd2d0ff75f9b3959f0bd2d30f72a
+- c5645019bd638c7e3d60ff1beb045455e833c2c5
+- 8b643b8102a6850b4cb6995daf974c3e7ef04b60
+- 436b5ea411630e7b211363ee0e82a3b12f1689ff
+- 1c82bfbf03567f6330f293a9dd47ab57b578b2cf
+- 5ee97c30fc82e86633bf7247cc75a3ccdab9d585
+- 5ff96b88b68a6cc4f39b4f53b9d36d986993c848
+- cdfb693499c6866a9658031fecc3d6ad1f1ff3a7
+- 715c489539a17ccad205109871ffc42543146ba7
+- c8b9c74a1b2d31dc1a2df8362c681cfc801518ba
+- 5eb4864f80df3b9d7d74b6165aa13854c62a2dfa
+- ee2e124c24b578fd1ceb6403d8b69d2e018beb21
+- d43c1eb41de186585bbfe0906e0656539618d278
+- 0484f6428a249e2a97e5fd2772708a8b12836fd3
+- 6082d8cf7df033b3d15fae128254265a4bd0eb28
+- 2ebd3b5dec60d0255b8786573eb4fe57c67edcb9
+- 98077fbfa0fa8dc63cd5a4f5f8809f3f84f5f5c6
+- 23f5e06a3646bcafd4b04f7dc7ccf21514f5aed9
+- 83e3bfdd0670d0352ee9ee3697c80685aaaac3df
+- 49b93146c7e0d38e8e3eaa57908e1ba8be809e76
+- 27fe34ebabe056a72056dfef739cf8e00f0e9ec9
+- 538309d48ba0657e8d445d935485477e2fb71aca
+- aa3cfde134fa0e9c179031c538a9f1a9be064f6e
+- 21c9ed19ccc0aeb9cadb34ef5e64d8d9cee50a81
+- d1bcdd3901f683bc37cd611a6963e7790ac73525
+pr:
+learned:
+- EXP-0018
+- EXP-0019
+- EXP-0020
+- EXP-0021
+reconciliation:
+  predicted_files:
+  - docs/specs/phase2-contracts.md
+  - ADR/0040-outbound-fetch-and-url-security-posture.md
+  - src/enterprise_support_agent/knowledge/url/__init__.py
+  - src/enterprise_support_agent/knowledge/url/canonical.py
+  - src/enterprise_support_agent/knowledge/url/address_policy.py
+  - src/enterprise_support_agent/ports/url_fetch.py
+  - src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+  - src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+  - src/enterprise_support_agent/adapters/knowledge/robots.py
+  - src/enterprise_support_agent/adapters/knowledge/sitemap.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/api/config.py
+  - pyproject.toml
+  - tests/adapters/test_url_canonical.py
+  - tests/adapters/test_url_address_policy.py
+  - tests/api/test_safe_http_fetcher.py
+  - tests/api/test_url_fetch_settings.py
+  - tests/api/test_robots_and_sitemap.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  - .harness/tasks/TASK-0014.risk.yaml
+  - .harness/tasks/TASK-0014.analysis.yaml
+  - .env.example
+  actual_files:
+  - .env.example
+  - .harness/briefs/TASK-0014.1.md
+  - .harness/briefs/TASK-0014.2.md
+  - .harness/briefs/TASK-0014.3.md
+  - .harness/briefs/TASK-0014.4.md
+  - .harness/briefs/TASK-0014.5.md
+  - .harness/briefs/TASK-0014.overview.md
+  - .harness/tasks/TASK-0014.analysis.yaml
+  - .harness/tasks/TASK-0014.risk.yaml
+  - .harness/tasks/TASK-0014.subtasks.yaml
+  - .harness/tasks/TASK-0014.yaml
+  - ADR/0040-outbound-fetch-and-url-security-posture.md
+  - docs/specs/phase2-contracts.md
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/robots.py
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+  - src/enterprise_support_agent/adapters/knowledge/sitemap.py
+  - src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+  - src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/knowledge/url/__init__.py
+  - src/enterprise_support_agent/knowledge/url/address_policy.py
+  - src/enterprise_support_agent/knowledge/url/canonical.py
+  - src/enterprise_support_agent/ports/url_fetch.py
+  - tests/adapters/test_url_address_policy.py
+  - tests/adapters/test_url_canonical.py
+  - tests/api/test_robots_and_sitemap.py
+  - tests/api/test_safe_http_fetcher.py
+  - tests/api/test_url_fetch_settings.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  unpredicted:
+  - .harness/briefs/TASK-0014.1.md
+  - .harness/briefs/TASK-0014.2.md
+  - .harness/briefs/TASK-0014.3.md
+  - .harness/briefs/TASK-0014.4.md
+  - .harness/briefs/TASK-0014.5.md
+  - .harness/briefs/TASK-0014.overview.md
+  - .harness/tasks/TASK-0014.subtasks.yaml
+  - .harness/tasks/TASK-0014.yaml
+  - tests/invariants/test_knowledge_parser_isolation.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §14 (new dated amendment — §14.1 one trusted boundary
+    owning resolve and connect with no separable policy predicate; §14.2 address policy 
+    and the closed FORBIDDEN_REASONS vocabulary with any-forbidden-rejects; §14.3 
+    connection pinning with Host/SNI/certificate on the original hostname and 
+    trust_env=False; §14.4 redirects <= 5, each re-policied in full and inside 
+    allowed_domains; §14.5 admission — userinfo refused, http/https only, allowed_ports,
+    IDNA, trailing dot; §14.6 canonical form and the closed tracking-parameter deny 
+    list; §14.7 robots, fixed UA, per-host cache, respect_robots always true; §14.8 
+    sitemaps, depth <= 2, gzip under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, 
+    cross-domain dropped; §14.9 crawl_config shape; §14.10 Settings; §14.11 proofs)
+  - 'ADR 0040 (new — outbound fetch and URL security posture). ADR 0039 is NOT superseded
+    by this task: §14 references it, and does not rewrite it'
+  - crawl_config SHAPE is fixed here — {seed_urls[] 1..20, sitemap_urls[] 0..5, 
+    allowed_domains[] defaulting to the seed hosts, path_rules {allow[], deny[]} with 
+    deny winning, max_pages 1..KNOWLEDGE_CRAWL_MAX_PAGES, max_depth 0..5, 
+    allowed_ports[], schedule_enabled bool, schedule_hours 24|168}, with respect_robots 
+    NOT a field because it is always true. Persistence and route validation are 
+    TASK-0016; TASK-0014 consumes only allowed_domains and allowed_ports, as a frozen 
+    dataclass on the fetch port
+  - 'NEW ports: Resolver, Connector, SafeHttpFetcher, plus CrawlPolicy / FetchResponse / FetchRefused
+    (ports/url_fetch.py). The two injected seams are what let the production policy path be
+    proven offline'
+  - 'NEW Settings, all fail-closed, never clamped: KNOWLEDGE_CRAWL_USER_AGENT, KNOWLEDGE_CRAWL_CONTACT
+    (required, no default), KNOWLEDGE_CRAWL_MAX_REDIRECTS (1..5), KNOWLEDGE_CRAWL_MAX_BODY_BYTES,
+    KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S, KNOWLEDGE_CRAWL_READ_TIMEOUT_S, KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH.
+    KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES is REUSED from TASK-0012, not re-declared'
+  - 'NEW static invariant: no module under src/ opens an outbound socket outside the connector
+    adapter — the single-egress guarantee is worth only what mechanically enforces it'
+  - NO migration and NO route in this task
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T22:11:43.686849+00:00'
+created_at: '2026-08-29T16:20:00Z'
+updated_at: '2026-08-29T22:12:07.317631+00:00'
