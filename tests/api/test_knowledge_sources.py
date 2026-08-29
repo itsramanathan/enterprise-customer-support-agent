@@ -93,7 +93,7 @@ def _memberships() -> list[MembershipRow]:
 
 def _app_and_repo(settings: Settings = SETTINGS) -> tuple[FastAPI, FakeKnowledgeRepository]:
     repository = FakeKnowledgeRepository(agents=[DEMO_AGENT], memberships=_memberships())
-    app = create_app(settings)
+    app = create_app(settings, now=lambda: _NOW)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
     return app, repository
 
@@ -103,7 +103,7 @@ WORKER_SETTINGS = Settings(session_secret="a" * 32, knowledge_job_execution="wor
 
 def _client_for(app: FastAPI, user_id: uuid.UUID) -> TestClient:
     client = TestClient(app)
-    cookie = auth.issue_session(user_id=user_id, email=f"{user_id}@acme.com", settings=SETTINGS)
+    cookie = auth.issue_session(user_id=user_id, email=f"{user_id}@acme.com", settings=SETTINGS, now=lambda: _NOW)
     client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client
 

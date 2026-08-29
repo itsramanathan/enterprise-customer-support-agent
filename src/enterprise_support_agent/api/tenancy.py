@@ -47,7 +47,23 @@ def require_session(request: Request, settings: Settings):  # type: ignore[no-un
     from enterprise_support_agent.api import auth
 
     raw_cookie = request.cookies.get(auth.SESSION_COOKIE)
-    session = auth.verify_session(raw_cookie, settings=settings) if raw_cookie else None
+    # TASK-0011 (c) fix (2026-08-29): `request.app.state.now` is the ONE
+    # clock seam `api/main.py::create_app`'s `now` parameter feeds — a
+    # test that pins a fixed `NOW` for `auth.issue_session` and builds
+    # its app with `create_app(SETTINGS, now=lambda: NOW)` gets that same
+    # clock here, so issuance and verification can never independently
+    # drift apart the way they did when this call passed no `now=` at
+    # all (verification silently defaulting to real wall-clock time
+    # while a pinned issuer stayed frozen in the calendar). `None` (every
+    # real deployment) means "real wall clock", unchanged.
+    # `getattr(..., default=None)`, not direct attribute access: a handful
+    # of tests wire `require_membership` onto a bare `FastAPI()` app built
+    # without going through `create_app` (they only need the tenancy
+    # dependency, not the whole app factory) — `app.state.now` is simply
+    # absent there, and absent must mean the same "real wall clock" `None`
+    # already means everywhere else, not a 500.
+    now = getattr(request.app.state, "now", None)
+    session = auth.verify_session(raw_cookie, settings=settings, now=now) if raw_cookie else None
     if session is None:
         raise UnauthenticatedError("Authentication is required.")
     return session

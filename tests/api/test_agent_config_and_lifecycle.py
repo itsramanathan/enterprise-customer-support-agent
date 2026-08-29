@@ -320,7 +320,7 @@ def _memberships() -> list[MembershipRow]:
 def _client(repository: _FakeRepository, *, settings: Settings = SETTINGS) -> TestClient:
     from enterprise_support_agent.api.routes.v1 import get_repository
 
-    app = create_app(settings)
+    app = create_app(settings, now=lambda: NOW)
     app.dependency_overrides[get_repository] = lambda: repository
     # raise_server_exceptions=False: the DEFAULT_AGENT_MODEL_ID-unset test
     # exercises install_error_handlers' generic 500 path exactly as a real
@@ -329,7 +329,7 @@ def _client(repository: _FakeRepository, *, settings: Settings = SETTINGS) -> Te
 
 
 def _cookie_for(user_id: uuid.UUID, *, settings: Settings = SETTINGS) -> str:
-    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=settings)
+    return auth.issue_session(user_id=user_id, email="u@acme.com", settings=settings, now=lambda: NOW)
 
 
 def _draft_body(**overrides: Any) -> dict[str, Any]:

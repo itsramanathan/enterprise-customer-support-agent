@@ -80,7 +80,7 @@ def _memberships() -> list[MembershipRow]:
 def _app_and_repo(tmp_path, settings: Settings = SETTINGS) -> tuple[FastAPI, FakeKnowledgeRepository, LocalBlobStore]:
     repository = FakeKnowledgeRepository(agents=[DEMO_AGENT, OTHER_AGENT], memberships=_memberships())
     blob_store = LocalBlobStore(str(tmp_path))
-    app = create_app(settings)
+    app = create_app(settings, now=lambda: _NOW)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
     app.dependency_overrides[get_blob_store] = lambda: blob_store
     return app, repository, blob_store
@@ -88,7 +88,7 @@ def _app_and_repo(tmp_path, settings: Settings = SETTINGS) -> tuple[FastAPI, Fak
 
 def _client_for(app: FastAPI, user_id: uuid.UUID) -> TestClient:
     client = TestClient(app)
-    cookie = auth.issue_session(user_id=user_id, email=f"{user_id}@acme.com", settings=SETTINGS)
+    cookie = auth.issue_session(user_id=user_id, email=f"{user_id}@acme.com", settings=SETTINGS, now=lambda: _NOW)
     client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client
 

@@ -59,7 +59,7 @@ def _app_and_repo(settings: Settings) -> tuple[FastAPI, FakeKnowledgeRepository]
         agents=[DEMO_AGENT],
         memberships=[MembershipRow(workspace_id=WORKSPACE_ID, workspace_name="Demo", user_id=EDITOR_USER_ID, role="editor")],
     )
-    app = create_app(settings)
+    app = create_app(settings, now=lambda: _NOW)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
     return app, repository
 
@@ -67,7 +67,7 @@ def _app_and_repo(settings: Settings) -> tuple[FastAPI, FakeKnowledgeRepository]
 def _editor(app: FastAPI) -> TestClient:
     client = TestClient(app)
     cookie = auth.issue_session(
-        user_id=EDITOR_USER_ID, email="editor@acme.com", settings=SETTINGS_FOR_SESSION
+        user_id=EDITOR_USER_ID, email="editor@acme.com", settings=SETTINGS_FOR_SESSION, now=lambda: _NOW
     )
     client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client

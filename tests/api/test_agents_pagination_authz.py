@@ -105,14 +105,14 @@ def _app_and_repo() -> tuple[FastAPI, _FakeRepository]:
     from enterprise_support_agent.api.routes.v1 import get_repository
 
     repository = _FakeRepository([DEMO_AGENT])
-    app = create_app(SETTINGS)
+    app = create_app(SETTINGS, now=lambda: _NOW)
     app.dependency_overrides[get_repository] = lambda: repository
     return app, repository
 
 
 def _authed_client(app: FastAPI) -> TestClient:
     client = TestClient(app)
-    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS)
+    cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS, now=lambda: _NOW)
     client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client
 

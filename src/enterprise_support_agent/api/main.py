@@ -31,7 +31,7 @@ raise on next use, not silently misbehave, but a fresh pool per
 managing it."""
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import asyncpg
@@ -86,7 +86,31 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.pool.close()
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, now: Callable[[], object] | None = None) -> FastAPI:
+    """`now` (TASK-0011 (c) fix, 2026-08-29): the ONE clock seam every
+    session-verifying request shares. Stored as `app.state.now` and read
+    by `api/tenancy.py::require_session`, which passes it straight
+    through to `auth.verify_session`'s own `now` parameter (already
+    accepted there; `auth.issue_session` accepts the identical
+    parameter). `None` (the default, every real deployment) means "real
+    wall clock" — `auth.py::_now_epoch(None)` -> `time.time()`, unchanged
+    production behavior.
+
+    This closes the class of bug a pinned-`NOW` test fixture kept
+    re-introducing: a test that calls `auth.issue_session(...,
+    now=lambda: NOW)` to build a cookie, then drives the real route stack
+    through `TestClient`, was handing the ISSUER a fixed calendar date
+    while the VERIFIER (`require_session`, called with no `now=`
+    override) always checked against real wall-clock time — two
+    independently "agreeing" clocks that stopped agreeing the instant
+    real time crossed `NOW + SESSION_TTL_SECONDS` (7 days), with no
+    code change involved. A test that wants a pinned, deterministic
+    clock now builds the app with `create_app(SETTINGS, now=lambda:
+    NOW)` — the SAME `now` then flows through issuance (the test's own
+    `auth.issue_session(..., now=lambda: NOW)` call) AND verification
+    (via `app.state.now`), so they can never drift apart again, no
+    matter how much real time elapses between when the fixture was
+    written and when the suite runs."""
     settings = settings or get_settings()
 
     # Fails closed rather than starting: in production the seeded
@@ -103,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.identity_provider = identity_provider
     app.state.embedding_provider = embedding_provider
+    app.state.now = now
 
     app.add_middleware(
         CORSMiddleware,
