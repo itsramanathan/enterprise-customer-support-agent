@@ -31,7 +31,12 @@ product code exercises "the SQL text contains X" any other way):
    write from a lease-losing caller can never land after a recovering
    claimant has taken over the row. `mark_job_succeeded` is the
    `blob_reconcile` kind's own job-success write (`activate_version`
-   remains the only success path for `train`).
+   remains the only success path for `train`). TASK-0012 group (e),
+   contracts §13.2: `record_parse_result` and `record_scan_result` join
+   this set — both carry the identical `EXISTS (SELECT 1 FROM
+   ingestion_jobs WHERE id = ... AND lease_owner = ... AND status =
+   'running')` guard directly on their UPDATE, the same shape
+   `heartbeat_job`/`activate_version` already use.
 
 3. TASK-0011 group (d): the reconciler's own per-row writes
    (`mark_blob_deleted_and_release`, `mark_blob_orphaned`) each re-check
@@ -54,8 +59,18 @@ REPOSITORY_PATH = REPO_ROOT / "src" / "enterprise_support_agent" / "api" / "repo
 
 _STAGE_WRITE_METHODS = ("stage_chunks", "copy_chunks")
 # TASK-0011 group (d): mark_job_succeeded joins the lease-guarded set —
-# blob_reconcile's own job-success write (contracts §12.4).
-_LEASE_GUARDED_METHODS = ("activate_version", "mark_job_failed", "heartbeat_job", "mark_job_succeeded")
+# blob_reconcile's own job-success write (contracts §12.4). TASK-0012
+# group (e): record_parse_result/record_scan_result join it too —
+# contracts §13.2's one-shot content write and its scan-column sibling,
+# each guarded by the same EXISTS(...lease_owner...status='running') shape.
+_LEASE_GUARDED_METHODS = (
+    "activate_version",
+    "mark_job_failed",
+    "heartbeat_job",
+    "mark_job_succeeded",
+    "record_parse_result",
+    "record_scan_result",
+)
 # TASK-0011 group (d): the reconciler's per-row state re-check methods —
 # a DIFFERENT guard shape than _LEASE_GUARDED_METHODS above (no
 # lease_owner column on knowledge_blobs at all; the re-check is over the
@@ -163,6 +178,24 @@ def test_post_claim_writes_are_guarded_by_lease_owner_and_running_status() -> No
         "in the same transaction) — otherwise a caller whose lease was lost to a recovering "
         "claimant could still write after the recovering claimant has taken over the row"
     )
+
+
+def test_scan_and_parse_result_writes_are_lease_guarded() -> None:
+    """structural-only: TASK-0012 group (e), contracts §13.2. A narrower,
+    explicitly-named companion to
+    test_post_claim_writes_are_guarded_by_lease_owner_and_running_status
+    above (which already covers these two methods as part of the general
+    `_LEASE_GUARDED_METHODS` loop) — kept as its own test so this specific
+    claim ("record_parse_result and record_scan_result are lease-guarded")
+    has a name of its own and cannot silently stop being checked if the
+    general loop's method list is ever trimmed for an unrelated reason."""
+    tree = _repo_tree()
+    for name in ("record_parse_result", "record_scan_result"):
+        literals = _string_literals(_method(tree, "AsyncpgWorkspaceAgentRepository", name))
+        assert literals, f"{name} has no string-literal SQL at HEAD — discovery would be vacuous"
+        assert _has_lease_owner_running_guard(literals), (
+            f"{name} must carry a lease_owner = ... AND status = 'running' guard on its UPDATE"
+        )
 
 
 def test_a_method_missing_the_lease_owner_guard_is_detected_red() -> None:
