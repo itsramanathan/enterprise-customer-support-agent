@@ -88,9 +88,9 @@ subtasks:
   - tests/api/test_url_fetch_settings.py
   - tests/invariants/test_outbound_fetch_single_egress.py
   brief: .harness/briefs/TASK-0014.4.md
-  agent:
+  agent: opus st-0014-4
   model: opus
-  status: planned
+  status: running
   commits: []
   proof:
   - tests/api/test_safe_http_fetcher.py::test_success_path_with_injected_public_resolver_and_local_connector
@@ -108,7 +108,11 @@ subtasks:
   - tests/api/test_url_fetch_settings.py::test_contact_is_required_for_the_user_agent
   - tests/invariants/test_outbound_fetch_single_egress.py::test_no_module_under_src_opens_an_outbound_socket_outside_the_connector
   blocking_reason:
-  updated_at: '2026-08-29T15:40:00+00:00'
+  updated_at: '2026-08-29T16:05:00+00:00'
+  summary_plain: 'Building the one place the service is allowed to reach out to a web address
+    a customer named: it looks the name up, checks every address it gets back against the
+    forbidden list, and only then opens the connection - to that exact approved address. Redirects
+    are re-checked from scratch, at most five, and never off the allowed sites.'
 - id: '0014.5'
   title: robots.txt (fixed UA, per-host cache) + sitemap (depth ≤2, gzip cap, 
     cross-domain drop) via SafeHttpFetcher
