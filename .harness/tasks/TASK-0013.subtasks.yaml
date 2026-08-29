@@ -71,6 +71,7 @@ subtasks:
   - d261ead
   - a4623cd
   - 3f83c2f
+  - 61df9d9
   proof:
   - frontend/src/lib/knowledge-file-filters.test.ts
   - frontend/src/lib/knowledge-source-display.test.ts
