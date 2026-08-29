@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterSources } from "./knowledge-file-filters";
+import { filterSources, setSourceTypeFilter } from "./knowledge-file-filters";
 import { FileSourceSummary, KnowledgeSource } from "./types";
 
 // Pure-function fixture builder, local to this test file (this project has no jsdom /
@@ -102,5 +102,41 @@ describe("filterSources", () => {
     const sources = [makeSource({ id: "s1", source_type: "file", file: makeFile({ byte_size: 0 }) })];
     const result = filterSources(sources, { type: "file", status: "all" });
     expect(result.map((s) => s.id)).toEqual(["s1"]);
+  });
+});
+
+// Review fix (post-0013.2): SourceFilters.tsx let the scan filter go stale — changing type away
+// from "file" left `scanStatus` set (e.g. "flagged") but hidden from view, so a source that
+// happened to still match it (or, worse, didn't) would be silently mis-filtered with no visible
+// control explaining why. `setSourceTypeFilter` is the single place that changes `type` is
+// applied through, so it can never be forgotten by a call site.
+describe("setSourceTypeFilter", () => {
+  it("resets scanStatus to 'all' when the new type is not 'file'", () => {
+    const filters = { type: "file" as const, status: "all" as const, scanStatus: "flagged" as const };
+    expect(setSourceTypeFilter(filters, "all")).toEqual({ type: "all", status: "all", scanStatus: "all" });
+    expect(setSourceTypeFilter(filters, "text")).toEqual({ type: "text", status: "all", scanStatus: "all" });
+    expect(setSourceTypeFilter(filters, "qa")).toEqual({ type: "qa", status: "all", scanStatus: "all" });
+  });
+
+  it("keeps the existing scanStatus when the new type is 'file'", () => {
+    const filters = { type: "all" as const, status: "all" as const, scanStatus: "flagged" as const };
+    expect(setSourceTypeFilter(filters, "file")).toEqual({ type: "file", status: "all", scanStatus: "flagged" });
+  });
+
+  // Reproduction named in review: type=file, scan=flagged, type=all -> must not filter by scan.
+  // Exercised end to end through filterSources, not just against the returned filter object, so
+  // a regression that resets the value but leaves filterSources still reading a stale field
+  // would still fail this.
+  it("a stale scan filter never survives a type change away from 'file' (end to end)", () => {
+    const sources = [
+      makeSource({ id: "s1", source_type: "file", file: makeFile({ scan_status: "flagged" }) }),
+      makeSource({ id: "s2", source_type: "file", file: makeFile({ scan_status: "clean" }) }),
+      makeSource({ id: "s3", source_type: "text" }),
+      makeSource({ id: "s4", source_type: "qa" }),
+    ];
+    const staleFilters = { type: "file" as const, status: "all" as const, scanStatus: "flagged" as const };
+    const nextFilters = setSourceTypeFilter(staleFilters, "all");
+    const result = filterSources(sources, nextFilters);
+    expect(result.map((s) => s.id)).toEqual(["s1", "s2", "s3", "s4"]);
   });
 });

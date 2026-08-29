@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activeVersionIndicator,
+  describeBlobState,
   describeFileSource,
   describeJobStatus,
   describeScan,
@@ -14,7 +15,7 @@ import {
   shouldRefreshOnJobUpdate,
   sourceErrorText,
 } from "./knowledge-source-display";
-import { FileSourceSummary, IngestionJob, KnowledgeSource, ScanStatus } from "./types";
+import { BlobState, FileSourceSummary, IngestionJob, KnowledgeSource, ScanStatus } from "./types";
 
 function makeSource(overrides: Partial<KnowledgeSource> = {}): KnowledgeSource {
   return {
@@ -393,6 +394,25 @@ describe("scanBadge", () => {
 // TASK-0013: formatByteSize (:118) is currently private — .4's storage bar needs the same
 // 1024-based formatting this module already pins for describeFileSource, so it is exported
 // under the name `formatBytes` rather than duplicated.
+// Review fix (post-0013.2): FileSourceRow.tsx rendered raw `file.blob_state` verbatim instead
+// of going through a lookup, unlike every other enum this module renders (STATUS_DISPLAY,
+// SCAN_BADGE, SOURCE_TYPE_WORD). Same rule: a future blob_state addition fails a lookup
+// instead of silently rendering an unreviewed raw enum value.
+describe("describeBlobState", () => {
+  it("pins the word for each blob_state", () => {
+    const cases: Record<BlobState, string> = {
+      reserved: "reserved",
+      written: "written",
+      finalized: "finalized",
+      orphaned: "orphaned",
+      deleted: "deleted",
+    };
+    for (const [state, word] of Object.entries(cases) as [BlobState, string][]) {
+      expect(describeBlobState(state)).toBe(word);
+    }
+  });
+});
+
 describe("formatBytes", () => {
   it("is exported and still 1024-based for the existing boundary cases", () => {
     expect(formatBytes(0)).toBe("0 B");
