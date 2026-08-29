@@ -70,6 +70,7 @@ subtasks:
   - 87b6337
   - d261ead
   - a4623cd
+  - 3f83c2f
   proof:
   - frontend/src/lib/knowledge-file-filters.test.ts
   - frontend/src/lib/knowledge-source-display.test.ts
@@ -85,6 +86,7 @@ subtasks:
   - frontend/src/app/api/knowledge/download/route.ts
   - frontend/src/lib/knowledge-upload.ts
   - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileActions.tsx
   brief: .harness/briefs/TASK-0013.3.md
   agent: sonnet st-0013-3
   model: sonnet
@@ -99,7 +101,7 @@ subtasks:
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
   blocking_reason:
-  updated_at: '2026-08-29T16:20:00+00:00'
+  updated_at: '2026-08-29T16:35:00+00:00'
   summary_plain: 'Upload control (drag/drop + keyboard-operable input), same-origin download
     relay (/api/knowledge/download), knowledge-upload.ts (validateFileForUpload, titleFromFilename,
     buildDownloadHref) with tests, UploadSlot wired. Skipped upload-actions.ts per brief fallback
