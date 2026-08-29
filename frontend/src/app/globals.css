@@ -1092,6 +1092,11 @@ a.agent-card:focus-visible {
   outline-offset: 2px;
 }
 
+.upload-control:has(:focus-visible) {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
 .upload-control__input {
   position: absolute;
   width: 1px;
