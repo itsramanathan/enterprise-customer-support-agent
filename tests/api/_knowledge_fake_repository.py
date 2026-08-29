@@ -658,6 +658,27 @@ class FakeKnowledgeRepository:
             return None
         return blob
 
+    async def begin_download(
+        self, workspace_id, agent_id, source_id, version_id, *, actor_user_id, request_id: str
+    ) -> tuple[SourceVersionRow, BlobRow]:
+        state = self._get(workspace_id, agent_id, source_id)
+        if state is None:
+            raise SourceNotFoundError(f"source {source_id} not found")
+        version = next((v for v in state.versions if v.id == version_id), None)
+        if version is None:
+            raise SourceNotFoundError(f"version {version_id} not found")
+        blob = self._blobs.get(version.blob_id) if version.blob_id is not None else None
+        if blob is None:
+            raise BlobNotAvailableError(f"version {version_id} has no available blob")
+        if blob.state != "finalized":
+            raise BlobNotAvailableError(f"blob for version {version_id} is not finalized")
+        self._audit(
+            action="knowledge_source.download", resource_type="knowledge_source", resource_id=source_id,
+            actor_user_id=actor_user_id,
+            details={"version_id": str(version_id), "byte_size": blob.actual_bytes or 0},
+        )
+        return version, blob
+
     async def agent_storage_summary(self, workspace_id, agent_id) -> AgentStorageSummary:
         finalized = [
             b for b in self._blobs.values()

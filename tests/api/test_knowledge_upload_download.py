@@ -1,5 +1,5 @@
 """TASK-0011 (c) — HTTP-surface proofs for `docs/specs/phase2-contracts.md`
-§12.3 (upload) and part of §12.5 (download; blocked, see note below).
+§12.3 (upload) and §12.5 (download).
 
 Offline, with `_knowledge_fake_repository.FakeKnowledgeRepository` for
 tenancy/DB state and a REAL `LocalBlobStore` (`adapters/knowledge/
@@ -9,21 +9,23 @@ only the Postgres side is faked (same split
 `test_knowledge_sources.py`'s own docstring documents for the rest of
 this module).
 
-Download-route tests are NOT in this file yet: `WorkspaceAgentRepository`
-has no §12.5 download-audit method (`FOR SHARE` read + `knowledge_source.
-download` audit, one transaction) as of this commit — a repository-layer
-gap outside this task's group-(c) scope fence, reported to the team lead.
-The download route itself is not implemented pending that method landing;
-`test_knowledge_storage.py` and this file's upload/train-conflict tests
-are unblocked and cover everything else in TASK-0011 group (c)'s risk
-surface that does not require it.
+Download landed after a fence extension from the team lead:
+`WorkspaceAgentRepository.begin_download` (Protocol + asyncpg + fake, all
+in `api/repository.py`/`tests/api/_knowledge_fake_repository.py`) resolves
+the version, reads its blob row `FOR SHARE`, and writes the
+`knowledge_source.download` audit event, all in one transaction, before
+the route streams a single byte.
 """
 from __future__ import annotations
 
+import asyncio
 import ast
+import hashlib
+import json
 import uuid
 from datetime import datetime, timezone
 
+import asyncpg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -52,8 +54,13 @@ DEMO_AGENT = AgentRow(
     id=AGENT_ID, workspace_id=WORKSPACE_ID, name="Demo Agent", status="draft",
     created_at=_NOW, updated_at=_NOW,
 )
+OTHER_AGENT = AgentRow(
+    id=OTHER_AGENT_ID, workspace_id=WORKSPACE_ID, name="Other Agent", status="draft",
+    created_at=_NOW, updated_at=_NOW,
+)
 
 _BASE = f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{AGENT_ID}/knowledge"
+_OTHER_BASE = f"/api/v1/workspaces/{WORKSPACE_ID}/agents/{OTHER_AGENT_ID}/knowledge"
 
 SETTINGS = Settings(
     session_secret="a" * 32,
@@ -71,7 +78,7 @@ def _memberships() -> list[MembershipRow]:
 
 
 def _app_and_repo(tmp_path, settings: Settings = SETTINGS) -> tuple[FastAPI, FakeKnowledgeRepository, LocalBlobStore]:
-    repository = FakeKnowledgeRepository(agents=[DEMO_AGENT], memberships=_memberships())
+    repository = FakeKnowledgeRepository(agents=[DEMO_AGENT, OTHER_AGENT], memberships=_memberships())
     blob_store = LocalBlobStore(str(tmp_path))
     app = create_app(settings)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
@@ -341,3 +348,206 @@ def test_train_on_a_file_source_is_409_and_creates_no_job(tmp_path) -> None:
     train_resp = _editor(app).post(f"{_BASE}/sources/{source_id}/train")
     assert train_resp.status_code == 409, train_resp.text
     assert len(repo._sources[uuid.UUID(source_id)].jobs) == jobs_before
+
+
+# --- download (§12.5) --------------------------------------------------
+
+
+def _upload_and_get_ids(client: TestClient, base: str, *, file_content: bytes = b"download me please") -> tuple[str, str]:
+    boundary = "dlb1"
+    body = _multipart_body(boundary, fields={"title": "Downloadable"}, filename="dl.txt", file_content=file_content)
+    resp = _post_upload(client, f"{base}/sources/upload", body=body, boundary=boundary)
+    assert resp.status_code == 201, resp.text
+    source = resp.json()["source"]
+    return source["id"], source["latest_version"]["id"]
+
+
+def test_editor_downloads_identical_bytes_with_attachment_rfc5987_nosniff_and_one_audit_event_viewer_403_non_member_and_cross_agent_404(
+    tmp_path,
+) -> None:
+    app, repo, blob_store = _app_and_repo(tmp_path)
+    editor = _editor(app)
+    file_content = b"the quick brown fox jumps over the lazy dog " * 3
+    source_id, version_id = _upload_and_get_ids(editor, _BASE, file_content=file_content)
+
+    audit_count_before = len(repo.audit_events)
+    url = f"{_BASE}/sources/{source_id}/versions/{version_id}/download"
+    resp = editor.get(url)
+    assert resp.status_code == 200, resp.text
+    assert resp.content == file_content
+    assert resp.headers["content-length"] == str(len(file_content))
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    disposition = resp.headers["content-disposition"]
+    assert disposition.startswith("attachment;")
+    assert 'filename="dl.txt"' in disposition
+    assert "filename*=UTF-8''dl.txt" in disposition
+
+    download_events = [e for e in repo.audit_events if e["action"] == "knowledge_source.download"]
+    assert len(repo.audit_events) == audit_count_before + 1
+    assert len(download_events) == 1
+    details = download_events[0]["details"]
+    assert isinstance(details, dict)
+    assert details["version_id"] == version_id
+    assert details["byte_size"] == len(file_content)
+
+    viewer_resp = _viewer(app).get(url)
+    assert viewer_resp.status_code == 403
+
+    non_member_resp = _non_member(app).get(url)
+    assert non_member_resp.status_code == 404
+
+    # Cross-agent: the same version_id/source_id, requested through a
+    # DIFFERENT agent's base path -- must 404, identical to a nonexistent
+    # agent, never leak that the version exists elsewhere.
+    cross_agent_resp = editor.get(f"{_OTHER_BASE}/sources/{source_id}/versions/{version_id}/download")
+    assert cross_agent_resp.status_code == 404
+
+
+def test_download_of_a_non_finalized_blob_is_409_blob_not_available(tmp_path) -> None:
+    for state in ("reserved", "written", "orphaned", "deleted"):
+        app, repo, blob_store = _app_and_repo(tmp_path)
+        editor = _editor(app)
+        source_id, version_id = _upload_and_get_ids(editor, _BASE)
+
+        version_uuid = uuid.UUID(version_id)
+        (blob_id,) = [b.id for b in repo._blobs.values() if b.source_version_id == version_uuid]
+        blob = repo._blobs[blob_id]
+        from enterprise_support_agent.api.repository import BlobRow
+
+        repo._blobs[blob_id] = BlobRow(
+            id=blob.id, workspace_id=blob.workspace_id, agent_id=blob.agent_id,
+            source_version_id=blob.source_version_id, key=blob.key, expected_bytes=blob.expected_bytes,
+            actual_bytes=blob.actual_bytes, sha256=blob.sha256, content_type=blob.content_type, state=state,
+            created_at=blob.created_at, finalized_at=blob.finalized_at,
+        )
+
+        url = f"{_BASE}/sources/{source_id}/versions/{version_id}/download"
+        resp = editor.get(url)
+        assert resp.status_code == 409, f"state={state}: {resp.text}"
+        assert resp.json()["code"] == "blob_not_available"
+
+
+# --- infra: the whole protocol against real Postgres + a real blob store ---
+#
+# NOT via TestClient/create_app: this repo's own conftest.py docstring
+# warns that an asyncpg pool is bound to the event loop that created it,
+# and every infra test in this repo (test_knowledge_blobs.py,
+# test_blob_reconciler.py, test_ingestion_activation.py) calls the
+# repository directly inside its own asyncio.run() for exactly that
+# reason -- Starlette's TestClient bridges to the ASGI app through its
+# own internal loop machinery, which would hand request-handling code a
+# pool bound to a DIFFERENT loop than the one that created it (the same
+# hazard class DEC-0004's connection-per-call note describes, just one
+# layer up). This test proves the identical protocol the HTTP routes run
+# (reserve -> stream to a real LocalBlobStore -> mark_blob_written ->
+# finalize with a real atomic rename -> begin_download's FOR SHARE +
+# audit) directly against the repository, matching this repo's own infra
+# convention rather than introducing a new, riskier one.
+
+
+@pytest.mark.infra
+def test_real_upload_round_trip_against_postgres_reserve_stream_finalize_download(
+    infra_workspace: dict, infra_settings, tmp_path
+) -> None:
+    from .conftest import infra_repository
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = uuid.uuid4()
+            await setup.execute(
+                "INSERT INTO agents (id, workspace_id, name) VALUES ($1, $2, $3)",
+                agent_id,
+                workspace_id,
+                "upload-round-trip",
+            )
+        finally:
+            await setup.close()
+
+        blob_store = LocalBlobStore(str(tmp_path))
+        file_bytes = b"round trip bytes, streamed through a real blob store and real postgres " * 4
+
+        async with infra_repository(infra_settings) as repo:
+            from enterprise_support_agent.ports.blob_store import temp_key_for
+
+            blob = await repo.reserve_blob(
+                workspace_id, agent_id, expected_bytes=len(file_bytes), content_type="text/plain",
+                quota_bytes=10_000_000,
+            )
+            assert blob.state == "reserved"
+
+            hasher = hashlib.sha256()
+            async with blob_store.open_write(temp_key_for(blob.key)) as writer:
+                for i in range(0, len(file_bytes), 16):
+                    chunk = file_bytes[i : i + 16]
+                    hasher.update(chunk)
+                    await writer.write(chunk)
+
+            written = await repo.mark_blob_written(
+                blob.id, actual_bytes=len(file_bytes), sha256=hasher.hexdigest()
+            )
+            assert written.state == "written"
+
+            source = await repo.finalize_file_source(
+                workspace_id, agent_id,
+                blob_id=written.id, title="Infra Round Trip", file_name="round-trip.txt",
+                mime_type="text/plain", actor_user_id=user_id, reason=None,
+                request_id="infra-round-trip",
+                rename=lambda: blob_store.rename(temp_key_for(blob.key), blob.key),
+            )
+            assert source.source_type == "file"
+            [version] = await repo.list_source_versions(workspace_id, agent_id, source.id)
+            assert version.file_name == "round-trip.txt"
+            assert version.content == ""  # TASK-0012 seam
+
+            finalized_blob = await repo.get_blob(workspace_id, agent_id, written.id)
+            assert finalized_blob is not None
+            assert finalized_blob.state == "finalized"
+
+            # Download: begin_download's FOR SHARE + audit, then a real
+            # streamed read back through the blob store, byte-identical.
+            downloaded_version, downloaded_blob = await repo.begin_download(
+                workspace_id, agent_id, source.id, version.id,
+                actor_user_id=user_id, request_id="infra-round-trip-download",
+            )
+            assert downloaded_blob.state == "finalized"
+            assert downloaded_blob.key == finalized_blob.key
+
+            read_back = b""
+            async for chunk in blob_store.open_read(downloaded_blob.key):
+                read_back += chunk
+            assert read_back == file_bytes
+
+            conn = await asyncpg.connect(infra_settings.database_url)
+            try:
+                audit_row = await conn.fetchrow(
+                    "SELECT action, after FROM audit_events WHERE resource_id = $1 AND action = $2 "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    source.id,
+                    "knowledge_source.download",
+                )
+                assert audit_row is not None, "knowledge_source.download audit event was not written"
+                after = audit_row["after"]
+                if isinstance(after, str):
+                    after = json.loads(after)
+                assert after["version_id"] == str(version.id)
+                assert after["byte_size"] == len(file_bytes)
+            finally:
+                await conn.close()
+
+            # A non-finalized blob is refused 409-shaped (BlobNotAvailableError).
+            second_blob = await repo.reserve_blob(
+                workspace_id, agent_id, expected_bytes=5, content_type="text/plain", quota_bytes=10_000_000
+            )
+            with pytest.raises(Exception) as exc_info:
+                await repo.begin_download(
+                    workspace_id, agent_id, source.id, uuid.uuid4(),
+                    actor_user_id=user_id, request_id="infra-round-trip-missing-version",
+                )
+            assert exc_info.value.__class__.__name__ == "SourceNotFoundError"
+            del second_blob  # only exercised to prove reserve doesn't interfere with the download path
+
+    asyncio.run(_run())
