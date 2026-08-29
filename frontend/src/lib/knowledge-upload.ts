@@ -1,0 +1,48 @@
+// Pure client-side helpers for the upload control (TASK-0013.3). These are a UX pre-filter
+// ONLY — the backend is the authoritative gate (docs/specs/phase2-contracts.md §12.3 step 1:
+// "Pre-read refusals" — a missing Content-Length is 411, an oversized one is 413
+// `upload_too_large` "before any body byte is read"). Nothing here ever forges the backend's
+// decision or lets a caller skip it; a false "ok" here still hits the real check on submit.
+
+// Client-side default mirrors the backend's KNOWLEDGE_UPLOAD_MAX_BYTES default
+// (.env.example: 26214400 / 25 MiB, src/enterprise_support_agent/api/config.py). Not read from
+// an env var here — API_BASE_URL-style server config is deliberately never exposed to the
+// browser (api-client.ts:21-29) and this setting has no `NEXT_PUBLIC_*` counterpart. Callers
+// may pass a different `maxBytes`; this constant is only the sensible default for the control.
+export const DEFAULT_KNOWLEDGE_UPLOAD_MAX_BYTES = 26_214_400;
+
+export type FileValidationResult = { ok: true } | { ok: false; reason: "empty" | "too_large" };
+
+// Structural typing (not `File`) so this stays test-friendly without jsdom (no browser File
+// constructor available in this project's vitest environment — see
+// knowledge-source-display.ts's own note on the same constraint) while still matching a real
+// browser `File`/`Blob` at every call site.
+export interface UploadableFile {
+  size: number;
+}
+
+export function validateFileForUpload(file: UploadableFile, maxBytes: number): FileValidationResult {
+  if (file.size <= 0) {
+    return { ok: false, reason: "empty" };
+  }
+  if (file.size > maxBytes) {
+    return { ok: false, reason: "too_large" };
+  }
+  return { ok: true };
+}
+
+// Default `title` for a new file source's POST (§12.3: `title` is POST-only, §1's rules) when
+// the uploader does not type one. Strips only the LAST extension (an archive like
+// "archive.tar.gz" reads better as "archive.tar" than "archive") and trims surrounding
+// whitespace; a name with no extension, or a dotfile whose leading dot is not treated as an
+// extension separator, is returned trimmed and non-empty.
+export function titleFromFilename(name: string): string {
+  const trimmed = name.trim();
+  const lastDot = trimmed.lastIndexOf(".");
+  // No extension (lastDot === -1), or a dotfile where the only "." is the leading character
+  // (lastDot === 0, e.g. ".gitignore") — neither has a real extension to strip.
+  if (lastDot <= 0) {
+    return trimmed;
+  }
+  return trimmed.slice(0, lastDot).trim();
+}
