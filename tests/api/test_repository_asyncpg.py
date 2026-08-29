@@ -46,8 +46,21 @@ class _FakeAsyncpgConnection:
     methods under test — real asyncpg.Record supports `record["col"]`,
     which a plain dict does too."""
 
-    def __init__(self, fetchrow_results: list[dict[str, object] | None]) -> None:
+    def __init__(
+        self,
+        fetchrow_results: list[dict[str, object] | None],
+        execute_results: list[str] | None = None,
+    ) -> None:
         self._fetchrow_results = list(fetchrow_results)
+        # TASK-0012 (a): `record_parse_result`/`record_scan_result` are
+        # lease-guarded CAS writes that branch on asyncpg's `execute()`
+        # status string ("UPDATE 1" / "UPDATE 0"), exactly like
+        # `activate_version`'s existing `job_result == "UPDATE 0"` check
+        # (api/repository.py). Defaulted to `None` (-> every `execute()`
+        # keeps returning `None`, unchanged for every pre-existing test in
+        # this file) so only the new tests that need a specific status
+        # string opt in.
+        self._execute_results = list(execute_results) if execute_results is not None else None
         self.executed: list[tuple[str, tuple[object, ...]]] = []
 
     def transaction(self) -> _NullTransaction:
@@ -59,8 +72,11 @@ class _FakeAsyncpgConnection:
     async def fetchval(self, query: str, *args: object) -> object:
         return 1
 
-    async def execute(self, query: str, *args: object) -> None:
+    async def execute(self, query: str, *args: object) -> str | None:
         self.executed.append((" ".join(query.split()), args))
+        if self._execute_results is not None:
+            return self._execute_results.pop(0)
+        return None
 
     async def close(self) -> None:
         return None
@@ -194,3 +210,105 @@ def test_set_agent_status_refuses_when_agent_status_changed_concurrently() -> No
 
     assert result is None
     assert connection.executed == []
+
+
+# --- TASK-0012 (a), contracts §13.2: the one-shot content write ------------
+# Real lease-guard/CAS row-count behavior against live Postgres is proven in
+# tests/api/test_knowledge_file_processing.py (@pytest.mark.infra). These
+# two are the SQL-shape sanity checks a fake connection can demonstrate
+# offline: the exact predicate clauses are present in the statement text,
+# and the method's return value tracks asyncpg's status string exactly like
+# `activate_version`'s existing `job_result == "UPDATE 0"` branch does.
+
+VERSION_ID = uuid.uuid4()
+JOB_ID = uuid.uuid4()
+
+
+def test_record_parse_result_issues_the_cas_with_every_guard_clause_and_reports_one_row_updated() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 1"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_parse_result(
+            VERSION_ID,
+            content="extracted, sanitized text",
+            content_sha256="a" * 64,
+            job_id=JOB_ID,
+            lease_owner="worker-1",
+            now=NOW,
+        )
+    )
+
+    assert result is True
+    assert len(connection.executed) == 1
+    query, args = connection.executed[0]
+    assert "UPDATE knowledge_source_versions" in query
+    assert "content = '' " in query or "content = ''" in query
+    assert "status = 'staged'" in query
+    assert "blob_id IS NOT NULL" in query
+    assert "lease_owner" in query
+    assert "status = 'running'" in query
+    assert args == ("extracted, sanitized text", "a" * 64, VERSION_ID, JOB_ID, "worker-1")
+
+
+def test_record_parse_result_reports_zero_rows_updated_as_false() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 0"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_parse_result(
+            VERSION_ID,
+            content="x",
+            content_sha256="b" * 64,
+            job_id=JOB_ID,
+            lease_owner="worker-1",
+            now=NOW,
+        )
+    )
+
+    assert result is False
+
+
+def test_record_scan_result_writes_exactly_the_four_scan_columns_under_the_lease_guard() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 1"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_scan_result(
+            VERSION_ID,
+            scan_status="clean",
+            scan_engine="clamd",
+            scan_signature_version="27000",
+            scanned_at=NOW,
+            job_id=JOB_ID,
+            lease_owner="worker-1",
+        )
+    )
+
+    assert result is True
+    query, args = connection.executed[0]
+    assert "scan_status" in query and "scan_engine" in query
+    assert "scan_signature_version" in query and "scanned_at" in query
+    # Never the content columns — this is not the one-shot CAS.
+    assert "SET content" not in query
+    assert "lease_owner" in query and "status = 'running'" in query
+    assert args == ("clean", "clamd", "27000", NOW, VERSION_ID, JOB_ID, "worker-1")
+
+
+def test_record_scan_result_reports_zero_rows_updated_as_false() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 0"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_scan_result(
+            VERSION_ID,
+            scan_status="flagged",
+            scan_engine="clamd",
+            scan_signature_version="27000",
+            scanned_at=NOW,
+            job_id=JOB_ID,
+            lease_owner="a-lease-that-was-lost",
+        )
+    )
+
+    assert result is False
