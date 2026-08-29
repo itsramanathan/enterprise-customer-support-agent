@@ -66,6 +66,10 @@ def test_env_var_names_are_the_contract_names(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("KNOWLEDGE_CHUNK_OVERLAP_CHARS", "50")
     monkeypatch.setenv("KNOWLEDGE_MAX_CONTENT_CHARS", "1000")
     monkeypatch.setenv("KNOWLEDGE_PREVIEW_MAX_LIMIT", "5")
+    # TASK-0012 (§13.7): KNOWLEDGE_PARSE_MAX_CHARS' default (200_000) must
+    # be <= KNOWLEDGE_MAX_CONTENT_CHARS, which this test lowers to 1000 —
+    # explicit override keeps that invariant satisfied.
+    monkeypatch.setenv("KNOWLEDGE_PARSE_MAX_CHARS", "1000")
     settings = Settings(session_secret="a" * 32)
     assert settings.knowledge_embedding_provider == "deterministic"
     assert settings.knowledge_chunk_window_chars == 500
@@ -135,7 +139,13 @@ def test_lease_less_than_heartbeat_is_refused() -> None:
 
 def test_lease_strictly_greater_than_heartbeat_is_accepted() -> None:
     settings = Settings(
-        session_secret="a" * 32, knowledge_job_lease_seconds=11, knowledge_job_heartbeat_seconds=10
+        session_secret="a" * 32,
+        knowledge_job_lease_seconds=11,
+        knowledge_job_heartbeat_seconds=10,
+        # TASK-0012 (§13.7): this lease (11) is below
+        # KNOWLEDGE_PARSE_TIMEOUT_S's real default (30) — explicit
+        # override keeps the < job_lease_seconds invariant satisfied.
+        knowledge_parse_timeout_s=1,
     )
     assert settings.knowledge_job_lease_seconds == 11
 
@@ -334,7 +344,17 @@ def test_knowledge_job_execution_inline_is_refused_outside_development_or_test(e
     "environment", [Environment.development, Environment.test, Environment.staging, Environment.production]
 )
 def test_knowledge_job_execution_worker_is_accepted_in_every_environment(environment: Environment) -> None:
-    settings = Settings(session_secret="a" * 32, environment=environment, knowledge_job_execution="worker")
+    # TASK-0012 (§13.5/§13.7): KNOWLEDGE_MALWARE_SCANNER='none' (the
+    # default) is refused outside development|test unless the
+    # unavailable policy is 'skip' — explicit "clamd" here keeps this
+    # environment-parametrized construction valid in staging/production
+    # too, same precedent as knowledge_job_execution='worker' itself.
+    settings = Settings(
+        session_secret="a" * 32,
+        environment=environment,
+        knowledge_job_execution="worker",
+        knowledge_malware_scanner="clamd",
+    )
     assert settings.knowledge_job_execution == "worker"
 
 

@@ -142,7 +142,15 @@ def test_inject_failure_is_refused_422_outside_development_or_test_even_if_flag_
     # knowledge_job_execution="worker" — "inline" is refused outside
     # development|test at construction (api/config.py), independent of
     # this test's own failure-injection claim.
-    settings = Settings(session_secret="a" * 32, environment=Environment.staging, knowledge_job_execution="worker")
+    # TASK-0012 (§13.5/§13.7): same reasoning for knowledge_malware_scanner
+    # — "none" (the default) is refused outside development|test unless
+    # the unavailable policy is "skip".
+    settings = Settings(
+        session_secret="a" * 32,
+        environment=Environment.staging,
+        knowledge_job_execution="worker",
+        knowledge_malware_scanner="clamd",
+    )
     app, _ = _app_and_repo(settings)
     client = _editor(app)
     source = _create_text_source(client)

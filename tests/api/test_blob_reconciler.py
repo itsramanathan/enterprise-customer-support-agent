@@ -728,6 +728,10 @@ def _blob_reconcile_worker_settings(*, queue: str) -> Settings:
         knowledge_job_heartbeat_seconds=1,
         knowledge_worker_poll_seconds=0.1,
         knowledge_blob_orphan_age_seconds=3600,
+        # TASK-0012 (§13.7): this fixture's lease (3s) is below
+        # KNOWLEDGE_PARSE_TIMEOUT_S's real default (30) — explicit
+        # override keeps the < job_lease_seconds invariant satisfied.
+        knowledge_parse_timeout_s=1,
     )
 
 

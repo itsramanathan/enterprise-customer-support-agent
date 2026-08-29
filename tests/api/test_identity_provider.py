@@ -38,8 +38,14 @@ def test_create_app_refuses_to_start_in_production_with_the_seeded_stub() -> Non
     # knowledge_job_execution="worker" — "inline" is refused outside
     # development|test at construction (api/config.py), independent of
     # this test's own identity-provider claim.
+    # TASK-0012 (§13.5/§13.7): same reasoning for
+    # knowledge_malware_scanner — "none" (the default) is refused
+    # outside development|test unless the unavailable policy is "skip".
     settings = Settings(
-        environment=Environment.production, session_secret="a" * 32, knowledge_job_execution="worker"
+        environment=Environment.production,
+        session_secret="a" * 32,
+        knowledge_job_execution="worker",
+        knowledge_malware_scanner="clamd",
     )
 
     with pytest.raises(RuntimeError):

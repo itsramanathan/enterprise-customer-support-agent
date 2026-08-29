@@ -54,7 +54,13 @@ def test_seed_refuses_outside_development(monkeypatch: pytest.MonkeyPatch, envir
     # actually claims (seed refusal outside development) — "inline" would
     # be refused at construction for staging/production before this test
     # ever got to exercise run_seed.
-    settings = Settings(environment=environment, knowledge_job_execution="worker")
+    # TASK-0012 (§13.5/§13.7): same reasoning for knowledge_malware_scanner
+    # — "none" (the default) is refused outside development|test unless
+    # the unavailable policy is "skip", so it too would pre-empt
+    # construction for staging/production before run_seed ever ran.
+    settings = Settings(
+        environment=environment, knowledge_job_execution="worker", knowledge_malware_scanner="clamd"
+    )
 
     with pytest.raises(SeedRefusedError):
         asyncio.run(run_seed(settings))

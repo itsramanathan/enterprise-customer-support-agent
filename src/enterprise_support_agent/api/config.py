@@ -194,42 +194,34 @@ Env vars:
                            (default: 500). Must be positive.
   KNOWLEDGE_PARSE_MAX_CHARS       TASK-0012 (§13.2/§13.7): the max chars the parser child reads
                            from its own output pipe before the parent stops reading (default:
-                           200_000). Must be positive AND `<=` KNOWLEDGE_MAX_CONTENT_CHARS (fail
-                           closed) — parsed text this module hands the repository can never exceed
-                           what the version row's `content` column is itself capped to. In-task
-                           deviation (2026-08-29): the contract's own literal text (§13.7) states a
-                           default of 2_000_000, but KNOWLEDGE_MAX_CONTENT_CHARS' pre-existing
-                           (TASK-0004) default is 200_000 — taking the contract's literal default
-                           would violate this very field's own `<=` invariant at construction, and
-                           would fail EVERY `Settings()` call in the test suite that supplies no
-                           override for either field. Defaulted to 200_000 (equal to
-                           KNOWLEDGE_MAX_CONTENT_CHARS) instead of raising
-                           KNOWLEDGE_MAX_CONTENT_CHARS' own default, which is out of this task's
-                           fence and used well beyond file processing.
+                           200_000 = KNOWLEDGE_MAX_CONTENT_CHARS' own default). Must be positive
+                           AND `<=` KNOWLEDGE_MAX_CONTENT_CHARS (fail closed) — parsed text this
+                           module hands the repository can never exceed what the version row's
+                           `content` column is itself capped to. §13.7 was amended 2026-08-29 to
+                           state this default explicitly as "= KNOWLEDGE_MAX_CONTENT_CHARS'
+                           default (200000)" rather than an independent literal, after the
+                           original literal (2_000_000) proved to violate this very field's own
+                           `<=` invariant against KNOWLEDGE_MAX_CONTENT_CHARS' pre-existing
+                           (TASK-0004) default.
   KNOWLEDGE_PARSE_TIMEOUT_S       TASK-0012 (§13.3/§13.7, ADR 0041 decision 2): wall-clock seconds
                            `parser_sandbox.py` waits for the child before killing and reaping it
-                           (default: 2). Must be positive AND strictly LESS THAN
-                           KNOWLEDGE_JOB_LEASE_SECONDS (fail closed) — a parse allowed to run as
-                           long as (or longer than) the job's own lease could let the lease expire,
-                           and a second claimant start a redundant parse, while the first child is
-                           still legitimately running. In-task deviation (2026-08-29): the
-                           contract's own literal text (§13.7) states a default of 60, but
-                           KNOWLEDGE_JOB_LEASE_SECONDS' pre-existing (TASK-0010) default is ALSO
-                           60 — taking the contract's literal default would violate this field's
-                           own strict "<" invariant at construction (60 is not strictly less than
-                           60), breaking every `Settings()` call that supplies no override for
-                           either field. Worse: several pre-existing tests outside this task's
-                           fence (`tests/api/test_ingestion_worker.py`,
-                           `tests/api/test_blob_reconciler*.py`) construct `Settings` with
-                           `knowledge_job_lease_seconds` as low as 3 (for fast test execution) and
-                           supply no override for this new field — the lowest default that cannot
-                           break any of them is strictly below 3. Defaulted to 2 (safely below the
-                           whole test suite's observed floor of 3, and still well below
-                           KNOWLEDGE_JOB_LEASE_SECONDS' own production-realistic default of 60)
-                           rather than raising KNOWLEDGE_JOB_LEASE_SECONDS' own default, which is
-                           out of this task's fence and used well beyond file processing. An
-                           operator should still set an explicit, realistic value for a real
-                           deployment (`.env.example`'s commented default reflects this same 2).
+                           (default: 30, per §13.7 as amended 2026-08-29). Must be positive AND
+                           strictly LESS THAN KNOWLEDGE_JOB_LEASE_SECONDS (fail closed) — a parse
+                           allowed to run as long as (or longer than) the job's own lease could let
+                           the lease expire, and a second claimant start a redundant parse, while
+                           the first child is still legitimately running. §13.7's original literal
+                           text stated 60, coinciding exactly with KNOWLEDGE_JOB_LEASE_SECONDS' own
+                           pre-existing (TASK-0010) default of 60 and violating this field's strict
+                           "<" invariant at construction; the amendment settled on 30 as a
+                           shippable real-world default (2 was rejected as "not a shippable
+                           default" even though it satisfied the invariant). Several pre-existing
+                           tests outside this task's original fence
+                           (`tests/api/test_ingestion_worker.py`, `tests/api/test_blob_reconciler.py`
+                           [imported into `test_blob_reconciler_proofs.py`],
+                           `tests/api/test_knowledge_config_fields.py`) construct `Settings` with
+                           `knowledge_job_lease_seconds` as low as 3 (for fast test execution) —
+                           those now pass an explicit `knowledge_parse_timeout_s` override (1)
+                           rather than pulling the shippable default down to accommodate them.
   KNOWLEDGE_PARSE_MEMORY_MB       TASK-0012 (§13.3/§13.7, ADR 0041 decision 2): the `RLIMIT_AS`
                            ceiling (megabytes) `parser_sandbox.py` sets in the child before any
                            parser library is imported (default: 512). Must be positive.
@@ -379,7 +371,7 @@ class Settings(BaseSettings):
     knowledge_parse_max_decompressed_bytes: int = 209_715_200
     knowledge_parse_max_pages: int = 500
     knowledge_parse_max_chars: int = 200_000
-    knowledge_parse_timeout_s: int = 2
+    knowledge_parse_timeout_s: int = 30
     knowledge_parse_memory_mb: int = 512
     knowledge_malware_scanner: str = "none"
     knowledge_malware_unavailable_policy: str = "refuse"

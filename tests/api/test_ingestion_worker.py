@@ -46,6 +46,11 @@ def _worker_settings(**overrides: object) -> Settings:
         knowledge_job_heartbeat_seconds=1,
         knowledge_job_lease_seconds=3,
         knowledge_worker_poll_seconds=0.1,
+        # TASK-0012 (§13.7): this fixture's lease (3s, and 5s at one call
+        # site) is below KNOWLEDGE_PARSE_TIMEOUT_S's real default (30) —
+        # explicit override keeps the < job_lease_seconds invariant
+        # satisfied without borrowing this file's fast-test lease values.
+        knowledge_parse_timeout_s=1,
     )
     defaults.update(overrides)
     return Settings(**defaults)  # type: ignore[arg-type]

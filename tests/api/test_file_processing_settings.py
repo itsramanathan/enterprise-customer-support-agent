@@ -21,19 +21,16 @@ CONFIG_PY = REPO_ROOT / "src" / "enterprise_support_agent" / "api" / "config.py"
 _DEFAULTS = {
     "knowledge_parse_max_decompressed_bytes": 209_715_200,
     "knowledge_parse_max_pages": 500,
-    # In-task deviation from the contract's literal "2000000" — see
-    # api/config.py's knowledge_parse_max_chars docstring entry: that
-    # value would violate this field's own <= knowledge_max_content_chars
-    # invariant against knowledge_max_content_chars' pre-existing 200_000
-    # default.
+    # §13.7 as amended 2026-08-29: "= KNOWLEDGE_MAX_CONTENT_CHARS's
+    # default (200000)" rather than an independent literal — see
+    # api/config.py's knowledge_parse_max_chars docstring entry.
     "knowledge_parse_max_chars": 200_000,
-    # In-task deviation from the contract's literal "60" — see
-    # api/config.py's knowledge_parse_timeout_s docstring entry: 60 would
-    # violate this field's own < knowledge_job_lease_seconds invariant
-    # against that field's pre-existing 60 default, and several
-    # pre-existing tests outside this task set knowledge_job_lease_seconds
-    # as low as 3 for fast test execution — 2 is below that floor too.
-    "knowledge_parse_timeout_s": 2,
+    # §13.7 as amended 2026-08-29 — see api/config.py's
+    # knowledge_parse_timeout_s docstring entry for the full history
+    # (the original literal 60 coincided with
+    # knowledge_job_lease_seconds' own pre-existing 60 default, violating
+    # this field's own < invariant at construction).
+    "knowledge_parse_timeout_s": 30,
     "knowledge_parse_memory_mb": 512,
     "knowledge_malware_scanner": "none",
     "knowledge_malware_unavailable_policy": "refuse",
