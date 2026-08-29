@@ -335,6 +335,14 @@ commits:
 # alongside TASK-0011's two, not laundered here.
 - 8e893fa
 - 1c60c3a
+# Group (f) — frontend display words only (UI is TASK-0013): FileSourceSummary
+# gains scan_engine/scan_signature_version/scanned_at (key-for-key with
+# _serialize_file); pure describeScan(file) helper; vitest 4 new cases per
+# status × engine × signature. Fable review 2026-08-29: RED c05abe0 in a
+# worktree (node_modules symlinked): 4 failed / 95 passed; HEAD 69a1049:
+# 99/99, eslint + tsc clean; frontend invariants 9 passed (implementer).
+- c05abe0
+- 69a1049
 pr:
 learned:
 - EXP-0014
