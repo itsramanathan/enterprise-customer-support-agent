@@ -40,14 +40,18 @@ function makeUploadRequest(opts: {
             controller.close();
           },
         });
-  return new NextRequest(url, {
-    method: opts.method,
-    headers,
-    body,
-    // Node's fetch (undici) requires `duplex: "half"` on any request constructed with a
-    // stream body, including the incoming test request itself.
-    duplex: body ? "half" : undefined,
-  } as RequestInit);
+  return new NextRequest(
+    url,
+    {
+      method: opts.method,
+      headers,
+      body,
+      // Node's fetch (undici) requires `duplex: "half"` on any request constructed with a
+      // stream body, including the incoming test request itself. Not in every published
+      // RequestInit type, hence the cast on the whole init object below.
+      duplex: body ? "half" : undefined,
+    } as unknown as ConstructorParameters<typeof NextRequest>[1],
+  );
 }
 
 describe("POST /api/knowledge/upload", () => {
