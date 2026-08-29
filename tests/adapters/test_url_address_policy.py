@@ -49,6 +49,25 @@ ADDRESS_TABLE: list[tuple[str, bool, str | None]] = [
     ("0x7f.0x0.0x0.0x1", False, "ambiguous_literal"),  # hex per octet
     ("0x7f.1", False, "ambiguous_literal"),  # hex + short form
     ("0x7f.0.0.01", False, "ambiguous_literal"),  # mixed bases across octets
+    # Leading-zero quads: the shape that matches the canonical-looking regex
+    # but is NOT canonical (`ipaddress` rejects a leading zero), while
+    # `inet_aton` reads it as octal — `010.0.0.1` is 8.0.0.1 to a resolver.
+    # Recognition must be total, so none of these may fall through to DNS.
+    ("127.000.000.001", False, "ambiguous_literal"),
+    ("127.0.0.01", False, "ambiguous_literal"),
+    ("010.0.0.1", False, "ambiguous_literal"),
+    ("172.016.0.1", False, "ambiguous_literal"),
+    ("192.168.001.001", False, "ambiguous_literal"),
+    ("0X7F.0X0.0X0.0X1", False, "ambiguous_literal"),  # uppercase 0X prefix
+    ("0X7F000001", False, "ambiguous_literal"),
+    # Numeric-looking but not a valid address in any notation: still a
+    # literal, still refused — never a name handed to a resolver.
+    ("127.0.0.256", False, "ambiguous_literal"),
+    ("999.999.999.999", False, "ambiguous_literal"),
+    ("256.1.1.1", False, "ambiguous_literal"),
+    # "08" is not octal but IS decimal to some parsers and rejected by
+    # others — the definition of an ambiguous spelling.
+    ("08.0.0.1", False, "ambiguous_literal"),
     ("[::1]", False, "loopback"),
     # Uncompressed IPv6 is NOT an ambiguous form: §14.2 names only zone ids
     # for v6, and §14 wins over the brief's "canonical compressed" phrasing.
@@ -211,19 +230,26 @@ def test_every_forbidden_reason_is_exercised() -> None:
 def test_names_and_non_literals_are_not_classified() -> None:
     """Rule 1's other half (interface §3b): `classify_host_literal` returns
     `None` exactly when the host cannot be an address literal in any
-    notation, and only then may `.4` hand it to the resolver."""
+    notation, and only then may `.4` hand it to the resolver.
+
+    Every entry below contains at least one part that is not a number in
+    any base, so no resolver can read it as an address. A string whose
+    parts are ALL numeric belongs in the table above as
+    `ambiguous_literal`, however malformed — see `999.999.999.999` and
+    `127.0.0.256` there. That split is the defect this test previously
+    encoded backwards."""
     for name in (
         "example.com",
         "localhost",
         "metadata.google.internal",
         "xn--bcher-kva.example",
-        "127.0.0.1.nip.io",
+        "127.0.0.1.nip.io",  # five parts: outside the inet_aton grammar
         "0x7f.example.com",
         "",
-        "999.999.999.999",  # octet out of range: not a literal, not resolvable
-        "127.0.0.256",
         "[not:an:address]",
         "127_0_0_1",  # int(x, 0) would accept this; a resolver never would
         "+2130706433",  # int(x, 0) accepts a leading '+'; we must not
+        "127..0.1",  # empty part is not a number in any base
+        "0x.1",  # '0x' with no digits
     ):
         assert classify_host_literal(name) is None, f"{name!r} is not a literal"
