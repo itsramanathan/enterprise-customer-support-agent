@@ -50,16 +50,19 @@ subtasks:
   - src/enterprise_support_agent/knowledge/url/address_policy.py
   - tests/adapters/test_url_address_policy.py
   brief: .harness/briefs/TASK-0014.3.md
-  agent:
+  agent: opus st-0014-3
   model: opus
-  status: planned
+  status: running
   commits: []
   proof:
   - tests/adapters/test_url_address_policy.py::test_adversarial_address_table
   - tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set
   - tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised
   blocking_reason:
-  updated_at: '2026-08-29T15:40:00+00:00'
+  updated_at: '2026-08-29T17:05:00+00:00'
+  summary_plain: 'Writing the pure address-policy module and its >=40-row adversarial table:
+    it decides whether one IP may be connected to, and refuses ambiguous numeric spellings
+    outright.'
 - id: '0014.4'
   title: SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 
     re-policied; trust_env=False; config wiring
