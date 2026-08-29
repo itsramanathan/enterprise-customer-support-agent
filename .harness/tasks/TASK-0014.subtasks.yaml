@@ -2,7 +2,7 @@ task: TASK-0014
 subtasks:
 - id: "0014.1"
   title: "Contracts amendment §14 + ADR 0040 + risk.yaml (outbound-fetch, production_impacting) + analysis.yaml"
-  owned_paths: [docs/specs/phase2-contracts.md, ADR/0040-outbound-fetch-posture.md, .harness/tasks/TASK-0014.risk.yaml, .harness/tasks/TASK-0014.analysis.yaml]
+  owned_paths: ["docs/specs/phase2-contracts.md", "ADR/0040-outbound-fetch-and-url-security-posture.md", ".harness/tasks/TASK-0014.yaml", ".harness/tasks/TASK-0014.risk.yaml", ".harness/tasks/TASK-0014.analysis.yaml"]
   brief: .harness/briefs/TASK-0014.1.md
   agent: null
   model: opus
@@ -13,46 +13,46 @@ subtasks:
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0014.2"
   title: "Canonicaliser (pure) + tracking-param deny list + dedupe by canonical form"
-  owned_paths: [src/enterprise_support_agent/knowledge/url/canonical.py, tests/knowledge/url/test_canonical.py]
+  owned_paths: ["src/enterprise_support_agent/knowledge/url/__init__.py", "src/enterprise_support_agent/knowledge/url/canonical.py", "tests/adapters/test_url_canonical.py"]
   brief: .harness/briefs/TASK-0014.2.md
   agent: null
   model: sonnet
   status: planned
   commits: []
-  proof: [tests/knowledge/url/test_canonical.py]
+  proof: ["tests/adapters/test_url_canonical.py::test_canonical_form_table", "tests/adapters/test_url_canonical.py::test_tracking_params_are_a_closed_deny_list", "tests/adapters/test_url_canonical.py::test_dedupe_collapses_equivalent_forms", "tests/adapters/test_url_canonical.py::test_userinfo_is_refused_at_canonicalisation"]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0014.3"
   title: "Address policy: forbidden ranges incl. mapped/ambiguous numeric forms; ≥40-case adversarial table"
-  owned_paths: [src/enterprise_support_agent/knowledge/url/address_policy.py, tests/knowledge/url/test_address_policy.py]
+  owned_paths: ["src/enterprise_support_agent/knowledge/url/address_policy.py", "tests/adapters/test_url_address_policy.py"]
   brief: .harness/briefs/TASK-0014.3.md
   agent: null
   model: opus
   status: planned
   commits: []
-  proof: [tests/knowledge/url/test_address_policy.py]
+  proof: ["tests/adapters/test_url_address_policy.py::test_adversarial_address_table", "tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set", "tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised"]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0014.4"
   title: "SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 re-policied; trust_env=False; config wiring"
-  owned_paths: [src/enterprise_support_agent/knowledge/url/fetcher.py, src/enterprise_support_agent/ports/resolver.py, src/enterprise_support_agent/ports/connector.py, src/enterprise_support_agent/adapters/url/, src/enterprise_support_agent/api/config.py, tests/knowledge/url/test_fetcher.py]
+  owned_paths: ["src/enterprise_support_agent/ports/url_fetch.py", "src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py", "src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py", "src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py", "src/enterprise_support_agent/adapters/knowledge/errors.py", "src/enterprise_support_agent/api/config.py", "pyproject.toml", "tests/api/test_safe_http_fetcher.py", "tests/api/test_url_fetch_settings.py", "tests/invariants/test_outbound_fetch_single_egress.py"]
   brief: .harness/briefs/TASK-0014.4.md
   agent: null
   model: opus
   status: planned
   commits: []
-  proof: [tests/knowledge/url/test_fetcher.py]
+  proof: ["tests/api/test_safe_http_fetcher.py::test_success_path_with_injected_public_resolver_and_local_connector", "tests/api/test_safe_http_fetcher.py::test_real_resolver_refuses_a_loopback_decoy_host", "tests/api/test_safe_http_fetcher.py::test_connection_is_opened_to_the_approved_ip_with_the_original_hostname", "tests/api/test_safe_http_fetcher.py::test_redirect_hop_re_runs_the_full_policy", "tests/api/test_safe_http_fetcher.py::test_redirect_outside_allowed_domains_is_refused", "tests/api/test_safe_http_fetcher.py::test_sixth_redirect_is_refused", "tests/api/test_safe_http_fetcher.py::test_userinfo_url_is_refused_before_any_resolution", "tests/api/test_safe_http_fetcher.py::test_port_outside_allowed_ports_is_refused", "tests/api/test_safe_http_fetcher.py::test_trailing_dot_and_idna_hosts_normalise_to_the_same_policy_decision", "tests/api/test_safe_http_fetcher.py::test_ambient_proxy_env_is_ignored", "tests/api/test_safe_http_fetcher.py::test_body_is_capped_and_marked_truncated", "tests/api/test_url_fetch_settings.py::test_crawl_settings_fail_closed", "tests/api/test_url_fetch_settings.py::test_contact_is_required_for_the_user_agent", "tests/invariants/test_outbound_fetch_single_egress.py::test_no_module_under_src_opens_an_outbound_socket_outside_the_connector"]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0014.5"
   title: "robots.txt (fixed UA, per-host cache) + sitemap (depth ≤2, gzip cap, cross-domain drop) via SafeHttpFetcher"
-  owned_paths: [src/enterprise_support_agent/knowledge/url/robots.py, src/enterprise_support_agent/knowledge/url/sitemap.py, tests/knowledge/url/test_robots.py, tests/knowledge/url/test_sitemap.py]
+  owned_paths: ["src/enterprise_support_agent/adapters/knowledge/robots.py", "src/enterprise_support_agent/adapters/knowledge/sitemap.py", "tests/api/test_robots_and_sitemap.py"]
   brief: .harness/briefs/TASK-0014.5.md
   agent: null
   model: sonnet
   status: planned
   commits: []
-  proof: [tests/knowledge/url/test_robots.py, tests/knowledge/url/test_sitemap.py]
+  proof: ["tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent", "tests/api/test_robots_and_sitemap.py::test_robots_is_cached_once_per_host_per_sync", "tests/api/test_robots_and_sitemap.py::test_disallowed_path_is_not_fetched", "tests/api/test_robots_and_sitemap.py::test_sitemap_index_recursion_stops_at_depth_two", "tests/api/test_robots_and_sitemap.py::test_gzip_sitemap_over_the_decompression_cap_is_refused", "tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped"]
   blocking_reason: null
   updated_at: "2026-08-29T15:40:00+00:00"
 - id: "0014.6"

@@ -8,17 +8,27 @@ contracts_touched:
 - "ADR/0040 (new — outbound fetch posture; SafeHttpFetcher owns resolve+connect)"
 predicted_files:
 - docs/specs/phase2-contracts.md
-- ADR/0040-outbound-fetch-posture.md
+- ADR/0040-outbound-fetch-and-url-security-posture.md
 - src/enterprise_support_agent/knowledge/url/__init__.py
 - src/enterprise_support_agent/knowledge/url/canonical.py
 - src/enterprise_support_agent/knowledge/url/address_policy.py
-- src/enterprise_support_agent/knowledge/url/fetcher.py
-- src/enterprise_support_agent/knowledge/url/robots.py
-- src/enterprise_support_agent/knowledge/url/sitemap.py
-- src/enterprise_support_agent/ports/resolver.py
-- src/enterprise_support_agent/ports/connector.py
+- src/enterprise_support_agent/ports/url_fetch.py
+- src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+- src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+- src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+- src/enterprise_support_agent/adapters/knowledge/robots.py
+- src/enterprise_support_agent/adapters/knowledge/sitemap.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
 - src/enterprise_support_agent/api/config.py
-- tests/knowledge/url/
+- pyproject.toml
+- tests/adapters/test_url_canonical.py
+- tests/adapters/test_url_address_policy.py
+- tests/api/test_safe_http_fetcher.py
+- tests/api/test_url_fetch_settings.py
+- tests/api/test_robots_and_sitemap.py
+- tests/invariants/test_outbound_fetch_single_egress.py
+- .harness/tasks/TASK-0014.risk.yaml
+- .harness/tasks/TASK-0014.analysis.yaml
 risk: TASK-0014.risk.yaml
 retrieval: null
 worktree: ../wt/TASK-0014
