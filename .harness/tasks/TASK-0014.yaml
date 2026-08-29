@@ -81,9 +81,34 @@ predicted_files:
 - .env.example
 risk: TASK-0014.risk.yaml
 retrieval:
-  experiences: []
-  invariants: []
-  skills: []
+  experiences:
+  - EXP-0014
+  - EXP-0006
+  - EXP-0004
+  - EXP-0010
+  - EXP-0011
+  - EXP-0013
+  - EXP-0003
+  - EXP-0007
+  - EXP-0009
+  - EXP-0012
+  - EXP-0002
+  - EXP-0005
+  - EXP-0001
+  invariants:
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DB-0001
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-KNOW-0006
+  - INV-KNOW-0007
+  - INV-SEC-0001
+  - INV-QA-0001
+  skills:
+  - verify-a-user-outcome
 worktree:
 agent:
 gates:
