@@ -202,7 +202,30 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+# Group (a) — migration 0010 (scan_signature_version/scanned_at; rescan kind
+# + ck_ingestion_jobs_rescan_has_version; trigger one-shot '' -> text on a
+# staged file version, both columns together, status unchanged; downgrade
+# restores 0009's body verbatim; MANIFEST pinned), repository
+# record_parse_result (lease-guarded CAS on content = '' AND status =
+# 'staged' AND blob_id IS NOT NULL; the only content UPDATE site),
+# record_scan_result (four columns, lease-guarded), enqueue_rescan_job,
+# create_ingestion_job kind-aware (only a queued TRAIN row is superseded;
+# any open rescan row is a conflict), _serialize_file +3 keys, fake
+# repository. Fable review 2026-08-29: RED 8dd5384 re-run at its own sha in
+# a scratchpad worktree (PYTHONPATH=<worktree>/src, module path printed)
+# with the live DB downgraded to 0009: 8 failed; GREEN 1c735e5 at 0009
+# still 7 failed (schema genuinely required), after `upgrade head` 8
+# passed; offline slice 5 failed -> 12 passed. Diff inspected: trigger
+# branch matches §13.1 clause-for-clause; CAS SQL mirrors it; no
+# bytes-typed parameter; no enum.Enum. Test names grepped against every
+# group-(a) claim (13.1 x4, 13.2 x2, 13.5 symmetry, serializer). Note: the
+# worktree needs .env copied (POSTGRES_PORT=55432) or infra tests
+# skip-blocking — review script fixed. Implementer's `now` parameter on
+# record_parse_result is unused by design (no timestamp column on that
+# write) — accepted, documented in its docstring.
+commits:
+- 8dd5384
+- 1c735e5
 pr:
 learned: []
 created_at: "2026-08-29T05:18:00Z"
