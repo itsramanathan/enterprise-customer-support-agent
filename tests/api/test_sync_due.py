@@ -35,7 +35,7 @@ from enterprise_support_agent.api.seed import SYSTEM_USER_ID
 from enterprise_support_agent.knowledge import sync_due
 
 from tests.invariants.test_knowledge_api_never_executes_jobs import (
-    test_sync_due_and_sync_scheduler_import_no_stage_code as _invariant_import_check,
+    test_enqueue_only_modules_import_no_stage_code as _invariant_import_check,
 )
 
 from .conftest import infra_repository
