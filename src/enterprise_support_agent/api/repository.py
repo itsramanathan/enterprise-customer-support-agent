@@ -1080,7 +1080,7 @@ class WorkspaceAgentRepository(Protocol):
         ...
 
     async def enqueue_blob_reconcile(
-        self, *, requested_by: uuid.UUID, queue: str, max_attempts: int
+        self, *, requested_by: uuid.UUID, queue: str, max_attempts: int, workspace_id: uuid.UUID | None
     ) -> uuid.UUID | None:
         """§12.4: `INSERT ... ingestion_jobs (kind='blob_reconcile',
         source_id=NULL, status='queued', queue=queue, requested_by=
@@ -1095,7 +1095,24 @@ class WorkspaceAgentRepository(Protocol):
         not a conflict the caller needs to handle). `requested_by`/
         `queue`/`max_attempts` are all REQUIRED, no default, same "no
         literal identity/limits" discipline as `enqueue_due_source_syncs`
-        above."""
+        above.
+
+        `workspace_id` is also REQUIRED, no default (TASK-0011 (g) fix,
+        EXP-0012 class): the row's `source_id` is always NULL for this
+        kind (§12.1's CHECK), so there is no `knowledge_sources` join a
+        claiming worker could otherwise use to learn a scope from —
+        without this parameter, a job carries no record of which
+        workspace (if any) it was meant to be bounded to, and
+        `run_claimed_job`'s dispatch (`ingestion_pipeline.py`) always
+        swept every workspace when it ran the job, regardless of what the
+        DIRECT `run_blob_reconcile(workspace_id=...)` caller intended.
+        Persisted as `progress = {"workspace_id": "<uuid>"}` when given,
+        `{}` when `None` (a genuine every-workspace sweep — the compose
+        scheduler's own production enqueue) — `progress` already exists
+        on this table and is read generically elsewhere, so this reuses
+        it rather than adding a dedicated column for one kind's one
+        field. The claiming dispatch reads it back off
+        `ClaimedJob.job.progress.get("workspace_id")`."""
         ...
 
     async def list_stale_unfinalized_blobs(
@@ -3293,11 +3310,17 @@ class AsyncpgWorkspaceAgentRepository:
             await self.pool.release(connection)
 
     async def enqueue_blob_reconcile(
-        self, *, requested_by: uuid.UUID, queue: str, max_attempts: int
+        self, *, requested_by: uuid.UUID, queue: str, max_attempts: int, workspace_id: uuid.UUID | None
     ) -> uuid.UUID | None:
         connection = await self.pool.acquire()
         try:
             job_id = uuid.uuid4()
+            # TASK-0011 (g) fix (EXP-0012 class): persisted in the pre-existing `progress`
+            # jsonb column — `{"workspace_id": "<uuid>"}` when scoped, `{}` for a genuine
+            # every-workspace sweep — so the claiming dispatch can read the scope back off
+            # the row itself (ClaimedJob.job.progress), the only place a `blob_reconcile`
+            # row (source_id always NULL) can carry one.
+            progress = {"workspace_id": str(workspace_id)} if workspace_id is not None else {}
             # Targetless ON CONFLICT DO NOTHING: the arbiter is
             # ux_ingestion_jobs_one_open_reconcile, a PARTIAL EXPRESSION
             # index (`((kind))` WHERE kind='blob_reconcile' AND status IN
@@ -3307,13 +3330,15 @@ class AsyncpgWorkspaceAgentRepository:
             # DO NOTHING sites do.
             row = await connection.fetchrow(
                 "INSERT INTO ingestion_jobs "
-                "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
-                "VALUES ($1, NULL, NULL, 'queued', 'blob_reconcile', 1, $2, $3, $4) "
+                "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by, "
+                "progress) "
+                "VALUES ($1, NULL, NULL, 'queued', 'blob_reconcile', 1, $2, $3, $4, $5::jsonb) "
                 "ON CONFLICT DO NOTHING RETURNING id",
                 job_id,
                 max_attempts,
                 queue,
                 requested_by,
+                json.dumps(progress),
             )
             return row["id"] if row is not None else None
         finally:

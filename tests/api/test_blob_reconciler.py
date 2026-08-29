@@ -234,7 +234,14 @@ def test_reconciler_releases_stale_reservations_orphans_missing_objects_and_neve
             # full worker loop (that's `test_reconcile_worker_run_once_
             # claims_and_succeeds_a_real_blob_reconcile_job` below).
             queue = f"reconcile-audit-{uuid.uuid4().hex[:10]}"
-            job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
+            # TASK-0011 (g) fix (EXP-0012 class): scoped to THIS test's own workspace,
+            # matching the direct run_blob_reconcile(workspace_id=workspace_id) call
+            # above — this job is never actually dispatched (mark_job_succeeded is
+            # exercised directly, not via run_once), so the scope is inert here, but
+            # it keeps this call site honest about which workspace it stands in for.
+            job_id = await repo.enqueue_blob_reconcile(
+                requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=workspace_id
+            )
             assert job_id is not None
             claimed = await repo.claim_next_job(lease_owner="w-audit-proof", lease_seconds=60, queue=queue)
             assert claimed is not None and claimed.job.id == job_id
@@ -497,8 +504,12 @@ def test_mark_job_succeeded_is_lease_guarded_and_writes_one_audit_row_per_worksp
             queue = f"reconcile-mark-{uuid.uuid4().hex[:10]}"
             async with infra_repository(infra_settings) as repo:
                 # --- lost-lease case: wrong lease_owner writes nothing ---
+                # TASK-0011 (g) fix (EXP-0012 class): workspace_id=None — this job is
+                # never actually dispatched (mark_job_succeeded is exercised directly
+                # below, with hand-built AuditEventSpec rows spanning BOTH workspace_a
+                # and workspace_b), so no single workspace scope would be honest here.
                 job_id = await repo.enqueue_blob_reconcile(
-                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3
+                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=None
                 )
                 assert job_id is not None
                 claimed = await repo.claim_next_job(lease_owner="owner-a", lease_seconds=60, queue=queue)
@@ -568,7 +579,7 @@ def test_mark_job_succeeded_is_lease_guarded_and_writes_one_audit_row_per_worksp
 
                 # --- empty audit_events: still succeeds, writes zero rows ---
                 job_id_2 = await repo.enqueue_blob_reconcile(
-                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3
+                    requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=None
                 )
                 assert job_id_2 is not None
                 claimed_2 = await repo.claim_next_job(lease_owner="owner-c", lease_seconds=60, queue=queue)
@@ -632,7 +643,7 @@ def test_reconcile_worker_claims_a_blob_reconcile_row_from_its_own_queue_and_the
 
         async with infra_repository(infra_settings) as repo:
             job_id = await repo.enqueue_blob_reconcile(
-                requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3
+                requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=None
             )
             assert job_id is not None
 
@@ -742,7 +753,14 @@ def test_reconcile_worker_run_once_claims_and_succeeds_a_real_blob_reconcile_job
             async with store.open_write(f"{stale.key}.tmp") as writer:
                 await writer.write(b"hello")
 
-            job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
+            # TASK-0011 (g) fix (EXP-0012 class): scoped to THIS test's own workspace —
+            # verified defect (risk verify): unscoped, run_once -> run_claimed_job's
+            # dispatch swept every workspace in the shared dev database, and the
+            # audit_row["workspace_id"] assertion below saw the SEEDED demo workspace
+            # instead of this fixture's own workspace.
+            job_id = await repo.enqueue_blob_reconcile(
+                requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=workspace_id
+            )
             assert job_id is not None
 
             deps = WorkerDeps(
@@ -803,7 +821,13 @@ def test_a_failing_blob_reconcile_job_is_marked_failed_with_a_translated_error_a
                 workspace_id, agent_id, expected_bytes=5, content_type="text/plain", quota_bytes=1_000_000
             )
 
-            job_id = await repo.enqueue_blob_reconcile(requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3)
+            # TASK-0011 (g) fix (EXP-0012 class): scoped to THIS test's own workspace —
+            # same reasoning as the sibling test above (run_once-driven, so the job's
+            # own scope is what governs the dispatch, not a direct run_blob_reconcile
+            # call).
+            job_id = await repo.enqueue_blob_reconcile(
+                requested_by=SYSTEM_USER_ID, queue=queue, max_attempts=3, workspace_id=workspace_id
+            )
             assert job_id is not None
 
             deps = WorkerDeps(
@@ -863,10 +887,10 @@ def test_enqueue_blob_reconcile_is_idempotent_while_one_is_open_and_the_cli_prin
         )
         from datetime import datetime, timezone
 
-        first_id = await enqueue_blob_reconcile(settings, now=datetime.now(timezone.utc))
+        first_id = await enqueue_blob_reconcile(settings, now=datetime.now(timezone.utc), workspace_id=None)
         assert first_id is not None
 
-        second_id = await enqueue_blob_reconcile(settings, now=datetime.now(timezone.utc))
+        second_id = await enqueue_blob_reconcile(settings, now=datetime.now(timezone.utc), workspace_id=None)
         assert second_id is None, "a second enqueue while one is open must be a no-op, not an error"
 
         conn = await asyncpg.connect(infra_settings.database_url)
@@ -925,7 +949,9 @@ def test_scheduler_fires_the_reconcile_enqueue_every_interval(monkeypatch: pytes
         calls.append("sync_due")
         return 0
 
-    async def _fake_enqueue_reconcile(settings: Settings, *, now: object) -> uuid.UUID | None:
+    async def _fake_enqueue_reconcile(
+        settings: Settings, *, now: object, workspace_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
         calls.append("blob_reconcile")
         return uuid.uuid4()
 

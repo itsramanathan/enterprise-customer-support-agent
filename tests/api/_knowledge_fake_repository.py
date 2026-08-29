@@ -709,10 +709,15 @@ class FakeKnowledgeRepository:
             finalized_bytes=finalized_bytes, by_agent=by_agent,
         )
 
-    async def enqueue_blob_reconcile(self, *, requested_by, queue: str, max_attempts: int) -> uuid.UUID | None:
+    async def enqueue_blob_reconcile(
+        self, *, requested_by, queue: str, max_attempts: int, workspace_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
         if any(j.status in ("queued", "running") for j in self._reconcile_jobs.values()):
             return None
         job_id = uuid.uuid4()
+        # TASK-0011 (g) fix (EXP-0012 class): same `progress` encoding as the asyncpg
+        # implementation — see that method's docstring in api/repository.py.
+        progress = {"workspace_id": str(workspace_id)} if workspace_id is not None else {}
         self._reconcile_jobs[job_id] = IngestionJobRow(
             id=job_id,
             # IngestionJobRow.source_id is deliberately left `uuid.UUID`
@@ -723,7 +728,7 @@ class FakeKnowledgeRepository:
             source_id=None,  # type: ignore[arg-type]
             source_version_id=None, status="queued", error=None, started_at=None,
             finished_at=None, created_at=_now(), kind="blob_reconcile", requested_by=requested_by,
-            request_id=None, attempt=1, max_attempts=max_attempts, queue=queue,
+            request_id=None, attempt=1, max_attempts=max_attempts, queue=queue, progress=progress,
         )
         return job_id
 

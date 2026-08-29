@@ -87,7 +87,10 @@ async def _blob_reconcile_loop(settings: Settings, *, stop: asyncio.Event) -> No
         if stop.is_set():
             return
         now = datetime.now(timezone.utc)
-        job_id = await enqueue_blob_reconcile(settings, now=now)
+        # TASK-0011 (g) fix: the compose scheduler's own production enqueue genuinely
+        # spans every workspace — workspace_id=None is the explicit opt-in to that
+        # sweep, not an accidental omission.
+        job_id = await enqueue_blob_reconcile(settings, now=now, workspace_id=None)
         logger.info(
             "scheduler enqueued blob_reconcile job=%s at %s",
             job_id if job_id is not None else "already-queued",

@@ -306,17 +306,23 @@ async def run_claimed_job(
                     "blob_reconcile_orphan_age_seconds/blob_reconcile_batch_limit — the host "
                     "(worker deps) must thread these through from Settings for this kind"
                 )
+            # TASK-0011 (g) fix (EXP-0012 class): the job's own scope, read back off
+            # `progress` (the only place a `blob_reconcile` row — source_id always NULL
+            # — can carry one; see `enqueue_blob_reconcile`'s docstring in
+            # api/repository.py). `{}` (the compose scheduler's own production enqueue,
+            # or any pre-fix row) means "every workspace", matching prior behavior
+            # exactly; a concrete id scopes this dispatch to just that workspace.
+            reconcile_workspace_id_raw = row.progress.get("workspace_id")
+            reconcile_workspace_id = (
+                uuid.UUID(reconcile_workspace_id_raw) if isinstance(reconcile_workspace_id_raw, str) else None
+            )
             counts_by_workspace = await run_blob_reconcile(
                 cast(RepositoryForReconciler, repository),
                 blob_store,
                 orphan_age_seconds=blob_reconcile_orphan_age_seconds,
                 batch_limit=blob_reconcile_batch_limit,
                 now=now if now is not None else datetime.now(timezone.utc),
-                # TASK-0011 (g) fix: a production reconcile job genuinely spans every
-                # workspace (§12.4) — `workspace_id=None` is the explicit, no-default
-                # opt-in to that sweep, not an accidental omission (a caller that forgot
-                # to pass it gets a TypeError, never a silently-unscoped scan).
-                workspace_id=None,
+                workspace_id=reconcile_workspace_id,
             )
             # `cast`, not a structural Protocol member — see
             # `_RepositoryForReconcileJobSuccess`'s docstring above for

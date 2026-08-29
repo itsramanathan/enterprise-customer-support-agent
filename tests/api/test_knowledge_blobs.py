@@ -313,14 +313,14 @@ def test_a_blob_reconcile_row_is_claimable_with_null_source_id_only_from_its_own
         try:
             async with infra_repository(infra_settings) as repo:
                 job_id = await repo.enqueue_blob_reconcile(
-                    requested_by=user_id, queue=reconcile_queue, max_attempts=3
+                    requested_by=user_id, queue=reconcile_queue, max_attempts=3, workspace_id=None
                 )
                 assert job_id is not None
                 job_ids.append(job_id)
 
                 # A second enqueue while one is open is a no-op.
                 second = await repo.enqueue_blob_reconcile(
-                    requested_by=user_id, queue=reconcile_queue, max_attempts=3
+                    requested_by=user_id, queue=reconcile_queue, max_attempts=3, workspace_id=None
                 )
                 assert second is None
 
@@ -372,23 +372,31 @@ def test_two_open_reconcile_rows_on_different_queues_coexist_but_not_on_the_same
         conn = await asyncpg.connect(infra_settings.database_url)
         try:
             async with infra_repository(infra_settings) as repo:
-                job_a = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_a, max_attempts=3)
+                job_a = await repo.enqueue_blob_reconcile(
+                    requested_by=user_id, queue=queue_a, max_attempts=3, workspace_id=None
+                )
                 assert job_a is not None
                 job_ids.append(job_a)
 
                 # A DIFFERENT queue's open row coexists with queue_a's —
                 # this is the behaviour the kind-only index refused.
-                job_b = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_b, max_attempts=3)
+                job_b = await repo.enqueue_blob_reconcile(
+                    requested_by=user_id, queue=queue_b, max_attempts=3, workspace_id=None
+                )
                 assert job_b is not None
                 job_ids.append(job_b)
                 assert job_b != job_a
 
                 # A second row on queue_a while its own row is still open
                 # is refused (unchanged behaviour, now scoped by queue).
-                repeat_a = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_a, max_attempts=3)
+                repeat_a = await repo.enqueue_blob_reconcile(
+                    requested_by=user_id, queue=queue_a, max_attempts=3, workspace_id=None
+                )
                 assert repeat_a is None
 
-                repeat_b = await repo.enqueue_blob_reconcile(requested_by=user_id, queue=queue_b, max_attempts=3)
+                repeat_b = await repo.enqueue_blob_reconcile(
+                    requested_by=user_id, queue=queue_b, max_attempts=3, workspace_id=None
+                )
                 assert repeat_b is None
         finally:
             if job_ids:
