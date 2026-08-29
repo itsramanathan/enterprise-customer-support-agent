@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { titleFromFilename, validateFileForUpload } from "./knowledge-upload";
+import { buildDownloadHref, titleFromFilename, validateFileForUpload } from "./knowledge-upload";
 
 // Pure functions only (no jsdom in this project — see knowledge-source-display.ts:99-104), so
 // a "File" here is a minimal stand-in carrying just the fields validateFileForUpload reads
@@ -48,5 +48,28 @@ describe("titleFromFilename", () => {
   it("on an extensionless name returns a non-empty title", () => {
     const result = titleFromFilename("README");
     expect(result).toBe("README");
+  });
+});
+
+describe("buildDownloadHref", () => {
+  it("builds a same-origin relay URL carrying ws/agent/source/version", () => {
+    const href = buildDownloadHref({
+      workspaceId: "ws-1",
+      agentId: "agent-1",
+      sourceId: "source-1",
+      versionId: "version-1",
+    });
+    expect(href).toBe("/api/knowledge/download?ws=ws-1&agent=agent-1&source=source-1&version=version-1");
+  });
+
+  it("percent-encodes ids that need it", () => {
+    const href = buildDownloadHref({
+      workspaceId: "ws 1",
+      agentId: "agent&1",
+      sourceId: "source-1",
+      versionId: "version-1",
+    });
+    expect(href).toContain("ws=ws+1");
+    expect(href).toContain("agent=agent%261");
   });
 });
