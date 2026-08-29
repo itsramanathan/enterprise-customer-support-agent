@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { URL } from "node:url";
-import { request as pwRequest, expect, Page } from "@playwright/test";
+import { APIRequestContext, APIResponse, request as pwRequest, expect, Page } from "@playwright/test";
 import { RUN_ID } from "../fixtures";
 import { SEEDED_AGENT_ID, OTHER_AGENT_ID, VIEWER_USER_EMAIL, multipartUpload, signIn, signInAs } from "./helpers";
 
@@ -33,7 +33,10 @@ function uniqueFilename(local: string, ext: string): string {
 // `request.newContext({ baseURL: API_BASE_URL, storageState })`, carrying the signed-in page's
 // cookies (the real session, per helpers.ts's `signIn` docstring) into a context whose baseURL
 // is the API. Same pattern here, factored into one helper since this spec needs it repeatedly.
-async function apiContextFor(page: Page) {
+// Exported (was module-private) so knowledge-file-processing.spec.ts (TASK-0012 g) can build
+// the same tenancy-scoped `APIRequestContext` this module's own steps use, rather than
+// duplicating the `newContext`/`storageState` plumbing a third time.
+export async function apiContextFor(page: Page) {
   return pwRequest.newContext({
     baseURL: API_BASE_URL,
     storageState: await page.context().storageState(),
@@ -283,4 +286,95 @@ export async function storageSummaryCountsFinalizedBytes(page: Page): Promise<vo
   } finally {
     await viewerContext.close();
   }
+}
+
+// TASK-0012 (g) — three small API-driven steps `knowledge-file-processing.spec.ts` needs on top
+// of the ones above: enqueue a train job, poll it to a terminal status (mirroring
+// `knowledge-durable-jobs.spec.ts`'s own `pollJobToTerminal`, generalized to accept either
+// terminal outcome since this spec's scenarios end in both `succeeded` and `failed`), and run a
+// retrieval-preview query. All three take an already-scoped `APIRequestContext` (the same
+// `apiContextFor(page)` pattern the rest of this module uses) rather than a `Page`, since none
+// of them need a browser.
+
+export interface JobBody {
+  id: string;
+  source_id: string;
+  source_version_id: string | null;
+  status: string;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export function trainSource(
+  api: APIRequestContext,
+  ws: string,
+  agent: string,
+  sourceId: string,
+  body: Record<string, unknown> = {},
+): Promise<APIResponse> {
+  return api.post(`/api/v1/workspaces/${ws}/agents/${agent}/knowledge/sources/${sourceId}/train`, {
+    data: body,
+  });
+}
+
+// No literal sleep: polls `GET .../jobs/{id}` on `expect.poll`'s own interval until the job
+// reaches EITHER terminal status, bounded by a deadline read from `E2E_JOB_DEADLINE_MS` — same
+// "no literal defaults outside Settings/env" discipline the backend itself uses (config.py),
+// applied here to the e2e suite's own budget. 30s default: `knowledge-durable-jobs.spec.ts`'s
+// `pollJobToTerminal` uses the same figure for a comparable worker-mode train journey.
+const DEFAULT_JOB_DEADLINE_MS = 30_000;
+
+export async function waitForJob(
+  api: APIRequestContext,
+  ws: string,
+  agent: string,
+  jobId: string,
+  timeoutMs: number = Number(process.env.E2E_JOB_DEADLINE_MS) || DEFAULT_JOB_DEADLINE_MS,
+): Promise<JobBody> {
+  let job!: JobBody;
+  await expect
+    .poll(
+      async () => {
+        const resp = await api.get(`/api/v1/workspaces/${ws}/agents/${agent}/knowledge/jobs/${jobId}`);
+        expect(resp.ok(), `GET job ${jobId} returned ${resp.status()}`).toBeTruthy();
+        job = ((await resp.json()) as { job: JobBody }).job;
+        return job.status;
+      },
+      {
+        timeout: timeoutMs,
+        message: `job ${jobId} never reached a terminal status (succeeded|failed) within ${timeoutMs}ms`,
+      },
+    )
+    .toMatch(/^(succeeded|failed)$/);
+  return job;
+}
+
+export interface PreviewChunk {
+  chunk_id: string;
+  text: string;
+  score: number;
+  source: {
+    id: string;
+    title: string | null;
+    source_type: string | null;
+    version_id: string;
+    version: number | null;
+  };
+}
+
+export async function previewQuery(
+  api: APIRequestContext,
+  ws: string,
+  agent: string,
+  query: string,
+  limit?: number,
+): Promise<PreviewChunk[]> {
+  const resp = await api.post(`/api/v1/workspaces/${ws}/agents/${agent}/knowledge/retrieval-preview`, {
+    data: limit !== undefined ? { query, limit } : { query },
+  });
+  expect(resp.ok(), `retrieval-preview returned ${resp.status()}`).toBeTruthy();
+  const body = (await resp.json()) as { chunks: PreviewChunk[] };
+  return body.chunks;
 }
