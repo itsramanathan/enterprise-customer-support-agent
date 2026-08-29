@@ -1,14 +1,15 @@
 """CLI entry point.
 
     python3 -m tools.controlplane --once --json [--root PATH] [--no-verify]
+    python3 -m tools.controlplane serve [--root PATH] [--host H] [--port P] [--no-verify]
 
-A1 ships the `--once --json` mode only: build the snapshot, optionally run the
-verification engine synchronously, print JSON, exit. The design's server flags
-(`--host`, `--port`, and the served HTML) belong to A2.
-
-TODO(A2): add `--host 127.0.0.1` / `--port 8765` and start `server.py`'s
-FastAPI app when `--once` is absent. Loopback-by-default is a repo invariant
-class (TASK-0007), so the default bind is 127.0.0.1 and must stay so.
+`--once --json` (A1) builds one snapshot, optionally runs the verification
+engine synchronously, prints JSON, exits — used by tests and scripting.
+Without `--once`, the CLI starts `server.py`'s FastAPI app under uvicorn
+(A2): `--host` defaults to `127.0.0.1` (loopback-by-default is a repo
+invariant class, TASK-0007, and stays so here), `--port` defaults to 8765.
+The verification engine runs in the background in server mode rather than
+blocking startup, since it takes minutes over a real repository.
 """
 
 from __future__ import annotations
@@ -71,20 +72,36 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="skip the verification engine (it takes minutes); fast path only",
     )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="bind address for `serve` (default 127.0.0.1 — loopback by default, TASK-0007)",
+    )
+    parser.add_argument(
+        "--port", type=int, default=8765, help="bind port for `serve` (default 8765)"
+    )
     return parser
+
+
+def _serve(*, root: Path, host: str, port: int, verify: bool) -> int:
+    import uvicorn
+
+    from tools.controlplane.server import create_app
+
+    app = create_app(factory_root=root, verify=verify)
+    url = f"http://{host}:{port}/"
+    print(f"Dark Factory control plane serving {root} at {url}", file=sys.stderr)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    if not args.once:
-        print(
-            "A1 supports --once only; the server (--host/--port) arrives in A2.",
-            file=sys.stderr,
-        )
-        return 2
-
     root = Path(args.root).resolve()
+
+    if not args.once:
+        return _serve(root=root, host=args.host, port=args.port, verify=not args.no_verify)
     config = ledger.load_factory_config(root)
 
     verification = None

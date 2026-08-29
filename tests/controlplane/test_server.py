@@ -37,7 +37,6 @@ def _seed(repo: Any) -> None:
         commits=[c2],
         agent="",
     )
-    repo.branch("main")
     repo.commit(message="fixture: settle ledger")
 
 
