@@ -421,6 +421,14 @@ def canonicalise(raw: str) -> str:  # noqa: C901 - single linear pipeline, delib
                 raise CanonicalisationError(
                     "host", "host contains a character outside the reg-name charset"
                 )
+        # DNS wire-format limit (RFC 1035 §3.1): a domain name is at
+        # most 255 octets on the wire, which is 253 octets of dotted
+        # presentation-format text (255 minus the root label's length
+        # octet and the trailing root-length-zero octet). Follow-up
+        # review pin: a 271-char name previously passed through with no
+        # length check at all.
+        if len(host_out) > 253:
+            raise CanonicalisationError("host", "host exceeds 253 octets (DNS limit)")
 
     # Step 6: port. Scheme default removed; anything else validated
     # and kept. `str.isdigit()` is true for non-ASCII Unicode digits
