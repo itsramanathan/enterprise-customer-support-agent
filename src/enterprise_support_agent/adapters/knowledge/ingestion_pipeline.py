@@ -312,6 +312,11 @@ async def run_claimed_job(
                 orphan_age_seconds=blob_reconcile_orphan_age_seconds,
                 batch_limit=blob_reconcile_batch_limit,
                 now=now if now is not None else datetime.now(timezone.utc),
+                # TASK-0011 (g) fix: a production reconcile job genuinely spans every
+                # workspace (§12.4) — `workspace_id=None` is the explicit, no-default
+                # opt-in to that sweep, not an accidental omission (a caller that forgot
+                # to pass it gets a TypeError, never a silently-unscoped scan).
+                workspace_id=None,
             )
             # `cast`, not a structural Protocol member — see
             # `_RepositoryForReconcileJobSuccess`'s docstring above for

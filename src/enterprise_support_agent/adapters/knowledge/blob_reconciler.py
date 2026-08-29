@@ -86,10 +86,12 @@ class RepositoryForReconciler(Protocol):
     `ingestion_pipeline.py`'s own `_RepositoryForPipeline` already uses."""
 
     async def list_stale_unfinalized_blobs(
-        self, *, older_than_seconds: int, limit: int, now: datetime
+        self, *, older_than_seconds: int, limit: int, now: datetime, workspace_id: uuid.UUID | None
     ) -> list[BlobRow]: ...
 
-    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]: ...
+    async def list_finalized_blobs(
+        self, *, limit: int, after_id: uuid.UUID | None, workspace_id: uuid.UUID | None
+    ) -> list[BlobRow]: ...
 
     async def mark_blob_deleted_and_release(self, blob_id: uuid.UUID) -> bool: ...
 
@@ -103,19 +105,31 @@ async def run_blob_reconcile(
     orphan_age_seconds: int,
     batch_limit: int,
     now: datetime,
+    workspace_id: uuid.UUID | None,
 ) -> dict[uuid.UUID, ReconcileCounts]:
     """Runs both reconciler stages once and returns the counts of rows
-    actually transitioned, keyed by `workspace_id` — a reconcile run is
-    never scoped to one workspace, and contracts §12.4's in-task revision
-    (2026-08-28) makes the audit event per-workspace rather than one
-    aggregate. Only workspaces with at least one actual transition appear
+    actually transitioned, keyed by `workspace_id` — the returned mapping
+    can still hold more than one entry (§12.4's in-task revision,
+    2026-08-28, makes the audit event per-workspace rather than one
+    aggregate), but `workspace_id` (REQUIRED, no default — same "no
+    literal limits" discipline as `orphan_age_seconds`/`batch_limit`/
+    `now`) now bounds WHICH workspaces' rows this run is even allowed to
+    look at: `None` sweeps every workspace (the pipeline dispatch's own
+    case, `ingestion_pipeline.py` — a reconcile job genuinely spans
+    workspaces in production), a concrete id scopes both stages to just
+    that workspace's rows.
+
+    TASK-0011 (g) fix (EXP-0012 class): before this parameter existed, a
+    scan-every-workspace run driven by a test's own `tmp_path`-backed
+    `BlobStore` (which has no view of any OTHER workspace's REAL objects
+    on disk) would mark a completely unrelated, genuine finalized row in
+    a SHARED dev database `orphaned` just because that row's real object
+    was never written to THIS run's local store — destructive and
+    cross-tenant, purely as a side effect of two processes (a test, and
+    whatever actually owns that other workspace's data) sharing a
+    database. Only workspaces with at least one actual transition appear
     in the returned mapping (`ReconcileCounts.is_empty()` is never a
-    value here). `orphan_age_seconds`/`batch_limit`/`now` are REQUIRED,
-    no default — same "no literal limits" discipline every other
-    Settings-derived bound in this codebase follows; the caller (the
-    pipeline dispatch, `ingestion_pipeline.py`) passes
-    `Settings.knowledge_blob_orphan_age_seconds`, a batch size, and real
-    wall-clock time for `now`.
+    value here).
 
     `now` (TASK-0011 (c) fix, 2026-08-29, EXP-0012 class): threaded
     straight through to `list_stale_unfinalized_blobs` rather than left
@@ -133,7 +147,7 @@ async def run_blob_reconcile(
     orphaned: dict[uuid.UUID, int] = defaultdict(int)
 
     stale = await repository.list_stale_unfinalized_blobs(
-        older_than_seconds=orphan_age_seconds, limit=batch_limit, now=now
+        older_than_seconds=orphan_age_seconds, limit=batch_limit, now=now, workspace_id=workspace_id
     )
     for blob in stale:
         # Delete the objects BEFORE flipping the row's state: a crash or
@@ -155,7 +169,9 @@ async def run_blob_reconcile(
 
     after_id: uuid.UUID | None = None
     while True:
-        page = await repository.list_finalized_blobs(limit=batch_limit, after_id=after_id)
+        page = await repository.list_finalized_blobs(
+            limit=batch_limit, after_id=after_id, workspace_id=workspace_id
+        )
         if not page:
             break
         for blob in page:

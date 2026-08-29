@@ -727,18 +727,27 @@ class FakeKnowledgeRepository:
         )
         return job_id
 
-    async def list_stale_unfinalized_blobs(self, *, older_than_seconds: int, limit: int, now) -> list[BlobRow]:
+    async def list_stale_unfinalized_blobs(
+        self, *, older_than_seconds: int, limit: int, now, workspace_id: uuid.UUID | None
+    ) -> list[BlobRow]:
         cutoff = now.timestamp() - older_than_seconds
         candidates = [
             b for b in self._blobs.values()
             if b.state in ("reserved", "written") and b.created_at.timestamp() < cutoff
+            and (workspace_id is None or b.workspace_id == workspace_id)
         ]
         candidates.sort(key=lambda b: b.created_at)
         return candidates[:limit]
 
-    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
+    async def list_finalized_blobs(
+        self, *, limit: int, after_id: uuid.UUID | None, workspace_id: uuid.UUID | None
+    ) -> list[BlobRow]:
         candidates = sorted(
-            (b for b in self._blobs.values() if b.state == "finalized"), key=lambda b: str(b.id)
+            (
+                b for b in self._blobs.values()
+                if b.state == "finalized" and (workspace_id is None or b.workspace_id == workspace_id)
+            ),
+            key=lambda b: str(b.id),
         )
         if after_id is not None:
             candidates = [b for b in candidates if str(b.id) > str(after_id)]

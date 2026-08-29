@@ -1099,7 +1099,7 @@ class WorkspaceAgentRepository(Protocol):
         ...
 
     async def list_stale_unfinalized_blobs(
-        self, *, older_than_seconds: int, limit: int, now: datetime
+        self, *, older_than_seconds: int, limit: int, now: datetime, workspace_id: uuid.UUID | None
     ) -> list[BlobRow]:
         """§12.4 reconciler stage 1's candidate set: every `reserved` or
         `written` row with `created_at < now - older_than_seconds`,
@@ -1120,16 +1120,37 @@ class WorkspaceAgentRepository(Protocol):
         legitimately reconcile it out from under the test. Threading an
         explicit `now` through this method (rather than the SQL's own
         `now()`) closes that class: a fixture's row is never actually old
-        by any clock but the one the test itself supplies."""
+        by any clock but the one the test itself supplies.
+
+        `workspace_id` is also REQUIRED, no default (TASK-0011 (g) fix,
+        EXP-0012 class): `None` returns candidates across every
+        workspace (the production pipeline dispatch's own case — a
+        reconcile job genuinely spans workspaces), a concrete id restricts
+        the candidate set to just that workspace. Closes the same class
+        of bug the `now` fix above closes: a scan-every-workspace run
+        driven by a test's own local, throwaway `BlobStore` has no way to
+        see another workspace's REAL objects, so without this filter it
+        would treat a genuine row it merely can't corroborate as stale/
+        orphaned — destructive and cross-tenant, purely from sharing a
+        database with other tests or real traffic."""
         ...
 
-    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
+    async def list_finalized_blobs(
+        self, *, limit: int, after_id: uuid.UUID | None, workspace_id: uuid.UUID | None
+    ) -> list[BlobRow]:
         """§12.4 reconciler stage 2's candidate set: every `finalized`
         row, keyset-paginated by `id > after_id` (never offset — the
         reconciler may run over more rows than fit one page), ordered by
         `id`, capped at `limit`. Read-only; `stat()`-ing the object to
         decide `orphaned` is the CALLER's job (the blob-store adapter),
-        this method only enumerates candidates."""
+        this method only enumerates candidates.
+
+        `workspace_id` is REQUIRED, no default, same discipline and same
+        TASK-0011 (g) fix rationale as `list_stale_unfinalized_blobs`
+        above: `None` means every workspace, a concrete id scopes the
+        candidate set to just that workspace so a reconcile run bounded
+        to one workspace can never mark another workspace's genuinely
+        present-but-unverifiable-by-this-store object `orphaned`."""
         ...
 
     async def mark_blob_deleted_and_release(self, blob_id: uuid.UUID) -> bool:
@@ -3299,38 +3320,71 @@ class AsyncpgWorkspaceAgentRepository:
             await self.pool.release(connection)
 
     async def list_stale_unfinalized_blobs(
-        self, *, older_than_seconds: int, limit: int, now: datetime
+        self, *, older_than_seconds: int, limit: int, now: datetime, workspace_id: uuid.UUID | None
     ) -> list[BlobRow]:
         connection = await self.pool.acquire()
         try:
-            rows = await connection.fetch(
-                f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
-                "WHERE state IN ('reserved', 'written') "
-                "AND created_at < $1::timestamptz - make_interval(secs => $2::double precision) "
-                "ORDER BY created_at LIMIT $3",
-                now,
-                older_than_seconds,
-                limit,
-            )
-            return [_blob_row(r) for r in rows]
-        finally:
-            await self.pool.release(connection)
-
-    async def list_finalized_blobs(self, *, limit: int, after_id: uuid.UUID | None) -> list[BlobRow]:
-        connection = await self.pool.acquire()
-        try:
-            if after_id is None:
+            if workspace_id is None:
                 rows = await connection.fetch(
-                    f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs WHERE state = 'finalized' ORDER BY id LIMIT $1",
+                    f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                    "WHERE state IN ('reserved', 'written') "
+                    "AND created_at < $1::timestamptz - make_interval(secs => $2::double precision) "
+                    "ORDER BY created_at LIMIT $3",
+                    now,
+                    older_than_seconds,
                     limit,
                 )
             else:
                 rows = await connection.fetch(
                     f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
-                    "WHERE state = 'finalized' AND id > $1 ORDER BY id LIMIT $2",
-                    after_id,
+                    "WHERE state IN ('reserved', 'written') "
+                    "AND created_at < $1::timestamptz - make_interval(secs => $2::double precision) "
+                    "AND workspace_id = $3 "
+                    "ORDER BY created_at LIMIT $4",
+                    now,
+                    older_than_seconds,
+                    workspace_id,
                     limit,
                 )
+            return [_blob_row(r) for r in rows]
+        finally:
+            await self.pool.release(connection)
+
+    async def list_finalized_blobs(
+        self, *, limit: int, after_id: uuid.UUID | None, workspace_id: uuid.UUID | None
+    ) -> list[BlobRow]:
+        connection = await self.pool.acquire()
+        try:
+            if workspace_id is None:
+                if after_id is None:
+                    rows = await connection.fetch(
+                        f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs WHERE state = 'finalized' "
+                        "ORDER BY id LIMIT $1",
+                        limit,
+                    )
+                else:
+                    rows = await connection.fetch(
+                        f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                        "WHERE state = 'finalized' AND id > $1 ORDER BY id LIMIT $2",
+                        after_id,
+                        limit,
+                    )
+            else:
+                if after_id is None:
+                    rows = await connection.fetch(
+                        f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                        "WHERE state = 'finalized' AND workspace_id = $1 ORDER BY id LIMIT $2",
+                        workspace_id,
+                        limit,
+                    )
+                else:
+                    rows = await connection.fetch(
+                        f"SELECT {_BLOB_COLUMNS} FROM knowledge_blobs "
+                        "WHERE state = 'finalized' AND workspace_id = $1 AND id > $2 ORDER BY id LIMIT $3",
+                        workspace_id,
+                        after_id,
+                        limit,
+                    )
             return [_blob_row(r) for r in rows]
         finally:
             await self.pool.release(connection)
