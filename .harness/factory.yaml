@@ -33,3 +33,8 @@ projects:
   root: .
   default_branch: dev
   ledger: .harness
+  worktrees:
+  - path: ../wt/TASK-0013
+    branch: task/0013-file-journey
+  - path: ../wt/TASK-0014
+    branch: task/0014-url-kernel
