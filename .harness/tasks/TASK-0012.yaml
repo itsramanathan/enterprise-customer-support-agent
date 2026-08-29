@@ -343,6 +343,27 @@ commits:
 # 99/99, eslint + tsc clean; frontend invariants 9 passed (implementer).
 - c05abe0
 - 69a1049
+# Group (g) — e2e knowledge-file-processing.spec.ts (6 scenarios, serial,
+# each on its own agent; API-driven upload -> train -> job polled to a
+# terminal status with a deadline from E2E_JOB_DEADLINE_MS -> preview
+# returns extracted text -> browser asserts the preview paragraph has zero
+# child elements (text node) and the Active badge; encrypted PDF, a ZIP
+# whose central directory declares more than the decompression cap
+# (crafted in-test — parser_policy sums ZipInfo.file_size from metadata),
+# polyglot; viewer 403 / non-member 404). Passed first run against the
+# rebuilt stack — one commit, no fake RED (f42ed7b). Two gaps surfaced:
+# job JSON hid failure_kind (fixed below); SourceCard renders no file/scan
+# block (TASK-0013 — display helpers are dead code until then, recorded in
+# the spec header). Group (d) follow-up: 28cab72 (RED: 1 failed) ->
+# d731cf0 (GREEN: 20 passed) exposes failure_kind in the job JSON + frontend
+# type + e2e asserts the kind directly. Fable review 2026-08-29: RED/GREEN
+# re-run in a worktree; headless `cd e2e && npx playwright test tests` =
+# 45 passed, 0 leaked; headed knowledge-file-processing.spec.ts = 6 passed;
+# combined pytest at HEAD 1410 passed, 2 skipped; mypy clean. Second
+# orchestrator normalisation slip (EXP-0014 file) fixed at 6cf99f1.
+- f42ed7b
+- 28cab72
+- d731cf0
 pr:
 learned:
 - EXP-0014

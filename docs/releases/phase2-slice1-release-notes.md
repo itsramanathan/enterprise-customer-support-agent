@@ -1,8 +1,8 @@
 # Release notes — Phase 2: Knowledge sources & training pipeline (cumulative)
 
-**Revision 5 (2026-08-29).** Cumulative record of everything Phase 2 has shipped, in the order it landed: slice 1 (TASK-0004, revision 1), the handoff defect batch (TASK-0006–0009, revision 2), durable job execution (TASK-0010, revision 3), file storage foundation (TASK-0011, revisions 4–5; revision 5 is the post-endgame correction of revision 4's numbers and adds group (g)). Earlier revisions of this file remain in git (`6aa9b52` rev 1, `953db66` rev 2) and in the artifact's version history.
+**Revision 6 (2026-08-29).** Cumulative record of everything Phase 2 has shipped, in the order it landed: slice 1 (TASK-0004, revision 1), the handoff defect batch (TASK-0006–0009, revision 2), durable job execution (TASK-0010, revision 3), file storage foundation (TASK-0011, revisions 4–5; revision 5 is the post-endgame correction of revision 4's numbers and adds group (g)). Earlier revisions of this file remain in git (`6aa9b52` rev 1, `953db66` rev 2) and in the artifact's version history.
 
-**Branch:** `phase-2`, pushed at the revision-5 commit (`dev` stays the baseline at `ab5d8a0`). Harness `check.py`: **0 blocking findings** at `7cdaeb0`; all ten tasks (0001/0002/0004–0011) re-verdicted and re-gated at HEAD; TASK-0011 `complete`. This revision's own docs commit re-stales those gates (docs are not an attestation path) — TASK-0012's endgame re-gates once, as every task does. Contract: `docs/specs/phase2-contracts.md` (+ amendments §2.1, §3.1, §11, §12). Decisions: `ADR/0037`–`ADR/0039`. Plan for the rest: `docs/phase2-remaining-plan.md` rev 2.
+**Branch:** `phase-2`, NOT pushed at the revision-6 commit (`dev` stays the baseline at `ab5d8a0`). Harness `check.py`: 0 blocking findings expected at the TASK-0012 re-gate commit — see `.harness/tasks/TASK-0012.yaml`'s gate blocks for the authoritative record.
 
 ---
 
@@ -15,6 +15,7 @@
 | 3 — durable jobs (TASK-0010) | Postgres-leased worker, enqueue-only API/CLI, execution-mode gating, supersession, scheduler (enqueue half) | 1182 pytest (63 infra, worker running) · mypy 241 · vitest 83 · 31/31 headless + headed · 9/9 gates · 18/18 claims · check 0 at `85816dc` |
 | 4–5 — file storage foundation (TASK-0011) | Blob ledger with row-locked reserved quota, streaming upload/download, reconciler job kind on its own queue, two storage scopes; two suite-wide latent defects fixed at the class | 1295 pytest (97 infra, worker+scheduler+reconciler running) · mypy 256 · vitest 91 · 39/39 headless + 4/4 headed · 10/10 gates · 35/35 blocking claims · check 0 at `7cdaeb0` |
 | Next — TASK-0012 → 0016 | Secure processing → file journey → URL kernel → URL snapshots & sync → corpus UI | Phase 3 starts only after all seven remaining-plan tasks are `complete` |
+| 6 | TASK-0012 secure file processing — scan → parse (isolated child) → sanitize as train stages; MIME/magic/encryption/polyglot/XML policy; MalwareScanner port (none/clamd); scan metadata + rescan; §13, `0010`, ADR 0041 | 1410 pytest · mypy · 99 vitest · 45 headless / 6 headed · live compose upload→train |
 
 ## 1. Slice 1 — the knowledge spine (TASK-0004, revision 1)
 
@@ -92,19 +93,45 @@ Guardrails honoured: no port special-cased; no startup failure suppressed; no is
 
 **Deferred (recorded in §12/ADR 0039).** Hard delete of blobs/versions; MIME/magic policy and malware scanning (TASK-0012); chunked uploads (`Content-Length` is mandatory — 411); per-agent quotas; S3-compatible adapter (Phase 7 config change behind the same port); backups/encryption-at-rest are the deployment's responsibility.
 
-## 5. Remaining Phase 2 work (plan rev 2 §1)
+## 5. Secure file processing (TASK-0012, revision 6)
+
+**Outcome.** An editor who uploaded a file trains it and, once the worker's job finishes, the retrieval preview returns chunks of the file's extracted text. The API request never parses: the worker's train job for a `file` source runs **scan → parse → sanitize → chunk → embed → stage → activate**. Parsing happens in a **child process** (`multiprocessing` spawn, never fork) under `RLIMIT_CPU`, a memory ceiling (`RLIMIT_AS`, falling back to `RLIMIT_DATA`), a wall-clock kill and an output cap; the parent receives only `str` or a typed `ParseError` — never an exception object, never bytes. A declared MIME outside the allow-list, magic bytes that disagree with it (polyglots), an encrypted PDF/DOCX, a nested archive or one whose declared member sizes exceed the decompression cap, too many pages, too much text, or a parse that yields no text all fail the job with a **translated, static** failure kind and leave the version staged — nothing chunkless is ever activated. Malware scanning runs **before** parsing through a port: `none` records `skipped` and is refused outside development/test unless explicitly allowed; `clamd` (compose profile) records `clean|flagged` with engine and signature version; a flagged file fails the job, is never parsed, and its bytes can no longer be downloaded. An admin enqueues a **rescan** of a version after a signature update; a rescan rewrites only the four scan columns. The upload/scan-status UI is TASK-0013.
+
+**Contract.** `docs/specs/phase2-contracts.md` **§13** (the plan's "§10") and **ADR 0041** (0040 stays reserved for TASK-0014's SSRF kernel). Migration **`0010_knowledge_scan_metadata`**: `scan_signature_version`, `scanned_at` (the four scan columns are the only mutable version columns); `ingestion_jobs.kind` gains `rescan` (+ `ck_ingestion_jobs_rescan_has_version`); the 0006/0009 immutability trigger gains a **one-shot allowance** — `content`/`content_sha256` may change together exactly once, from `''` to non-empty, only on a `staged` file version. **Design decision recorded:** parsing is a worker stage and the version row is *filled once* at a single lease-guarded CAS site (`record_parse_result`) — ADR 0041 explicitly supersedes ADR 0039 §2.5's "never `UPDATE content`" sentence (written when upload-time processing was assumed). The kind-blind open-job index (0008) makes `train` and `rescan` on one source mutually exclusive: the later enqueue is `409`, never a supersession. Download refuses only `flagged`.
+
+**Four in-task revisions, all before any gate.** §13.5 train-side symmetry (kind-aware supersession); §13.7 parse timeout default **30** (the plan's 60 is not strictly below the 60 s lease default) and max chars = the existing 200 000 content cap (the plan's 2 M violated the `<=` rule); §13.3/§13.7 **memory enforcement policy** — Darwin/arm64 refuses `RLIMIT_AS` *and* `RLIMIT_DATA` in a fresh process, so the dev host can install no memory ceiling at all: `KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT = rlimit | none` (`none` refused outside development/test, no escape hatch; the worker probes once at start and refuses to run under `rlimit` on a host that cannot enforce it); §13.8 wording of the "API never parses" proof as a call-site pin + the guarded inline runner (INV-KNOW-0004), not an import-graph claim.
+
+**What shipped.**
+- `adapters/knowledge/parser_sandbox.py` (`parse_in_child`, `ParseError` with named detail codes, `probe_memory_enforcement`; every parser library imported only inside the child entry point), `parser_policy.py` (bytes + stdlib `zipfile` metadata only), `file_processing.py` (the second and last `open_read` caller; buffers ≤ `byte_size`; `parse` gate so a re-claim scans but never re-spawns the parser).
+- `ports/malware_scanner.py` + `none`/`clamd` adapters (INSTREAM via `asyncio.to_thread`, `ScannerUnavailable` carries no socket text); compose profile `clamd`.
+- Repository: `record_parse_result` (the only `content` UPDATE under `src/`), `record_scan_result`, `enqueue_rescan_job`, kind-aware `create_ingestion_job`, `mark_job_failed(extra_audit_events=)`, `begin_download` flagged refusal with `download_refused`.
+- Pipeline: file-source pre-stage, `rescan` kind; worker start probe; inline runner threads the same deps. Routes: train `409` withdrawn for file sources (409 while a rescan is open), `POST …/versions/{vid}/rescan` (admin+, enqueue-only, audited), download `409 blob_not_available` for flagged; job JSON exposes `failure_kind`.
+- Eight new failure kinds (`malware_flagged`, `scanner_unavailable`, `parse_timeout`, `parse_limit_exceeded`, `content_encrypted`, `content_type_mismatch`, `unsupported_media_type`, `empty_extraction`), all through `translate`.
+- Env (fail-closed, drift-pinned): `KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES`, `_MAX_PAGES`, `_MAX_CHARS`, `_TIMEOUT_S`, `_MEMORY_MB`, `_MEMORY_ENFORCEMENT`, `KNOWLEDGE_MALWARE_SCANNER`, `KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY`, `KNOWLEDGE_CLAMD_HOST/PORT/TIMEOUT_S`.
+- Frontend: `Source.file` gains `scan_engine`/`scan_signature_version`/`scanned_at`; `describeScan` helper (vitest) — no UI.
+- Invariants: **INV-KNOW-0006** (parser isolation), **INV-KNOW-0007** (content written once), **INV-KNOW-0008** (poisoned-content boundary, plan §8.3 narrowed); INV-KNOW-0003 (+ scan/parse writes lease-guarded) and INV-KNOW-0005 (+ `file_processing.py` in the `open_read` allowlist) extended. Lesson: **EXP-0014**. Poison corpus `tests/fixtures/poison/` created (plan §8.3 said "retained" — it did not exist).
+
+**Verification at the re-gate (ledger gate blocks are authoritative).** Backend **1410 pytest** (2 skipped: one pre-existing, one `infra`-gated memory-ceiling proof), run with the compose worker, scheduler and reconciler live · mypy clean · frontend lint/typecheck clean, **99** vitest · browser **45/45** headless via `INV-QA-0002`'s exact command and **6/6** headed for `knowledge-file-processing.spec.ts` (API-driven: text and PDF upload → train → chunks → preview text rendered as a text node; encrypted PDF `content_encrypted`; a ZIP whose central directory declares more than the decompression cap `parse_limit_exceeded`; polyglot `content_type_mismatch`; viewer 403 / non-member 404) · live compose: rebuilt worker+app, real upload → train → job succeeded, 1 chunk, source active. Memory-ceiling enforcement is proven on Linux only (`infra`-gated by a real probe; Darwin cannot install it).
+
+**Process record.** Seven Sonnet groups (a–g), one implementer at a time, every RED re-run at its parent in a scratchpad worktree with `PYTHONPATH=<worktree>/src` (plus `.env` copied in, and the DB downgraded to 0009 first for the migration RED). Review defects found and fixed RED-first: (c) ran `pypdf`/`defusedxml` in the parent process; (d) re-parsed hostile bytes on a re-claim; (b) shipped a 2-second parse timeout to satisfy a validator; (g) found the job JSON hid `failure_kind`. Implementer-caught: an in-process call of the child entry point applied `RLIMIT_CPU` to pytest and killed the suite (SIGXCPU). Orchestrator slip: a hand edit of the risk YAML skipped round-trip normalisation and `test_record_preservation` went red — fixed, recorded in EXP-0014. Two one-off full-suite failures (`test_a_job_crashed_mid_stage_is_recovered_to_the_identical_chunk_set`, once) join TASK-0011's two for the between-tasks sanctioned-limitation batch.
+
+**Deferred (recorded in §13/ADR 0041).** Warm parser pool; streaming into the child; automatic deactivation of a flagged active version; OCR; per-type parse limits; the upload/scan-status UI (TASK-0013).
+
+---
+
+## 6. Remaining Phase 2 work (plan rev 2 §1)
 
 | Task | Outcome demonstrable at the end | Amendment · migration |
 |---|---|---|
-| **TASK-0012** (next) | MIME/magic policy, malware adapter, isolated parser subprocess with limits, translated failures, poisoned-content boundary. | §13 · `0010_knowledge_scan_metadata` |
-| TASK-0013 | Upload → train → latest-vs-active preview → storage UI, headed, accessible. | — |
+| ~~TASK-0012~~ (landed, revision 6, §5) | MIME/magic policy, malware adapter, isolated parser subprocess with limits, translated failures, poisoned-content boundary. | §13 · `0010_knowledge_scan_metadata` |
+| **TASK-0013** (next) | Upload → train → latest-vs-active preview → storage UI, headed, accessible. | — |
 | TASK-0014 | Canonicaliser, resolver, pinned-connection fetcher, redirect policy, robots/sitemap limits — injected resolver/connector, no bypass. | §14 · — |
 | TASK-0015 | Page identity / versions / crawl snapshots with differential reuse; manual + agent-wide sync; due-source enqueue on the worker. | §15 · `0011_knowledge_pages` |
 | TASK-0016 | URL CRUD, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures. | §16 · — |
 
 Deferred beyond Phase 2, unchanged since revision 1: reranking/freshness/Bayesian authority (Phase 3); real embedding providers (DEC-04 — a Phase 3 entry blocker); train→admin escalation; Notion/ticket imports.
 
-## 6. Known limitations (open, registered in `.harness/sanctioned-exceptions.yaml`)
+## 7. Known limitations (open, registered in `.harness/sanctioned-exceptions.yaml`)
 | ID | Item | Disposition |
 |---|---|---|
 | `LIM-knowledge-cross-tenant-reverse-leg` | No workspace-B member is seeded, so the B-member→A-sources leg is API-proven, not browser-proven. | accepted, review by 2026-11-30 |
@@ -112,20 +139,20 @@ Deferred beyond Phase 2, unchanged since revision 1: reranking/freshness/Bayesia
 
 By design, unchanged since revision 1: deterministic embeddings give meaningless scores (D4); Q&A bounds are contract literals (D5); failure-injection flag armed only in the dev compose stack and refused by `Settings` outside dev/test (D6); job status stored, not derived (D7). Revision 1's D1 (unstyled page) and D2 (raw error text) became P2-038/P2-037 and are closed.
 
-## 7. Harness fixes landed along the way
+## 8. Harness fixes landed along the way
 - **Fix 16 U1** — analysis-before-change records; U2–U10 parked, run as a separate batch between product tasks.
 - **Fix 17** — `complete` entailment-checked like `verified` (+ reconciliation block required). Found because a script promoted TASK-0007 to `complete` over a failed gate.
 - **Fix 18** — browser failure artifacts preserved under `.harness/evidence/`; evidence truncation keeps head **and** tail; `reconcile` refuses on a malformed field. Found because TASK-0006's reconciliation had silently never been written.
 - Discovery rule extension (rev 3): `queue_consumers` detects a Postgres-table consumer (`FOR UPDATE SKIP LOCKED`).
 - Lessons: `EXP-0010`, `EXP-0011`, `EXP-0012`.
 
-## 8. Process record (cross-revision)
+## 9. Process record (cross-revision)
 - Slice 1: every group RED→GREEN except `9f4bca3` (repository methods as one GREEN; behaviour proven afterwards by live-DB tests); pool sizes as literals → Settings; chunkless activation → `EXP-0010`; amendment §3.1.
 - Defect batch: `errors.py` inside TASK-0008's RED; fix 17 subjects mislabelled `fix16-U1`; stray `.zshrc` removed from the repo root on owner instruction.
 - Durable jobs: see §3. Six untracked `docs/transcripts/*` files from other sessions are excluded locally (`.git/info/exclude`), not committed — owner's decision.
 - File storage: see §4. Reviewer-side lessons recorded in `EXP-0013`: prove REDs in a scratchpad worktree with `PYTHONPATH=<worktree>/src` (the editable install otherwise resolves HEAD and reports false greens); never verify against an implementer's dirty tree; quote all-digit commit shas in ledger YAML (`risk verify` crashes on YAML ints); `risk verify`'s `kind` vocabulary is `unit|api|interleaving|deploy-check|seed-smoke|e2e|infra`.
 
-## 9. Operating notes
+## 10. Operating notes
 - Compose services: `postgres`, `redis`, `migrate`, `app`, `worker`, `scheduler`, `reconciler`, `frontend`; all published ports bind loopback by default. Blobs live in the `blobs` volume at `/var/blobs` (`KNOWLEDGE_BLOB_ROOT`).
 - Migrations apply only via the compose `migrate` service; the DB is at `0009` (`0009` was edited in place once, before any gate, for the per-queue reconcile index — MANIFEST re-pinned). Reapply schema with that service's downgrade/upgrade — never `docker compose down -v`.
 - `KNOWLEDGE_JOB_EXECUTION`: compose sets `worker`; `Settings` defaults to `inline` and refuses it outside development|test. e2e runs serially by config.
