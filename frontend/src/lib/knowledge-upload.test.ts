@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildDownloadHref, isValidUuid, titleFromFilename, validateFileForUpload } from "./knowledge-upload";
+import {
+  buildDownloadHref,
+  buildUploadHref,
+  isValidUuid,
+  titleFromFilename,
+  validateFileForUpload,
+} from "./knowledge-upload";
 
 // Pure functions only (no jsdom in this project — see knowledge-source-display.ts:99-104), so
 // a "File" here is a minimal stand-in carrying just the fields validateFileForUpload reads
@@ -98,5 +104,17 @@ describe("isValidUuid", () => {
 
   it("rejects an empty string", () => {
     expect(isValidUuid("")).toBe(false);
+  });
+});
+
+describe("buildUploadHref", () => {
+  it("builds the POST (new source) relay URL with no source param", () => {
+    const href = buildUploadHref({ workspaceId: "ws-1", agentId: "agent-1" });
+    expect(href).toBe("/api/knowledge/upload?ws=ws-1&agent=agent-1");
+  });
+
+  it("builds the PUT (new version) relay URL with a source param", () => {
+    const href = buildUploadHref({ workspaceId: "ws-1", agentId: "agent-1", sourceId: "source-1" });
+    expect(href).toBe("/api/knowledge/upload?ws=ws-1&agent=agent-1&source=source-1");
   });
 });
