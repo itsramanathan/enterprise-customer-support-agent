@@ -91,7 +91,7 @@ subtasks:
   brief: .harness/briefs/TASK-0013.3.md
   agent: sonnet st-0013-3
   model: sonnet
-  status: failed
+  status: done
   commits:
   - 2b6a2d1
   - f526408
@@ -99,25 +99,32 @@ subtasks:
   - 38928b9
   - '9210740'
   - fe0c3d5
+  - dc83cf8
+  - d9d0982
+  - 6a7c637
+  - 73ba6e3
+  - 1e78f88
+  - e13e844
+  - c83f7ef
+  - e17d1a9
+  - df41258
+  - d288232
+  - 011b9ea
+  - 63489d5
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
-  blocking_reason: download traversal + non-streaming upload relay
-  updated_at: '2026-08-29T17:00:00+00:00'
-  summary_plain: 'Upload control (drag/drop + keyboard-operable input), same-origin download
-    relay (/api/knowledge/download), knowledge-upload.ts (validateFileForUpload, titleFromFilename,
-    buildDownloadHref) with tests, UploadSlot wired. Skipped upload-actions.ts per brief fallback
-    -- uploadSourceAction/uploadSourceVersionAction already take FormData, imported directly
-    from ./actions. Found no per-version mount point for the download link at start; flagged
-    to orchestrator, who routed fileActionsSlot into .2 (commit 87b6337) -- VersionDownloadLink
-    now consumes it (exported from UploadControl.tsx, no new file in owned_paths). vitest/typecheck/lint
-    green; pytest tests/invariants green except .4-owned pre-existing route-coverage red (not
-    mine). Manual browser click-through and docker compose deferred to .5 per brief (shared
-    stack). Remaining: page.tsx (owned by .2) still needs one line wiring fileActionsSlot={(ctx)
-    => <VersionDownloadLink ctx={ctx} workspaceId={workspaceId} agentId={agentId} canMutate={mutable}
-    />} onto <SourcesBoard> for the download link to actually mount in the running app.'
-  blocking_reason_plain: The download helper could be tricked into fetching other 
-    backend addresses, and uploads were being held in memory in the web server instead 
-    of streamed.
+  blocking_reason:
+  updated_at: '2026-08-29T17:20:00+00:00'
+  summary_plain: 'Review-fix round: fixed traversal (strict UUID validation on ws/agent/source/version
+    before fetch, encodeURIComponent, Cache-Control: no-store) in the download relay; added
+    app/api/knowledge/upload/route.ts (new, owned) streaming POST/PUT relay -- request.body
+    forwarded unbuffered to fetch with duplex: half, same UUID validation, 411/errors relayed
+    verbatim; UploadControl now posts via client fetch to this relay + router.refresh() instead
+    of the buffering server action; multi-file drop shows "only the first file is used". Extracted
+    shared isValidUuid (knowledge-upload.ts) and _relay.ts helpers (new, owned) used by both
+    routes. All RED-then-GREEN, own files only. vitest 164/164, typecheck 0, lint 0, pytest
+    tests/invariants 205/205.'
+  blocking_reason_plain:
 - id: '0013.4'
   title: Storage bar (agent) + Settings › Storage card (workspace, admin/owner)
   owned_paths:
