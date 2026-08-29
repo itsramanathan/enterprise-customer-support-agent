@@ -684,6 +684,14 @@ queue partition); the claim statement's join to `knowledge_sources` becomes a
   the job id or `already queued`, exit 0) and `knowledge/sync_scheduler.py`,
   which now also fires it every `KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS`.
   Neither imports stage code (INV-KNOW-0004 covers both).
+  *In-task revision 2026-08-29:* a reconcile row may carry an optional
+  **workspace scope** in `progress` (`{"workspace_id": "<uuid>"}`, else
+  `{}`); the CLI exposes it as `--workspace <uuid>`, the scheduler never
+  sets it, and the stages below filter every ledger query by it when
+  present. Motivation: a reconcile spans workspaces by design, so a test
+  (or an operator repairing one tenant) that runs the reconciler with a
+  store that cannot see other tenants' objects must not sweep — and
+  orphan — their rows (EXP-0012's partition rule; EXP-0013).
 - **Stages** (`adapters/knowledge/blob_reconciler.py`, dispatched by
   `ingestion_pipeline.run_claimed_job` on kind; `SUPPORTED_JOB_KINDS` gains
   `blob_reconcile`), every one idempotent and per-row transactional:
