@@ -335,3 +335,14 @@ checkpoint. Gap persists; not invented here.
   subagent's pushback.
   Applies when: a subagent pushes back on a factual premise, count, or causal claim the
   orchestrator asserted, rather than complying with the resulting instruction.
+
+## Checkpoint 003 — 2026-08-29
+
+State at the end of the control-plane + TASK-0013/0014 session (branch `phase-2`, local only, not pushed).
+
+- Control plane: `tools/controlplane/` (FastAPI + stdlib HTML, `python3 -m tools.controlplane --root .`), read-only observer over `.harness/` + git; derived state machine, claim/observed/verified split, worktree awareness, subtask sidecars (`TASK-NNNN.subtasks.yaml` + `.harness/briefs/`), plain-language column, stall detector. Design: `docs/controlplane/design.md`; map: `docs/controlplane/architecture-map.md`.
+- TASK-0013 (file journey UI) and TASK-0014 (URL security kernel, contracts §14, ADR 0040) `complete` on their task branches, merged at f27f7dc and 44be292. Each ran as six subtasks in its own worktree, every subtask independently reviewed (Opus) before acceptance; reviews found and fixed real defects (RSC render-prop 500, octal-literal DNS bypass, chunked-body cap, relay traversal, sitemap fan-out).
+- Learned: EXP-0015..0021, INV-NET-0001 (single egress), LIM-url-kernel-reviewer-advisories; attestation allowlist widened to docs/learning, docs/controlplane (owner decision).
+- Owed next: batch re-gate of TASK-0001..0014 at HEAD (all stale from non-attestation commits), then TASK-0015 (incl. DEC-04 `openai_compatible` subtask), TASK-0016.
+- Process lessons: silent subagents are not progress (poll worktrees after ~30 min; endgame-0014 stalled ~4 h with an uncommitted gate record); worktrees need `PYTHONPATH=src`, `.env`, npm install, shifted compose ports + distinct project name, `--profile clamd down`; gates run from a clean shell (gate.py spreads os.environ).
+  Applies when: resuming Phase 2 work, or orchestrating subtasks across worktrees.
