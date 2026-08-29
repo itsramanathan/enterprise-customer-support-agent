@@ -58,16 +58,19 @@ subtasks:
   commits:
   - 336bce1
   - b2486e2
+  - c564501
   proof:
   - tests/adapters/test_url_address_policy.py::test_adversarial_address_table
   - tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set
   - tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised
   blocking_reason:
-  updated_at: '2026-08-29T18:10:00+00:00'
-  summary_plain: 'The address policy is written and passing: 74 adversarial rows plus 4 tests
-    (78 collected) decide whether one IP may be connected to. Every decimal, octal, hex or
-    short-form IPv4 spelling and every zone-id IPv6 form is refused on the notation alone,
-    whatever it decodes to, and one forbidden answer in a DNS reply rejects the whole set.'
+  updated_at: '2026-08-29T18:25:00+00:00'
+  summary_plain: "The address policy is written and passing: a 75-row adversarial table plus
+    3 tests (78 collected) decide whether one IP may be connected to. Every decimal, octal,
+    hex or short-form IPv4 spelling and every zone-id IPv6 form is refused on the notation
+    alone, whatever it decodes to, and one forbidden answer in a DNS reply rejects the whole
+    set. (Corrects an earlier count of 74 rows / 4 tests; the RED commit message's \"76 rows\"\
+    \ is likewise wrong and cannot be amended.)"
 - id: '0014.4'
   title: SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 
     re-policied; trust_env=False; config wiring
