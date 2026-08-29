@@ -5,6 +5,7 @@ import {
   downloadReturnsIdenticalBytes,
   filtersNarrowTheList,
   latestVsActivePreviewNeverSwapped,
+  nonUuidDownloadSourceReturns400,
   storageBarAndSettingsStorageReachable,
   uploadViaDragAndDropShowsRow,
   viewerSeesRowsAndPreviewButNoMutatingControls,
@@ -49,6 +50,16 @@ test("an editor downloads a version through the same-origin link and gets the st
   agents,
 }) => {
   await downloadReturnsIdenticalBytes(page, agents);
+});
+
+// Team-lead follow-up (post-0013.3 traversal fix, fe0c3d5): the download relay validates every
+// id with isValidUuid before ever calling fetch — a non-UUID `source` must be refused 400
+// invalid_request, never reach the backend.
+test("a non-UUID source id on /api/knowledge/download is refused 400 before the backend is ever reached", async ({
+  page,
+  agents,
+}) => {
+  await nonUuidDownloadSourceReturns400(page, agents);
 });
 
 test("the storage bar on data sources and the Settings > Storage card both render, and Settings > Storage is reachable from the tab strip", async ({

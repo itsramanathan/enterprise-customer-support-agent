@@ -208,7 +208,10 @@ export async function latestVsActivePreviewNeverSwapped(page: Page, agents: Agen
       contentType: "text/plain",
       sourceId,
     });
-    expect(v2Resp.status()).toBe(201);
+    // PUT .../sources/{id}/upload (a new version onto an existing source) has no explicit
+    // `status_code=` on its route decorator, so FastAPI's default 200 applies — unlike the
+    // POST route (a new source), which is explicitly `status_code=201`.
+    expect(v2Resp.status()).toBe(200);
 
     const getResp = await api.get(
       `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${sourceId}`,
@@ -228,13 +231,21 @@ export async function latestVsActivePreviewNeverSwapped(page: Page, agents: Agen
     await expect(latestToggle).toHaveText("Latest (not yet live)");
     await expect(activeToggle).toHaveText("Active (what the agent uses)");
 
-    await latestToggle.click();
-    const latestText = page.getByTestId("version-preview-text-latest");
-    await expect(latestText).toContainText("v2 content");
-
+    // §17.1 (api/routes/knowledge.py `preview_source_version`): `text` comes from the DB
+    // column populated only once THAT version has been parsed by the ingestion (train)
+    // pipeline — a version that is only uploaded, never trained, legitimately previews as ""
+    // (VersionPreview.tsx renders that as "Not parsed yet."), not an error and not a fallback
+    // to another row's text. v2 here is staged (uploaded, not trained), so its real, honest
+    // preview IS "Not parsed yet." — training it would activate it and defeat the very
+    // latest-vs-active distinction this test proves. The active panel (v1, which WAS trained)
+    // must show its real parsed content instead.
     await activeToggle.click();
     const activeText = page.getByTestId("version-preview-text-active");
     await expect(activeText).toContainText("v1 content");
+
+    await latestToggle.click();
+    const latestText = page.getByTestId("version-preview-text-latest");
+    await expect(latestText).toHaveText("Not parsed yet.");
 
     const latestBody = await latestText.innerText();
     const activeBody = await activeText.innerText();
@@ -243,6 +254,9 @@ export async function latestVsActivePreviewNeverSwapped(page: Page, agents: Agen
       "Latest and Active previews must render different text — a UI that ignores `which` " +
         "passes neither",
     ).not.toBe(activeBody);
+    // And the reverse must never happen either: Active must never show the unparsed
+    // placeholder while a real active version's parsed text exists.
+    expect(activeBody).not.toBe("Not parsed yet.");
 
     await noHorizontalScroll(page);
     await page.screenshot({ path: shot("04-preview-latest-vs-active-1280.png") });
@@ -259,8 +273,12 @@ export async function filtersNarrowTheList(page: Page, agents: AgentOwner): Prom
   try {
     await page.setViewportSize(DESKTOP);
     await page.goto(`${href}/build/data-sources`);
-
-    await page.getByTestId("add-source-toggle").click();
+    // See uploadReachableByTabActivatesWithEnter's comment: wait for hydration before the
+    // first click, or the SSR-rendered button can eat the click before React attaches its
+    // handler.
+    const addSourceToggle = page.getByTestId("add-source-toggle");
+    await expect(addSourceToggle).toBeVisible();
+    await addSourceToggle.click();
     await page.getByTestId("source-form-title").fill(`e2e filter text source ${RUN_ID}`);
     await page.getByTestId("source-form-content").fill("Text source content for the filter test. ".repeat(5));
     await page.getByTestId("source-form-submit").click();
@@ -278,6 +296,15 @@ export async function filtersNarrowTheList(page: Page, agents: AgentOwner): Prom
     expect(uploadResp.status()).toBe(201);
     sourceId = (await uploadResp.json()).source.id;
 
+    // The malware scan only runs as part of the ingestion (train) pipeline
+    // (adapters/knowledge/ingestion_runner.py), never on plain upload — a source that is only
+    // uploaded, never trained, stays scan_status="pending" indefinitely. Train it so the scan
+    // filter has a real, non-"pending" status to filter on.
+    const trainResp = await trainSource(api, WORKSPACE_ID, agentId, sourceId);
+    expect(trainResp.status()).toBe(202);
+    const job = (await trainResp.json()).job;
+    await waitForJob(api, WORKSPACE_ID, agentId, job.id);
+
     await page.reload();
     await expect(page.getByTestId("source-row")).toHaveCount(2);
 
@@ -286,21 +313,11 @@ export async function filtersNarrowTheList(page: Page, agents: AgentOwner): Prom
     await expect(page.getByTestId("file-row")).toBeVisible();
     await expect(page.getByTestId("source-filter-scan")).toBeVisible();
 
-    // Wait for the async scan to leave "pending" so the scan filter is deterministic.
-    let scanStatus = "pending";
-    await expect
-      .poll(
-        async () => {
-          const resp = await api.get(
-            `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${sourceId}`,
-          );
-          const body = await resp.json();
-          scanStatus = body.source.file.scan_status;
-          return scanStatus;
-        },
-        { timeout: 20_000, message: "file scan_status never left pending" },
-      )
-      .not.toBe("pending");
+    const getResp = await api.get(
+      `/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${sourceId}`,
+    );
+    const scanStatus: string = (await getResp.json()).source.file.scan_status;
+    expect(scanStatus, "training must resolve the scan status away from pending").not.toBe("pending");
     await page.reload();
     await page.getByTestId("source-filter-type").selectOption("file");
 
@@ -545,6 +562,11 @@ export async function uploadReachableByTabActivatesWithEnter(page: Page, agents:
 
   await page.setViewportSize(DESKTOP);
   await page.goto(`${href}/build/data-sources`);
+  // Wait for the page to actually finish hydrating before driving keyboard Tab — without this,
+  // a Tab loop that starts immediately after `goto` returns can race the client bundle's
+  // hydration (observed: the assertion below saw a stale "Loading agents…" fallback, not the
+  // Data sources page, because Tab presses were consumed before React attached).
+  await expect(page.getByTestId("upload-dropzone")).toBeVisible();
 
   let reached = false;
   for (let i = 0; i < 40; i++) {
@@ -651,7 +673,11 @@ export async function scanBadgeStatesItsStatusAsText(page: Page, agents: AgentOw
 
   const badge = page.getByTestId("file-row-scan-badge");
   await expect(badge).toBeVisible();
-  const text = (await badge.innerText()).trim();
+  // `textContent`, not `innerText`: the badge's CSS applies `text-transform: uppercase` for
+  // visual styling, and `innerText` returns the CSS-transformed rendering ("PENDING") rather
+  // than the underlying DOM text ("Pending") this check actually needs — the badge's real
+  // words, not their on-screen casing, are what proves it is not colour-only.
+  const text = ((await badge.textContent()) ?? "").trim();
   expect(
     ["Pending", "Clean", "Flagged", "Skipped"],
     `scan badge must render a real status word, not an empty/icon-only label (got "${text}")`,
@@ -679,9 +705,16 @@ export async function uploadFailureAnnouncedWithSupportCode(page: Page, agents: 
   try {
     await page.setViewportSize(DESKTOP);
     await page.goto(`${href}/build/data-sources`);
+    // Wait for hydration before driving the file input: the server-rendered HTML already
+    // contains the (hidden) <input type=file>, so a `setInputFiles` fired before React attaches
+    // its `onChange` listener dispatches a real `change` event into the void — the SSR markup
+    // is "attachable" to Playwright well before it is actually interactive (observed: no title
+    // field, no status text, "0 stored files" after setInputFiles, because nothing was
+    // listening yet).
+    await expect(page.getByTestId("upload-dropzone")).toBeVisible();
 
     await page.getByTestId("upload-input").setInputFiles(tempPath);
-    await expect(page.getByTestId("upload-title")).toBeVisible();
+    await expect(page.getByTestId("upload-title")).toBeVisible({ timeout: 15_000 });
     await page.getByTestId("upload-submit").click();
 
     const statusRegion = page.getByTestId("upload-status");
@@ -699,6 +732,66 @@ export async function uploadFailureAnnouncedWithSupportCode(page: Page, agents: 
   } finally {
     fs.rmSync(tempPath, { force: true });
   }
+}
+
+// Team-lead follow-up (post-0013.2 focus-ring fix, 61df9d9): the visible ring now lives on the
+// `.upload-control` LABEL itself via `:has(:focus-visible)` (globals.css) rather than requiring
+// the label to be directly focusable — Tab moves real focus to the hidden `<input type=file>`
+// inside it, and `:has(:focus-visible)` on the ancestor picks that up. Asserts the computed
+// outline on `.upload-control` directly, per the team-lead's ask.
+export async function uploadLabelFocusRingViaTab(page: Page, agents: AgentOwner): Promise<void> {
+  await signIn(page);
+  const { href } = await agents.create("QA a11y focus ring label");
+
+  await page.setViewportSize(DESKTOP);
+  await page.goto(`${href}/build/data-sources`);
+  // Wait for the page to actually finish hydrating before driving keyboard Tab — without this,
+  // a Tab loop that starts immediately after `goto` returns can race the client bundle's
+  // hydration (observed: the assertion below saw a stale "Loading agents…" fallback, not the
+  // Data sources page, because Tab presses were consumed before React attached).
+  await expect(page.getByTestId("upload-dropzone")).toBeVisible();
+
+  let reached = false;
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press("Tab");
+    const testId = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
+    if (testId === "upload-input") {
+      reached = true;
+      break;
+    }
+  }
+  expect(reached, "the upload input must be reachable via keyboard Tab").toBe(true);
+
+  const outline = await page.evaluate(() => {
+    const label = document.querySelector(".upload-control");
+    if (!label) return null;
+    const style = getComputedStyle(label);
+    return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
+  });
+  expect(outline, ".upload-control must exist in the DOM").not.toBeNull();
+  expect(
+    outline!.outlineStyle,
+    `.upload-control's computed outline must be visible once focus lands inside it (Tab reached ` +
+      `the hidden file input) — observed outlineStyle="${outline?.outlineStyle}" ` +
+      `outlineWidth="${outline?.outlineWidth}"`,
+  ).not.toBe("none");
+  expect(outline!.outlineWidth).not.toBe("0px");
+}
+
+export async function nonUuidDownloadSourceReturns400(page: Page, agents: AgentOwner): Promise<void> {
+  await signIn(page);
+  const { id: agentId } = await agents.create("QA download non-uuid source");
+
+  const versionId = "00000000-0000-0000-0000-000000000000";
+  const url =
+    `/api/knowledge/download?ws=${WORKSPACE_ID}&agent=${agentId}` +
+    `&source=not-a-real-uuid&version=${versionId}`;
+
+  const resp = await page.request.get(url);
+  expect(resp.status()).toBe(400);
+  const body = await resp.json();
+  expect(body.code).toBe("invalid_request");
+  expect(body.message).toContain('"source"');
 }
 
 export { base as journeyTest };

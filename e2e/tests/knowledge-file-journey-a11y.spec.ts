@@ -3,6 +3,7 @@ import {
   everyFilterAndUploadInputHasAccessibleName,
   scanBadgeStatesItsStatusAsText,
   uploadFailureAnnouncedWithSupportCode,
+  uploadLabelFocusRingViaTab,
   uploadReachableByTabActivatesWithEnter,
 } from "./knowledge-file-journey-steps";
 
@@ -29,4 +30,14 @@ test("an upload failure is announced in a live region and shows the backend's su
   agents,
 }) => {
   await uploadFailureAnnouncedWithSupportCode(page, agents);
+});
+
+// Team-lead follow-up (post-focus-ring-fix, 61df9d9): the ring lives on `.upload-control` via
+// `:has(:focus-visible)`, not on the individually-focused element — assert the computed
+// outline on that ancestor directly.
+test("Tab reaches the upload label and its computed outline shows a visible focus ring", async ({
+  page,
+  agents,
+}) => {
+  await uploadLabelFocusRingViaTab(page, agents);
 });
