@@ -931,6 +931,12 @@ a.agent-card:focus-visible {
   padding: 2px 10px;
 }
 
+.file-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .scan-badge {
   font-size: 0.75rem;
   text-transform: uppercase;

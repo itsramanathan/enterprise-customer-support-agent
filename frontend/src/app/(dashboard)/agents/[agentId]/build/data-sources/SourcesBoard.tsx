@@ -6,6 +6,7 @@ import { buildCreateQaSourcePayload, buildCreateTextSourcePayload } from "@/lib/
 import { filterSources, SourceFilterValue } from "@/lib/knowledge-file-filters";
 import { KnowledgeSource } from "@/lib/types";
 import { createSourceAction } from "./actions";
+import { FileActionsSlotContext } from "./FileSourceRow";
 import { RetrievalPreviewPanel } from "./RetrievalPreviewPanel";
 import { SourceCard } from "./SourceCard";
 import { SourceFilters } from "./SourceFilters";
@@ -22,6 +23,13 @@ interface SourcesBoardProps {
   // UploadSlot/StorageSlot and passes the result down here).
   uploadSlot?: ReactNode;
   storageSlot?: ReactNode;
+  // TASK-0013.3 mount point, same pattern as uploadSlot/storageSlot but a render-prop rather
+  // than a plain node — .3 needs the per-version {sourceId, versionId, version, file} to build
+  // its download link, which only exists once SourceCard has resolved a given source's
+  // latest/active version rows (see FileSourceRow.tsx). Threaded straight through to
+  // SourceCard -> FileSourceRow; this board never calls it itself. Default (undefined) renders
+  // nothing.
+  fileActionsSlot?: (ctx: FileActionsSlotContext) => ReactNode;
 }
 
 const DEFAULT_FILTERS: SourceFilterValue = { type: "all", status: "all", scanStatus: "all" };
@@ -34,7 +42,14 @@ const DEFAULT_FILTERS: SourceFilterValue = { type: "all", status: "all", scanSta
  * from it (§6: status is derived, never stored). Filters (TASK-0013) are pure view state layered
  * on top via `filterSources` — never a second copy of the list, and never persisted.
  */
-export function SourcesBoard({ agentId, initialSources, canMutate, uploadSlot, storageSlot }: SourcesBoardProps) {
+export function SourcesBoard({
+  agentId,
+  initialSources,
+  canMutate,
+  uploadSlot,
+  storageSlot,
+  fileActionsSlot,
+}: SourcesBoardProps) {
   const [isAdding, setIsAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -115,7 +130,13 @@ export function SourcesBoard({ agentId, initialSources, canMutate, uploadSlot, s
       ) : (
         <ul className="sources-board__list" data-testid="sources-list">
           {filteredSources.map((source) => (
-            <SourceCard key={source.id} agentId={agentId} source={source} canMutate={canMutate} />
+            <SourceCard
+              key={source.id}
+              agentId={agentId}
+              source={source}
+              canMutate={canMutate}
+              fileActionsSlot={fileActionsSlot}
+            />
           ))}
         </ul>
       )}
