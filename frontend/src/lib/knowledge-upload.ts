@@ -71,6 +71,25 @@ export function isValidUuid(value: string): boolean {
   return UUID_PATTERN.test(value);
 }
 
+// Same-origin relay href the UploadControl's browser-side `fetch` posts/puts to (§12.3's
+// "refused before any body byte is read" / INV-KNOW-0005: the upload must be a live stream from
+// the browser through the frontend's own route handler to the backend, never buffered inside a
+// Next server action first — see app/api/knowledge/upload/route.ts's doc comment). `sourceId`
+// present selects PUT (new version); absent selects POST (new source, §1's edit rules).
+export interface UploadHrefParams {
+  workspaceId: string;
+  agentId: string;
+  sourceId?: string;
+}
+
+export function buildUploadHref(params: UploadHrefParams): string {
+  const query = new URLSearchParams({ ws: params.workspaceId, agent: params.agentId });
+  if (params.sourceId) {
+    query.set("source", params.sourceId);
+  }
+  return `/api/knowledge/upload?${query.toString()}`;
+}
+
 export function titleFromFilename(name: string): string {
   const trimmed = name.trim();
   const lastDot = trimmed.lastIndexOf(".");
