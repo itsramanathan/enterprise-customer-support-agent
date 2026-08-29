@@ -187,6 +187,12 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across (d) 70655eb (train on a file source is 202) and the (d) 
+        follow-up 28cab72/d731cf0 (job JSON exposes failure_kind); scenarios were added,
+        none removed or loosened
+      direction: strengthened
   - claim: "the worker's train job on a file source runs scan -> parse -> sanitize -> chunk
       -> embed -> stage -> activate: after it succeeds the same version row carries the sanitized
       extracted text and content_sha256 over it, scan_status clean|skipped with scan_engine,
@@ -198,6 +204,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "hostile-file: a declared mime_type outside the allow-list fails the job unsupported_media_type;
       magic bytes disagreeing with the declared mime_type (a polyglot or a lie) fail it content_type_mismatch
       — declared MIME trusted is impossible; an encrypted PDF or DOCX fails content_encrypted;
@@ -210,6 +223,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "hostile-file: a document over KNOWLEDGE_PARSE_MAX_PAGES or whose text exceeds
       KNOWLEDGE_PARSE_MAX_CHARS fails parse_limit_exceeded; a parse exceeding KNOWLEDGE_PARSE_TIMEOUT_S
       is killed and fails parse_timeout; a MemoryError inside the child maps to parse_limit_exceeded
@@ -223,6 +237,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "hostile-file: an XML/HTML document with an entity-expansion bomb or an external
       entity yields no expansion and no fetch (XML/HTML entity expansion or external entity
       -> resolved is impossible) — the extracted text is data only; a text file in a non-UTF-8
@@ -232,6 +247,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "a parse that yields no text after sanitize fails the job empty_extraction before
       chunking and activate_version is never called (empty extraction -> activated is impossible;
       the previously active version keeps serving — EXP-0010)"
@@ -240,6 +256,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "the scanner runs before the parser: a file the scanner flags fails the job malware_flagged,
       the parser never receives its bytes (flagged version -> parsed is impossible), scan_status
       is flagged with engine/signature/scanned_at, and knowledge_source.scan_flagged {version_id,
@@ -250,6 +273,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "the clamd adapter streams the bytes over INSTREAM and records clean|flagged with
       the engine's signature version; an unreachable clamd fails the job scanner_unavailable
       unless KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip, in which case scan_status is skipped"
@@ -258,6 +288,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "API request -> parse is impossible: parse_in_child and process_file_bytes_for_version
       have no call site under src/ outside file_processing.py and ingestion_pipeline.py respectively
       (static, AST), every InlineIngestionRunner construction in api/ is dominated by the
@@ -268,6 +299,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "raw bytes -> any Postgres row and unsanitized extracted text -> persisted are
       impossible: file_processing.py is the only open_read caller besides the download route
       (INV-KNOW-0005's allowlist extended in the same group), it buffers at most byte_size
@@ -278,6 +310,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "content '' -> text twice, or text -> other text is impossible: the 0010 trigger
       permits exactly one '' -> non-empty change of content/content_sha256 together while
       blob_id IS NOT NULL and status = 'staged' and rejects a second change, a change on a
@@ -288,6 +321,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "train || train on one source: a re-claim after a lost lease converges — record_scan_result
       and record_parse_result are lease-guarded (lease_owner = … AND status = 'running'),
       a claimant that lost its lease writes nothing, and a recovering claimant whose predecessor
@@ -297,6 +337,13 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
   - claim: "train || rescan on one version: with a train job open for the source the rescan
       enqueue is 409 and with a rescan open the train enqueue is 409 — never a supersession,
       never two open rows; train || download of the same version: a version the train's scan
@@ -307,6 +354,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "compose-env: Settings refuses KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, KNOWLEDGE_PARSE_MAX_PAGES,
       KNOWLEDGE_PARSE_MAX_CHARS, KNOWLEDGE_PARSE_TIMEOUT_S or KNOWLEDGE_PARSE_MEMORY_MB that
       is not positive, KNOWLEDGE_PARSE_MAX_CHARS > KNOWLEDGE_MAX_CONTENT_CHARS, KNOWLEDGE_PARSE_TIMEOUT_S
@@ -319,6 +367,14 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: file grew across (b) c323493 (parse/scanner Settings refusals + drift), 
+        the (b) follow-up 3bd76aa (timeout default 30 per §13.7 revision) and (c) 
+        b7dc13c (KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT refusal per §13.7 revision); 
+        assertions were added or tightened to the amended contract, none removed or 
+        loosened
+      direction: strengthened
   - claim: "every new mark_job_failed site in the scan/parse stages crosses translate, and
       the eight new kinds are members of the closed IngestionFailureKind set with static user-visible
       messages (the persisted error never carries a parser message, a path or a traceback)"
@@ -327,6 +383,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "UI: in a real browser session, an API-driven upload of a plain-text and a PDF
       fixture followed by Train yields, after the compose worker finishes, an active source
       whose job carries a null failure_kind and whose retrieval preview returns chunk text
@@ -348,6 +405,12 @@ surfaces:
   # Surface 2: rescan — admin-only enqueue route + the worker's rescan job
   # (plan §4 "rescan job kind"; contracts §13.5)
   # -------------------------------------------------------------------------
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: 'spec grew in the (d) follow-up d731cf0: the three failure scenarios additionally
+        assert job.failure_kind directly (the message regex kept), the success scenarios assert
+        it is null; nothing removed'
+      direction: strengthened
 - id: knowledge-version-rescan
   route: "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan
     (enqueue-only) + the worker's rescan job (scan stage only)"
@@ -445,6 +508,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "raw-API-caller: while any job is open (queued|running) for the source the rescan
       enqueue is 409 conflict and no job row is created (two open jobs for one source is impossible;
       rescan || train on one source resolves to a 409 for the later enqueue); a version outside
@@ -454,6 +518,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "the worker runs a rescan job as the scan stage only: the version's four scan columns
       are rewritten under the lease guard and its content, content_sha256, status and chunks
       are byte-identical afterwards (rescan -> content, content_sha256, status or chunks changed
@@ -466,6 +531,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "the rescan route enqueues only — rescan job executed by the API process is impossible
       (the route module imports no stage code; INV-KNOW-0004's static proof covers it) and
       rescan enqueued by a non-admin is impossible (require_membership('admin'))"
@@ -478,6 +544,7 @@ surfaces:
   # -------------------------------------------------------------------------
   # Surface 3: download refuses a flagged version (plan §10 R10; contracts §13.6)
   # -------------------------------------------------------------------------
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
 - id: knowledge-file-download-flagged
   route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/download
     when the version's scan_status is flagged"
@@ -555,6 +622,7 @@ surfaces:
   # limits and IPC shape (plan §4, §8.3 (1); contracts §13.3; ADR 0041).
   # Not an API surface; the actors are the processes involved.
   # -------------------------------------------------------------------------
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
 - id: parser-sandbox-isolation
   route: "adapters/knowledge/parser_sandbox.py::parse_in_child(bytes, mime_type, limits) ->
     str | ParseError (a component, not a route)"
@@ -646,6 +714,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "parse_in_child's KNOWLEDGE_PARSE_TIMEOUT_S, KNOWLEDGE_PARSE_MEMORY_MB and KNOWLEDGE_PARSE_MAX_CHARS
       are required keyword parameters with no default, and file_processing.py passes them
       from Settings (static)"
@@ -654,6 +723,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
   - claim: "subprocess, multiprocessing or resource imported outside parser_sandbox.py under
       adapters/knowledge or api/ is impossible (static, AST over src/ with a synthetic negative
       fixture); the parser-child module imports no BlobStore, repository, asyncpg or Settings
@@ -665,7 +735,13 @@ surfaces:
     disposition: blocking
     required_by: production
 
+    verified_sha: 9e826a9578f942e5be10db81fd45c592fd965ecf
+    proof_amended:
+      reason: 'file grew in (c) 01c89e6: test_parser_libraries_are_imported_only_in_the_child_entry_point
+        added after review found pypdf/defusedxml running in the parent; nothing removed or
+        loosened'
+      direction: strengthened
 production_impacting: true
 
 created_at: "2026-08-29T05:30:00Z"
-updated_at: "2026-08-29T09:30:00Z"
+updated_at: "2026-08-29T10:05:00Z"
