@@ -85,6 +85,10 @@ def _deny_all() -> RobotsRules:
     return RobotsRules(allow=(), disallow=("/",), crawl_delay=None, sitemaps=(), fetched=False)
 
 
+# Shared with `adapters/knowledge/sitemap.py` (review defect 6: was
+# duplicated in both modules; `sitemap.py` imports these two directly
+# from here rather than re-declaring them -- this is the one canonical
+# copy).
 def _domain_admitted(host: str, allowed_domains: tuple[str, ...]) -> bool:
     """Whether `host` equals a listed domain or is a subdomain of one --
     the exact semantics `CrawlPolicy.allowed_domains` documents

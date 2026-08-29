@@ -43,6 +43,10 @@ from dataclasses import dataclass
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as _defused_fromstring
 
+# Review defect 6: `_domain_admitted`/`_host_of` were duplicated in both
+# this module and `robots.py`; `robots.py` keeps the one canonical copy
+# and this module imports it, rather than the two drifting independently.
+from enterprise_support_agent.adapters.knowledge.robots import _domain_admitted, _host_of
 from enterprise_support_agent.knowledge.url.canonical import (
     CanonicalisationError,
     dedupe_by_canonical,
@@ -88,6 +92,10 @@ class SitemapProblemKind:
     FETCH_REFUSED = "fetch_refused"
     MALFORMED_XML = "malformed_xml"
     CANONICALISATION_FAILED = "canonicalisation_failed"
+    # Review defects (2026-08-29): three additions.
+    FETCH_BUDGET_EXCEEDED = "fetch_budget_exceeded"
+    TRUNCATED_BODY = "truncated_body"
+    EMPTY_LOC = "empty_loc"
 
 
 SITEMAP_PROBLEM_KINDS: frozenset[str] = frozenset(
@@ -98,6 +106,9 @@ SITEMAP_PROBLEM_KINDS: frozenset[str] = frozenset(
         SitemapProblemKind.FETCH_REFUSED,
         SitemapProblemKind.MALFORMED_XML,
         SitemapProblemKind.CANONICALISATION_FAILED,
+        SitemapProblemKind.FETCH_BUDGET_EXCEEDED,
+        SitemapProblemKind.TRUNCATED_BODY,
+        SitemapProblemKind.EMPTY_LOC,
     }
 )
 
@@ -122,28 +133,6 @@ def _canonicalise_absolute(url: str) -> str:
     `url` itself carries a scheme, so resolving a URL against itself is
     exactly `canonicalise(url)` without importing that name directly."""
     return resolve_relative(url, url)
-
-
-def _host_of(canonical_url: str) -> str:
-    without_scheme = canonical_url.split("://", 1)[1]
-    authority = without_scheme.split("/", 1)[0]
-    if authority.startswith("["):
-        return authority[: authority.index("]") + 1]
-    return authority.split(":", 1)[0]
-
-
-def _domain_admitted(host: str, allowed_domains: tuple[str, ...]) -> bool:
-    """A host is admitted when it equals a listed domain or is a
-    subdomain of one -- `CrawlPolicy.allowed_domains`'s documented
-    semantics (`ports/url_fetch.py`), applied identically here and by
-    `adapters/knowledge/robots.py`. Config-shape matching, not a
-    canonicalisation or address-policy rule."""
-    host = host.lower()
-    for domain in allowed_domains:
-        domain = domain.lower()
-        if host == domain or host.endswith("." + domain):
-            return True
-    return False
 
 
 def _looks_gzip(url: str, headers: dict[str, str]) -> bool:
@@ -219,14 +208,20 @@ def _local_tag(element: ET.Element) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
-def _child_locs(parent: ET.Element, child_local_name: str) -> list[str]:
-    locs: list[str] = []
+def _child_locs(parent: ET.Element, child_local_name: str) -> list[str | None]:
+    """`None` marks a `<loc>` element that IS present but empty or
+    whitespace-only -- the caller records that as an `EMPTY_LOC` problem
+    (review defect 6) rather than silently dropping it, the way this
+    function used to. A child with no `<loc>` grandchild at all has
+    nothing to report and is skipped, same as before."""
+    locs: list[str | None] = []
     for child in parent:
         if _local_tag(child) != child_local_name:
             continue
         for grandchild in child:
-            if _local_tag(grandchild) == "loc" and grandchild.text:
-                locs.append(grandchild.text.strip())
+            if _local_tag(grandchild) == "loc":
+                text = (grandchild.text or "").strip()
+                locs.append(text or None)
                 break
     return locs
 
@@ -239,17 +234,35 @@ async def collect_sitemap_urls(
     max_depth: int,
     max_decompressed_bytes: int,
     max_urls: int,
+    max_fetches: int = 50,
 ) -> tuple[list[str], list[SitemapProblem]]:
     """Collects page URLs reachable from `sitemap_url`, recursing through
     at most `max_depth` levels of `<sitemapindex>`. Never raises: a
     malformed document, a refused fetch, an over-cap gzip payload, or a
     cross-domain entry all become a `SitemapProblem` and processing
-    continues with whatever else there is."""
+    continues with whatever else there is.
+
+    Review defect 1: `max_urls` only bounds the RETURNED list -- nothing
+    previously bounded how many network fetches an index's fan-out could
+    trigger (a `<sitemapindex>` with 500 `<sitemap>` children is 500
+    fetches before `max_urls` ever applies). `max_fetches` (conservative
+    default 50, a constructor/function argument here rather than a new
+    `Settings` field -- `api/config.py` is `.4`'s, not this subtask's)
+    bounds the number of CHILD sitemap fetches this call will make,
+    shared across the whole recursion via one counter. The seed fetch
+    itself is unconditional (it is the one URL the caller explicitly
+    named, not part of the fan-out this budget defends against); once
+    the budget is exhausted mid-loop, ONE `FETCH_BUDGET_EXCEEDED`
+    problem is recorded for the next child that would have been fetched,
+    and the loop stops there rather than recording one problem per
+    remaining sibling."""
     problems: list[SitemapProblem] = []
     urls: list[str] = []
     visited: set[str] = set()
+    fetch_count = 0
 
     async def _process(url: str, depth: int) -> None:
+        nonlocal fetch_count
         if url in visited:
             return
         visited.add(url)
@@ -275,6 +288,17 @@ async def collect_sitemap_urls(
             )
             return
 
+        # Review defect 6: check `truncated` explicitly rather than
+        # relying on the eventual XML parse to fail on a document that
+        # was cut off mid-stream -- a truncated body can still happen to
+        # parse (e.g. a truncation that lands after a complete `<url>`
+        # element but before `</urlset>` closes, which some parsers
+        # accept as an implicit end); the origin's own signal is
+        # authoritative and checked first.
+        if response.truncated:
+            problems.append(SitemapProblem(kind=SitemapProblemKind.TRUNCATED_BODY, url=url))
+            return
+
         headers = {k.lower(): v for k, v in response.headers.items()}
         body = response.body
         if _looks_gzip(url, headers):
@@ -295,6 +319,9 @@ async def collect_sitemap_urls(
         local = _local_tag(root)
         if local == _SITEMAP_NS_LOCAL_INDEX:
             for raw_loc in _child_locs(root, "sitemap"):
+                if raw_loc is None:
+                    problems.append(SitemapProblem(kind=SitemapProblemKind.EMPTY_LOC, url=url, detail="sitemap"))
+                    continue
                 try:
                     resolved = resolve_relative(url, raw_loc)
                 except CanonicalisationError:
@@ -310,9 +337,16 @@ async def collect_sitemap_urls(
                 if next_depth > max_depth:
                     problems.append(SitemapProblem(kind=SitemapProblemKind.DEPTH_EXCEEDED, url=resolved))
                     continue
+                if fetch_count >= max_fetches:
+                    problems.append(SitemapProblem(kind=SitemapProblemKind.FETCH_BUDGET_EXCEEDED, url=resolved))
+                    break
+                fetch_count += 1
                 await _process(resolved, next_depth)
         elif local == _SITEMAP_NS_LOCAL_URLSET:
             for raw_loc in _child_locs(root, "url"):
+                if raw_loc is None:
+                    problems.append(SitemapProblem(kind=SitemapProblemKind.EMPTY_LOC, url=url, detail="url"))
+                    continue
                 try:
                     resolved = resolve_relative(url, raw_loc)
                 except CanonicalisationError:
