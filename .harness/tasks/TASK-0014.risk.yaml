@@ -11,7 +11,7 @@ surfaces:
     independent_approver:
       name: opus rev-0014-1 (independent review, verdict accept)
       approved_at: '2026-08-29T16:15:56Z'
-    implementation_started_at: '2026-08-29T16:15:56Z'
+    implementation_started_at: '2026-08-29T09:12:43-07:00'
   actors:
     matrix:
     - role: crawl-job
