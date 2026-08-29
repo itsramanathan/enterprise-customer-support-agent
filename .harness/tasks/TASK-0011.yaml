@@ -147,17 +147,22 @@ gates:
     ran_at:
     reason_code:
   agentic_loop:
-    status: pending
-    base_sha:
-    head_sha:
-    tree_clean:
-    command:
-    evidence:
-    evidence_digest:
-    diff_sha256:
-    reviewer:
-    implementer:
-    ran_at:
+    status: pass
+    base_sha: 9b0496efd69fbfd2ba651c5db98f28ef74b093d0
+    head_sha: 0b021cf47604497dd35ad7bb6ced4008b07cf81e
+    tree_clean: true
+    command: review.py TASK-0011 --verdict pass --range 
+      9b0496e..0b021cf47604497dd35ad7bb6ced4008b07cf81e --reviewer reviewer-fable
+    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
+      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
+      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
+      re-ran every RED at its parent.'
+    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
+    diff_sha256: 08791deb06d940dbca13a99ec455dfb97c77f108339f3569fc23698644266342
+    reviewer: reviewer-fable
+    implementer: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by
+      fable-5
+    ran_at: '2026-08-29T03:08:13.148022+00:00'
   browser_qa:
     status: pending
     base_sha:
@@ -325,7 +330,7 @@ learned:
 - EXP-0013
 - INV-KNOW-0005
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-29T02:00:50.011074+00:00"
+updated_at: "2026-08-29T03:08:13.148022+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0009_knowledge_files_and_blobs.py
