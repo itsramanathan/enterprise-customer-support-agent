@@ -1,0 +1,407 @@
+# TASK-0014.risk.yaml — URL security kernel, written at PROPOSAL time
+# (2026-08-29) before any implementation commit. Every evidence row names a
+# proof node id that DOES NOT EXIST YET: no code exists, so `risk.py verify`
+# MUST fail on this file today. Claims are not laundered into
+# accepted-risk/deferred to quiet verify — TASK-0012's file says the same and
+# that precedent is binding here. A passing verify at proposal time would
+# mean the proofs are fake.
+#
+# The node ids below are copied verbatim from
+# `.harness/briefs/TASK-0014.overview.md` §4 and are the CONTRACT subtasks
+# .2-.5 must hit exactly: verify runs with require_narrow=True, so a bare
+# path collecting more than one test is proof_too_broad.
+#
+# property_framing is authored NOW by the planning session with
+# implementation_started_at null. BINDING DUTY: whoever starts subtask .2's
+# first code commit stamps implementation_started_at — verify's ordering
+# check (authored_at <= implementation_started_at) is what makes this framing
+# an oracle rather than a post-hoc rationalisation.
+#
+# TOOL QUIRK (TASK-0004 note, still open): `risk verify` re-dumps this file
+# through yaml.safe_dump and strips these comments. Copy the file first,
+# restore the comments and copy verified_sha back after a verify.
+#
+# Actor vocabulary: this task adds NO HTTP route, so the roles are not
+# api/tenancy.py's ROLE_LEVELS. "crawl-job" is the system principal that runs
+# a sync; "raw-API-caller" is the editor who supplies a crawl_config and can
+# name any host in it; "hostile-origin" is a server that answers with a
+# Location header; "compose-env" is the process environment (proxy/DNS).
+task: TASK-0014
+
+surfaces:
+  # -------------------------------------------------------------------------
+  # Surface 1 (the only one): the outbound-egress boundary itself — resolve,
+  # classify, pin, connect, redirect, and the robots/sitemap fetches layered
+  # on it (contracts §14.1-§14.8; ADR 0040 decisions 1-13).
+  # -------------------------------------------------------------------------
+- id: outbound-fetch
+  route: "SafeHttpFetcher.fetch(url, policy=CrawlPolicy, max_body_bytes) — the single outbound-egress
+    boundary. TASK-0014 adds NO HTTP route and NO rendered surface; the routes that reach
+    this boundary land in TASK-0015 (crawl loop) and TASK-0016 (crawl_config persistence and
+    validation)."
+
+  property_framing:
+    property_author: "opus st-0014-1 (TASK-0014.1 proposal, orchestrated by fable-5)"
+    authored_at: "2026-08-29T16:20:00Z"
+    independent_approver: {}
+    implementation_started_at:
+
+  actors:
+    matrix:
+    - role: crawl-job
+      allowed: true
+      expect: "a FetchResponse whose final_url is canonical and whose body is capped at max_body_bytes
+        — the system principal running a sync is the only caller"
+    - role: raw-API-caller
+      allowed: false
+      expect: "FetchRefused — an editor supplying crawl_config may narrow the fetch but never
+        widen it past the address policy: a host, port or domain the policy forbids is refused
+        no matter what the config says"
+    - role: hostile-origin
+      allowed: false
+      expect: "FetchRefused — a server that answers with a Location header cannot steer the
+        crawler anywhere the policy would not have allowed as a first hop"
+    - role: compose-env
+      allowed: false
+      expect: "no influence — proxy variables in the process environment cannot change which
+        socket is opened (trust_env=False); a crawl setting outside its documented range fails
+        Settings construction rather than being clamped"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "nothing durable — TASK-0014 writes no row and no file; the crawl page rows are TASK-0015
+      (migration 0011_knowledge_pages) and crawl_config persistence is TASK-0016"
+    - "in-memory, for the duration of ONE sync only: the per-host robots.txt cache entry"
+    before: "a caller holds a URL string and a CrawlPolicy naming allowed_domains and allowed_ports;
+      no socket is open"
+    after: "either a FetchResponse whose body came from a connection opened to an address
+      the policy approved, over a certificate verified against the original hostname; or a
+      FetchRefused carrying a closed-vocabulary kind and no body at all"
+    illegal_transitions:
+    - "a resolved and approved address -> a different address at connect (DNS rebinding: the
+      value handed to the connector is the same value the policy classified, so no second
+      lookup exists to be poisoned — ADR 0040 decision 1)"
+    - "a forbidden candidate in a mixed answer set -> an allowed fetch (any forbidden candidate
+      rejects the whole set; choosing the allowed answer would hand whoever controls the DNS
+      response a per-connection choice — ADR 0040 decision 2)"
+    - "a redirect hop outside allowed_domains -> a returned body (the hop is refused and nothing
+      is returned; otherwise any allowed host is an open proxy — §14.4)"
+    - "a sixth redirect hop -> followed (at most 5 hops; the sixth is refused, never followed
+      — §14.4)"
+    - "a userinfo URL -> resolved (userinfo is refused before any resolution happens, and
+      refused rather than stripped — §14.5)"
+    - "a body -> returned from a connection opened through an ambient proxy (trust_env=False:
+      HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY and .netrc cannot influence a fetch — ADR
+      0040 decision 5)"
+    - "a robots disallowed path -> fetched (respect_robots is always true; revision 1's per-source
+      override is withdrawn — §14.7)"
+    - "a gzip sitemap over the decompression cap -> extracted (refused, never truncated, under
+      KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES — §14.8)"
+    - "a cross domain sitemap entry -> crawled (dropped unless its host is in allowed_domains
+      — §14.8)"
+
+  atomicity:
+    mechanism: "pinned-address handoff"
+    midway_failure: "there is no read-then-write on durable state to tear: resolve -> classify
+      -> connect is one sequence inside one call, and the address the connector receives is
+      the same object the policy approved, so no application-level TOCTOU window exists. A
+      refusal partway through a redirect chain persists nothing — hops already fetched are
+      discarded and the caller sees FetchRefused, never a partial body. A crash mid-chain
+      leaves no state to reconcile; the robots cache is per-sync in-memory and dies with the
+      process."
+
+  concurrency:
+    contended:
+    - "the per-host robots.txt cache entry within one sync"
+    interleavings:
+    - "two page fetches for one host || the first robots.txt fetch for that host within one
+      sync (robots is fetched once per host per sync and cached for the sync's duration; a
+      concurrent page fetch waits for or reads that single entry rather than issuing a second
+      robots request against the origin)"
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: KNOWLEDGE_CRAWL_CONTACT
+      required: true
+      supplied_by: "compose-env"
+      on_missing: "no default — Settings construction FAILS (fail-closed). An unattributed
+        crawler with no way to be contacted is refused rather than sent"
+    - env: KNOWLEDGE_CRAWL_USER_AGENT
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default 'EnterpriseSupportAgent-Crawler/1.0'; must be non-empty
+        (fail-closed)"
+    - env: KNOWLEDGE_CRAWL_MAX_REDIRECTS
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default 5; must be 1..5 — refused outside the range, never clamped
+        (fail-closed)"
+    - env: KNOWLEDGE_CRAWL_MAX_BODY_BYTES
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default 10485760; must be positive (fail-closed)"
+    - env: KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default 10; must be positive (fail-closed)"
+    - env: KNOWLEDGE_CRAWL_READ_TIMEOUT_S
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default 20; must be positive (fail-closed)"
+    - env: KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default 2; must be 1..2 (fail-closed)"
+    - field: crawl_config.allowed_domains
+      required: true
+      supplied_by: "raw-API-caller"
+      on_missing: "defaults to the hosts of seed_urls (§14.9); it can only NARROW the fetch
+        — a domain listed here still passes the address policy or the fetch is refused"
+    - field: crawl_config.allowed_ports
+      required: true
+      supplied_by: "raw-API-caller"
+      on_missing: "the scheme defaults (80/443) are implicitly allowed; any other port must
+        be listed or the URL is refused at admission (§14.5)"
+    - field: Location header
+      required: true
+      supplied_by: "hostile-origin"
+      on_missing: "no redirect is followed; the response is returned as-is. When present it
+        is resolved, canonicalised, and re-policied in full before any socket is opened"
+      # No cookie row: this surface is not reached from a browser session in
+      # TASK-0014 at all. below_ui_reachable is true because a crawl runs from
+      # a job, not from a rendered surface — so every claim here is owed a
+      # unit- or api-level proof, and an e2e-only proof would not cover it.
+    below_ui_reachable: true
+
+  evidence:
+    # --- actors ------------------------------------------------------------
+  - claim: "crawl-job: the success path returns a FetchResponse whose body came from a connection
+      the policy approved — proven by injecting a resolver that returns a public address and
+      a connector that reaches a local test server, so the policy code path is byte-for-byte
+      the production one and only the two injected dependencies differ (no runtime bypass,
+      ADR 0040 decision 9)"
+    proof: "tests/api/test_safe_http_fetcher.py::test_success_path_with_injected_public_resolver_and_local_connector"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "raw-API-caller: a port outside crawl_config.allowed_ports is refused at admission,
+      with the scheme defaults implicitly allowed — a config supplied by an editor narrows
+      the fetch and can never widen it past the policy"
+    proof: "tests/api/test_safe_http_fetcher.py::test_port_outside_allowed_ports_is_refused"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "raw-API-caller: a redirect hop outside allowed_domains -> a returned body is impossible
+      — the hop is refused and no body is returned, so an allowed host named in crawl_config.allowed_domains
+      cannot be used as an open proxy into the rest of the network"
+    proof: "tests/api/test_safe_http_fetcher.py::test_redirect_outside_allowed_domains_is_refused"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "hostile-origin: every redirect hop named by a Location header re-runs the whole
+      policy — admission, resolution, classification of every candidate and a fresh pinned
+      connection — so a hop carries none of the first hop's trust"
+    proof: "tests/api/test_safe_http_fetcher.py::test_redirect_hop_re_runs_the_full_policy"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "compose-env: a body -> returned from a connection opened through an ambient proxy
+      is impossible — HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY set in the process environment
+      do not change which socket is opened (trust_env=False)"
+    proof: "tests/api/test_safe_http_fetcher.py::test_ambient_proxy_env_is_ignored"
+    kind: api
+    disposition: blocking
+    required_by: production
+    # --- illegal transitions ------------------------------------------------
+  - claim: "a resolved and approved address -> a different address at connect is impossible:
+      the socket is opened to the approved IP while the Host header, the TLS SNI and the certificate
+      verification all keep the original hostname — pinning closes the rebinding window without
+      weakening TLS"
+    proof: "tests/api/test_safe_http_fetcher.py::test_connection_is_opened_to_the_approved_ip_with_the_original_hostname"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a forbidden candidate in a mixed answer set -> an allowed fetch is impossible:
+      a host resolving to one public and one forbidden address is refused as a whole set,
+      and the returned verdict is the first forbidden one"
+    proof: "tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "a sixth redirect hop -> followed is impossible: at most five hops are followed
+      and the sixth is refused rather than truncated into a partial result"
+    proof: "tests/api/test_safe_http_fetcher.py::test_sixth_redirect_is_refused"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a userinfo URL -> resolved is impossible: userinfo is refused before any resolution
+      happens, and refused rather than stripped, because a URL whose authority reads as one
+      host and connects to another is not repairable into a safe one"
+    proof: "tests/api/test_safe_http_fetcher.py::test_userinfo_url_is_refused_before_any_resolution"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a robots disallowed path -> fetched is impossible: respect_robots is always true
+      and a path the origin disallows is never requested"
+    proof: "tests/api/test_robots_and_sitemap.py::test_disallowed_path_is_not_fetched"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a gzip sitemap over the decompression cap -> extracted is impossible: the sitemap
+      is refused under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES (TASK-0012's cap, reused deliberately),
+      never truncated"
+    proof: "tests/api/test_robots_and_sitemap.py::test_gzip_sitemap_over_the_decompression_cap_is_refused"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "a cross domain sitemap entry -> crawled is impossible: a <loc> whose host is not
+      in allowed_domains is dropped, so an origin that can list URLs cannot enumerate the
+      crawler across arbitrary hosts"
+    proof: "tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped"
+    kind: api
+    disposition: blocking
+    required_by: production
+    # --- concurrency ---------------------------------------------------------
+  - claim: "two page fetches for one host || the first robots.txt fetch for that host within
+      one sync: robots is fetched exactly once per host per sync and the entry is cached for
+      the sync's duration, so a second page fetch reads the cache instead of issuing another
+      request against the origin"
+    proof: "tests/api/test_robots_and_sitemap.py::test_robots_is_cached_once_per_host_per_sync"
+    kind: api
+    disposition: blocking
+    required_by: production
+    # --- trust inputs ---------------------------------------------------------
+  - claim: "KNOWLEDGE_CRAWL_CONTACT has no default and is required to be non-empty: Settings
+      construction fails without it, because the User-Agent is built as f'{ua} (+{contact})'
+      and an unattributed crawler must never be sent"
+    proof: "tests/api/test_url_fetch_settings.py::test_contact_is_required_for_the_user_agent"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "every crawl setting fails closed at Settings construction rather than being clamped
+      — KNOWLEDGE_CRAWL_MAX_REDIRECTS outside 1..5, KNOWLEDGE_CRAWL_MAX_BODY_BYTES non-positive,
+      KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH outside 1..2, an empty KNOWLEDGE_CRAWL_USER_AGENT,
+      a non-positive KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S or KNOWLEDGE_CRAWL_READ_TIMEOUT_S —
+      a clamped value would run one policy while its operator believed another"
+    proof: "tests/api/test_url_fetch_settings.py::test_crawl_settings_fail_closed"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "crawl_config.allowed_domains and crawl_config.allowed_ports reach the fetcher
+      as a frozen CrawlPolicy and a host spelled with a trailing dot or in its IDNA form normalises
+      to the identical policy decision, so one host cannot be two policy answers"
+    proof: "tests/api/test_safe_http_fetcher.py::test_trailing_dot_and_idna_hosts_normalise_to_the_same_policy_decision"
+    kind: api
+    disposition: blocking
+    required_by: production
+    # --- address policy (the closed vocabulary and its table) -----------------
+  - claim: "the adversarial address table covers at least forty literals: every forbidden
+      range (loopback, link-local, metadata 169.254.169.254, RFC1918 private, IPv6 ULA, multicast,
+      reserved, unspecified, broadcast), every ::ffff: mapped form, every decimal/octal/hex/short
+      IPv4 spelling and every IPv6 zone-id form"
+    proof: "tests/adapters/test_url_address_policy.py::test_adversarial_address_table"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "every member of the closed FORBIDDEN_REASONS vocabulary is exercised by at least
+      one case, so a range that silently stops being checked fails a test instead of passing"
+    proof: "tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised"
+    kind: unit
+    disposition: blocking
+    required_by: production
+    # --- canonical form -------------------------------------------------------
+  - claim: "the canonical form applies the eight §14.6 rules in order — scheme and host lowercased,
+      IDNA, default port removed, percent-encoding normalised, dot-segments resolved, fragment
+      removed, query keys sorted with the tracking parameters removed"
+    proof: "tests/adapters/test_url_canonical.py::test_canonical_form_table"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "the tracking-parameter deny list is a closed enumerated frozen set, not a utm_*
+      pattern — a pattern cannot be asserted as complete and would silently swallow a future
+      meaningful parameter"
+    proof: "tests/adapters/test_url_canonical.py::test_tracking_params_are_a_closed_deny_list"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "dedupe is by canonical form and order preserving: equivalent spellings of one
+      page collapse to a single entry and the first occurrence wins"
+    proof: "tests/adapters/test_url_canonical.py::test_dedupe_collapses_equivalent_forms"
+    kind: unit
+    disposition: blocking
+    required_by: production
+  - claim: "userinfo is refused at canonicalisation itself, so no downstream caller can receive
+      a canonical URL that still carries it"
+    proof: "tests/adapters/test_url_canonical.py::test_userinfo_is_refused_at_canonicalisation"
+    kind: unit
+    disposition: blocking
+    required_by: production
+    # --- body cap and the structural single-egress claim -----------------------
+  - claim: "a response body is read only up to max_body_bytes and the result is marked truncated
+      at the cap, so a crawler reading from a host it does not control has a memory bound"
+    proof: "tests/api/test_safe_http_fetcher.py::test_body_is_capped_and_marked_truncated"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "there is exactly ONE egress point, proven structurally rather than by review:
+      no module under src/ opens an outbound socket outside the connector adapter, so no future
+      call site can reintroduce a second unpoliced path"
+    proof: "tests/invariants/test_outbound_fetch_single_egress.py::test_no_module_under_src_opens_an_outbound_socket_outside_the_connector"
+    kind: static
+    disposition: blocking
+    required_by: production
+  - claim: "robots.txt is fetched through SafeHttpFetcher only and requested with the fixed
+      User-Agent EnterpriseSupportAgent-Crawler/1.0 (+contact), never through a shortcut client
+      that would be a second egress path"
+    proof: "tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent"
+    kind: api
+    disposition: blocking
+    required_by: production
+  - claim: "sitemap index recursion stops at depth two; a deeper index is not followed"
+    proof: "tests/api/test_robots_and_sitemap.py::test_sitemap_index_recursion_stops_at_depth_two"
+    kind: api
+    disposition: blocking
+    required_by: production
+    # --- M8 fixed adversarial trio -------------------------------------------
+    # Row 1 of 3: the transport-failure injection. This one IS provable here
+    # and is therefore blocking, with no injected transport at all — the real
+    # resolver against a host that answers with a loopback address.
+  - claim: "transport-failure injection: the REAL resolver, with nothing injected, refuses
+      a decoy host that resolves to loopback — the refusal path is proven without the two
+      test seams the success path uses"
+    proof: "tests/api/test_safe_http_fetcher.py::test_real_resolver_refuses_a_loopback_decoy_host"
+    kind: api
+    disposition: blocking
+    required_by: production
+    # Rows 2 and 3 of 3: deferred, NOT accepted-risk. TASK-0014 ships no route
+    # and no rendered surface, so there is no journey to vary by role and no
+    # confirmation to reach by keyboard. Inventing a UI to satisfy the trio
+    # would be the laundering this file's header refuses. `deferred` is legal,
+    # is never counted as proof by any tool, and is the honest disposition.
+    # accepted-risk would be wrong: it would need an owner and a date and would
+    # imply a decision never to prove these at all.
+  - claim: "role-variant journey over the corpus-management surface (an editor configures
+      a crawl, a viewer cannot, a non-member sees the tenancy 404)"
+    proof:
+    kind: e2e
+    disposition: deferred
+    required_by: production
+    reason: "covered by TASK-0016 (corpus management UI); TASK-0014 adds no route and no rendered
+      surface"
+  - claim: "keyboard-path proof on a production-impacting confirmation (starting or stopping
+      a crawl from the keyboard alone)"
+    proof:
+    kind: e2e
+    disposition: deferred
+    required_by: production
+    reason: "covered by TASK-0016 (corpus management UI); TASK-0014 adds no route and no rendered
+      surface"
+
+# TASK-0014 changes what sockets the production service may open. That is the
+# definition of production-impacting, independent of whether it ships a route.
+production_impacting: true
+
+created_at: "2026-08-29T16:20:00Z"
+updated_at: "2026-08-29T16:20:00Z"

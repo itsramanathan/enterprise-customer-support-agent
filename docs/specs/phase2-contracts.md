@@ -1078,3 +1078,282 @@ text and PDF fixtures → Train → file block shows scan status → preview
 returns extracted chunk text; malicious/oversized/encrypted fixtures end in
 a failed job with the translated kind and no preview chunks (headless via
 INV-QA-0002's exact command, and headed).
+
+## 14. Amendment (2026-08-29, TASK-0014): URL security kernel
+
+*Plan mapping: `docs/phase2-remaining-plan.md` rev 2 §1 (line 68) assigns this
+amendment the label "§11", and §6 (line 273) names "ADR 0039 (outbound fetch
+posture)". Both labels are stale. §13 above is TASK-0012's amendment by the
+next-free-number rule, so this one is §14; and `ADR/0039-blob-ledger-and-file-
+storage-posture.md` is TASK-0011's, already Accepted, so the decision record
+here is **ADR 0040** (which `TASK-0012.analysis.yaml` already reserved for
+this task's SSRF kernel). **No migration**: TASK-0014 adds no schema — the
+plan's §1 table (line 69) assigns `0011_knowledge_pages` to TASK-0015, and
+`0010` is applied and immutable. Nothing in §1–§13 is edited; every clause
+below is additive. §13.6's `KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES` is reused
+by §14.8 rather than duplicated.*
+
+**Scope.** The service gains the ability to fetch a URL a tenant named. That
+is an outbound-egress capability, and every clause below exists because the
+host in a crawl seed, and the `Location:` header a hostile origin returns,
+are attacker-controlled inputs that reach a socket. This amendment fixes the
+fetch posture (§14.1–§14.5), the canonical form a URL is reduced to
+(§14.6), the robots and sitemap rules (§14.7–§14.8), and the `crawl_config`
+shape (§14.9) that TASK-0016 will persist and validate at a route. TASK-0014
+ships **no route and no rendered surface**: it is a kernel the crawl work in
+TASK-0015/0016 is built on. Revision 1's env allowlist bypass and its
+`respect_robots` override are both **withdrawn** here (§14.1, §14.7) — the
+external review found the second to be a direct contradiction of §14.7's own
+sentence.
+
+### 14.1 Fetch posture — one trusted boundary
+
+There is exactly **one** outbound-egress component, `SafeHttpFetcher`, and it
+owns resolution **and** connection. It resolves the host through an injected
+`Resolver`, classifies every candidate address (§14.2), and only then opens
+the socket through an injected `Connector` — to the address it approved
+(§14.3).
+
+Naming a policy function that a caller could call and then connect
+independently is **forbidden by this contract**. A "check the URL is safe"
+predicate exposed separately from the connect is not a weaker version of this
+design; it is the DNS-rebinding defect itself, because the address that
+answered the check and the address the socket reaches are then two different
+lookups. The address the connector is given is the *same value* the policy
+approved, so there is no time-of-check/time-of-use window at the application
+level.
+
+**No runtime bypass.** Revision 1's env allowlist ("permit these hosts in
+development") is withdrawn: an env var that disables the policy makes the
+production code path untested, because every test that exercises the success
+path would then exercise the bypass instead. The success path is proven by
+**injecting** a `Resolver` that returns a public address and a `Connector`
+that connects to a local test server. The policy code path is byte-for-byte
+the production one; only the two injected dependencies differ. The refusal
+path is proven by the adversarial address table (≥ 40 cases, §14.2) and by
+the real resolver against a host that resolves to loopback.
+
+### 14.2 Address policy
+
+A resolved candidate address is **forbidden** when it falls in any of:
+loopback, link-local, RFC1918 private, IPv6 unique-local (ULA), multicast,
+the cloud metadata address `169.254.169.254`, `::ffff:`-mapped forms of any
+of the above, otherwise-reserved or unspecified or broadcast ranges, any
+non-global address, and **ambiguous numeric forms** — decimal, octal, hex and
+short-form IPv4 literals (`2130706433`, `0177.0.0.1`, `0x7f.1`, `127.1`) and
+IPv6 literals carrying a zone id (`fe80::1%eth0`).
+
+**Any forbidden candidate rejects the whole set.** A host that resolves to
+one public and one loopback address is refused; picking the allowed one and
+connecting to it would let an attacker who controls a DNS response decide,
+per connection, which of the two answers the socket reaches.
+
+The refusal reasons are a **closed vocabulary** — a fetch refused for an
+address reason carries exactly one of:
+
+    loopback | link_local | metadata | private | unique_local | multicast |
+    reserved | unspecified | broadcast | mapped_forbidden |
+    ambiguous_literal | zone_id | non_global
+
+Closed, because an open reason string drifts into free text and the refusal
+becomes unassertable in a test. A host that is an address *literal* is
+classified without resolution; a host that is a name is resolved first and
+every answer classified.
+
+### 14.3 Connection pinning
+
+The socket is opened to the **approved IP**. The original hostname is what is
+sent in the `Host` header, what is used for TLS SNI, and what the server
+certificate is verified against — pinning the address must not weaken
+certificate verification, and a fetch that pinned the IP but then verified
+the certificate against that IP would fail every legitimate HTTPS host and
+tempt a later "just disable verification" fix.
+
+**Ambient network configuration is disabled**: the HTTP client is constructed
+with `trust_env=False`, so no `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`,
+`NO_PROXY` or `.netrc` in the process environment may influence a fetch. A
+proxy the policy did not approve is a second egress path, and the whole
+posture of §14.1 is that there is exactly one.
+
+### 14.4 Redirects
+
+At most **5** hops (`KNOWLEDGE_CRAWL_MAX_REDIRECTS`, §14.10); the sixth is
+refused rather than followed. Each hop's `Location:` is resolved against the
+current URL and canonicalised (§14.6) **before** any policy runs, and then
+the hop re-runs §14.1–§14.3 **in full** — admission, resolution,
+classification of every candidate, and a fresh pinned connection. A hop is
+not a continuation of an approved fetch; it is a new fetch that happens to
+have been requested by a remote server.
+
+Every hop must also land inside `allowed_domains` (§14.9). A redirect that
+leaves the allowed set is refused and returns no body: the first hop being
+allowed says nothing about where the origin chose to send the crawler next,
+and following it would let any allowed host act as an open proxy into the
+rest of the network.
+
+### 14.5 URL admission
+
+Before resolution, a URL is admitted only if:
+
+- its scheme is `http` or `https` — every other scheme (`file:`, `gopher:`,
+  `ftp:`, `data:`, `jar:`) is refused;
+- it carries **no userinfo** (`http://allowed.example@169.254.169.254/`) —
+  userinfo is refused outright rather than stripped, because a URL whose
+  authority reads as one host and connects to another is not repairable into
+  a safe one;
+- its port is a member of `crawl_config.allowed_ports`, with the scheme
+  default (80 for `http`, 443 for `https`) implicitly allowed;
+- its host IDNA-normalises (a host that does not is refused, not guessed at);
+- its trailing dot is stripped (`example.com.` and `example.com` are one
+  host, and must not produce two different policy decisions).
+
+### 14.6 Canonical form
+
+A URL is reduced to its canonical form by these rules, **in this order**:
+
+1. scheme lowercased;
+2. host lowercased and IDNA-encoded (and its trailing dot stripped, §14.5);
+3. the scheme's default port removed;
+4. percent-encoding normalised (unreserved characters decoded, the remaining
+   escapes upper-cased);
+5. dot-segments (`.`, `..`) resolved;
+6. the fragment removed;
+7. query keys sorted, with the tracking-parameter deny list below removed;
+8. duplicates collapsed **by canonical form** — two inputs with the same
+   canonical form are one page, and the first occurrence wins (order
+   preserving).
+
+The tracking-parameter deny list is **closed** and enumerated here, so the
+code and this contract cannot drift:
+
+    utm_source, utm_medium, utm_campaign, utm_term, utm_content, utm_id,
+    utm_source_platform, utm_creative_format, utm_marketing_tactic,
+    gclid, gbraid, wbraid, dclid, fbclid, msclkid, twclid, ttclid,
+    igshid, mc_cid, mc_eid, yclid, _hsenc, _hsmi, vero_id, vero_conv,
+    ref, ref_src, ref_url, s_kwcid, mkt_tok, oly_enc_id, oly_anon_id,
+    icid, spm, scm
+
+Closed, because a *pattern* (`utm_*`) cannot be asserted against and would
+silently swallow a future meaningful parameter; and because dedupe is only
+meaningful if two crawlers agree on which parameters are noise.
+
+Canonicalisation refusals are likewise a closed set of kinds, and a URL that
+cannot be canonicalised (unsupported scheme, userinfo present, unparseable
+host, bad IDNA) is refused rather than best-effort repaired.
+
+### 14.7 robots.txt
+
+`robots.txt` is fetched **through `SafeHttpFetcher` only** — it is a URL the
+tenant's configuration named, so it gets the same policy as any other fetch;
+a "just fetch robots directly" shortcut would be a second egress path.
+
+It is requested and evaluated with a fixed User-Agent,
+`EnterpriseSupportAgent-Crawler/1.0 (+<KNOWLEDGE_CRAWL_CONTACT>)` — the
+contact is required (§14.10), because an unattributed crawler with no way to
+be contacted is what gets a netblock banned.
+
+It is fetched **once per host per sync** and cached for that sync's duration:
+re-fetching per page would multiply requests against the origin, and caching
+across syncs would ignore an operator who changed the file. A `Sitemap:` line
+is resolved and canonicalised like any other URL (§14.6).
+
+`respect_robots` is **always true**. Revision 1's per-source override is
+withdrawn — it contradicted this section in the same document, and a
+configurable "ignore robots" flag is a setting whose only purpose is to be
+turned on. A fetch of a path robots disallows does not happen.
+
+### 14.8 Sitemaps
+
+A sitemap index may recurse to depth **≤ 2**
+(`KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH`, §14.10); a deeper index is not
+followed. Compressed sitemaps are decompressed under
+**`KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES`** — TASK-0012's cap, **reused
+deliberately**, not a new knob: a gzip bomb served as a sitemap and a gzip
+bomb inside an uploaded archive are the same defect with the same bound, and
+two independently-tunable caps for one class is how one of them ends up
+unset. Over the cap is a refusal, never a truncation.
+
+Sitemap `<loc>` entries whose host is not in `allowed_domains` are
+**dropped** — a sitemap is remote input, and an origin that can list URLs
+could otherwise enumerate the crawler across arbitrary hosts.
+
+### 14.9 `crawl_config` shape
+
+    crawl_config {
+      seed_urls[]        1..20
+      sitemap_urls[]     0..5
+      allowed_domains[]  defaults to the hosts of seed_urls
+      path_rules { allow[], deny[] }     -- deny wins
+      max_pages          1..KNOWLEDGE_CRAWL_MAX_PAGES
+      max_depth          0..5
+      allowed_ports[]
+      schedule_enabled   bool
+      schedule_hours     24 | 168
+    }
+
+`respect_robots` is **not a field**: it is always true (§14.7).
+
+Persistence of this shape (the column and its migration) and its validation
+at a route land in **TASK-0016** (plan §8.1). TASK-0014 consumes only
+`allowed_domains` and `allowed_ports`, as a frozen dataclass on the fetch
+port; it stores nothing and validates no request body.
+
+### 14.10 Settings
+
+    KNOWLEDGE_CRAWL_USER_AGENT           non-empty (default "EnterpriseSupportAgent-Crawler/1.0")
+    KNOWLEDGE_CRAWL_CONTACT              no default; REQUIRED to be non-empty — the
+                                          User-Agent is f"{ua} (+{contact})", so an absent
+                                          contact fails Settings construction rather than
+                                          sending an unattributed crawler
+    KNOWLEDGE_CRAWL_MAX_REDIRECTS        default 5; must be 1..5
+    KNOWLEDGE_CRAWL_MAX_BODY_BYTES       default 10_485_760; must be positive
+    KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S    default 10; must be positive
+    KNOWLEDGE_CRAWL_READ_TIMEOUT_S       default 20; must be positive
+    KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH    default 2; must be 1..2
+
+Every one of these is fail-closed at `Settings` construction: a value outside
+its stated range is refused, never clamped to the nearest legal one — a
+clamped `KNOWLEDGE_CRAWL_MAX_REDIRECTS=50` would silently run a 5-hop policy
+while its operator believed otherwise. Defaults live in `api/config.py`'s
+docstring and `.env.example`, never as a literal at a call site, and the
+drift test pins them. `KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES` is **not**
+re-declared here; §14.8 reads TASK-0012's.
+
+A response body is read up to `KNOWLEDGE_CRAWL_MAX_BODY_BYTES` and the result
+is marked truncated at the cap — a crawler that reads an unbounded body from
+a host it does not control has no memory bound at all.
+
+### 14.11 Proofs this amendment binds
+
+The canonical form is proven by a table of input/output pairs covering all
+eight rules in order, by the tracking deny list being asserted as a closed
+frozen set rather than a pattern, by equivalent forms collapsing to one entry
+under dedupe, and by userinfo being refused at canonicalisation rather than
+stripped (unit). The address policy is proven by an adversarial table of ≥ 40
+literals — every forbidden range, every `::ffff:`-mapped form, every
+decimal/octal/hex/short IPv4 spelling and every zone-id IPv6 form — by a
+mixed candidate set where one forbidden answer rejects the whole set, and by
+every member of the closed reason vocabulary being exercised at least once
+(unit). The fetch posture is proven by the injected-resolver/local-connector
+success path running the production policy code (api), by the **real**
+resolver refusing a host that resolves to loopback (api — the transport
+failure injection), by the connection being opened to the approved IP while
+`Host`/SNI/certificate verification keep the original hostname (api), by a
+redirect hop re-running the whole policy (api), by a redirect outside
+`allowed_domains` being refused (api), by the sixth redirect being refused
+(api), by a userinfo URL being refused before any resolution happens (api),
+by a port outside `allowed_ports` being refused (api), by a trailing-dot host
+and its IDNA form reaching the identical policy decision (api), by ambient
+proxy environment variables being ignored (api), and by a body over the cap
+being capped and marked truncated (api). The Settings are proven by every
+crawl knob failing closed outside its range and by the contact being required
+for the User-Agent (unit). That there is exactly **one** egress point is
+proven structurally: no module under `src/` opens an outbound socket outside
+the connector adapter (static). robots and sitemap are proven by robots being
+fetched with the fixed User-Agent, cached once per host per sync, a
+disallowed path never being fetched, sitemap index recursion stopping at
+depth two, a gzip sitemap over the decompression cap being refused, and
+cross-domain sitemap entries being dropped (api). TASK-0014 renders nothing,
+so the adversarial trio's role-variant journey and keyboard-path rows are
+recorded `deferred` to TASK-0016's corpus-management UI — not skipped, and
+never counted as proof.
