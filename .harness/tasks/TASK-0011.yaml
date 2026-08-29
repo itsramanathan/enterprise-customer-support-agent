@@ -18,7 +18,7 @@ id: TASK-0011
 phase: 2
 title: "File storage foundation — blob ledger with row-locked reserved quota, streaming upload/download,
   worker-run blob reconciler on its own queue, agent- and workspace-scoped storage summaries"
-status: in-progress
+status: complete
 user_outcome: "An editor uploads a file as a knowledge source (or as a new version of one)
   through a multipart request that is streamed to the blob store while it is counted and hashed
   — never buffered whole — and is refused mid-stream the moment it exceeds the declared size
@@ -364,6 +364,20 @@ gates:
 # INSERT sites were forced by existing invariants. Claim-name note: the
 # brief's single `test_storage_settings_refuse_bad_values` landed as one
 # parametrised test per refusal in test_knowledge_config_fields.py.
+# Endgame 2026-08-29 (Fable): reconcile → risk verify 35/35 blocking claims
+# at 2992d1f (ancestry lines are warnings; 16 accepted-risk rows are
+# classifier bookkeeping paired with clean-file re-proposals) → check --write
+# → ten verdicts (reviewer-fable) → ten gates committed only on rc 0 → check
+# 0 blocking at 0f9a61c. One gate failure during the loop: TASK-0007's
+# developer_loop failed once on tests/api/test_blob_reconciler.py::
+# test_reconciler_run_scoped_to_one_workspace_never_touches_another_workspaces_rows
+# with `ConnectionError: PostgreSQL server at "localhost:55432" rejected SSL
+# upgrade` (asyncpg connect, 7th consecutive full-suite run against the live
+# compose stack); the immediate re-gate passed 1295/1295 and 0f9a61c records
+# it. Not laundered: recommended as a sanctioned limitation entry in the
+# between-tasks harness batch (editing sanctioned-exceptions.yaml now would
+# re-stale every gate). Two earlier loop failures were the reviewer's own
+# script (a git add pathspec that did not exist), not gates.
 commits:
 - 7577b4b
 - c53b084
