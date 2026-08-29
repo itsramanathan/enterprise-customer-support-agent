@@ -376,22 +376,36 @@ def classify_host_literal(host: str) -> AddressVerdict | None:
             return None
         return _classify_v6(parsed_v6)
 
-    # --- IPv4, canonical dotted-quad -------------------------------------
-    if _DOTTED_QUAD.match(host):
-        try:
-            parsed_v4 = ipaddress.IPv4Address(host)
-        except ValueError:
-            return None  # e.g. "127.0.0.256" — an octet out of range
-        return _classify_v4(parsed_v4)
-
-    # --- IPv4, every other numeric spelling ------------------------------
-    # Refused for the notation, not the range: see the module docstring.
-    # Recognised, never decoded: an overflowing number (`4294967296`) is
-    # still a literal here and so can never be handed to a resolver as
-    # though it were a hostname.
+    # --- IPv4, in any notation -------------------------------------------
+    # Recognition comes FIRST and is total: if every dot-separated part is a
+    # number in some base, this is an address literal and is classified here,
+    # full stop. Canonicality is decided second, *inside* that branch.
+    #
+    # The order matters and is not cosmetic. Deciding canonicality first —
+    # `if _DOTTED_QUAD.match(host): ... except ValueError: return None` —
+    # was a real defect: `_DOTTED_QUAD` is only a shape test (four groups of
+    # one to three digits), so `010.0.0.1` and `127.000.000.001` match it,
+    # `ipaddress` then rejects them for the leading zero, and the `None`
+    # handed them to DNS as *names* — where `inet_aton` reads `010.0.0.1` as
+    # octal `8.0.0.1`. That is precisely the two-parsers-disagree bypass this
+    # module exists to close, reintroduced by a fall-through. Keeping
+    # recognition total makes the escape structurally impossible rather than
+    # patched case by case.
     if _looks_numeric_v4(host):
+        if _DOTTED_QUAD.match(host):
+            try:
+                return _classify_v4(ipaddress.IPv4Address(host))
+            except ValueError:
+                # Right shape, not canonical: a leading zero (`010.0.0.1`) or
+                # an octet out of range (`127.0.0.256`). Ambiguous, not a name.
+                pass
+        # Refused for the notation, not the range: see the module docstring.
+        # Recognised, never decoded — an overflowing number (`4294967296`) is
+        # still a literal here and so can never reach a resolver.
         return _refuse(ForbiddenReason.AMBIGUOUS_LITERAL)
 
+    # Every remaining host has at least one part that is not a number in any
+    # base, so no resolver can read it as an address: it is a name.
     return None
 
 
