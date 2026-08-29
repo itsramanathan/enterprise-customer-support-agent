@@ -182,10 +182,10 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 4c911072a24660ace56dfb0de8581ae6be48a386
-    head_sha: daf10f09f3560f38d93c21759cfc7b12f5168ef9
+    head_sha: 33cb6a1a05c844ac3d27418a13752aad922a70a9
     tree_clean: true
     command: review.py TASK-0010 --verdict pass --range 
-      4c911072a24660ace56dfb0de8581ae6be48a386..daf10f09f3560f38d93c21759cfc7b12f5168ef9
+      4c911072a24660ace56dfb0de8581ae6be48a386..33cb6a1a05c844ac3d27418a13752aad922a70a9
       --reviewer reviewer-fable
     evidence: 'Re-verdict after TASK-0012 secure file processing (2026-08-29): 1410 pytest
       (2 skipped: pre-existing + infra-gated memory ceiling), mypy clean, 99 vitest, e2e 45/45
@@ -194,11 +194,11 @@ gates:
       its parent in a scratchpad worktree and inspected every diff (see TASK-0012.yaml group
       notes); reviewer != implementer (sonnet t12-a..g).'
     evidence_digest: e1c93a78a2c940cdd9f5b988f1fb24baa6200674a49d66dcd66ba20a3b1c602f
-    diff_sha256: 87228090e9e47ee23cdbe922c4524bcbbf22259d13a9c452bb4735fd3135a6f4
+    diff_sha256: babf81262ef57e095f822481ec2d6ca22f6a20edc8781d68da1371def51d0412
     reviewer: reviewer-fable
     implementer: sonnet implementer t10-durable-jobs (session 65e36f28), orchestrated by
       fable-5
-    ran_at: '2026-08-29T09:10:53.266002+00:00'
+    ran_at: '2026-08-29T09:20:08.135295+00:00'
   browser_qa:
     status: pass
     base_sha: 8130f464fec0572f0f4695ebdcb68c8a64015922
@@ -414,7 +414,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-29T09:10:53.266002+00:00"
+updated_at: "2026-08-29T09:20:08.135295+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0008_ingestion_jobs_durable.py
