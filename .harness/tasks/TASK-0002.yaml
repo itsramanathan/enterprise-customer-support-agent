@@ -108,22 +108,24 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: 9d611fc3058e12f9b1df9378df478af046cc9b4e
+    head_sha: 86ddd65acd7f4a5e5eed13667d058b8ae0f42307
     tree_clean: true
     command: review.py TASK-0002 --verdict pass --range 
-      84167cf8f268e66cc2556af020aa173b578b0b0f..9d611fc3058e12f9b1df9378df478af046cc9b4e
+      84167cf8f268e66cc2556af020aa173b578b0b0f..86ddd65acd7f4a5e5eed13667d058b8ae0f42307
       --reviewer reviewer-fable
-    evidence: 'Re-verdict after TASK-0011 file storage foundation (2026-08-29): 1295 pytest
-      / 97 infra with worker+scheduler+reconciler live, mypy clean (256 files), vitest 91,
-      e2e 39/39 headless + knowledge-files headed, risk verify 35/35 at 2992d1f; reviewer
-      re-ran every RED at its parent.'
-    evidence_digest: 8d437d9eab45edf1bfa51a183fbe0f8206db0d44821daf5158692a9fdd74c2c5
-    diff_sha256: 5d6abc47e5fa0ca4a8a4bda2e0be9ad5a5fbf63dbee93831ce000ecb0ff75f6d
+    evidence: 'Re-verdict after TASK-0012 secure file processing (2026-08-29): 1410 pytest
+      (2 skipped: pre-existing + infra-gated memory ceiling), mypy clean, 99 vitest, e2e 45/45
+      headless + knowledge-file-processing headed 6/6, risk verify 24/24 at f93e2d9, live
+      clamd EICAR proof under the compose clamd profile; reviewer re-ran every group RED at
+      its parent in a scratchpad worktree and inspected every diff (see TASK-0012.yaml group
+      notes); reviewer != implementer (sonnet t12-a..g).'
+    evidence_digest: e1c93a78a2c940cdd9f5b988f1fb24baa6200674a49d66dcd66ba20a3b1c602f
+    diff_sha256: 32f4d01257bb9634093dc5c8f08fe21e4b684da6d34c3be918ae1b12fbea694a
     reviewer: reviewer-fable
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-29T03:08:11.509564+00:00'
+    ran_at: '2026-08-29T09:10:52.053054+00:00'
   browser_qa:
     status: pass
     base_sha: 024cdd01f87a2ba8007c2f22a88cc8021370b9d5
@@ -294,4 +296,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-29T03:16:13.786295+00:00'
+updated_at: '2026-08-29T09:10:52.053054+00:00'
