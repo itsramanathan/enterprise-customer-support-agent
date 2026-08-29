@@ -54,25 +54,26 @@ subtasks:
   brief: .harness/briefs/TASK-0014.3.md
   agent: opus st-0014-3
   model: opus
-  status: failed
+  status: done
   commits:
   - 336bce1
   - b2486e2
   - c564501
+  - 8b643b8
+  - 436b5ea
   proof:
   - tests/adapters/test_url_address_policy.py::test_adversarial_address_table
   - tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set
   - tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised
-  blocking_reason: 'review: leading-zero dotted quads classified as names (address_policy.py:384)'
-  updated_at: '2026-08-29T18:45:00+00:00'
-  summary_plain: "The address policy is written and passing: a 75-row adversarial table plus
-    3 tests (78 collected) decide whether one IP may be connected to. Every decimal, octal,
-    hex or short-form IPv4 spelling and every zone-id IPv6 form is refused on the notation
-    alone, whatever it decodes to, and one forbidden answer in a DNS reply rejects the whole
-    set. (Corrects an earlier count of 74 rows / 4 tests; the RED commit message's \"76 rows\"\
-    \ is likewise wrong and cannot be amended.)"
-  blocking_reason_plain: Addresses written with leading zeros like 127.000.000.001 
-    slipped past the check and were looked up as if they were website names.
+  blocking_reason:
+  updated_at: '2026-08-29T19:05:00+00:00'
+  summary_plain: 'The address policy is written and passing: an 86-row adversarial table plus
+    3 tests (89 collected) decide whether one IP may be connected to. Review caught a real
+    hole — addresses with leading zeros such as 010.0.0.1 were being looked up as if they
+    were website names, which is how the octal spelling of 8.0.0.1 could have slipped through
+    — so recognising an address now happens before judging whether it is written in the normal
+    way, and anything that looks like a number is refused rather than looked up.'
+  blocking_reason_plain:
 - id: '0014.4'
   title: SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 
     re-policied; trust_env=False; config wiring
