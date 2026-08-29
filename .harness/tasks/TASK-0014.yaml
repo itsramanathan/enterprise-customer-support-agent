@@ -374,12 +374,104 @@ commits:
 pr:
 learned: []
 reconciliation:
-  predicted_files: []
-  actual_files: []
-  unpredicted: []
-  predicted_contracts: []
+  predicted_files:
+  - docs/specs/phase2-contracts.md
+  - ADR/0040-outbound-fetch-and-url-security-posture.md
+  - src/enterprise_support_agent/knowledge/url/__init__.py
+  - src/enterprise_support_agent/knowledge/url/canonical.py
+  - src/enterprise_support_agent/knowledge/url/address_policy.py
+  - src/enterprise_support_agent/ports/url_fetch.py
+  - src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+  - src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+  - src/enterprise_support_agent/adapters/knowledge/robots.py
+  - src/enterprise_support_agent/adapters/knowledge/sitemap.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/api/config.py
+  - pyproject.toml
+  - tests/adapters/test_url_canonical.py
+  - tests/adapters/test_url_address_policy.py
+  - tests/api/test_safe_http_fetcher.py
+  - tests/api/test_url_fetch_settings.py
+  - tests/api/test_robots_and_sitemap.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  - .harness/tasks/TASK-0014.risk.yaml
+  - .harness/tasks/TASK-0014.analysis.yaml
+  - .env.example
+  actual_files:
+  - .env.example
+  - .harness/briefs/TASK-0014.1.md
+  - .harness/briefs/TASK-0014.2.md
+  - .harness/briefs/TASK-0014.3.md
+  - .harness/briefs/TASK-0014.4.md
+  - .harness/briefs/TASK-0014.5.md
+  - .harness/briefs/TASK-0014.overview.md
+  - .harness/tasks/TASK-0014.analysis.yaml
+  - .harness/tasks/TASK-0014.risk.yaml
+  - .harness/tasks/TASK-0014.subtasks.yaml
+  - .harness/tasks/TASK-0014.yaml
+  - ADR/0040-outbound-fetch-and-url-security-posture.md
+  - docs/specs/phase2-contracts.md
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/robots.py
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+  - src/enterprise_support_agent/adapters/knowledge/sitemap.py
+  - src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+  - src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/knowledge/url/__init__.py
+  - src/enterprise_support_agent/knowledge/url/address_policy.py
+  - src/enterprise_support_agent/knowledge/url/canonical.py
+  - src/enterprise_support_agent/ports/url_fetch.py
+  - tests/adapters/test_url_address_policy.py
+  - tests/adapters/test_url_canonical.py
+  - tests/api/test_robots_and_sitemap.py
+  - tests/api/test_safe_http_fetcher.py
+  - tests/api/test_url_fetch_settings.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  unpredicted:
+  - .harness/briefs/TASK-0014.1.md
+  - .harness/briefs/TASK-0014.2.md
+  - .harness/briefs/TASK-0014.3.md
+  - .harness/briefs/TASK-0014.4.md
+  - .harness/briefs/TASK-0014.5.md
+  - .harness/briefs/TASK-0014.overview.md
+  - .harness/tasks/TASK-0014.subtasks.yaml
+  - .harness/tasks/TASK-0014.yaml
+  - tests/invariants/test_knowledge_parser_isolation.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §14 (new dated amendment — §14.1 one trusted boundary
+    owning resolve and connect with no separable policy predicate; §14.2 address policy 
+    and the closed FORBIDDEN_REASONS vocabulary with any-forbidden-rejects; §14.3 
+    connection pinning with Host/SNI/certificate on the original hostname and 
+    trust_env=False; §14.4 redirects <= 5, each re-policied in full and inside 
+    allowed_domains; §14.5 admission — userinfo refused, http/https only, allowed_ports,
+    IDNA, trailing dot; §14.6 canonical form and the closed tracking-parameter deny 
+    list; §14.7 robots, fixed UA, per-host cache, respect_robots always true; §14.8 
+    sitemaps, depth <= 2, gzip under KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, 
+    cross-domain dropped; §14.9 crawl_config shape; §14.10 Settings; §14.11 proofs)
+  - 'ADR 0040 (new — outbound fetch and URL security posture). ADR 0039 is NOT superseded
+    by this task: §14 references it, and does not rewrite it'
+  - crawl_config SHAPE is fixed here — {seed_urls[] 1..20, sitemap_urls[] 0..5, 
+    allowed_domains[] defaulting to the seed hosts, path_rules {allow[], deny[]} with 
+    deny winning, max_pages 1..KNOWLEDGE_CRAWL_MAX_PAGES, max_depth 0..5, 
+    allowed_ports[], schedule_enabled bool, schedule_hours 24|168}, with respect_robots 
+    NOT a field because it is always true. Persistence and route validation are 
+    TASK-0016; TASK-0014 consumes only allowed_domains and allowed_ports, as a frozen 
+    dataclass on the fetch port
+  - 'NEW ports: Resolver, Connector, SafeHttpFetcher, plus CrawlPolicy / FetchResponse / FetchRefused
+    (ports/url_fetch.py). The two injected seams are what let the production policy path be
+    proven offline'
+  - 'NEW Settings, all fail-closed, never clamped: KNOWLEDGE_CRAWL_USER_AGENT, KNOWLEDGE_CRAWL_CONTACT
+    (required, no default), KNOWLEDGE_CRAWL_MAX_REDIRECTS (1..5), KNOWLEDGE_CRAWL_MAX_BODY_BYTES,
+    KNOWLEDGE_CRAWL_CONNECT_TIMEOUT_S, KNOWLEDGE_CRAWL_READ_TIMEOUT_S, KNOWLEDGE_CRAWL_SITEMAP_MAX_DEPTH.
+    KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES is REUSED from TASK-0012, not re-declared'
+  - 'NEW static invariant: no module under src/ opens an outbound socket outside the connector
+    adapter — the single-egress guarantee is worth only what mechanically enforces it'
+  - NO migration and NO route in this task
   actual_contracts: []
   unpredicted_contracts: []
-  ran_at:
+  ran_at: '2026-08-29T22:11:43.686849+00:00'
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-29T22:10:24.976263+00:00'
+updated_at: '2026-08-29T22:11:43.686849+00:00'
