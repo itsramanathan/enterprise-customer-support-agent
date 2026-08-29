@@ -1,0 +1,328 @@
+"""Sitemap and sitemap-index parsing, through `SafeHttpFetcher` only
+(TASK-0014.5, `docs/specs/phase2-contracts.md` §14.8, ADR 0040).
+
+Recursion stops at `max_depth` (depth 0 is the seed sitemap); compressed
+sitemaps are decompressed incrementally, refusing at
+`max_decompressed_bytes` (`settings.knowledge_parse_max_decompressed_bytes`,
+TASK-0012's cap, reused deliberately -- never a new knob for the same
+class of gzip-bomb defect); `<loc>` entries outside `allowed_domains` are
+dropped, including inside a `<sitemapindex>`. This module never imports
+`httpx`, `socket`, `ssl` or `urllib.request`, and performs no DNS lookup
+of its own -- `tests/invariants/test_outbound_fetch_single_egress.py` is
+the mechanical proof. It implements no canonicalisation or address-policy
+rule of its own: `resolve_relative`/`dedupe_by_canonical` do that work.
+
+**Deviation, reported, not silently taken:** the brief for this module
+calls for `defusedxml` ("already a runtime dependency... plain
+`xml.etree` is not acceptable"), but `tests/invariants/
+test_knowledge_parser_isolation.py::
+test_parser_libraries_are_imported_only_in_the_child_entry_point` --
+pre-existing (TASK-0012), outside this subtask's `owned_paths` -- AST-
+scans ALL of `src/` and fails the build if `defusedxml` (or `pypdf`,
+`docx`, `openpyxl`, `bs4`) is imported anywhere except
+`parser_sandbox.py`'s isolated child. Reported to the orchestrator
+rather than widened unilaterally (`.harness/tasks/
+TASK-0014.subtasks.yaml`'s `0014.5` entry). Until/unless that invariant
+is amended, this module gets the same property (external entities and
+entity expansion forbidden) a different way: `_parse_xml_safely` refuses
+any document containing a `<!DOCTYPE` or `<!ENTITY` declaration BEFORE
+handing it to `xml.etree.ElementTree.fromstring` -- a sitemap, per the
+sitemaps.org schema, never legitimately has either, so this is a refusal
+of well-formed-but-hostile input, not a compatibility narrowing."""
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+import zlib
+from dataclasses import dataclass
+
+from enterprise_support_agent.knowledge.url.canonical import (
+    CanonicalisationError,
+    dedupe_by_canonical,
+    resolve_relative,
+)
+from enterprise_support_agent.ports.url_fetch import CrawlPolicy, FetchRefused, SafeHttpFetcher
+
+__all__ = [
+    "SITEMAP_PROBLEM_KINDS",
+    "SitemapProblem",
+    "collect_sitemap_urls",
+]
+
+_SITEMAP_NS_LOCAL_INDEX = "sitemapindex"
+_SITEMAP_NS_LOCAL_URLSET = "urlset"
+
+# A response is treated as gzip-compressed if its URL ends `.gz`, or its
+# (already-lowercased, per `FetchResponse.headers`) `Content-Encoding` or
+# `Content-Type` says so.
+_GZIP_CONTENT_TYPES = frozenset({"application/x-gzip", "application/gzip"})
+
+# The raw HTTP fetch cap for a sitemap document. Deliberately bounded by
+# the SAME decompression cap passed to `collect_sitemap_urls` -- an
+# uncompressed sitemap larger than that is refused by truncation
+# (`FetchResponse.truncated`, surfaced as malformed XML) exactly as
+# consistently as a compressed one is refused by the incremental
+# decompression check below.
+_FETCH_BODY_CAP_FLOOR = 65_536
+
+# Fed to the incremental gzip decompressor a chunk at a time, so the
+# running output size is checked well before any single call could
+# materialise the full expansion of a bomb.
+_GZIP_FEED_CHUNK = 4_096
+
+
+class SitemapProblemKind:
+    """String constants, never `enum.Enum` (repo-wide `status_enums`
+    discipline)."""
+
+    CROSS_DOMAIN = "cross_domain"
+    DEPTH_EXCEEDED = "depth_exceeded"
+    DECOMPRESSION_REFUSED = "decompression_refused"
+    FETCH_REFUSED = "fetch_refused"
+    MALFORMED_XML = "malformed_xml"
+    CANONICALISATION_FAILED = "canonicalisation_failed"
+
+
+SITEMAP_PROBLEM_KINDS: frozenset[str] = frozenset(
+    {
+        SitemapProblemKind.CROSS_DOMAIN,
+        SitemapProblemKind.DEPTH_EXCEEDED,
+        SitemapProblemKind.DECOMPRESSION_REFUSED,
+        SitemapProblemKind.FETCH_REFUSED,
+        SitemapProblemKind.MALFORMED_XML,
+        SitemapProblemKind.CANONICALISATION_FAILED,
+    }
+)
+
+
+@dataclass(frozen=True)
+class SitemapProblem:
+    """One non-fatal defect encountered while collecting sitemap URLs.
+    `kind` is always a member of `SITEMAP_PROBLEM_KINDS`. Per-page/per-
+    sitemap failures never raise out of `collect_sitemap_urls` (plan
+    §7: "per-page failures do not fail the snapshot") -- they accumulate
+    here instead."""
+
+    kind: str
+    url: str
+    detail: str = ""
+
+
+def _canonicalise_absolute(url: str) -> str:
+    """Canonicalises an already-absolute URL using only the exposed
+    `resolve_relative` (this module implements no canonicalisation rule
+    of its own): `urljoin(base, url)` returns `url` unchanged whenever
+    `url` itself carries a scheme, so resolving a URL against itself is
+    exactly `canonicalise(url)` without importing that name directly."""
+    return resolve_relative(url, url)
+
+
+def _host_of(canonical_url: str) -> str:
+    without_scheme = canonical_url.split("://", 1)[1]
+    authority = without_scheme.split("/", 1)[0]
+    if authority.startswith("["):
+        return authority[: authority.index("]") + 1]
+    return authority.split(":", 1)[0]
+
+
+def _domain_admitted(host: str, allowed_domains: tuple[str, ...]) -> bool:
+    """A host is admitted when it equals a listed domain or is a
+    subdomain of one -- `CrawlPolicy.allowed_domains`'s documented
+    semantics (`ports/url_fetch.py`), applied identically here and by
+    `adapters/knowledge/robots.py`. Config-shape matching, not a
+    canonicalisation or address-policy rule."""
+    host = host.lower()
+    for domain in allowed_domains:
+        domain = domain.lower()
+        if host == domain or host.endswith("." + domain):
+            return True
+    return False
+
+
+def _looks_gzip(url: str, headers: dict[str, str]) -> bool:
+    if url.endswith(".gz"):
+        return True
+    if "gzip" in headers.get("content-encoding", ""):
+        return True
+    return headers.get("content-type", "").split(";", 1)[0].strip() in _GZIP_CONTENT_TYPES
+
+
+def _decompress_gzip_bounded(body: bytes, max_decompressed_bytes: int) -> bytes | None:
+    """Incrementally inflates `body` (gzip container, `wbits=16 +
+    MAX_WBITS`), feeding it a small chunk at a time and checking the
+    running output size after every chunk -- never `gzip.decompress()`
+    or `zlib.decompressobj().decompress(data)` with no `max_length` in
+    one call, which would allocate the full expansion before any check
+    ran. Returns `None` (refusal) the moment the running total would
+    exceed `max_decompressed_bytes`, without ever holding more than
+    `max_decompressed_bytes` of output at once."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = bytearray()
+    for start in range(0, len(body), _GZIP_FEED_CHUNK):
+        chunk = body[start : start + _GZIP_FEED_CHUNK]
+        try:
+            piece = decompressor.decompress(chunk, max_decompressed_bytes + 1 - len(out))
+        except zlib.error:
+            return None
+        out.extend(piece)
+        if len(out) > max_decompressed_bytes:
+            return None
+        # `max_length` may have left bytes unconsumed; drain them too,
+        # under the same remaining budget, before reading the next input
+        # chunk.
+        while decompressor.unconsumed_tail:
+            piece = decompressor.decompress(decompressor.unconsumed_tail, max_decompressed_bytes + 1 - len(out))
+            if not piece:
+                break
+            out.extend(piece)
+            if len(out) > max_decompressed_bytes:
+                return None
+    try:
+        out.extend(decompressor.flush())
+    except zlib.error:
+        return None
+    if len(out) > max_decompressed_bytes:
+        return None
+    return bytes(out)
+
+
+def _parse_xml_safely(data: bytes) -> ET.Element | None:
+    """Decodes and parses `data` as XML, refusing anything that declares
+    a DOCTYPE or an entity -- the billion-laughs/external-entity surface
+    -- before `xml.etree.ElementTree` ever sees it (see the module
+    docstring's reported deviation). Returns `None` on any decode or
+    parse failure, or on a document this module refuses outright; never
+    raises."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return None
+    try:
+        return ET.fromstring(text)  # noqa: S314 - DOCTYPE/ENTITY refused above
+    except ET.ParseError:
+        return None
+
+
+def _local_tag(element: ET.Element) -> str:
+    tag = element.tag
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _child_locs(parent: ET.Element, child_local_name: str) -> list[str]:
+    locs: list[str] = []
+    for child in parent:
+        if _local_tag(child) != child_local_name:
+            continue
+        for grandchild in child:
+            if _local_tag(grandchild) == "loc" and grandchild.text:
+                locs.append(grandchild.text.strip())
+                break
+    return locs
+
+
+async def collect_sitemap_urls(
+    fetcher: SafeHttpFetcher,
+    sitemap_url: str,
+    *,
+    policy: CrawlPolicy,
+    max_depth: int,
+    max_decompressed_bytes: int,
+    max_urls: int,
+) -> tuple[list[str], list[SitemapProblem]]:
+    """Collects page URLs reachable from `sitemap_url`, recursing through
+    at most `max_depth` levels of `<sitemapindex>`. Never raises: a
+    malformed document, a refused fetch, an over-cap gzip payload, or a
+    cross-domain entry all become a `SitemapProblem` and processing
+    continues with whatever else there is."""
+    problems: list[SitemapProblem] = []
+    urls: list[str] = []
+    visited: set[str] = set()
+
+    async def _process(url: str, depth: int) -> None:
+        if url in visited:
+            return
+        visited.add(url)
+
+        host = _host_of(url)
+        if not _domain_admitted(host, policy.allowed_domains):
+            problems.append(SitemapProblem(kind=SitemapProblemKind.CROSS_DOMAIN, url=url))
+            return
+
+        try:
+            response = await fetcher.fetch(
+                url,
+                policy=policy,
+                max_body_bytes=max(max_decompressed_bytes, _FETCH_BODY_CAP_FLOOR),
+            )
+        except FetchRefused as exc:
+            problems.append(SitemapProblem(kind=SitemapProblemKind.FETCH_REFUSED, url=url, detail=exc.kind))
+            return
+
+        if not (200 <= response.status < 300):
+            problems.append(
+                SitemapProblem(kind=SitemapProblemKind.FETCH_REFUSED, url=url, detail=f"status_{response.status}")
+            )
+            return
+
+        headers = {k.lower(): v for k, v in response.headers.items()}
+        body = response.body
+        if _looks_gzip(url, headers):
+            decompressed = _decompress_gzip_bounded(body, max_decompressed_bytes)
+            if decompressed is None:
+                problems.append(SitemapProblem(kind=SitemapProblemKind.DECOMPRESSION_REFUSED, url=url))
+                return
+            body = decompressed
+        elif len(body) > max_decompressed_bytes:
+            problems.append(SitemapProblem(kind=SitemapProblemKind.DECOMPRESSION_REFUSED, url=url))
+            return
+
+        root = _parse_xml_safely(body)
+        if root is None:
+            problems.append(SitemapProblem(kind=SitemapProblemKind.MALFORMED_XML, url=url))
+            return
+
+        local = _local_tag(root)
+        if local == _SITEMAP_NS_LOCAL_INDEX:
+            for raw_loc in _child_locs(root, "sitemap"):
+                try:
+                    resolved = resolve_relative(url, raw_loc)
+                except CanonicalisationError:
+                    problems.append(
+                        SitemapProblem(kind=SitemapProblemKind.CANONICALISATION_FAILED, url=raw_loc)
+                    )
+                    continue
+                child_host = _host_of(resolved)
+                if not _domain_admitted(child_host, policy.allowed_domains):
+                    problems.append(SitemapProblem(kind=SitemapProblemKind.CROSS_DOMAIN, url=resolved))
+                    continue
+                next_depth = depth + 1
+                if next_depth > max_depth:
+                    problems.append(SitemapProblem(kind=SitemapProblemKind.DEPTH_EXCEEDED, url=resolved))
+                    continue
+                await _process(resolved, next_depth)
+        elif local == _SITEMAP_NS_LOCAL_URLSET:
+            for raw_loc in _child_locs(root, "url"):
+                try:
+                    resolved = resolve_relative(url, raw_loc)
+                except CanonicalisationError:
+                    problems.append(
+                        SitemapProblem(kind=SitemapProblemKind.CANONICALISATION_FAILED, url=raw_loc)
+                    )
+                    continue
+                page_host = _host_of(resolved)
+                if not _domain_admitted(page_host, policy.allowed_domains):
+                    problems.append(SitemapProblem(kind=SitemapProblemKind.CROSS_DOMAIN, url=resolved))
+                    continue
+                urls.append(resolved)
+        else:
+            problems.append(SitemapProblem(kind=SitemapProblemKind.MALFORMED_XML, url=url))
+
+    try:
+        seed = _canonicalise_absolute(sitemap_url)
+    except CanonicalisationError:
+        return [], [SitemapProblem(kind=SitemapProblemKind.CANONICALISATION_FAILED, url=sitemap_url)]
+
+    await _process(seed, 0)
+
+    return dedupe_by_canonical(urls)[:max_urls], problems

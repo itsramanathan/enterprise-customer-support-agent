@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+from collections.abc import Mapping
 
 from enterprise_support_agent.adapters.knowledge.robots import (
     CRAWLER_USER_AGENT_TOKEN,
@@ -30,9 +31,7 @@ SECRET = "a" * 32
 
 
 def _settings(**overrides: object) -> Settings:
-    return Settings(  # type: ignore[arg-type]
-        session_secret=SECRET, knowledge_crawl_contact="ops@example.test", **overrides
-    )
+    return Settings(session_secret=SECRET, knowledge_crawl_contact="ops@example.test", **overrides)  # type: ignore[arg-type]
 
 
 class _FakeFetcher:
@@ -48,7 +47,7 @@ class _FakeFetcher:
 
     def __init__(
         self,
-        responses: dict[str, FetchResponse | FetchRefused] | None = None,
+        responses: Mapping[str, FetchResponse | FetchRefused] | None = None,
         *,
         user_agent: str = "EnterpriseSupportAgent-Crawler/1.0 (+ops@example.test)",
     ) -> None:
