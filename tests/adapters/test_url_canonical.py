@@ -56,6 +56,17 @@ CANONICAL_FORM_TABLE: list[tuple[str, object]] = [
     ("http://bücher.example/", "http://xn--bcher-kva.example/"),
     ("http://xn--/path", ("error", "idna")),
     ("http://" + "a" * 64 + ".example/", ("error", "idna")),
+    # Follow-up pin: total host length capped at 253 octets after IDNA
+    # (the DNS wire-format limit) — a 271-char name previously passed
+    # straight through with no length check at all.
+    (
+        "http://" + ".".join(["a" * 63, "a" * 63, "a" * 63, "a" * 61]) + "/",
+        "http://" + ".".join(["a" * 63, "a" * 63, "a" * 63, "a" * 61]) + "/",
+    ),  # exactly 253 octets — boundary, must still pass
+    (
+        "http://" + ".".join(["a" * 63, "a" * 63, "a" * 63, "a" * 62]) + "/",
+        ("error", "host"),
+    ),  # 254 octets — one over the limit, refused
     # --- Rule: port (step 6) ---
     ("http://example.com:0/", ("error", "port")),
     ("http://example.com:70000/", ("error", "port")),
@@ -86,6 +97,14 @@ CANONICAL_FORM_TABLE: list[tuple[str, object]] = [
         "http://example.com/path%20with%20space",
         "http://example.com/path%20with%20space",
     ),
+    # Follow-up pin: current invalid-escape behaviour, made explicit
+    # rather than incidental. A malformed `%XX` escape's "%" is treated
+    # as a raw disallowed character (percent-encoded to "%25" by
+    # `_percent_encode_disallowed`) and the trailing non-hex/short tail
+    # is left as literal text — never silently dropped or passed through
+    # as an unescaped "%".
+    ("http://example.com/%zz", "http://example.com/%25zz"),
+    ("http://example.com/%2", "http://example.com/%252"),
     # Review defect (d): RFC 3986 §5.2.4 dot-segment removal keeps a
     # trailing slash when the LAST segment removed was "." or "..".
     # Verified against a literal transcription of the RFC 3986 §5.2.4
