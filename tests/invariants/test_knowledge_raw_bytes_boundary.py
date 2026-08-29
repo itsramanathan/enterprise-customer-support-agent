@@ -185,7 +185,8 @@ def _open_read_call_sites() -> dict[str, list[int]]:
 
 
 def test_open_read_call_sites_are_discovered_and_non_empty() -> None:
-    """structural-only, non-vacuity guard."""
+    """structural-only: non-vacuity guard, reads source files under src/
+    and calls no runtime behaviour."""
     assert _open_read_call_sites(), "no open_read( call site found under src/ — discovery would be vacuous"
 
 
@@ -205,8 +206,10 @@ def test_open_read_is_called_only_from_the_pinned_allowlist() -> None:
 
 
 def test_the_reconciler_never_calls_open_read() -> None:
-    """Contracts §12.4: the reconciler only `stat`s and `delete`s objects
-    — it never reads their bytes. Negative-shape assertion: this
+    """structural-only: AST call-site scan over one source file, calls
+    no runtime behaviour — same class as every other static invariant
+    here. Contracts §12.4: the reconciler only `stat`s and `delete`s
+    objects — it never reads their bytes. Negative-shape assertion: this
     specific module has zero open_read( call sites (already implied by
     it not appearing in `_open_read_call_sites()`'s keys, restated here
     by name for the exact claim §12.9 makes)."""

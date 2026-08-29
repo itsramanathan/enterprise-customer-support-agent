@@ -868,17 +868,20 @@ def test_0009_source_type_accepts_file_and_kind_accepts_blob_reconcile_with_null
                     infra_workspace["user_id"],
                 )
 
-            # A second open blob_reconcile row is refused by the partial
-            # unique index (at most one open row, across every queue —
-            # same "product invariant across queues" shape as
-            # ux_ingestion_jobs_one_open_per_source).
+            # A second open blob_reconcile row on the SAME queue is
+            # refused by the partial unique index (at most one open row
+            # PER QUEUE — in-task revision 2026-08-29, contracts §12.1:
+            # `ON ingestion_jobs (kind, queue) WHERE ...`, not kind
+            # alone, so a DIFFERENT queue's row coexists — proven
+            # separately in
+            # tests/api/test_knowledge_blobs.py::test_two_open_reconcile_rows_on_different_queues_coexist_but_not_on_the_same_queue).
             with pytest.raises(asyncpg.UniqueViolationError):
                 await connection.execute(
                     "INSERT INTO ingestion_jobs "
                     "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
                     "VALUES ($1, NULL, NULL, 'queued', 'blob_reconcile', 1, 3, $2, $3)",
                     uuid.uuid4(),
-                    f"q-{uuid.uuid4().hex[:10]}",
+                    queue,
                     infra_workspace["user_id"],
                 )
             # (version_id referenced only to keep the file-source fixture

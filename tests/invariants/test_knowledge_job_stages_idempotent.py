@@ -207,7 +207,8 @@ def _has_state_recheck_guard(literals: list[str]) -> bool:
 
 
 def test_state_rechecked_blob_methods_are_discovered_and_non_empty() -> None:
-    """structural-only, non-vacuity guard — same reasoning as
+    """structural-only: non-vacuity guard, reads api/repository.py's own
+    source and calls no runtime behaviour — same reasoning as
     test_stage_write_methods_are_discovered_and_non_empty above."""
     tree = _repo_tree()
     for name in _STATE_RECHECKED_BLOB_METHODS:
