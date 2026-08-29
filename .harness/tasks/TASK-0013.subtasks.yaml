@@ -6,11 +6,11 @@ subtasks:
   brief: .harness/briefs/TASK-0013.1.md
   agent: "opus st-0013-1"
   model: opus
-  status: running
-  commits: []
+  status: blocked
+  commits: ["109ad9a", "9b2e234", "3bbd5b6"]
   proof: [tests/api/test_knowledge_source_preview.py]
-  blocking_reason: null
-  updated_at: "2026-08-29T16:05:00+00:00"
+  blocking_reason: "Route, Setting and contracts §17 are landed and green in scope (preview 12 passed, drift 10 passed, mypy src tools/harness tools/controlplane tests clean, no 2000 literal in knowledge.py). Four test files outside 0013.1's owned_paths now fail because of this route and cannot be fixed within my ownership: (1) tests/invariants/test_route_authz.py:68-69 route-count pins 31->32 and 24->25; (2) tests/invariants/test_route_indistinguishability.py same 24->25 pin (count only — the indistinguishability property passes for the new route); (3) tests/api/test_file_processing_settings.py:191-194 both Settings(knowledge_max_content_chars=100) constructions need knowledge_preview_text_max_chars=100, the same companion edit §13.7's parse cap already forced there; (4) tests/api/test_knowledge_config_fields.py::test_env_var_names_are_the_contract_names needs monkeypatch.setenv(KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS, 1000). Need either these four paths added to 0013.1's owned_paths or the orchestrator to apply them. Five other suite failures (test_knowledge_migration_infra x2, test_sync_due_cli, tests/harness/test_record_preservation.py, tests/harness/test_risk_proof_dispatch.py) are pre-existing — they fail identically at 3775be4 in a clean baseline worktree."
+  updated_at: "2026-08-29T16:40:00+00:00"
 - id: "0013.2"
   title: "Frontend file rows: name/size/type, scan badge, latest-vs-active labels, filters, translated errors"
   owned_paths: ["frontend/src/lib/types.ts", "frontend/src/lib/api-client.ts", "frontend/src/lib/knowledge-source-display.ts", "frontend/src/lib/knowledge-source-display.test.ts", "frontend/src/lib/knowledge-file-filters.ts", "frontend/src/lib/knowledge-file-filters.test.ts", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/FileSourceRow.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx", "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/VersionPreview.tsx", "frontend/src/app/globals.css"]
