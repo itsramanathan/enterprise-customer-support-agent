@@ -234,9 +234,9 @@ _V6_NAT64 = (
 # --------------------------------------------------------------------------
 _V4_PART = re.compile(
     r"""\A(?:
-        0[xX](?P<hex>[0-9a-fA-F]+)
-      | 0(?P<oct>[0-7]*)
-      | (?P<dec>[0-9]+)
+        0[xX][0-9a-fA-F]*   # bare `0x` included: inet_aton reads it as zero
+      | 0[0-7]*
+      | [0-9]+
     )\Z""",
     re.VERBOSE,
 )
@@ -250,7 +250,16 @@ def _looks_numeric_v4(host: str) -> bool:
     that an out-of-range numeric host is refused rather than handed to a
     resolver as if it were a name.
 
-    Recognition, not decoding — see divergence 3 in the module docstring."""
+    "A number in some base" is deliberately wider than "a number a given
+    libc will accept". A bare `0x` part carries no hex digits, but
+    `inet_aton` reads it as a zero octet — `getaddrinfo("0x.0.0.1")`
+    returns 0.0.0.1 and `getaddrinfo("1.0x.1.1")` returns 1.0.1.1 on this
+    interpreter — so `0[xX][0-9a-fA-F]*` allows the empty tail. Uppercase
+    `0X.0X.0X.0X` does *not* resolve here, and is refused anyway: which
+    spellings a resolver accepts is a property of the C library we are
+    linked against today, and the policy must not be a function of that.
+
+    Recognition, not decoding — see divergence 2 in the module docstring."""
     parts = host.split(".")
     if not 1 <= len(parts) <= 4:
         return False
