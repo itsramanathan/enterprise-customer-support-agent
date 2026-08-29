@@ -324,6 +324,39 @@ def test_train_activates_the_new_version_and_the_job_is_pollable_to_succeeded() 
     assert "knowledge.train" in [e["action"] for e in repo.audit_events]
 
 
+def test_job_json_carries_failure_kind_null_on_success_and_the_translated_kind_on_failure() -> None:
+    """TASK-0012 (d) follow-up (group (g) finding): `_serialize_job` now
+    exposes the closed-set `failure_kind` directly — a client no longer
+    has to infer it by matching `error`'s static translated sentence.
+    `inject_failure` (the dev/test-only opt-in `test_knowledge_train_
+    failure_injection.py` documents) is the seam used here to get a real
+    failed job without a file source."""
+    injection_settings = Settings(
+        session_secret="a" * 32,
+        environment="test",
+        knowledge_ingestion_failure_injection=True,
+    )
+    app, _ = _app_and_repo(injection_settings)
+    client = _editor(app)
+    source = _create_text_source(client)
+
+    succeeded = client.post(f"{_BASE}/sources/{source['id']}/train")
+    assert succeeded.status_code == 202, succeeded.text
+    succeeded_job = succeeded.json()["job"]
+    assert succeeded_job["status"] == "succeeded"
+    assert succeeded_job["failure_kind"] is None
+
+    failed = client.post(f"{_BASE}/sources/{source['id']}/train", json={"inject_failure": True})
+    assert failed.status_code == 202, failed.text
+    failed_job = failed.json()["job"]
+    assert failed_job["status"] == "failed"
+    assert failed_job["failure_kind"] == "injected_failure"
+
+    polled = client.get(f"{_BASE}/jobs/{failed_job['id']}")
+    assert polled.status_code == 200
+    assert polled.json()["job"]["failure_kind"] == "injected_failure"
+
+
 def test_a_viewer_gets_403_on_train_a_non_member_gets_404() -> None:
     app, _ = _app_and_repo()
     editor = _editor(app)
