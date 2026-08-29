@@ -107,6 +107,8 @@ def _build_view(entry: dict[str, Any], *, repo_root: Path) -> SubtaskView:
         owned_paths=owned_paths,
         within_owned_paths=within_owned,
         offending_paths=offenders,
+        blocking_reason_plain=_maybe(entry.get("blocking_reason_plain")),
+        summary_plain=_maybe(entry.get("summary_plain")),
     )
 
 

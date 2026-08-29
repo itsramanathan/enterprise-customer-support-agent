@@ -259,6 +259,8 @@ class SubtaskView:
     owned_paths: tuple[str, ...]
     within_owned_paths: bool | Unavailable
     offending_paths: tuple[str, ...] = ()
+    blocking_reason_plain: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
+    summary_plain: MaybeStr = Unavailable("not recorded in the subtasks sidecar")
 
 
 @dataclass(frozen=True)
