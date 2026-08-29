@@ -386,6 +386,14 @@ class FakeKnowledgeRepository:
             max_attempts=max_attempts, queue=queue,
         )
         state.jobs.append(job)
+        # §13.5: "audits knowledge_source.rescan_requested {version_id}"
+        # — mirrors the asyncpg repository's own enqueue_rescan_job.
+        assert actor_user_id is not None, "the rescan route always supplies the requesting admin"
+        self._audit(
+            action="knowledge_source.rescan_requested", resource_type="knowledge_source",
+            resource_id=source_id, actor_user_id=actor_user_id,
+            details={"version_id": str(source_version_id)},
+        )
         return job
 
     async def record_parse_result(
@@ -759,6 +767,17 @@ class FakeKnowledgeRepository:
             raise BlobNotAvailableError(f"version {version_id} has no available blob")
         if blob.state != "finalized":
             raise BlobNotAvailableError(f"blob for version {version_id} is not finalized")
+        # TASK-0012 (§13.6): a flagged version's bytes are withheld,
+        # audited `knowledge_source.download_refused` instead of
+        # `knowledge_source.download` — mirrors the asyncpg repository's
+        # own `begin_download` extension exactly.
+        if version.scan_status == "flagged":
+            self._audit(
+                action="knowledge_source.download_refused", resource_type="knowledge_source",
+                resource_id=source_id, actor_user_id=actor_user_id,
+                details={"version_id": str(version_id), "reason_kind": "malware_flagged"},
+            )
+            raise BlobNotAvailableError(f"version {version_id} is flagged")
         self._audit(
             action="knowledge_source.download", resource_type="knowledge_source", resource_id=source_id,
             actor_user_id=actor_user_id,

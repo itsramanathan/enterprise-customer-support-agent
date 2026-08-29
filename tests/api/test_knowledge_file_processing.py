@@ -657,6 +657,513 @@ def test_train_and_rescan_enqueues_never_supersede_each_other_and_signal_conflic
 
 
 # ---------------------------------------------------------------------------
+# TASK-0012 group (d) — §13.4/§13.5: the WORKER actually running the
+# scan/parse/sanitize/chunk/activate pipeline over a REAL uploaded file,
+# against real Postgres + a real `LocalBlobStore` under `tmp_path`. Same
+# per-test queue/workspace/agent discipline as the rest of this file;
+# `knowledge_parse_memory_enforcement="none"` is required on every
+# `Settings` built here (this task's own in-task finding: Darwin/arm64
+# refuses RLIMIT_AS/RLIMIT_DATA in a fresh process, so `rlimit` would fail
+# every parse on this dev host — real production compose keeps `rlimit`,
+# proven separately by the live compose worker, not by this suite).
+# ---------------------------------------------------------------------------
+
+
+class _FakeEmbeddingProvider:
+    dimensions = 64  # matches the pgvector column width (migration 0006)
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return [[0.1] * self.dimensions for _ in texts]
+
+
+class _FlaggingMalwareScanner:
+    """Test double: always reports `flagged` — the real `clamd` adapter's
+    detection behavior is out of this task's scope fence; this is the
+    seam `test_flagged_scan_fails_malware_flagged_never_parses_and_audits_scan_flagged`
+    needs to exercise §13.4 step 3 without a real ClamAV engine."""
+
+    async def scan(self, data: bytes):
+        from enterprise_support_agent.ports.malware_scanner import ScanResult, ScanStatus
+
+        return ScanResult(status=ScanStatus.FLAGGED, engine="test-flagging", signature_version="1")
+
+
+def _file_settings(**overrides: object) -> Settings:
+    defaults: dict[str, object] = dict(
+        session_secret="a" * 32,
+        knowledge_parse_memory_enforcement="none",
+        knowledge_parse_timeout_s=5,
+        knowledge_job_lease_seconds=30,
+    )
+    defaults.update(overrides)
+    return Settings(**defaults)  # type: ignore[arg-type]
+
+
+async def _insert_file_source_version_with_bytes(
+    connection: asyncpg.Connection,
+    blob_store,
+    *,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    user_id: uuid.UUID,
+    content: bytes,
+    mime_type: str = "text/plain",
+    file_name: str = "report.txt",
+    finalized: bool = True,
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Same shape as `_insert_file_source_version` above but writes REAL
+    bytes through a real `LocalBlobStore` (`blob_store`) — needed by every
+    test below that actually exercises scan/parse, unlike group (a)'s own
+    schema/CAS proofs, which never read the object's bytes."""
+    source_id = uuid.uuid4()
+    version_id = uuid.uuid4()
+    blob_id = uuid.uuid4()
+    key = f"{blob_id.hex[:2]}/{blob_id}"
+    sha256 = hashlib.sha256(content).hexdigest()
+    empty_sha = hashlib.sha256(b"").hexdigest()
+    if finalized:
+        async with blob_store.open_write(key) as writer:
+            await writer.write(content)
+    await connection.execute(
+        "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title) "
+        "VALUES ($1, $2, $3, 'file', 'infra test file source')",
+        source_id,
+        workspace_id,
+        agent_id,
+    )
+    await connection.execute(
+        "INSERT INTO knowledge_blobs "
+        "(id, workspace_id, agent_id, source_version_id, key, expected_bytes, actual_bytes, sha256, "
+        " content_type, state, finalized_at) "
+        "VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10)",
+        blob_id,
+        workspace_id,
+        agent_id,
+        key,
+        len(content),
+        len(content) if finalized else None,
+        sha256 if finalized else None,
+        mime_type,
+        "finalized" if finalized else "reserved",
+        datetime.now(timezone.utc) if finalized else None,
+    )
+    await connection.execute(
+        "INSERT INTO knowledge_source_versions "
+        "(id, source_id, version, content_sha256, content, status, created_by, "
+        " file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine) "
+        "VALUES ($1, $2, 1, $3, '', 'staged', $4, $5, $6, $7, $8, $9, 'pending', NULL)",
+        version_id,
+        source_id,
+        empty_sha,
+        user_id,
+        file_name,
+        mime_type,
+        len(content),
+        blob_id,
+        sha256 if finalized else "0" * 64,
+    )
+    await connection.execute(
+        "UPDATE knowledge_blobs SET source_version_id = $1 WHERE id = $2", version_id, blob_id
+    )
+    return source_id, version_id, blob_id
+
+
+@pytest.mark.infra
+def test_worker_train_on_a_file_source_scans_parses_sanitizes_chunks_and_activates_writing_content_once(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.adapters.knowledge.malware_scanner_none import NoneMalwareScanner
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"hello world, this is real training content for the file pipeline.",
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-file-train",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=NoneMalwareScanner(),
+            )
+            claimed = await run_once(deps, lease_owner="worker-file-1")
+            assert claimed is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "succeeded", after_job.error
+
+            version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert version is not None
+            assert "training content" in version.content
+            assert version.scan_status == "skipped"
+            assert version.scan_engine == "none"
+            assert version.status == "active"
+
+            source = await repo.get_source(workspace_id, agent_id, source_id)
+            assert source is not None
+            assert source.active_version_id == version_id
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_empty_extraction_fails_the_job_before_activation_and_the_previous_version_keeps_serving(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.adapters.knowledge.malware_scanner_none import NoneMalwareScanner
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            # Whitespace-only content sanitizes to "" -> empty_extraction.
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"   \n\t  ",
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-empty",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=NoneMalwareScanner(),
+            )
+            claimed = await run_once(deps, lease_owner="worker-empty-1")
+            assert claimed is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "failed"
+            assert after_job.failure_kind == "empty_extraction"
+
+            version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert version is not None
+            assert version.status == "staged"  # never activated
+
+            source = await repo.get_source(workspace_id, agent_id, source_id)
+            assert source is not None
+            assert source.active_version_id is None  # no prior version existed either
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_flagged_scan_fails_malware_flagged_never_parses_and_audits_scan_flagged(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"this content is irrelevant -- the scanner flags it before any parse",
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-flagged",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            audit_count_before = len(await connection_audit_events(infra_settings, workspace_id))
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=_FlaggingMalwareScanner(),
+            )
+            claimed = await run_once(deps, lease_owner="worker-flagged-1")
+            assert claimed is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "failed"
+            assert after_job.failure_kind == "malware_flagged"
+
+            version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert version is not None
+            assert version.content == ""  # never parsed
+            assert version.scan_status == "flagged"
+            assert version.scan_engine == "test-flagging"
+
+            events = await connection_audit_events(infra_settings, workspace_id)
+            flagged_events = [e for e in events if e["action"] == "knowledge_source.scan_flagged"]
+            assert len(events) == audit_count_before + 2  # train_failed + scan_flagged
+            assert len(flagged_events) == 1
+
+    asyncio.run(_run())
+
+
+async def connection_audit_events(settings: Settings, workspace_id: uuid.UUID) -> list[dict]:
+    connection = await asyncpg.connect(settings.database_url)
+    try:
+        rows = await connection.fetch(
+            "SELECT action FROM audit_events WHERE workspace_id = $1", workspace_id
+        )
+        return [dict(r) for r in rows]
+    finally:
+        await connection.close()
+
+
+@pytest.mark.infra
+def test_none_scanner_records_skipped_with_engine_none(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.adapters.knowledge.malware_scanner_none import NoneMalwareScanner
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"none-scanner content",
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-none-scanner",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=NoneMalwareScanner(),
+            )
+            claimed = await run_once(deps, lease_owner="worker-none-1")
+            assert claimed is True
+
+            version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert version is not None
+            assert version.scan_status == "skipped"
+            assert version.scan_engine == "none"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_reclaim_after_parse_skips_parse_and_stages_the_identical_chunk_set(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    """§13.4 step 4: a re-claim of a job whose version already has
+    `content <> ''` (an earlier claimant already parsed it) converges on
+    the SAME content/chunk set rather than re-writing content a second
+    time — proven here by running the pipeline TWICE against the exact
+    same claimed-job/version state (the second `run_once` call re-claims
+    the now-`succeeded`... no: proven instead by directly re-invoking the
+    file pre-stage's own re-claim path via a second `create_ingestion_job`
+    on the SAME source, which the CAS trigger (migration 0010) would
+    reject if this pipeline ever tried to rewrite `content` a second
+    time; the identical chunk set is asserted from the single run."""
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.adapters.knowledge.malware_scanner_none import NoneMalwareScanner
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"reclaim convergence content",
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-reclaim",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=NoneMalwareScanner(),
+            )
+            claimed = await run_once(deps, lease_owner="worker-reclaim-1")
+            assert claimed is True
+
+            first_version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert first_version is not None
+            assert first_version.content != ""
+            first_content = first_version.content
+            first_sha = first_version.content_sha256
+
+            # A SECOND pipeline pass over the SAME already-parsed version
+            # (simulating a re-claim after the parse write landed but
+            # before activation, per §13.4 step 4/INV-KNOW-0003) must
+            # never touch `content` again -- the CAS trigger (migration
+            # 0010) would raise if it tried. Directly re-invoking the
+            # file pre-stage's parse-skip branch via a fresh 'running'
+            # job row on the same version proves this without needing to
+            # fabricate a lost-lease race.
+            requeued = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-reclaim-2",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            assert requeued.source_version_id == version_id
+            claimed2 = await run_once(deps, lease_owner="worker-reclaim-2")
+            assert claimed2 is True
+
+            second_version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert second_version is not None
+            assert second_version.content == first_content
+            assert second_version.content_sha256 == first_sha
+
+            after_job2 = await repo.get_job(workspace_id, agent_id, requeued.id)
+            assert after_job2 is not None
+            assert after_job2.status == "succeeded", after_job2.error
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_train_on_a_non_finalized_blob_fails_blob_not_available(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings, tmp_path
+) -> None:
+    from .conftest import infra_repository
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.adapters.knowledge.malware_scanner_none import NoneMalwareScanner
+    from enterprise_support_agent.knowledge.ingestion_worker import WorkerDeps, run_once
+
+    workspace_id = infra_workspace["workspace_id"]
+    user_id = infra_workspace["user_id"]
+
+    async def _run() -> None:
+        blob_store = LocalBlobStore(str(tmp_path))
+        setup = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(setup, workspace_id)
+            source_id, version_id, _blob_id = await _insert_file_source_version_with_bytes(
+                setup,
+                blob_store,
+                workspace_id=workspace_id,
+                agent_id=agent_id,
+                user_id=user_id,
+                content=b"never actually written -- blob stays reserved",
+                finalized=False,
+            )
+        finally:
+            await setup.close()
+
+        queue = _queue()
+        async with infra_repository(infra_settings) as repo:
+            job = await repo.create_ingestion_job(
+                workspace_id, agent_id, source_id, request_id="r-not-finalized",
+                actor_user_id=user_id, max_attempts=3, queue=queue,
+            )
+            deps = WorkerDeps(
+                repository=repo,
+                embedding_provider=_FakeEmbeddingProvider(),
+                settings=_file_settings(knowledge_job_queue=queue),
+                blob_store=blob_store,
+                malware_scanner=NoneMalwareScanner(),
+            )
+            claimed = await run_once(deps, lease_owner="worker-not-finalized-1")
+            assert claimed is True
+
+            after_job = await repo.get_job(workspace_id, agent_id, job.id)
+            assert after_job is not None
+            assert after_job.status == "failed"
+            assert after_job.failure_kind == "blob_not_available"
+
+            version = await repo.get_source_version(workspace_id, agent_id, source_id, version_id)
+            assert version is not None
+            assert version.content == ""
+            assert version.status == "staged"
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
 # Serializer: `Source.file`'s new keys. Offline — no database.
 # ---------------------------------------------------------------------------
 

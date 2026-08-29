@@ -348,6 +348,56 @@ def test_train_on_a_disabled_source_is_rejected_409() -> None:
     assert resp.json()["code"] == "conflict"
 
 
+def _upload_multipart_body(*, title: str = "Doc") -> bytes:
+    boundary = "fsb1"
+    return (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\n{title}\r\n'
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="report.txt"\r\n'
+        "Content-Type: text/plain\r\n\r\nhello world\r\n"
+        f"--{boundary}--\r\n"
+    ).encode()
+
+
+def test_train_on_a_file_source_is_202_for_editor_403_viewer_404_non_member_401_no_cookie(tmp_path) -> None:
+    """TASK-0012 (§13.1): the file-source 409 TASK-0011 put on this route
+    is withdrawn — a file source now enqueues a `train` job exactly like
+    `text|qa` (§13.4 covers what the job's stages do; see
+    `tests/api/test_knowledge_file_processing.py` for that). Worker
+    execution mode keeps this specific test scoped to the route's auth
+    shape, never asking the Fake repository to stand in for the real
+    scan/parse pipeline."""
+    from enterprise_support_agent.adapters.knowledge.blob_store_local import LocalBlobStore
+    from enterprise_support_agent.api.routes.knowledge import get_blob_store
+
+    settings = Settings(session_secret="a" * 32, knowledge_job_execution="worker")
+    repository = FakeKnowledgeRepository(agents=[DEMO_AGENT], memberships=_memberships())
+    blob_store = LocalBlobStore(str(tmp_path))
+    app = create_app(settings, now=lambda: _NOW)
+    app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
+    app.dependency_overrides[get_blob_store] = lambda: blob_store
+
+    editor = _editor(app)
+    body = _upload_multipart_body()
+    upload_resp = editor.post(
+        f"{_BASE}/sources/upload",
+        content=body,
+        headers={"content-type": "multipart/form-data; boundary=fsb1"},
+    )
+    assert upload_resp.status_code == 201, upload_resp.text
+    source_id = upload_resp.json()["source"]["id"]
+
+    train_resp = editor.post(f"{_BASE}/sources/{source_id}/train")
+    assert train_resp.status_code == 202, train_resp.text
+    assert train_resp.json()["job"]["status"] == "queued"
+
+    assert _viewer(app).post(f"{_BASE}/sources/{source_id}/train").status_code == 403
+    non_member_resp = _non_member(app).post(f"{_BASE}/sources/{source_id}/train")
+    assert non_member_resp.status_code == 404
+
+    no_cookie_resp = TestClient(app).post(f"{_BASE}/sources/{source_id}/train")
+    assert no_cookie_resp.status_code == 401
+
+
 # --- TASK-0010 group (c): execution-mode gating (contracts §11.3/§11.4) ---
 
 

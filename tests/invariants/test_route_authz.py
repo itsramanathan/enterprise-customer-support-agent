@@ -62,8 +62,11 @@ def test_every_workspace_scoped_route_at_head_has_a_membership_dependency() -> N
     # .../sources/upload, GET .../sources/{sid}/versions/{vid}/download,
     # GET .../knowledge/storage, GET .../storage): 25 -> 30 total,
     # 18 -> 23 workspace-scoped.
-    assert len(routes) == 30, f"expected 30 total APIRoutes at HEAD (TASK-0011 c added 5), found {len(routes)}: {[route_id(r) for r in routes]}"
-    assert len(scoped) == 23, f"expected 23 workspace-scoped routes at HEAD (TASK-0011 c added 5), found {len(scoped)}: {[route_id(r) for r in scoped]}"
+    # TASK-0012 (§13.5) added 1 more workspace-scoped route (POST
+    # .../versions/{version_id}/rescan): 30 -> 31 total, 23 -> 24
+    # workspace-scoped.
+    assert len(routes) == 31, f"expected 31 total APIRoutes at HEAD (TASK-0012 added 1), found {len(routes)}: {[route_id(r) for r in routes]}"
+    assert len(scoped) == 24, f"expected 24 workspace-scoped routes at HEAD (TASK-0012 added 1), found {len(scoped)}: {[route_id(r) for r in scoped]}"
 
     assert not violations, (
         "Route(s) with {workspace_id} in their path but no require_membership "

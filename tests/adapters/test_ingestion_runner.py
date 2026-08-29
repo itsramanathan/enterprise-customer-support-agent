@@ -85,6 +85,12 @@ class _FakeSource:
     id: uuid.UUID
     active_version_id: uuid.UUID | None
     active_version: _FakeVersionSummary | None = None
+    # TASK-0012 (§13.1): `run_claimed_job` now branches on
+    # `source.source_type` for the file-source pre-stage — every
+    # construction site in this file is a `text|qa`-shaped fixture, so
+    # `"text"` (never `"file"`) keeps every existing test's pipeline path
+    # unchanged.
+    source_type: str = "text"
 
 
 @dataclass

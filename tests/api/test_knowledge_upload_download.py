@@ -337,8 +337,23 @@ def test_upload_routes_never_call_request_form_or_take_uploadfile() -> None:
         assert return_annotation is not bytes, f"BlobStore.{name} must not return bytes"
 
 
-def test_train_on_a_file_source_is_409_and_creates_no_job(tmp_path) -> None:
-    app, repo, blob_store = _app_and_repo(tmp_path)
+def test_train_on_a_file_source_is_202_and_creates_a_queued_job(tmp_path) -> None:
+    """TASK-0012 (§13.1): the file-source 409 this test used to pin is
+    withdrawn — a file source now enqueues a `train` job exactly like
+    `text|qa` (§13.4 covers what the job's STAGES actually do; the
+    comprehensive editor/viewer/non-member/no-cookie proof for this route
+    lives in `tests/api/test_knowledge_sources.py`). Worker execution
+    mode here keeps this specific test scoped to "the route enqueues" —
+    it never asks the Fake repository to stand in for the real
+    scan/parse pipeline."""
+    worker_settings = Settings(
+        session_secret="a" * 32,
+        knowledge_upload_max_bytes=1000,
+        knowledge_storage_quota_bytes=1000,
+        knowledge_filename_max_chars=50,
+        knowledge_job_execution="worker",
+    )
+    app, repo, blob_store = _app_and_repo(tmp_path, settings=worker_settings)
     body = _multipart_body("b1", fields={"title": "Doc"})
     resp = _post_upload(_editor(app), f"{_BASE}/sources/upload", body=body, boundary="b1")
     assert resp.status_code == 201
@@ -346,8 +361,9 @@ def test_train_on_a_file_source_is_409_and_creates_no_job(tmp_path) -> None:
 
     jobs_before = len(repo._sources[uuid.UUID(source_id)].jobs)
     train_resp = _editor(app).post(f"{_BASE}/sources/{source_id}/train")
-    assert train_resp.status_code == 409, train_resp.text
-    assert len(repo._sources[uuid.UUID(source_id)].jobs) == jobs_before
+    assert train_resp.status_code == 202, train_resp.text
+    assert train_resp.json()["job"]["status"] == "queued"
+    assert len(repo._sources[uuid.UUID(source_id)].jobs) == jobs_before + 1
 
 
 # --- download (§12.5) --------------------------------------------------
@@ -425,6 +441,54 @@ def test_download_of_a_non_finalized_blob_is_409_blob_not_available(tmp_path) ->
         resp = editor.get(url)
         assert resp.status_code == 409, f"state={state}: {resp.text}"
         assert resp.json()["code"] == "blob_not_available"
+
+
+def test_download_of_a_flagged_version_is_409_with_download_refused_audit_and_pending_still_downloads(
+    tmp_path,
+) -> None:
+    """TASK-0012 (§13.6): a `scan_status = 'flagged'` version's bytes are
+    withheld with `409 blob_not_available`, auditing
+    `knowledge_source.download_refused {version_id, reason_kind:
+    malware_flagged}` INSTEAD of `knowledge_source.download`; a
+    `pending` version (never scanned yet, the state every upload leaves
+    behind) downloads exactly as before this task — §12.9's download
+    proofs stay unchanged."""
+    import dataclasses
+
+    app, repo, blob_store = _app_and_repo(tmp_path)
+    editor = _editor(app)
+    source_id, version_id = _upload_and_get_ids(editor, _BASE, file_content=b"flagged content")
+
+    version_uuid = uuid.UUID(version_id)
+    source_uuid = uuid.UUID(source_id)
+    state = repo._sources[source_uuid]
+    state.versions = [
+        dataclasses.replace(v, scan_status="flagged") if v.id == version_uuid else v for v in state.versions
+    ]
+
+    audit_count_before = len(repo.audit_events)
+    url = f"{_BASE}/sources/{source_id}/versions/{version_id}/download"
+    resp = editor.get(url)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["code"] == "blob_not_available"
+
+    refused_events = [e for e in repo.audit_events if e["action"] == "knowledge_source.download_refused"]
+    download_events = [e for e in repo.audit_events if e["action"] == "knowledge_source.download"]
+    assert len(repo.audit_events) == audit_count_before + 1
+    assert len(refused_events) == 1
+    assert len(download_events) == 0
+    details = refused_events[0]["details"]
+    assert isinstance(details, dict)
+    assert details["version_id"] == version_id
+    assert details["reason_kind"] == "malware_flagged"
+
+    # pending (never scanned) downloads exactly as before this task.
+    state.versions = [
+        dataclasses.replace(v, scan_status="pending") if v.id == version_uuid else v for v in state.versions
+    ]
+    pending_resp = editor.get(url)
+    assert pending_resp.status_code == 200, pending_resp.text
+    assert pending_resp.content == b"flagged content"
 
 
 # --- infra: the whole protocol against real Postgres + a real blob store ---

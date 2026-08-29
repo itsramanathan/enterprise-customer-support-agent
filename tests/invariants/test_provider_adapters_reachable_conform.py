@@ -78,6 +78,18 @@ def test_reachable_provider_adapters_are_exactly_the_known_floor() -> None:
         # test_local_blob_writer_conforms_to_blob_writer_signatures below.
         "LocalBlobStore -> BlobStore",
         "_LocalBlobWriter -> BlobWriter",
+        # TASK-0012 (§13.4/§13.5, in-task correction): `routes/knowledge.py`'s
+        # `train_source` handler now calls `malware_scanner_for(settings)`
+        # for a `source_type = 'file'` train job (mirroring the worker's own
+        # WorkerDeps construction) — `malware_scanner_none.py` imports BOTH
+        # adapters (it dispatches between them), so both become reachable
+        # from `create_app()` here, even though only ONE is ever actually
+        # instantiated for a given `Settings.knowledge_malware_scanner`. See
+        # test_none_malware_scanner_conforms_to_malware_scanner_signatures
+        # and test_clamd_malware_scanner_conforms_to_malware_scanner_signatures
+        # below.
+        "NoneMalwareScanner -> MalwareScanner",
+        "ClamdMalwareScanner -> MalwareScanner",
     }, (
         f"reachable provider_adapters set changed: {identifiers}. A new adapter is now "
         "wired into create_app() — extend this invariant's conformance check for it "
@@ -285,6 +297,77 @@ def test_local_blob_store_conforms_to_blob_store_signatures() -> None:
         if returns is not None:
             rendered = ast.unparse(returns)
             assert rendered != "bytes", f"LocalBlobStore.{name} must not return bytes"
+
+
+def test_none_malware_scanner_conforms_to_malware_scanner_signatures() -> None:
+    """TASK-0012: `NoneMalwareScanner` became reachable from `create_app()`
+    via `routes/knowledge.py`'s `train_source` handler, which calls
+    `malware_scanner_for(settings)` for a file-source train job.
+
+    structural-only: a signature-shape AST comparison against a Protocol,
+    no runtime call — same reasoning as
+    test_local_blob_store_conforms_to_blob_store_signatures above. Runtime
+    behavior (`scan` always returning `skipped`) is exercised by
+    `tests/api/test_knowledge_file_processing.py`'s none-scanner proof."""
+    adapter_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "malware_scanner_none.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "malware_scanner.py"
+
+    adapter_tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "NoneMalwareScanner")
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "MalwareScanner")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "MalwareScanner Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"NoneMalwareScanner is missing {name}(...) from MalwareScanner"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"NoneMalwareScanner.{name} has a different parameter count than "
+            f"MalwareScanner.{name} — the name matches but the signature doesn't"
+        )
+
+
+def test_clamd_malware_scanner_conforms_to_malware_scanner_signatures() -> None:
+    """TASK-0012: `ClamdMalwareScanner` became reachable the same way —
+    `malware_scanner_none.py` imports it to dispatch on
+    `Settings.knowledge_malware_scanner`, so it is reachable from
+    `create_app()` even on a deployment that never selects `clamd`.
+
+    structural-only: same reasoning as
+    test_none_malware_scanner_conforms_to_malware_scanner_signatures
+    directly above — a signature-shape AST comparison, no runtime call
+    (running one against a real `clamd` needs the compose `clamd`
+    profile, out of this task's scope fence)."""
+    adapter_path = SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "malware_scanner_clamd.py"
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "malware_scanner.py"
+
+    adapter_tree = ast.parse(adapter_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(n for n in adapter_tree.body if isinstance(n, ast.ClassDef) and n.name == "ClamdMalwareScanner")
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "MalwareScanner")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "MalwareScanner Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, f"ClamdMalwareScanner is missing {name}(...) from MalwareScanner"
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"ClamdMalwareScanner.{name} has a different parameter count than "
+            f"MalwareScanner.{name} — the name matches but the signature doesn't"
+        )
 
 
 def test_local_blob_writer_conforms_to_blob_writer_signatures() -> None:
