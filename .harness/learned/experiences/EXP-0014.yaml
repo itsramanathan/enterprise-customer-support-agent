@@ -12,15 +12,17 @@ scope:
   - .harness/tasks/TASK-0012.risk.yaml
 trigger:
   when:
-  - a design assumes an OS resource limit (setrlimit, cgroups, ulimit) is available on the
-    developer's machine as well as the deployment target, and fails closed when it is not
-  - a "policy" or "pre-check" step in the parent process opens untrusted bytes with a parsing
-    library to decide whether to send them to the sandbox
-  - a test exercises a child-process entry point by calling it in-process (monkeypatch + direct
-    call) when that entry point installs process-wide limits
-  - a spec claim is phrased over an import graph ("the API never imports X") when a guarded
-    dev/test code path already imports X transitively
-  - a ledger YAML is edited by hand after proposal without re-running the round-trip normaliser
+  - a design assumes an OS resource limit (setrlimit, cgroups, ulimit) is available on 
+    the developer's machine as well as the deployment target, and fails closed when it 
+    is not
+  - a "policy" or "pre-check" step in the parent process opens untrusted bytes with a 
+    parsing library to decide whether to send them to the sandbox
+  - a test exercises a child-process entry point by calling it in-process (monkeypatch +
+    direct call) when that entry point installs process-wide limits
+  - a spec claim is phrased over an import graph ("the API never imports X") when a 
+    guarded dev/test code path already imports X transitively
+  - a ledger YAML is edited by hand after proposal without re-running the round-trip 
+    normaliser
 mistake: >
   Five in one task: (1) the dispatch brief asserted "RLIMIT_AS works on macOS" without a
   probe; Darwin/arm64 refuses RLIMIT_AS and RLIMIT_DATA in a fresh process, so the fail-closed
@@ -43,7 +45,8 @@ correct_rule: >
   Probe every boundary assumption before asserting it: spawn a fresh child and try the rlimit
   (parser_sandbox.probe_memory_enforcement) and make platform capability an explicit fail-closed
   policy (KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT=rlimit|none, `none` refused outside dev/test)
-  rather than a brief's claim; parent-side policy inspects bytes and stdlib metadata only —
+  rather than a brief's claim; parent-side policy inspects bytes and stdlib metadata only
+  —
   any library that interprets the format runs in the child, pinned by a static invariant over
   every parser library name; a child entry point that installs process-wide limits is exercised
   only through the real spawn path (test-only MIME seams inside the child, refused by the
@@ -65,9 +68,11 @@ preconditions:
 - development happens on macOS while the worker deploys as a Linux container
 - the parser sandbox is an in-tree child process, not a separate service
 not_applicable_when:
-- the sandbox becomes a separate service or runtime whose limits are enforced outside this process tree
+- the sandbox becomes a separate service or runtime whose limits are enforced outside 
+  this process tree
 expires_when:
-- every boundary above has a mechanical probe or invariant and the brief template requires citing it
+- every boundary above has a mechanical probe or invariant and the brief template 
+  requires citing it
 last_verified_sha: 44f098f
 risk_tags:
 - sandboxing
