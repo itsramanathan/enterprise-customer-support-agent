@@ -292,6 +292,25 @@ commits:
 - a0f2fed
 - aa6b407
 - 6a66314
+# Group (g) — harness bookkeeping + one class fix. `risk verify` refused
+# three proof files whose in-task history carries a removal/weakening event
+# (config-fields test rename; reconciler assertions changed by the explicit-
+# now refactor; the e2e cross-tenant test rewrite): every claim on them is
+# re-proposed on a NEW clean file (tests/api/test_storage_settings_proofs.py,
+# tests/api/test_blob_reconciler_proofs.py, e2e/tests/knowledge-files-proofs.
+# spec.ts + knowledge-files-steps.ts), the old row kept as accepted-risk
+# bookkeeping — the TASK-0010 test_sync_due_cli.py precedent. Verified
+# defect found by the first verify run: the reconciler test swept EVERY
+# workspace with a tmp_path store and marked real dev rows orphaned; fixed
+# at the class (66375e4/3550c10: run_blob_reconcile and the two list
+# methods take a required `workspace_id | None`; production passes None).
+# Fable review 2026-08-29: originals byte-identical (git diff empty);
+# 1293 passed, 95 infra, mypy clean (256 files), e2e 39/39.
+- 99ef8eb
+- f84a705
+- 66375e4
+- 3550c10
+- 2fc1155
 pr:
 learned:
 - EXP-0013
