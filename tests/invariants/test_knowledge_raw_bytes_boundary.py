@@ -58,10 +58,14 @@ SRC_ROOT = REPO_ROOT / "src" / "enterprise_support_agent"
 PORTS_DIR = SRC_ROOT / "ports"
 BLOB_STORE_PATH = PORTS_DIR / "blob_store.py"
 
-# Property 2's pinned allowlist: the only module under src/ permitted to
+# Property 2's pinned allowlist: the only modules under src/ permitted to
 # call `open_read(` at HEAD. A second call site anywhere else must widen
-# this deliberately, not silently pass.
-_OPEN_READ_ALLOWLIST = frozenset({"api/routes/knowledge.py"})
+# this deliberately, not silently pass. TASK-0012 group (c) adds
+# `adapters/knowledge/file_processing.py` as the second and last reader
+# (contracts §13.4 step 2, ADR 0041 decision 6, INV-KNOW-0005's own
+# `expires_when`) -- widened in the SAME group that lands the new call
+# site, per that invariant's own instruction.
+_OPEN_READ_ALLOWLIST = frozenset({"api/routes/knowledge.py", "adapters/knowledge/file_processing.py"})
 
 _INSERT_TABLES = ("knowledge_source_versions", "knowledge_chunks", "audit_events")
 
@@ -194,8 +198,9 @@ def test_open_read_is_called_only_from_the_pinned_allowlist() -> None:
     """structural-only: AST call-site scan over src/, same class as every
     other static invariant here. Contracts §12.1: "No code path reads the
     raw object except the download stream (12.5) and, from TASK-0012, the
-    parse stage" — TASK-0012 has not landed yet, so today's allowlist is
-    exactly the download route."""
+    parse stage" — TASK-0012 group (c) has now landed
+    `adapters/knowledge/file_processing.py` as the second and last
+    reader, so today's allowlist is exactly those two modules."""
     sites = _open_read_call_sites()
     violations = {path: lines for path, lines in sites.items() if path not in _OPEN_READ_ALLOWLIST}
     assert not violations, (

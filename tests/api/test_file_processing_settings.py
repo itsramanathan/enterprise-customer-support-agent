@@ -37,6 +37,9 @@ _DEFAULTS = {
     "knowledge_clamd_host": "clamd",
     "knowledge_clamd_port": 3310,
     "knowledge_clamd_timeout_s": 30,
+    # TASK-0012 group (c) memory enforcement policy (§13.3 memory
+    # enforcement policy, in-task revision 2026-08-29).
+    "knowledge_parse_memory_enforcement": "rlimit",
 }
 
 
@@ -57,6 +60,7 @@ _ENV_VAR_OVERRIDES: dict[str, object] = {
     "knowledge_clamd_host": "clamd-override",
     "knowledge_clamd_port": 9999,
     "knowledge_clamd_timeout_s": 5,
+    "knowledge_parse_memory_enforcement": "none",
 }
 
 
@@ -133,6 +137,42 @@ def test_scanner_none_is_refused_outside_development_and_test_unless_policy_is_s
         knowledge_job_execution="worker",
     )
     assert settings.knowledge_malware_scanner == "clamd"
+
+
+def test_memory_enforcement_must_be_rlimit_or_none() -> None:
+    with pytest.raises(ValueError, match="knowledge_parse_memory_enforcement"):
+        Settings(session_secret="a" * 32, knowledge_parse_memory_enforcement="best-effort")
+
+
+def test_memory_enforcement_none_is_refused_outside_development_and_test_with_no_skip_override() -> None:
+    """Unlike `knowledge_malware_scanner`'s `none`+`unavailable_policy=skip`
+    pairing, there is NO escape hatch here — §13.3 memory enforcement
+    policy: production must always enforce a memory ceiling."""
+    # `knowledge_malware_scanner="clamd"` on every production construction
+    # below so the PRE-EXISTING malware-scanner production refusal never
+    # masks the memory-enforcement refusal this test targets.
+    with pytest.raises(ValueError, match="knowledge_parse_memory_enforcement"):
+        Settings(
+            session_secret="a" * 32,
+            environment=Environment.production,
+            knowledge_malware_scanner="clamd",
+            knowledge_parse_memory_enforcement="none",
+            knowledge_job_execution="worker",
+        )
+    # development/test license "none" (local dev on a host that cannot
+    # install RLIMIT_AS/RLIMIT_DATA).
+    for env in (Environment.development, Environment.test):
+        settings = Settings(session_secret="a" * 32, environment=env, knowledge_parse_memory_enforcement="none")
+        assert settings.knowledge_parse_memory_enforcement == "none"
+    # "rlimit" is accepted in production.
+    settings = Settings(
+        session_secret="a" * 32,
+        environment=Environment.production,
+        knowledge_malware_scanner="clamd",
+        knowledge_parse_memory_enforcement="rlimit",
+        knowledge_job_execution="worker",
+    )
+    assert settings.knowledge_parse_memory_enforcement == "rlimit"
 
 
 def test_parse_timeout_must_be_below_job_lease_and_max_chars_below_max_content_chars() -> None:
