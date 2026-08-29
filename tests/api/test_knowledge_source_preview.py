@@ -32,7 +32,6 @@ _NOW = datetime(2026, 8, 29, tzinfo=timezone.utc)
 
 WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 AGENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
-MISSING_AGENT_ID = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
 
 EDITOR_USER_ID = uuid.UUID("00000000-0000-0000-0000-0000000000e1")
 VIEWER_USER_ID = uuid.UUID("00000000-0000-0000-0000-0000000000e2")
@@ -223,26 +222,49 @@ def test_preview_as_viewer_is_200() -> None:
 
 
 def test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent() -> None:
-    """§5: non-membership is indistinguishable from a nonexistent agent,
-    on every verb including preview."""
+    """§5/§17.1: non-membership is a 404 indistinguishable from a workspace
+    nobody has ever heard of, on every verb including preview.
+
+    The twin here is an unknown *workspace*, not an unknown agent: I2
+    (`tests/invariants/test_route_indistinguishability.py`) fixes the
+    membership gate as the first thing that runs, so a non-member never
+    reaches the agent or the source at all and cannot tell whether either
+    exists. The second assertion is that same property from the source's
+    side — a non-member's answer must not move when the source is real.
+    """
     app, repository = _app_and_repo()
     source_id = repository.seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["v1"], active_index=0
+    )
+    # I2's technique: the SAME url, two repositories — one where the
+    # workspace/agent/source all exist but the caller is not a member, one
+    # where nothing exists at all. Comparing across a differing workspace_id
+    # instead would only prove the envelope echoes the id the caller sent.
+    empty_app = create_app(SETTINGS, now=lambda: _NOW)
+    empty_app.dependency_overrides[get_repository_for_tenancy] = lambda: FakeKnowledgeRepository(
+        agents=[], memberships=[]
     )
 
     non_member = _client_for(app, NON_MEMBER_USER_ID).get(
         _preview_url(source_id), params={"which": "active"}
     )
-    missing_agent = _client_for(app, EDITOR_USER_ID).get(
-        _preview_url(source_id, agent_id=MISSING_AGENT_ID), params={"which": "active"}
+    unknown_ws = _client_for(empty_app, NON_MEMBER_USER_ID).get(
+        _preview_url(source_id), params={"which": "active"}
+    )
+    non_member_missing_source = _client_for(app, NON_MEMBER_USER_ID).get(
+        _preview_url(uuid.uuid4()), params={"which": "active"}
     )
 
     assert non_member.status_code == 404, non_member.text
-    assert missing_agent.status_code == 404, missing_agent.text
+    assert unknown_ws.status_code == 404, unknown_ws.text
+    assert non_member_missing_source.status_code == 404
+
     # request_id differs per request by design; everything else must match.
-    assert {k: v for k, v in non_member.json().items() if k != "request_id"} == {
-        k: v for k, v in missing_agent.json().items() if k != "request_id"
-    }
+    def _envelope(resp: object) -> dict[str, object]:
+        return {k: v for k, v in resp.json().items() if k != "request_id"}  # type: ignore[attr-defined]
+
+    assert _envelope(non_member) == _envelope(unknown_ws)
+    assert _envelope(non_member) == _envelope(non_member_missing_source)
 
 
 def test_preview_without_a_cookie_is_401() -> None:
