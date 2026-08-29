@@ -1,0 +1,85 @@
+id: EXP-0018
+scope:
+  repo: enterprise-customer-support-agent
+  area: address-literal-recognition-must-be-total-before-any-name-resolution
+  files:
+  - src/enterprise_support_agent/knowledge/url/address_policy.py
+  - tests/adapters/test_url_address_policy.py
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+trigger:
+  when:
+  - a host string is classified as "IP literal" or "hostname" and the literal branch is
+    written as a shape/regex test (a dotted-quad pattern, an "is it canonical?" check)
+  - a parse of a host raises ValueError and the handler's recovery is `return None`,
+    "treat as a name", or "fall through to DNS"
+  - a policy decides what a value IS by asking whether it is in the CANONICAL form of
+    that kind, rather than whether it is of that kind at all
+  - anything downstream of the classifier hands the string to getaddrinfo, inet_aton,
+    gethostbyname or a resolver library
+  - a bypass report names a non-canonical numeric spelling — leading zeros, 0x, a bare
+    0x, a short 3-part or 2-part form, a decimal integer address, a ::ffff:-mapped form
+mistake: >
+  address_policy classified hosts with `_DOTTED_QUAD`, a SHAPE test, so `010.0.0.1`
+  matched the pattern, `ipaddress` then rejected it as non-canonical, and the ValueError
+  branch did `return None` — "not a canonical literal" was silently read as "therefore a
+  hostname", handing the string to DNS. glibc's `inet_aton` reads `010.0.0.1` as OCTAL
+  8.0.0.1, so an attacker could spell a forbidden address in a base the policy never
+  examined and reach it through the name path the policy does not guard. The same escape
+  reopened one commit later for a different spelling: a bare `0x` part (`0x.0.0.1`, `0X.
+  0X.0X.0X`) fell out of the recogniser and was resolved rather than refused.
+root_cause: >
+  The classifier conflated RECOGNITION with CANONICALITY. Canonicality is a property of
+  ONE spelling; recognition must cover EVERY spelling the downstream resolver accepts —
+  and which spellings resolve is a property of the C library linked at runtime, not of
+  the policy. Whenever a partial recogniser's failure path falls through to the resolver,
+  the fallthrough IS the bypass: each un-recognised numeric form is a free pass, and
+  patching the one form in the bug report leaves the class open, which is exactly what
+  happened between 436b5ea and 715c489.
+correct_rule: >
+  Recognise, THEN refuse — never "not canonical ⇒ hostname". Make the literal recogniser
+  TOTAL over the numeric-looking space FIRST: if every dot-separated part is a number in
+  any base (decimal, octal with leading zero, hex with or without digits after 0x), the
+  host is an address literal and is classified as one; only INSIDE that branch is
+  canonical dotted-quad decided, and a numeric-looking host that is not a canonical
+  address is refused (`ambiguous_literal`), never resolved. Make the recogniser
+  deliberately WIDER than any single libc — refusing a spelling that would not have
+  resolved here costs nothing; missing one that does is the vulnerability. A
+  numeric-looking host must have no path that returns "None"/"name".
+required_check: >
+  tests/adapters/test_url_address_policy.py stays green — it pins the ambiguous-spelling
+  table (leading-zero octal, 0x with and without digits, short forms, decimal-integer
+  and ::ffff:-mapped forms) to `ambiguous_literal`/refusal rather than to resolution, so
+  a recogniser narrowed back to a shape test fails there instead of at a resolver; keep
+  it paired with tests/api/test_safe_http_fetcher.py, which proves the refusal happens
+  before any socket is opened.
+example_fix: "436b5ea — recognition precedes canonicality: any all-numeric-parts host is
+  classified as a literal and only then checked for canonical dotted-quad, so a
+  numeric-looking host can no longer return None; 715c489 — _V4_PART's hex alternative
+  allows an empty digit tail (0[xX][0-9a-fA-F]*) so a bare 0x is a literal, not a name
+  — TASK-0014, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- host classification and name resolution are separate steps, and the resolver is the
+  platform's (getaddrinfo/inet_aton), whose numeric parsing is broader than ipaddress's
+- the policy's guarantee is "no forbidden address is ever connected to", so a resolved
+  name reaching a forbidden address is the failure being prevented
+not_applicable_when:
+- the string is not going to a resolver at all (display, logging, storage) — there
+  ambiguous spellings are a cosmetic issue, not a bypass
+- the runtime resolver is proven to accept exactly the canonical form (a pure-Python
+  resolver the repo owns), which removes the divergence this rule guards
+expires_when:
+- the resolver seam refuses every non-canonical numeric host itself, making the
+  classifier's totality redundant
+- address classification moves to a library whose recognition set is contractually a
+  superset of the platform resolver's
+last_verified_sha: 1d10074
+risk_tags:
+- untrusted-content
+- fast-path
+- config-resolution
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

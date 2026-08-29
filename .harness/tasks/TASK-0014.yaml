@@ -373,7 +373,11 @@ commits:
 - 21c9ed19ccc0aeb9cadb34ef5e64d8d9cee50a81
 - d1bcdd3901f683bc37cd611a6963e7790ac73525
 pr:
-learned: []
+learned:
+- EXP-0018
+- EXP-0019
+- EXP-0020
+- EXP-0021
 reconciliation:
   predicted_files:
   - docs/specs/phase2-contracts.md

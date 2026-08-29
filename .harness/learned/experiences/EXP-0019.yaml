@@ -1,0 +1,86 @@
+id: EXP-0019
+scope:
+  repo: enterprise-customer-support-agent
+  area: response-size-and-time-caps-must-bound-reads-not-results
+  files:
+  - src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+  - tests/api/test_safe_http_fetcher.py
+  - src/enterprise_support_agent/api/config.py
+trigger:
+  when:
+  - a byte cap is enforced by measuring what has been ACCUMULATED (len(body) > MAX) after
+    a read returns, rather than by sizing the read itself
+  - a length, count or size the REMOTE side declares (Content-Length, a chunk-size line,
+    a decompressed-size field, a JSON "count") is used to size a buffer or a read
+  - a timeout is per-operation (per read, per chunk, per iteration) and the loop can
+    perform an unbounded number of those operations
+  - a streaming decoder (chunked transfer, gzip, multipart) sits between the socket and
+    the place the cap is checked
+  - a cap is described as protecting memory, and the proof is a test that asserts on the
+    RETURNED body's length
+mistake: >
+  The fetcher capped the body by checking the accumulated buffer against
+  KNOWLEDGE_CRAWL_MAX_BODY_BYTES after each read. Under `Transfer-Encoding: chunked` the
+  chunk-size line is attacker-declared, and the decoder read a whole declared chunk into
+  memory BEFORE the accumulated total was compared — so a single chunk header far larger
+  than the cap allocated and buffered past it, and the cap only reported the overrun
+  after the memory had already been taken. Independently, the read timeout was armed
+  PER READ, so a peer dribbling one byte per interval re-armed it indefinitely: every
+  individual read was inside its timeout and the whole fetch had no bound at all.
+root_cause: >
+  Both are the same error at two axes: the limit was placed on the RESULT (how much has
+  been collected, how long one read took) instead of on the ACT (how much this read may
+  request, how long the entire response may take). A cap on the result is evaluated only
+  after the resource has been consumed, and any quantity the remote side declares is an
+  input to an attacker-chosen allocation unless it is clamped against what is still
+  allowed locally. A per-operation deadline is not a deadline; it is a liveness check
+  that a slow-drip peer satisfies forever.
+correct_rule: >
+  Bound the read, not the result. Every read requests `min(declared_or_preferred,
+  remaining_allowance)` where remaining_allowance is the local cap minus what is already
+  held — a remote-declared length may only ever SHRINK a read, never size one — and the
+  refusal fires when the allowance reaches zero with bytes still pending, before the
+  next read is issued. Arm ONE deadline for the WHOLE response at the moment the request
+  goes out and re-derive each socket timeout from the time remaining against it, so no
+  operation can re-arm the budget. Enforce both at the layer that touches the socket, so
+  no decoder (chunked, gzip, multipart) sits between the cap and the allocation. Every
+  such limit is env-backed and fails closed rather than clamping.
+required_check: >
+  tests/api/test_safe_http_fetcher.py stays green — it drives the fetcher against a
+  chunked response whose declared chunk size exceeds the cap and asserts the refusal
+  happens without buffering the declared chunk, and against a slow-drip peer that would
+  pass any per-read timeout, asserting the whole-response deadline fires; both run
+  offline through the injected resolver/connector seams, so they hold in CI with no
+  network.
+example_fix: "2ebd3b5 — chunk reads bounded by the remaining allowance, one whole-response
+  deadline replacing the re-arming per-read timeout, urllib.request added to the egress
+  detector, and the contact setting checked eagerly at fetcher construction — TASK-0014,
+  2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- the fetcher owns its own socket reads (this repo's SafeHttpFetcher does, by design —
+  see EXP-0018's kernel), rather than delegating to a client library that enforces its
+  own caps
+- 'the peer is untrusted: a tenant names the URL, so every declared length and every read
+  cadence is attacker-controlled'
+not_applicable_when:
+- the response comes from a trusted internal peer whose declared lengths are as
+  trustworthy as local state
+- the transport layer already clamps both (an HTTP client contractually enforcing a
+  total deadline and a hard body cap below the decoder) — then re-enforcing above it is
+  redundant, though never harmful
+expires_when:
+- the fetcher delegates transport to a library that enforces total-deadline and
+  bounded-read semantics as a contract, with a proof pinning that contract
+- an invariant mechanically rejects reads sized by a remote-declared length anywhere
+  under src/
+last_verified_sha: 1d10074
+risk_tags:
+- untrusted-content
+- time
+- sandboxing
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE
