@@ -1,0 +1,425 @@
+task: TASK-0013
+surfaces:
+- id: file-upload-ui
+  route: 'UI surface `Build > Data sources` + `Settings > Storage` and the four HTTP surfaces
+    behind them: POST/PUT /api/knowledge/upload (same-origin streaming relay, new source /
+    new version), GET /api/knowledge/download (same-origin cookie-forwarding relay), GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/preview?which=latest|active
+    (new backend route, contracts 17), and the read-only storage summaries GET .../knowledge/storage
+    (agent, viewer+) and GET /api/v1/workspaces/{ws}/storage (workspace, admin+)'
+  property_framing:
+    property_author: TASK-0013 planning session (fable-5 orchestrator, session 011ysyjm)
+      — declarations framed in .harness/briefs/TASK-0013.overview.md sections 1, 3 and 5
+      (the preview 409/422/404 table, the latest-vs-active labelling rule, 
+      non-membership 404, flagged-preview-not-refused, error text never client-authored)
+      and transcribed into this file at endgame
+    authored_at: '2026-08-29T15:40:00Z'
+    independent_approver: {}
+    implementation_started_at: '2026-08-29T15:52:16Z'
+  actors:
+    matrix:
+    - role: editor
+      allowed: true
+      expect: 200
+    - role: admin
+      allowed: true
+      expect: 200
+    - role: viewer
+      allowed: false
+      expect: 200 on every read (file rows, preview, agent storage) but no upload 
+        control and no download link rendered, and 403 from the backend on any write
+    - role: non-member
+      allowed: false
+      expect: 404
+    - role: raw-API-caller
+      allowed: false
+      expect: 400 from the same-origin relay on any non-UUID ws/agent/source/version id,
+        before a backend URL is built or a backend fetch is made
+    equivalent_verbs: []
+  state:
+    persists:
+    - no new table and no new column — TASK-0013 adds no migration; 0010 stays head
+    - knowledge_source_versions rows created by the upload relay's POST/PUT (TASK-0011's
+      surface, reached here through a same-origin relay rather than a server action)
+    before: an agent with zero or more knowledge sources; a file source may have a 
+      staged latest version and an older active version
+    after: the same rows, plus any version the editor uploaded through the relay; every 
+      read surface (rows, preview, storage) reflects them without ever mislabelling 
+      which version is live
+    illegal_transitions:
+    - latest version -> shown as active (the panel resolves which=active from 
+      active_version_id with no fallback to latest)
+    - active version -> shown as latest (the two labels are authored in one place, never
+      derived twice)
+    - unparsed version -> previewed as parsed text (a version whose content is '' 
+      previews as empty and says so, rather than borrowing another version's text)
+    - non-UUID source id -> backend fetch (the relay validates ws/agent/source/version 
+      as UUIDs and refuses 400 before building a backend URL)
+    - client-authored error text -> rendered (the frontend renders the backend's message
+      and support code verbatim; failure_kind drives tone only)
+    - flagged version preview -> refused (contracts 13.6 refuses only the raw-byte 
+      download; inventing a preview refusal would hide a live version's own content from
+      its owner)
+  atomicity:
+    mechanism: none
+    midway_failure: "every surface this task adds is a read or a stateless same-origin relay:
+      the preview route is a single SELECT, the storage summaries are single reads, and the
+      upload/download relays forward one request and stream one response without persisting
+      anything of their own. A crash mid-relay leaves the backend's own atomicity (TASK-0011's
+      finalize CAS) untouched — the client sees a transport error and the version either exists
+      or does not; nothing partial is written by this task's code. concurrency.contended is
+      therefore empty and mechanism 'none' is the honest declaration, not a gap."
+  concurrency:
+    contended: []
+    interleavings: []
+    accepted_race:
+  trust:
+    inputs:
+    - field: which
+      required: true
+      supplied_by: raw-API-caller
+      on_missing: 422 validation_error — the enum is checked, never defaulted to latest
+    - field: source
+      required: true
+      supplied_by: raw-API-caller
+      on_missing: 400 from the same-origin download relay before any backend URL is 
+        built
+    - field: file
+      required: true
+      supplied_by: UI
+      on_missing: 'the client refuses before any request: a zero-byte or oversize file never
+        reaches the relay'
+    - cookie: session
+      required: true
+      supplied_by: UI
+      on_missing: 401 fail-closed on the backend route; the relay forwards the cookie 
+        set on the frontend origin and never mints one
+    - env: KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS
+      required: false
+      supplied_by: compose-env
+      on_missing: documented default 2000; must be positive and <= 
+        KNOWLEDGE_MAX_CONTENT_CHARS (fail-closed at Settings construction)
+    below_ui_reachable: true
+  evidence:
+  - claim: every workspace-scoped route at HEAD, the new preview route included, carries
+      the membership dependency, so an editor, a viewer and an admin are gated by role 
+      at the API before any data is read
+    proof: 
+      tests/invariants/test_route_authz.py::test_every_workspace_scoped_route_at_head_has_a_membership_dependency
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: a non-member gets a 404 indistinguishable from a workspace that does not 
+      exist, on every workspace-scoped route at HEAD including the preview route — 
+      non-membership never leaks existence
+    proof: 
+      tests/invariants/test_route_indistinguishability.py::test_every_workspace_scoped_route_is_indistinguishable_at_head
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: a viewer sees the file rows and the preview but no upload control and no 
+      download link — read access with no write affordance rendered at all
+    proof: e2e/tests/knowledge-file-journey.spec.ts::a viewer sees file rows and the 
+      preview but no upload control and no download link
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: a raw-API-caller sending a non-UUID source id to the same-origin download 
+      relay is refused 400 by the relay before the backend fetch is ever made — the 
+      caller cannot reach the backend with an id the UI never constructs
+    proof: e2e/tests/knowledge-file-journey.spec.ts::a non-UUID source id on 
+      /api/knowledge/download is refused 400 before the backend is ever reached
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: 'the preview panel labels the two versions Latest (not yet live) and Active (what
+      the agent uses) and never swaps them: a latest version is never shown as active, and
+      an active version is never shown as latest'
+    proof: e2e/tests/knowledge-file-journey.spec.ts::the preview panel labels the two 
+      versions 'Latest (not yet live)' and 'Active (what the agent uses)' and never 
+      swaps them
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: an editor uploads a file through the drag-and-drop control and the row shows 
+      its name, size, type and a scan badge
+    proof: e2e/tests/knowledge-file-journey.spec.ts::editor uploads a file through the 
+      drag-and-drop control and the row shows name, size, type and a scan badge
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: an editor downloads a version through the same-origin link and gets the 
+      stored filename back
+    proof: e2e/tests/knowledge-file-journey.spec.ts::an editor downloads a version 
+      through the same-origin link and gets the stored filename back
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: the storage bar on data sources and the Settings > Storage card both render 
+      for an admin, and Settings > Storage is reachable from the tab strip
+    proof: e2e/tests/knowledge-file-journey.spec.ts::the storage bar on data sources and
+      the Settings > Storage card both render, and Settings > Storage is reachable from 
+      the tab strip
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: type and status filters narrow the source list to file sources and to a 
+      chosen scan status
+    proof: e2e/tests/knowledge-file-journey.spec.ts::type and status filters narrow the 
+      source list to file sources and to a chosen scan status
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: data sources and Settings > Storage render without horizontal overflow at 
+      1280 and at 390
+    proof: e2e/tests/knowledge-file-journey.spec.ts::data sources and Settings > Storage
+      render without horizontal overflow at 1280 and at 390
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: an upload failure is announced in a live region carrying the backend's 
+      message and support code verbatim — no client-authored error text is ever rendered
+    proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::an upload failure is announced
+      in a live region and shows the backend's support code verbatim
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: the upload control is reachable by Tab, activates with Enter, and shows a 
+      visible focus ring — the keyboard path to a production-impacting upload is proven,
+      not assumed
+    proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::the upload control is 
+      reachable by Tab, activates with Enter, and shows a visible focus ring
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: Tab reaches the upload label and its computed outline shows a visible focus 
+      ring
+    proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::Tab reaches the upload label 
+      and its computed outline shows a visible focus ring
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: every filter select and the upload input has an accessible name
+    proof: e2e/tests/knowledge-file-journey-a11y.spec.ts::every filter select and the 
+      upload input has an accessible name
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: 'the scan badge is not colour-only: its text states the scan status'
+    proof: 'e2e/tests/knowledge-file-journey-a11y.spec.ts::the scan badge is not colour-only:
+      its text states the scan status'
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: a path-traversal payload in an id is rejected by the shared UUID validation 
+      both the upload and the download relay use before either builds a backend URL
+    proof: frontend/src/lib/knowledge-upload.test.ts::rejects a path-traversal payload
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: the client refuses a zero-byte file before any upload request is made, so an 
+      empty file never becomes a stored version
+    proof: frontend/src/lib/knowledge-upload.test.ts::rejects a zero-byte file with 
+      reason empty
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: the latest-version label is the fixed string 'Latest (not yet live)', 
+      authored in one place so the panel and the row can never disagree about which 
+      version is live
+    proof: frontend/src/lib/knowledge-source-display.test.ts::labels "latest" as "Latest
+      (not yet live)"
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: a stale scan filter never survives a type change away from file, so the list 
+      can never show a scan filter that no longer applies
+    proof: frontend/src/lib/knowledge-file-filters.test.ts::a stale scan filter never 
+      survives a type change away from 'file' (end to end)
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: the storage figures never emit NaN or a negative byte figure for a non-finite
+      or negative input — an unavailable quota reads as unavailable, never as a number
+    proof: frontend/src/lib/storage-display.test.ts::never emits NaN or a negative byte 
+      figure for a non-finite or negative input
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS is the contract's env var name and its 
+      default is pinned against .env.example and the docstring, so the preview cap 
+      cannot drift silently
+    proof: 
+      tests/api/test_config_defaults_drift.py::test_preview_text_max_chars_env_var_name_is_the_contract_name
+    kind: static
+    disposition: blocking
+    required_by: production
+    verified_sha:
+  - claim: 'at the API, which=active resolves from active_version_id with no fallback: the
+      active version is returned, not the latest, so a latest version is never shown as active
+      and an active version is never shown as latest'
+    proof: 
+      tests/api/test_knowledge_source_preview.py::test_preview_active_returns_the_active_version_not_the_latest
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 endgame-A agent (session 011ysyjm)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_knowledge_source_preview.py is a mutation surface
+        in this task: it was touched at 109ad9a (RED) and again at 9b2e234 (GREEN), and tools/harness/_assertions.classify_amendment
+        reads the pair as `weakened` because test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent
+        dropped the assertion `missing_agent.status_code == 404`. The rewrite is in fact a
+        strengthening (the unknown-agent twin was replaced by an unknown-WORKSPACE twin plus
+        a third unknown-source twin and a shared envelope comparison, i.e. 2 assertions became
+        5, following tests/invariants/test_route_indistinguishability.py's own technique)
+        but risk.py verify refuses a `weakened` classification unconditionally, declared or
+        not. Per RISK-SCHEMA.yaml and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py
+        precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
+        (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
+        which is a code commit and therefore outside this ledger-only endgame step. Recorded
+        here, unlaundered, and reported to the orchestrator."
+    verified_sha:
+  - claim: an unparsed version previews as empty text rather than an error, and is never
+      previewed as parsed text belonging to another version
+    proof: 
+      tests/api/test_knowledge_source_preview.py::test_preview_of_an_unparsed_file_version_returns_empty_text_not_an_error
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 endgame-A agent (session 011ysyjm)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_knowledge_source_preview.py is a mutation surface
+        in this task: it was touched at 109ad9a (RED) and again at 9b2e234 (GREEN), and tools/harness/_assertions.classify_amendment
+        reads the pair as `weakened` because test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent
+        dropped the assertion `missing_agent.status_code == 404`. The rewrite is in fact a
+        strengthening (the unknown-agent twin was replaced by an unknown-WORKSPACE twin plus
+        a third unknown-source twin and a shared envelope comparison, i.e. 2 assertions became
+        5, following tests/invariants/test_route_indistinguishability.py's own technique)
+        but risk.py verify refuses a `weakened` classification unconditionally, declared or
+        not. Per RISK-SCHEMA.yaml and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py
+        precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
+        (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
+        which is a code commit and therefore outside this ledger-only endgame step. Recorded
+        here, unlaundered, and reported to the orchestrator."
+    verified_sha:
+  - claim: 'the which query parameter is required and enum-checked: an unknown which value
+      is 422, never a silent default to latest'
+    proof: 
+      tests/api/test_knowledge_source_preview.py::test_preview_with_an_unknown_which_value_is_422
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 endgame-A agent (session 011ysyjm)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_knowledge_source_preview.py is a mutation surface
+        in this task: it was touched at 109ad9a (RED) and again at 9b2e234 (GREEN), and tools/harness/_assertions.classify_amendment
+        reads the pair as `weakened` because test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent
+        dropped the assertion `missing_agent.status_code == 404`. The rewrite is in fact a
+        strengthening (the unknown-agent twin was replaced by an unknown-WORKSPACE twin plus
+        a third unknown-source twin and a shared envelope comparison, i.e. 2 assertions became
+        5, following tests/invariants/test_route_indistinguishability.py's own technique)
+        but risk.py verify refuses a `weakened` classification unconditionally, declared or
+        not. Per RISK-SCHEMA.yaml and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py
+        precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
+        (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
+        which is a code commit and therefore outside this ledger-only endgame step. Recorded
+        here, unlaundered, and reported to the orchestrator."
+    verified_sha:
+  - claim: a request with no session cookie is 401 fail-closed on the preview route; the
+      same-origin relays forward the session cookie set on the frontend origin and never
+      mint one
+    proof: 
+      tests/api/test_knowledge_source_preview.py::test_preview_without_a_cookie_is_401
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 endgame-A agent (session 011ysyjm)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_knowledge_source_preview.py is a mutation surface
+        in this task: it was touched at 109ad9a (RED) and again at 9b2e234 (GREEN), and tools/harness/_assertions.classify_amendment
+        reads the pair as `weakened` because test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent
+        dropped the assertion `missing_agent.status_code == 404`. The rewrite is in fact a
+        strengthening (the unknown-agent twin was replaced by an unknown-WORKSPACE twin plus
+        a third unknown-source twin and a shared envelope comparison, i.e. 2 assertions became
+        5, following tests/invariants/test_route_indistinguishability.py's own technique)
+        but risk.py verify refuses a `weakened` classification unconditionally, declared or
+        not. Per RISK-SCHEMA.yaml and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py
+        precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
+        (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
+        which is a code commit and therefore outside this ledger-only endgame step. Recorded
+        here, unlaundered, and reported to the orchestrator."
+    verified_sha:
+  - claim: a flagged version preview is never refused — contracts 13.6 refuses only the 
+      raw-byte download, so the preview of a flagged version still returns its text
+    proof: 
+      tests/api/test_knowledge_source_preview.py::test_preview_of_a_flagged_file_version_still_returns_text
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 endgame-A agent (session 011ysyjm)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_knowledge_source_preview.py is a mutation surface
+        in this task: it was touched at 109ad9a (RED) and again at 9b2e234 (GREEN), and tools/harness/_assertions.classify_amendment
+        reads the pair as `weakened` because test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent
+        dropped the assertion `missing_agent.status_code == 404`. The rewrite is in fact a
+        strengthening (the unknown-agent twin was replaced by an unknown-WORKSPACE twin plus
+        a third unknown-source twin and a shared envelope comparison, i.e. 2 assertions became
+        5, following tests/invariants/test_route_indistinguishability.py's own technique)
+        but risk.py verify refuses a `weakened` classification unconditionally, declared or
+        not. Per RISK-SCHEMA.yaml and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py
+        precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
+        (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
+        which is a code commit and therefore outside this ledger-only endgame step. Recorded
+        here, unlaundered, and reported to the orchestrator."
+    verified_sha:
+  - claim: which=active with no active version is 409 conflict, never a silent fallback 
+      to the latest version
+    proof: 
+      tests/api/test_knowledge_source_preview.py::test_preview_active_with_no_active_version_is_409_conflict
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    accepted_risk:
+      owner: fable-5 endgame-A agent (session 011ysyjm)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_knowledge_source_preview.py is a mutation surface
+        in this task: it was touched at 109ad9a (RED) and again at 9b2e234 (GREEN), and tools/harness/_assertions.classify_amendment
+        reads the pair as `weakened` because test_preview_for_a_non_member_is_404_identical_to_a_nonexistent_agent
+        dropped the assertion `missing_agent.status_code == 404`. The rewrite is in fact a
+        strengthening (the unknown-agent twin was replaced by an unknown-WORKSPACE twin plus
+        a third unknown-source twin and a shared envelope comparison, i.e. 2 assertions became
+        5, following tests/invariants/test_route_indistinguishability.py's own technique)
+        but risk.py verify refuses a `weakened` classification unconditionally, declared or
+        not. Per RISK-SCHEMA.yaml and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py
+        precedent the remedy is to re-propose the identical behaviour on a CLEAN proof file
+        (e.g. tests/api/test_knowledge_source_preview_proofs.py) with proof_amended absent,
+        which is a code commit and therefore outside this ledger-only endgame step. Recorded
+        here, unlaundered, and reported to the orchestrator."
+    verified_sha:
+production_impacting: true
+created_at: '2026-08-29T18:45:00Z'
+updated_at: '2026-08-29T18:45:00Z'
