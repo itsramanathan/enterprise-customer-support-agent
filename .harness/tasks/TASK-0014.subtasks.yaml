@@ -175,6 +175,8 @@ subtasks:
   - 83e3bfd
   - 49b9314
   - 27fe34e
+  - aa3cfde
+  - 21c9ed1
   proof:
   - tests/api/test_robots_and_sitemap.py::test_robots_is_fetched_with_the_fixed_user_agent
   - tests/api/test_robots_and_sitemap.py::test_robots_is_cached_once_per_host_per_sync
@@ -182,8 +184,12 @@ subtasks:
   - tests/api/test_robots_and_sitemap.py::test_sitemap_index_recursion_stops_at_depth_two
   - tests/api/test_robots_and_sitemap.py::test_gzip_sitemap_over_the_decompression_cap_is_refused
   - tests/api/test_robots_and_sitemap.py::test_cross_domain_sitemap_entries_are_dropped
+  - tests/api/test_robots_and_sitemap.py::test_sitemap_fetch_count_is_bounded_by_a_budget
+  - tests/api/test_robots_and_sitemap.py::test_truncated_sitemap_body_is_a_problem_not_a_parse_failure
+  - tests/api/test_robots_and_sitemap.py::test_empty_loc_is_recorded_as_a_problem
+  - tests/api/test_robots_and_sitemap.py::test_every_sitemap_problem_kind_is_exercised
   blocking_reason:
-  updated_at: '2026-08-29T21:00:00+00:00'
+  updated_at: '2026-08-29T21:30:00+00:00'
   summary_plain: "Done: robots.txt cache + sitemap collector, both reaching the network only
     through the .4 fetcher. All 6 proof nodes green; tests/api tests/adapters tests/invariants
     green (921 passed, 1 pre-existing skip unrelated to this subtask); mypy clean. DECISION
@@ -210,7 +216,27 @@ subtasks:
     in this subtask (robots.py, sitemap.py, test_robots_and_sitemap.py) are offline/pure and
     untouched by that failure set -- recorded here as observed once per team-lead's request;
     exact pytest output was not captured at the time (only pass/fail counts and the failing
-    test-id list were retained) since it did not recur on rerun."
+    test-id list were retained) since it did not recur on rerun. REVIEW FIXES (team-lead,
+    2026-08-29, RED aa3cfde / GREEN 21c9ed1): (1) sitemap.py's fetch COUNT was unbounded (an
+    index with 500 children was 500 fetches) -- added max_fetches (constructor/function arg,
+    default 50, not a new Settings field since api/config.py isn't owned here) and a shared
+    fetch_count counter; the seed's own fetch stays unconditional (the one URL the caller
+    named), child fetches are gated, one FETCH_BUDGET_EXCEEDED problem is recorded and the
+    loop stops rather than spamming one per remaining sibling. (2) the UA proof was circular
+    (asserted the fake's own constructor value against itself) -- replaced with a real proof:
+    RobotsCache driven by the actual safe_http_fetcher_for(settings) product against an injected
+    Resolver/Connector (test_safe_http_fetcher.py's pattern) and a local 127.0.0.1 origin,
+    asserting the literal 'User-Agent: ...' bytes the server received. (3) added test_every_sitemap_problem_kind_is_exercised
+    (set-equality against SITEMAP_PROBLEM_KINDS, now 9 kinds after this batch) -- deliberately
+    self-contained per-test rather than aggregated across the module (avoids order-coupling
+    other invariants in this repo avoid); added a tracemalloc peak<256KB assertion to the
+    gzip cap test (10MB expansion refused). (4) response.truncated is now checked explicitly
+    -> TRUNCATED_BODY problem, before any gzip/XML handling; an empty <loc> now records an
+    EMPTY_LOC problem instead of being silently dropped; _domain_admitted/_host_of were duplicated
+    in both modules -- robots.py keeps the one canonical copy, sitemap.py imports from it.
+    Re-verified: target tests + invariants green, full tests/api tests/adapters tests/invariants
+    = 925 passed (921 + 4 new), 1 pre-existing unrelated skip, stable across 2 consecutive
+    full-suite reruns; mypy src tools/harness tools/controlplane tests clean."
 - id: '0014.6'
   title: 'Endgame: retrieve, gates, review, reconcile'
   owned_paths:
