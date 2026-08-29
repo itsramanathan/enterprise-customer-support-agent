@@ -247,6 +247,33 @@ commits:
 - 7ce34e6
 - f9b1760
 - 38e24b6
+# Group (d) — reconcile index scoped (kind, queue) (§12.1 dated revision;
+# 0009 edited in place downgrade→edit→upgrade, MANIFEST re-pinned, 0008
+# precedent), discovery counts refreshed (no present flips; status_enums
+# still absent), invariant proof files: new raw-bytes boundary (INV-KNOW-
+# 0005), PII boundary extended (file_name via normalise_filename), enqueue-
+# only edges + compose reconciler (INV-KNOW-0004), lease-guarded set +
+# reconciler state re-check (INV-KNOW-0003), persistent entities pinned.
+# Fable review 2026-08-29: index verified in pg_indexes; RED aabf864 is
+# index-state-dependent (proven by the implementer against the kind-only
+# index before the in-place edit; not re-downgraded for review — the DB
+# now carries the new index and the diff is unambiguous); 25d24fc is a
+# single RED+GREEN commit for a NEW proof file whose property already held
+# — its red state is the in-file negative fixtures, the shape every prior
+# invariant file uses; accepted and recorded. Implementer deleted 470
+# terminal blob_reconcile job rows and 2 leaked file-source fixtures from
+# the shared dev DB to let the downgrade run — dev test artefacts only.
+# Final at 2e39ef4: 1263 passed, 84 infra (x2), mypy clean (254 files).
+- aabf864
+- b6cf562
+- c5579c8
+- 25d24fc
+- ca5ad1d
+- ea69b41
+- e802f3a
+- d96585d
+- 092ce3e
+- 2e39ef4
 pr:
 learned: []
 created_at: "2026-08-28T22:05:00Z"
