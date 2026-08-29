@@ -220,3 +220,31 @@ limitations:
   identifiers:
   - 'e2e/tests/knowledge-sources.spec.ts::builder: add, train, preview with provenance, edit-then-preview-unchanged-until-retrain,
     and Q&A variant'
+- id: LIM-url-kernel-reviewer-advisories
+  title: >-
+    Three fail-closed reviewer advisories on the URL security kernel, none
+    of which opens a bypass and none of which is mechanically detectable:
+    (1) §14.10's KNOWLEDGE_CRAWL_CONTACT requirement is enforced at
+    SafeHttpFetcher construction rather than at Settings load, so a
+    misconfigured deployment fails on first fetch instead of at startup;
+    (2) the robots per-host admission helper `_domain_admitted` does not
+    rstrip('.') before comparing, so a trailing-dot host is admitted only
+    because admission upstream already normalises it — the helper is not
+    self-sufficient; (3) the seed fetch is not counted against max_fetches,
+    so a crawl's true ceiling is max_fetches + 1. All three fail closed or
+    conservative; recorded so they are not rediscovered as defects.
+  owner: >-
+    repo-owner — advisory-only findings from TASK-0014's review round.
+    Closing them means moving the contact check into Settings validation,
+    making `_domain_admitted` normalise its own input, and deciding whether
+    the seed counts against the budget (a contract question for §14.9, not
+    a bug fix) — each with its own RED/GREEN, none urgent because none
+    admits a URL the policy would otherwise refuse.
+  disposition:
+    kind: accepted
+    reason: >-
+      advisory, fail-closed only: §14.10 contact enforced at fetcher
+      construction; robots `_domain_admitted` lacks rstrip('.'); seed fetch
+      not counted in max_fetches
+    review_by: "2026-09-30"
+  recorded_at: "2026-08-29"
