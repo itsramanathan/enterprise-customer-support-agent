@@ -984,7 +984,12 @@ code): one transaction inserts a `kind = 'rescan'` row (`source_id`,
 KNOWLEDGE_JOB_QUEUE`, `attempt`/`max_attempts` as §11.1) and audits
 `knowledge_source.rescan_requested {version_id}`. `409 conflict` while any
 job is open for the source (13.1's kind-blind index; no supersession, no
-row). `404` for a version outside the source/agent/workspace or a non-file
+row). **The train side is symmetric:** §11.4's supersession by
+`create_ingestion_job` becomes kind-aware — a train enqueue supersedes
+only a *queued `train`* row; while a `rescan` row is open
+(`queued|running`) for the source, `POST …/train` is `409 conflict` and
+creates no row. Neither kind ever supersedes the other. `404` for a
+version outside the source/agent/workspace or a non-file
 version, identical to a nonexistent agent. The worker runs a rescan as
 **steps 1–3 only** (`SUPPORTED_JOB_KINDS` gains `rescan`): the four scan
 columns are rewritten; `content`, `content_sha256`, `status` and chunks
