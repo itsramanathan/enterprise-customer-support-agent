@@ -21,10 +21,22 @@ runtime call):
    this check) so there is exactly ONE home for "these two processes
    never import stage code", rather than two copies drifting apart.
 
-3. The compose `app`/`worker`/`scheduler` services each set
+3. The compose `app`/`worker`/`scheduler`/`reconciler` services each set
    `KNOWLEDGE_JOB_EXECUTION` with a `worker` default — parsed from
    `docker-compose.yml` with PyYAML, not text search, since the value is
-   a YAML mapping entry, not a line pattern.
+   a YAML mapping entry, not a line pattern. `reconciler` joins the
+   gated-services list here (TASK-0011 group (d), contracts §12.4): it
+   is a worker process whose `KNOWLEDGE_JOB_QUEUE` happens to equal
+   `KNOWLEDGE_BLOB_RECONCILE_QUEUE`, and must default the same way as
+   every other worker-shaped service.
+
+4. `knowledge/blob_reconcile.py` (TASK-0011 group (d)) joins the
+   enqueue-only module list alongside `sync_due.py`/`sync_scheduler.py`.
+   It is deliberately NOT discovered by `_discovery.py`'s
+   `*_scheduler.py`-suffix `scheduled_work` rule (its own docstring:
+   "Imports NO stage code ... same discipline `knowledge/sync_due.py`
+   already follows") — noted here explicitly so that absence from
+   `scheduled_work` discovery is never mistaken for an oversight.
 """
 from __future__ import annotations
 
@@ -38,6 +50,7 @@ SRC_ROOT = REPO_ROOT / "src" / "enterprise_support_agent"
 ROUTES_PATH = SRC_ROOT / "api" / "routes" / "knowledge.py"
 SYNC_DUE_PATH = SRC_ROOT / "knowledge" / "sync_due.py"
 SYNC_SCHEDULER_PATH = SRC_ROOT / "knowledge" / "sync_scheduler.py"
+BLOB_RECONCILE_PATH = SRC_ROOT / "knowledge" / "blob_reconcile.py"
 COMPOSE_PATH = REPO_ROOT / "docker-compose.yml"
 
 
@@ -158,6 +171,13 @@ _FORBIDDEN_MODULE_PREFIXES = (
     "chunking_",
 )
 
+# TASK-0011 group (d): blob_reconcile.py joins sync_due.py/sync_scheduler.py
+# as an enqueue-only module, with one extra forbidden name of its own —
+# blob_reconciler.py IS the stage code it must never import (contracts
+# §12.4: "Neither imports stage code").
+_ENQUEUE_ONLY_MODULE_PATHS = (SYNC_DUE_PATH, SYNC_SCHEDULER_PATH, BLOB_RECONCILE_PATH)
+_FORBIDDEN_MODULE_PREFIXES_INCLUDING_RECONCILER = _FORBIDDEN_MODULE_PREFIXES + ("blob_reconciler",)
+
 
 def _imported_module_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -175,25 +195,28 @@ def _imported_module_names(path: Path) -> set[str]:
 
 def test_sync_modules_are_discovered() -> None:
     """structural-only: non-vacuity guard for
-    test_sync_due_and_sync_scheduler_import_no_stage_code below — same
+    test_enqueue_only_modules_import_no_stage_code below — same
     reasoning as every other discovery non-vacuity test in this file."""
-    for path in (SYNC_DUE_PATH, SYNC_SCHEDULER_PATH):
+    for path in _ENQUEUE_ONLY_MODULE_PATHS:
         assert _imported_module_names(path), f"{path.name} has no imports at all — discovery would be vacuous"
 
 
-def test_sync_due_and_sync_scheduler_import_no_stage_code() -> None:
-    """structural-only: an AST import scan over the two enqueue-only
-    modules, same class as the other invariants in this file. A bug
-    anywhere in the pipeline's actual execution can never affect whether
-    a due source gets enqueued precisely because these modules never
-    import the code that would run it."""
+def test_enqueue_only_modules_import_no_stage_code() -> None:
+    """structural-only: an AST import scan over the three enqueue-only
+    modules (sync_due.py, sync_scheduler.py, and — TASK-0011 group (d) —
+    blob_reconcile.py), same class as the other invariants in this file.
+    A bug anywhere in the pipeline's actual execution can never affect
+    whether a due source or a reconcile gets enqueued precisely because
+    these modules never import the code that would run it. blob_reconcile.py
+    additionally must never import blob_reconciler.py (the module that
+    actually runs the reconciler stages)."""
     violations: list[str] = []
-    for path in (SYNC_DUE_PATH, SYNC_SCHEDULER_PATH):
+    for path in _ENQUEUE_ONLY_MODULE_PATHS:
         for name in _imported_module_names(path):
-            if name.startswith(_FORBIDDEN_MODULE_PREFIXES):
+            if name.startswith(_FORBIDDEN_MODULE_PREFIXES_INCLUDING_RECONCILER):
                 violations.append(f"{path.name} imports {name!r}")
     assert not violations, (
-        f"sync_due/sync_scheduler must never import stage code: {violations}"
+        f"sync_due/sync_scheduler/blob_reconcile must never import stage code: {violations}"
     )
 
 
@@ -210,7 +233,12 @@ def test_an_import_of_stage_code_is_detected_red(tmp_path: Path) -> None:
 # --- (3) compose services default KNOWLEDGE_JOB_EXECUTION to worker ---------
 
 _EXPECTED_DEFAULT = "${KNOWLEDGE_JOB_EXECUTION:-worker}"
-_GATED_SERVICES = ("app", "worker", "scheduler")
+# TASK-0011 group (d): `reconciler` joins the gated-services list — it is
+# a worker-shaped compose service (its command runs
+# knowledge.ingestion_worker, same as `worker`) whose KNOWLEDGE_JOB_QUEUE
+# happens to equal KNOWLEDGE_BLOB_RECONCILE_QUEUE (contracts §12.8's
+# in-task revision: "the two legitimately coincide in that process").
+_GATED_SERVICES = ("app", "worker", "scheduler", "reconciler")
 
 
 def _compose_service_environments() -> dict[str, dict[str, object]]:
