@@ -190,3 +190,30 @@ def test_knowledge_source_versions_and_ingestion_jobs_are_scoped_indirectly_via_
         "ingestion_jobs must declare a REFERENCES knowledge_sources(...) FK for the indirect-scoping "
         "chain to hold"
     )
+
+
+def test_knowledge_blobs_and_workspace_storage_are_directly_workspace_scoped() -> None:
+    """Pins the specific claim TASK-0011 (contracts §12.1, migration
+    0009) makes for its two new tables, rather than only relying on the
+    general sweep above — same reasoning as the
+    knowledge_source_versions/ingestion_jobs pin immediately above this
+    one, for the DIRECT-scoping case instead of the indirect one:
+    `knowledge_blobs.workspace_id` is `NOT NULL` and `workspace_storage.
+    workspace_id` is its PRIMARY KEY — both carry the column themselves
+    rather than reaching it through an FK chain (unlike
+    `knowledge_source_versions`/`ingestion_jobs`, which scope indirectly
+    via `source_id`).
+
+    structural-only: same reason as
+    test_discovery_of_create_table_statements_is_non_vacuous above."""
+    tables = {name: sql for name, sql, _path in _iter_create_table_sql()}
+    assert "knowledge_blobs" in tables, "expected migration 0009 to create knowledge_blobs"
+    assert "workspace_storage" in tables, "expected migration 0009 to create workspace_storage"
+
+    assert "workspace_id" in tables["knowledge_blobs"], "knowledge_blobs must be directly workspace-scoped"
+    assert "workspace_id" in tables["workspace_storage"], "workspace_storage must be directly workspace-scoped"
+
+    # Restated via the general sweep's own helper, for the exact property
+    # the general test proves (rather than just "the column is present").
+    assert _is_transitively_workspace_scoped("knowledge_blobs", tables)
+    assert _is_transitively_workspace_scoped("workspace_storage", tables)
