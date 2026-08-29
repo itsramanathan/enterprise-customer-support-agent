@@ -68,6 +68,16 @@ ADDRESS_TABLE: list[tuple[str, bool, str | None]] = [
     # "08" is not octal but IS decimal to some parsers and rejected by
     # others — the definition of an ambiguous spelling.
     ("08.0.0.1", False, "ambiguous_literal"),
+    # A bare `0x`/`0X` part carries no hex digits, but inet_aton reads it as a
+    # zero octet: getaddrinfo resolves `0x.0.0.1` to 0.0.0.1 and `1.0x.1.1` to
+    # 1.0.1.1 (verified on this interpreter). Numeric-looking, so refused.
+    ("0x.0.0.1", False, "ambiguous_literal"),
+    ("0x.1", False, "ambiguous_literal"),
+    ("1.0x.1.1", False, "ambiguous_literal"),
+    # Uppercase 0X does NOT resolve on this libc, but the notation is the same
+    # shape and another resolver may accept it — refuse, do not rely on libc.
+    ("0X.0X.0X.0X", False, "ambiguous_literal"),
+    ("0x", False, "ambiguous_literal"),
     ("[::1]", False, "loopback"),
     # Uncompressed IPv6 is NOT an ambiguous form: §14.2 names only zone ids
     # for v6, and §14 wins over the brief's "canonical compressed" phrasing.
@@ -250,6 +260,7 @@ def test_names_and_non_literals_are_not_classified() -> None:
         "127_0_0_1",  # int(x, 0) would accept this; a resolver never would
         "+2130706433",  # int(x, 0) accepts a leading '+'; we must not
         "127..0.1",  # empty part is not a number in any base
-        "0x.1",  # '0x' with no digits
+        "1.1.1.1%25eth0",  # a v4 quad cannot carry a zone id
+        "1e3.1.1.1",  # 'e' is not a digit in any base we accept
     ):
         assert classify_host_literal(name) is None, f"{name!r} is not a literal"
