@@ -4,13 +4,13 @@ subtasks:
   title: "Contracts amendment §14 + ADR 0040 + risk.yaml (outbound-fetch, production_impacting) + analysis.yaml"
   owned_paths: ["docs/specs/phase2-contracts.md", "ADR/0040-outbound-fetch-and-url-security-posture.md", ".harness/tasks/TASK-0014.yaml", ".harness/tasks/TASK-0014.risk.yaml", ".harness/tasks/TASK-0014.analysis.yaml"]
   brief: .harness/briefs/TASK-0014.1.md
-  agent: null
+  agent: "opus st-0014-1"
   model: opus
-  status: planned
+  status: running
   commits: []
   proof: []
   blocking_reason: null
-  updated_at: "2026-08-29T15:40:00+00:00"
+  updated_at: "2026-08-29T16:05:00+00:00"
 - id: "0014.2"
   title: "Canonicaliser (pure) + tracking-param deny list + dedupe by canonical form"
   owned_paths: ["src/enterprise_support_agent/knowledge/url/__init__.py", "src/enterprise_support_agent/knowledge/url/canonical.py", "tests/adapters/test_url_canonical.py"]
