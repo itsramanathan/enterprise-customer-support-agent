@@ -66,18 +66,19 @@ subtasks:
   - c564501
   - 8b643b8
   - 436b5ea
+  - cdfb693
+  - 715c489
   proof:
   - tests/adapters/test_url_address_policy.py::test_adversarial_address_table
   - tests/adapters/test_url_address_policy.py::test_any_forbidden_candidate_rejects_the_whole_set
   - tests/adapters/test_url_address_policy.py::test_every_forbidden_reason_is_exercised
   blocking_reason:
-  updated_at: '2026-08-29T19:05:00+00:00'
-  summary_plain: 'The address policy is written and passing: an 86-row adversarial table plus
-    3 tests (89 collected) decide whether one IP may be connected to. Review caught a real
-    hole — addresses with leading zeros such as 010.0.0.1 were being looked up as if they
-    were website names, which is how the octal spelling of 8.0.0.1 could have slipped through
-    — so recognising an address now happens before judging whether it is written in the normal
-    way, and anything that looks like a number is refused rather than looked up.'
+  updated_at: '2026-08-29T19:40:00+00:00'
+  summary_plain: 'The address policy is written and passing: a 91-row adversarial table plus
+    3 tests (94 collected) decide whether one IP may be connected to. Two review findings
+    are closed: addresses with leading zeros, and addresses containing a bare "0x", were both
+    being looked up as website names instead of refused. Anything whose parts all look like
+    numbers is now refused outright, whatever a particular system would make of it.'
   blocking_reason_plain:
 - id: '0014.4'
   title: SafeHttpFetcher + Resolver/Connector ports + adapters; redirects ≤5 
