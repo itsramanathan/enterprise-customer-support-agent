@@ -86,14 +86,14 @@ agent: fable-5 orchestrator (session 011ysyjm); subtask agents per
   TASK-0013.subtasks.yaml
 gates:
   developer_loop:
-    status: fail
-    base_sha: 5e629c7cb32b6113b06da94e954956d342ab4fbf
-    head_sha: 5e629c7cb32b6113b06da94e954956d342ab4fbf
+    status: pass
+    base_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
+    head_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
     tree_clean: true
     command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
       src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
       run test
-    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=1\n........................................................................
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
       [  4%]\n........................................................................ [ \
       \ 8%]\n........................................................................ [ 13%]\n\
       ........................................................................ [ 17%]\n........................................................................
@@ -101,53 +101,16 @@ gates:
       ..................................................s..................... [ 30%]\n........................................................................
       [ 35%]\n........................................................................ [ 39%]\n\
       ........................................................................ [ 44%]\n........................................................................
-      [ 48%]\n........................................................................ [ 53%]\n\
+      [ 48%]\n........................................................................ [ 52%]\n\
       ........................................................................ [ 57%]\n........................................................................
       [ 61%]\n........................................................................ [ 66%]\n\
       ........................................................................ [ 70%]\n........................................................................
       [ 75%]\n........................................................................ [ 79%]\n\
-      ........................................................................ [ 83%]\n....................................F...................................
+      ........................................................................ [ 83%]\n........................................................................
       [ 88%]\n........................................................................ [ 92%]\n\
-      ........................................................................ [ 97%]\n..............................................\
-      \                           [100%]\n=================================== FAILURES ===================================\n\
-      ________________ test_every_structural_test_is_paired_or_marked ________________\n\n\
-      \    def test_every_structural_test_is_paired_or_marked() -> None:\n        \"\"\"structural-only:
-      this whole module is meta — a tool that reads OTHER\n        test files' source and
-      calls its own same-module `classify()` helper\n        (never anything imported from
-      `tools.harness.*`/\n        `enterprise_support_agent.*`), so every test in it satisfies
-      \"reads\n        source, calls no behaviour\" by construction. There is no non-structural\n\
-      \        sibling this module CAN have without importing product code it has no\n   \
-      \     reason to depend on. Every test below carries the same marker for the\n      \
-      \  same reason, not repeated per-function beyond a one-line pointer back\n        here.
-      (fix 12b)\"\"\"\n        violations: list[str] = []\n    \n        for path in _test_files():\n\
-      \            classification = classify(path)\n            structural_names = {name for
-      name, info in classification.items() if info[\"structural\"]}\n            non_structural_names
-      = {name for name, info in classification.items() if not info[\"structural\"]}\n    \
-      \        non_structural_tokens = {name: _tokens(name) for name in non_structural_names}\n\
-      \    \n            for name in sorted(structural_names):\n                if classification[name][\"\
-      marker\"]:\n                    continue  # explicitly justified — see _structural_only_reason\n\
-      \                subject = _tokens(name)\n                has_sibling = any(subject
-      & other_tokens for other_tokens in non_structural_tokens.values())\n               \
-      \ if not has_sibling:\n                    violations.append(\n                    \
-      \    f\"{path.relative_to(REPO_ROOT)}::{name} — structural (reads repo source somewhere
-      \"\n                        \"and calls no behaviour anywhere in its body) with no behavioural
-      sibling in this \"\n                        \"module sharing a subject token, and no
-      `structural-only: <reason>` docstring line\"\n                    )\n    \n>       assert
-      not violations, (\n            \"structural-only test(s) neither paired with a behavioural
-      sibling nor marked \"\n            \"(docs/harness-fixes/12-behaviour-tests.md):\\n\
-      \  \" + \"\\n  \".join(violations)\n        )\nE       AssertionError: structural-only
-      test(s) neither paired with a behavioural sibling nor marked (docs/harness-fixes/12-behaviour-tests.md):\n\
-      E           tests/invariants/test_e2e_screenshot_dir_outside_repo.py::test_at_least_one_screenshot_dir_declaration_is_found
-      — structural (reads repo source somewhere and calls no behaviour anywhere in its body)
-      with no behavioural sibling in this module sharing a subject token, and no `structural-only:
-      <reason>` docstring line\nE           tests/invariants/test_e2e_screenshot_dir_outside_repo.py::test_no_spec_defaults_its_screenshot_directory_inside_the_repository
-      — structural (reads repo source somewhere and calls no behaviour anywhere in its body)
-      with no behavioural sibling in this module sharing a subject token, and no `structural-only:
-      <reason>` docstring line\nE       assert not ['tests/invariants/test_e2e_screenshot_dir_outside_repo.py::test_at_least_one_screenshot_dir_declaration_is_found
-      — st...with no behavioural sibling in this module sharing a subject token, and no `structural-only:
-      <reason>` docstring line']\n\ntests/harness/test_structural_tests_are_paired.py:321:
-      AssertionError\n=============================== warnings summary ===============================\n\
-      ../../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      ........................................................................ [ 97%]\n...............................................\
+      \                          [100%]\n=============================== warnings summary
+      ===============================\n../../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
       \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
       Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
       \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
@@ -162,9 +125,7 @@ gates:
       Setting per-request cookies=<...> is being deprecated, because the expected behaviour
       on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
       \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
-      =========================== short test summary info ============================\nFAILED
-      tests/harness/test_structural_tests_are_paired.py::test_every_structural_test_is_paired_or_marked\n\
-      1 failed, 1628 passed, 1 skipped, 41 warnings in 148.39s (0:02:28)\n\n\n$ /opt/anaconda3/bin/python3
+      1630 passed, 1 skipped, 41 warnings in 156.89s (0:02:36)\n\n\n$ /opt/anaconda3/bin/python3
       -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
       note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
       \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
@@ -176,121 +137,121 @@ gates:
       (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
       test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
       /Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0013/frontend\n\n\n Test Files\
-      \  15 passed (15)\n      Tests  167 passed (167)\n   Start at  11:01:20\n   Duration\
-      \  223ms (transform 394ms, setup 0ms, import 661ms, tests 106ms, environment 1ms)\n\n\
+      \  15 passed (15)\n      Tests  167 passed (167)\n   Start at  11:08:01\n   Duration\
+      \  222ms (transform 537ms, setup 0ms, import 720ms, tests 124ms, environment 1ms)\n\n\
       \n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
-    evidence_digest: 12cd40b57be01674c8d0e10af8e346c72396493b1c64c7b19cee397ca1f41d75
+    evidence_digest: 12c9da7f7330eac17f2ba005ad1570b888be041573780455043db58b898503ab
     conditions:
     reviewer:
     implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
       TASK-0013.subtasks.yaml
-    ran_at: '2026-08-29T18:03:15.816429+00:00'
-    reason_code: proof_failed
+    ran_at: '2026-08-29T18:09:46.043950+00:00'
+    reason_code: proof_passed
   agentic_loop:
     status: pending
   browser_qa:
     status: pass
-    base_sha: 5e629c7cb32b6113b06da94e954956d342ab4fbf
-    head_sha: 5e629c7cb32b6113b06da94e954956d342ab4fbf
+    base_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
+    head_sha: 8077c3264123b2c8984ba4173381a49d47ce90a6
     tree_clean: true
     command: npx playwright test --headed --workers=1 
       (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0013/e2e, 
       E2E_RUN_ID=bb24132d)
-    evidence: "◇ injected env (6) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env'
-      }\ne2e preflight: connected to localhost:55632/support_agent#6dab2f3e (DSN resolved
-      via E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-bb24132d-*\ne2e preflight:
+    evidence: "◇ injected env (6) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]\n\
+      e2e preflight: connected to localhost:55632/support_agent#6dab2f3e (DSN resolved via
+      E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-bb24132d-*\ne2e preflight:
       database identity 396fff57194b860c matches the API's (resolved via E2E_DATABASE_URL)\n\
       \nRunning 58 tests using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ enable
       debugging { debug: true }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7
       › adversarial: publish surface › publishing with an unsaved edit in the form publishes
-      the last-saved draft, not the dirty value (2.0s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      the last-saved draft, not the dirty value (2.5s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
       › adversarial: publish surface › navigating away mid-edit and back never lies about
       the active published version (1.0s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
       › adversarial: publish surface › archiving a published agent: the agents-list card and
-      Playground Overview agree nothing is live (940ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
-      › a freshly created agent card renders with correct text and non-collapsed layout (661ms)\n\
+      Playground Overview agree nothing is live (903ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (669ms)\n\
       \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
       visible on the default page even when the workspace holds more agents than fit on one
-      page (12.9s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
-      reach the next page using only the keyboard (12.4s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
-      › paging through the list reaches every agent this test created, exactly once (12.1s)\n\
+      page (12.2s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (10.7s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (10.5s)\n\
       \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
-      its phase-labelled coming-next card (662ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
-      › saving a draft never moves the active published version; publishing does (904ms)\n\
+      its phase-labelled coming-next card (426ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (721ms)\n\
       \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
-      renders the not-found surface, not the agent's data (333ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
-      › this suite's database instance still matches the API's at spec-run time (22ms)\n \
+      renders the not-found surface, not the agent's data (344ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (25ms)\n \
       \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
       does not outlive the test that created it › creates an agent, which exists while its
-      owning test runs (665ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      owning test runs (620ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
       an agent created by a spec does not outlive the test that created it › and is gone from
-      the API once that test has ended (247ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
-      › a forged session cookie is rejected in a single redirect hop, not a loop (545ms)\n\
+      the API once that test has ended (289ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (528ms)\n\
       \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
       injected mid-train surfaces as a failed job with a visible error; the previous version
-      keeps serving (3.1s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      keeps serving (2.9s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
       › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
-      agent (286ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      agent (313ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
       navigating to another workspace's data-sources page renders the not-found surface, never
-      its data (332ms)\n[TASK-0010 f] job 39e076d8-c7ff-4e0e-be08-21ee4730b15d: status immediately
+      its data (345ms)\n[TASK-0010 f] job f55dd376-fe09-4791-b4ed-3f467a800f0f: status immediately
       after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
-      (started_at=2026-08-29T18:02:12.616967+00:00, restart issued at=2026-08-29T18:02:12.532Z)
+      (started_at=2026-08-29T18:08:49.509629+00:00, restart issued at=2026-08-29T18:08:49.144Z)
       — both interleavings are valid proofs of the same claim (the row, not the API process,
       is what the worker's claim depends on), but only this comparison actually distinguishes
       them.\n  ✓  18 [chromium] › tests/knowledge-durable-jobs.spec.ts:74:5 › api-restart
       || running job: a builder's train survives `docker compose restart app`; a viewer sees
-      no Train button and a direct POST is 403 (4.1s)\n  ✓  19 [chromium] › tests/knowledge-durable-jobs.spec.ts:213:5
-      › a transport failure injected mid-train, execu\n... [truncated, 2772 more chars — keeping
-      the first 4000 and last 4000] ...\ne: API upload -> train -> succeeded -> preview returns
-      the PDF's extracted text (2.6s)\n  ✓  36 [chromium] › tests/knowledge-file-processing.spec.ts:261:5
-      › encrypted PDF: train fails content_encrypted, no chunks, no active version (2.5s)\n\
+      no Train button and a direct POST is 403 (3.5s)\n  ✓  19 [chromium] › tests/knowledge-durable-jobs.spec.ts:213:5
+      › a transport failure injected mid-train, executed by the \n... [truncated, 2767 more
+      chars — keeping the first 4000 and last 4000] ...\n API upload -> train -> succeeded
+      -> preview returns the PDF's extracted text (765ms)\n  ✓  36 [chromium] › tests/knowledge-file-processing.spec.ts:261:5
+      › encrypted PDF: train fails content_encrypted, no chunks, no active version (1.3s)\n\
       \  ✓  37 [chromium] › tests/knowledge-file-processing.spec.ts:298:5 › ZIP declaring
       a decompressed size over KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES: train fails parse_limit_exceeded,
-      no chunks (1.1s)\n  ✓  38 [chromium] › tests/knowledge-file-processing.spec.ts:342:5
+      no chunks (1.3s)\n  ✓  38 [chromium] › tests/knowledge-file-processing.spec.ts:342:5
       › polyglot (PDF magic declared text/plain): train fails content_type_mismatch, no chunks
-      (1.1s)\n  ✓  39 [chromium] › tests/knowledge-file-processing.spec.ts:382:5 › viewer
+      (790ms)\n  ✓  39 [chromium] › tests/knowledge-file-processing.spec.ts:382:5 › viewer
       cannot train (403); a non-member gets a 404 on train identical to a nonexistent agent's
-      (937ms)\n  ✓  40 [chromium] › tests/knowledge-files-proofs.spec.ts:44:5 › editor uploads
+      (953ms)\n  ✓  40 [chromium] › tests/knowledge-files-proofs.spec.ts:44:5 › editor uploads
       a file, the source lists with its file block, and the download returns the identical
-      bytes (293ms)\n  ✓  41 [chromium] › tests/knowledge-files-proofs.spec.ts:50:5 › an upload
+      bytes (299ms)\n  ✓  41 [chromium] › tests/knowledge-files-proofs.spec.ts:50:5 › an upload
       declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the body is read
-      (237ms)\n  ✓  42 [chromium] › tests/knowledge-files-proofs.spec.ts:56:5 › a viewer cannot
+      (298ms)\n  ✓  42 [chromium] › tests/knowledge-files-proofs.spec.ts:56:5 › a viewer cannot
       upload (403) and probing another workspace's agent on download gets the identical 404
-      a nonexistent agent returns (547ms)\n  ✓  43 [chromium] › tests/knowledge-files-proofs.spec.ts:62:5
+      a nonexistent agent returns (602ms)\n  ✓  43 [chromium] › tests/knowledge-files-proofs.spec.ts:62:5
       › the agent storage summary counts finalized bytes and the workspace summary lists the
-      agent for an admin (545ms)\n  ✓  44 [chromium] › tests/knowledge-files.spec.ts:79:5
+      agent for an admin (566ms)\n  ✓  44 [chromium] › tests/knowledge-files.spec.ts:79:5
       › editor uploads a file, the source lists with its file block, and the download returns
-      the identical bytes (291ms)\n  ✓  45 [chromium] › tests/knowledge-files.spec.ts:162:5
+      the identical bytes (316ms)\n  ✓  45 [chromium] › tests/knowledge-files.spec.ts:162:5
       › an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the
-      body is read (275ms)\n  ✓  46 [chromium] › tests/knowledge-files.spec.ts:203:5 › a viewer
+      body is read (268ms)\n  ✓  46 [chromium] › tests/knowledge-files.spec.ts:203:5 › a viewer
       cannot upload (403) and probing another workspace's agent on download gets the identical
-      404 a nonexistent agent returns (552ms)\n  ✓  47 [chromium] › tests/knowledge-files.spec.ts:279:5
+      404 a nonexistent agent returns (581ms)\n  ✓  47 [chromium] › tests/knowledge-files.spec.ts:279:5
       › the agent storage summary counts finalized bytes and the workspace summary lists the
-      agent for an admin (555ms)\n  ✓  48 [chromium] › tests/knowledge-sources-visual.spec.ts:32:5
+      agent for an admin (561ms)\n  ✓  48 [chromium] › tests/knowledge-sources-visual.spec.ts:32:5
       › builder: data sources renders styled states with resolved backgrounds, at 1280px and
-      390px (2.9s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      390px (2.8s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
       source-card action buttons show a visible focus ring; viewer: mutating controls absent,
-      no layout gaps (1.5s)\n  ✓  50 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      no layout gaps (1.8s)\n  ✓  50 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
       add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
       Q&A variant (5.4s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:88:5 › viewer:
       data-sources renders read-only (no mutating controls), and a direct API POST is refused
       403 (1.5s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:143:5 › disable confirmation:
       keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
-      it (2.4s)\n  ✓  53 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents
-      redirects to /login, and signing in reaches /agents (268ms)\n  ✓  54 [chromium] › tests/playground-empty-state.spec.ts:13:5
-      › Playground Overview shows the no-published-configuration empty state (658ms)\n  ✓\
+      it (2.6s)\n  ✓  53 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents
+      redirects to /login, and signing in reaches /agents (353ms)\n  ✓  54 [chromium] › tests/playground-empty-state.spec.ts:13:5
+      › Playground Overview shows the no-published-configuration empty state (706ms)\n  ✓\
       \  55 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent the fixture creates
-      is named within this run's namespace (671ms)\n  ✓  56 [chromium] › tests/seed-dependence.spec.ts:47:5
+      is named within this run's namespace (658ms)\n  ✓  56 [chromium] › tests/seed-dependence.spec.ts:47:5
       › a declared requiresSeed mismatch throws, naming the seed and the mismatch, before
-      any test body could run (659ms)\n  ✓  57 [chromium] › tests/seed-dependence.spec.ts:66:5
+      any test body could run (680ms)\n  ✓  57 [chromium] › tests/seed-dependence.spec.ts:66:5
       › a declared requiresSeed for a nonexistent id throws, naming the seed (9ms)\n  ✓  58
       [chromium] › tests/seed-dependence.spec.ts:72:5 › an interrupted run's leaked agent
-      is recovered by the sweep (274ms)\ne2e teardown: run bb24132d left nothing behind (0
-      leaked)\n\n  58 passed (1.9m)\n\n\n[conditions] row counts before -> after\n  tables
+      is recovered by the sweep (309ms)\ne2e teardown: run bb24132d left nothing behind (0
+      leaked)\n\n  58 passed (1.7m)\n\n\n[conditions] row counts before -> after\n  tables
       observed: 13\n  CHANGED BY THIS RUN (a suite that owns its fixtures leaves these equal):\n\
-      \    audit_events: 1728 -> 1922\n    knowledge_blobs: 25 -> 29\n    knowledge_source_versions:
-      25 -> 29\n    knowledge_sources: 25 -> 29"
-    evidence_digest: 18abefc289c0033dd1c7a243e1687b89d5f8ecba68c58202d5c819c0a2d3c241
+      \    audit_events: 2021 -> 2215\n    knowledge_blobs: 29 -> 33\n    knowledge_source_versions:
+      29 -> 33\n    knowledge_sources: 29 -> 33"
+    evidence_digest: 5e440c2ab58ebb8928a4836cfeedb97434dd9487702e3624d34ac421ef1463e2
     conditions:
       before:
         available: true
@@ -299,12 +260,12 @@ gates:
           agent_config_versions: 0
           agents: 2
           alembic_version: 1
-          audit_events: 1728
-          ingestion_jobs: 69
-          knowledge_blobs: 25
+          audit_events: 2021
+          ingestion_jobs: 85
+          knowledge_blobs: 29
           knowledge_chunks: 0
-          knowledge_source_versions: 25
-          knowledge_sources: 25
+          knowledge_source_versions: 29
+          knowledge_sources: 29
           users: 3
           workspace_memberships: 2
           workspace_storage: 1
@@ -317,12 +278,12 @@ gates:
           agent_config_versions: 0
           agents: 2
           alembic_version: 1
-          audit_events: 1922
-          ingestion_jobs: 69
-          knowledge_blobs: 29
+          audit_events: 2215
+          ingestion_jobs: 85
+          knowledge_blobs: 33
           knowledge_chunks: 0
-          knowledge_source_versions: 29
-          knowledge_sources: 29
+          knowledge_source_versions: 33
+          knowledge_sources: 33
           users: 3
           workspace_memberships: 2
           workspace_storage: 1
@@ -334,7 +295,7 @@ gates:
     reviewer:
     implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
       TASK-0013.subtasks.yaml
-    ran_at: '2026-08-29T18:03:15.816429+00:00'
+    ran_at: '2026-08-29T18:09:46.043950+00:00'
 commits:
 - 109ad9a58226d209981fd53cd1e5719f107429f1
 - 9b2e2340545bfd0738e206330b25e3e871e88778
@@ -372,4 +333,4 @@ commits:
 - 384cade8b33278fd48d843f8dbf792cc4be4ba96
 - 88498f70126bf736a435466fe6584adf82cade09
 created_at: '2026-08-29T15:40:00+00:00'
-updated_at: '2026-08-29T18:03:15.816429+00:00'
+updated_at: '2026-08-29T18:09:46.043950+00:00'
