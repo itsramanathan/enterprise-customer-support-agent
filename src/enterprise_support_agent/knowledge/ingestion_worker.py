@@ -36,6 +36,8 @@ import os
 import signal
 import socket
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Callable
 
 import asyncpg
 
@@ -104,11 +106,26 @@ def _chunk_options_for(deps: WorkerDeps) -> ChunkingOptions:
     )
 
 
-async def run_once(deps: WorkerDeps, *, lease_owner: str) -> bool:
+async def run_once(
+    deps: WorkerDeps, *, lease_owner: str, now: Callable[[], datetime] | None = None
+) -> bool:
     """Claims at most one job and runs it to a terminal state, returning
     whether a job was claimed at all (`False` means the queue was empty
     or every claimable row was exhausted-and-failed by `claim_next_job`
-    itself — see `api/repository.py::_finalize_claim`)."""
+    itself — see `api/repository.py::_finalize_claim`).
+
+    `now` (TASK-0011 (c) fix, 2026-08-29, EXP-0012 class): threaded
+    through to `run_claimed_job`'s own `now` for `kind='blob_reconcile'`
+    dispatch — this is the seam that lets an in-process test call
+    `run_once(deps, lease_owner=..., now=lambda: <synthetic time>)`
+    against a real `blob_reconcile` job without backdating any fixture
+    row's `created_at` (a backdated row is genuinely old to every OTHER
+    reader of the shared dev database using real wall-clock time,
+    including the live compose `reconciler` container — see
+    `run_blob_reconcile`'s own docstring). `run_forever` never passes
+    this, so a real worker process always resolves it to `None` inside
+    `run_claimed_job`, which means real wall-clock time — production
+    behavior is unchanged."""
     claimed = await deps.repository.claim_next_job(
         lease_owner=lease_owner,
         lease_seconds=deps.settings.knowledge_job_lease_seconds,
@@ -144,6 +161,7 @@ async def run_once(deps: WorkerDeps, *, lease_owner: str) -> bool:
             blob_store=deps.blob_store,
             blob_reconcile_orphan_age_seconds=deps.settings.knowledge_blob_orphan_age_seconds,
             blob_reconcile_batch_limit=_RECONCILE_BATCH_LIMIT,
+            now=now() if now is not None else None,
         )
     )
 
