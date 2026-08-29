@@ -226,6 +226,30 @@ gates:
 commits:
 - 8dd5384
 - 1c735e5
+# Group (b) — MalwareScanner port (ScanResult/ScanStatus string constants,
+# never Enum), none adapter + malware_scanner_for(settings) factory, clamd
+# adapter (INSTREAM + VERSION over a socket via asyncio.to_thread with
+# timeouts; ScannerUnavailable raised `from None` — no socket text),
+# Settings: ten fail-closed fields (§13.7) incl. none-refused-outside-dev/
+# test-unless-policy=skip, timeout < lease, max_chars <= max_content_chars,
+# drift test; .env.example; compose profile `clamd` (loopback-bound,
+# signature volume). Fable review 2026-08-29: RED c323493 re-run in a
+# scratchpad worktree (PYTHONPATH=<worktree>/src): collection error (new
+# port/adapter modules absent — file-scoped RED); GREEN 11966b8: 37 passed,
+# 1 skipped (live clamd, infra, profile not up). Follow-up 3bd76aa after two
+# in-task §13.7 revisions (7d27ac0): parse timeout default 30 (plan's 60
+# is not strictly below the 60 s lease default), max chars default =
+# content cap 200000 (plan's 2 M violates the <= rule); seven out-of-fence
+# tests fixed at the class (staging/production Settings now pass the
+# scanner kwarg — the inline-execution-refusal precedent; one lowers the
+# content cap and now lowers the parse cap with it; lease-lowering tests
+# pass an explicit parse timeout). Fable re-ran the combined suite in the
+# clean shared tree: 1347 passed, 1 skipped; mypy clean (103 files).
+# main.py imports no scanner module; discovery sees both adapter pairs
+# structurally; status_enums stays absent.
+- c323493
+- 11966b8
+- 3bd76aa
 pr:
 learned: []
 created_at: "2026-08-29T05:18:00Z"
