@@ -1,7 +1,7 @@
 id: TASK-0014
 phase: 2
 title: "URL security kernel — canonicaliser, address policy, SafeHttpFetcher with injected resolver/connector, redirect policy, robots/sitemap limits; no runtime bypass"
-status: proposed
+status: in-progress
 user_outcome: "No user-visible screen yet: this task lands the trusted outbound-fetch boundary that TASK-0015/0016 build URL sources on. Observable to the owner: every fetch to a private/loopback/link-local/metadata/ambiguous-numeric address is refused before a socket opens; redirects are re-policied each hop and confined to allowed domains; the success path is proven with an injected resolver and connector against a local server through the byte-identical production policy; an adversarial table of ≥40 cases is green."
 contracts_touched:
 - "docs/specs/phase2-contracts.md §14 (new dated amendment — outbound fetch kernel)"
