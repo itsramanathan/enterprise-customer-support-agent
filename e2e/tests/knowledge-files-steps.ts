@@ -302,6 +302,10 @@ export interface JobBody {
   source_version_id: string | null;
   status: string;
   error: string | null;
+  // TASK-0012 (d) follow-up: `_serialize_job` (api/routes/knowledge.py)
+  // now exposes the closed-set failure kind directly -- null on a
+  // queued/running/succeeded job.
+  failure_kind: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;

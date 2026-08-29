@@ -31,13 +31,11 @@ import { apiContextFor, previewQuery, trainSource, waitForJob } from "./knowledg
 // the browser assertions below check what IS actually wired: the source card's status badge and
 // the retrieval-preview panel's rendered chunk text.
 //
-// SECOND KNOWN GAP: `IngestionJobRow.failure_kind` (api/repository.py) is populated on every
-// failure path but `_serialize_job` (api/routes/knowledge.py) never puts it in the JSON job
-// response — only `status`/`error`/timestamps are exposed. `errors.py`'s closed `USER_MESSAGES`
-// table gives each failure kind exactly one static sentence (never a path/traceback, always
-// suffixed "Support code: <request_id>"), so scenarios 3-5 below assert on that static sentence
-// (a 1:1 stand-in for the kind, since `translate` is the single point both write through) rather
-// than on a `failure_kind` field the API does not currently return.
+// FORMER SECOND KNOWN GAP, closed (TASK-0012 (d) follow-up): `_serialize_job`
+// (api/routes/knowledge.py) now exposes `failure_kind` directly in the job JSON. Scenarios 3-5
+// below assert `finishedJob.failure_kind` against the closed-set string AND keep the static
+// translated-message regex assertion (both write through the same `translate` call, so keeping
+// both catches a drift between the two).
 
 const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
 const OTHER_WORKSPACE_ID = "00000000-0000-0000-0000-000000000003";
@@ -178,6 +176,7 @@ test("plain-text fixture: API upload -> train -> succeeded -> preview returns ex
 
     const finishedJob = await waitForJob(api, WORKSPACE_ID, agentId, enqueuedJob.id);
     expect(finishedJob.status, `train job error: ${finishedJob.error}`).toBe("succeeded");
+    expect(finishedJob.failure_kind).toBeNull();
 
     const getResponse = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${source.id}`);
     expect(getResponse.status()).toBe(200);
@@ -243,6 +242,7 @@ test("PDF fixture: API upload -> train -> succeeded -> preview returns the PDF's
 
     const finishedJob = await waitForJob(api, WORKSPACE_ID, agentId, enqueuedJob.id);
     expect(finishedJob.status, `train job error: ${finishedJob.error}`).toBe("succeeded");
+    expect(finishedJob.failure_kind).toBeNull();
 
     const getResponse = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${source.id}`);
     expect(getResponse.status()).toBe(200);
@@ -281,6 +281,7 @@ test("encrypted PDF: train fails content_encrypted, no chunks, no active version
 
     const finishedJob = await waitForJob(api, WORKSPACE_ID, agentId, enqueuedJob.id);
     expect(finishedJob.status).toBe("failed");
+    expect(finishedJob.failure_kind).toBe("content_encrypted");
     expect(finishedJob.error).toMatch(translatedMessagePattern(CONTENT_ENCRYPTED_MESSAGE));
 
     const getResponse = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${source.id}`);
@@ -324,6 +325,7 @@ test("ZIP declaring a decompressed size over KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BY
 
     const finishedJob = await waitForJob(api, WORKSPACE_ID, agentId, enqueuedJob.id);
     expect(finishedJob.status).toBe("failed");
+    expect(finishedJob.failure_kind).toBe("parse_limit_exceeded");
     expect(finishedJob.error).toMatch(translatedMessagePattern(PARSE_LIMIT_EXCEEDED_MESSAGE));
 
     const getResponse = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${source.id}`);
@@ -363,6 +365,7 @@ test("polyglot (PDF magic declared text/plain): train fails content_type_mismatc
 
     const finishedJob = await waitForJob(api, WORKSPACE_ID, agentId, enqueuedJob.id);
     expect(finishedJob.status).toBe("failed");
+    expect(finishedJob.failure_kind).toBe("content_type_mismatch");
     expect(finishedJob.error).toMatch(translatedMessagePattern(CONTENT_TYPE_MISMATCH_MESSAGE));
 
     const getResponse = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/agents/${agentId}/knowledge/sources/${source.id}`);

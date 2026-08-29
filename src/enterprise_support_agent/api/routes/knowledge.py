@@ -334,6 +334,13 @@ def _serialize_job(job: IngestionJobRow) -> dict[str, object]:
         "source_version_id": str(job.source_version_id),
         "status": job.status,
         "error": job.error,
+        # TASK-0012 group (d) follow-up (group (g) finding): the closed-set
+        # `failure_kind` (contracts §13.4's "the kind IS the closed-set
+        # identity of a failure") was written to every failed job row but
+        # never exposed here — a client could only infer it by matching
+        # `error`'s static translated sentence. `None` on a
+        # queued/running/succeeded job, same as `error`.
+        "failure_kind": job.failure_kind,
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "created_at": job.created_at.isoformat(),

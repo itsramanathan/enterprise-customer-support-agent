@@ -218,6 +218,10 @@ export interface IngestionJob {
   source_version_id: string;
   status: IngestionJobStatus;
   error: string | null;
+  // TASK-0012 (d) follow-up: the closed-set failure kind (e.g.
+  // "content_encrypted", "malware_flagged") -- null on a
+  // queued/running/succeeded job, same as `error`.
+  failure_kind: string | null;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;

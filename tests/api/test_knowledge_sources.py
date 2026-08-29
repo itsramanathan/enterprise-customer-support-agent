@@ -58,7 +58,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from enterprise_support_agent.api import auth
-from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.config import Environment, Settings
 from enterprise_support_agent.api.main import create_app
 from enterprise_support_agent.api.repository import AgentRow, MembershipRow
 from enterprise_support_agent.api.tenancy import get_repository_for_tenancy
@@ -333,7 +333,7 @@ def test_job_json_carries_failure_kind_null_on_success_and_the_translated_kind_o
     failed job without a file source."""
     injection_settings = Settings(
         session_secret="a" * 32,
-        environment="test",
+        environment=Environment.test,
         knowledge_ingestion_failure_injection=True,
     )
     app, _ = _app_and_repo(injection_settings)
