@@ -1,4 +1,11 @@
-import { IngestionJob, IngestionJobStatus, KnowledgeSource, KnowledgeSourceStatus } from "./types";
+import {
+  BlobState,
+  IngestionJob,
+  IngestionJobStatus,
+  KnowledgeSource,
+  KnowledgeSourceStatus,
+  ScanStatus,
+} from "./types";
 
 /**
  * Renders the already-derived `Source.status` (docs/specs/phase2-contracts.md §6: "derived,
@@ -99,4 +106,57 @@ export function shouldRefreshOnJobUpdate(
   refreshedJobId: string | null,
 ): boolean {
   return isJobTerminal(latestJob.status) && refreshedJobId !== latestJob.id;
+}
+
+// TASK-0011 (e), §12.1: `Source.file` is populated only for source_type "file". Byte
+// formatting: < 1024 bytes stays in whole bytes ("512 B"); at 1024 and above it switches to
+// KB/MB/GB with one decimal place ("1.2 MB") — 1024-based (binary) units, matching the backend's
+// own byte_size, not 1000-based SI units.
+const BYTE_UNITS: readonly string[] = ["B", "KB", "MB", "GB", "TB"];
+
+function formatByteSize(byteSize: number): string {
+  if (byteSize < 1024) {
+    return `${byteSize} B`;
+  }
+  let value = byteSize;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(1)} ${BYTE_UNITS[unitIndex]}`;
+}
+
+const SCAN_STATUS_WORD: Record<ScanStatus, string> = {
+  pending: "scan pending",
+  clean: "scan clean",
+  flagged: "scan flagged",
+  skipped: "scan skipped",
+};
+
+// blob_state is rendered verbatim (matches the backend enum word-for-word) except "finalized",
+// which is the common/expected case and reads fine as-is too — kept as an explicit map (rather
+// than passed through unchanged) so a future blob_state addition fails a lookup instead of
+// silently rendering an unreviewed raw enum value.
+const BLOB_STATE_WORD: Record<BlobState, string> = {
+  reserved: "reserved",
+  written: "written",
+  finalized: "finalized",
+  orphaned: "orphaned",
+  deleted: "deleted",
+};
+
+/**
+ * Pure formatter for a knowledge source's file block (§12.1's `Source.file`), e.g.
+ * "report.pdf · 1.2 MB · finalized · scan pending". Returns null for a text/qa source (`file`
+ * is null). No component/rendering here — the upload UI is TASK-0013; this is the single
+ * source of truth for how a file source's metadata reads as text, so a future card doesn't grow
+ * its own ad hoc formatting that can drift from this one.
+ */
+export function describeFileSource(source: KnowledgeSource): string | null {
+  if (!source.file) {
+    return null;
+  }
+  const { name, byte_size, scan_status, blob_state } = source.file;
+  return `${name} · ${formatByteSize(byte_size)} · ${BLOB_STATE_WORD[blob_state]} · ${SCAN_STATUS_WORD[scan_status]}`;
 }
