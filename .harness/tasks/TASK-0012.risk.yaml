@@ -250,9 +250,9 @@ surfaces:
     required_by: production
   - claim: "API request -> parse is impossible: parse_in_child and process_file_bytes_for_version
       have no call site under src/ outside file_processing.py and ingestion_pipeline.py respectively
-      (static, AST), every InlineIngestionRunner construction in api/ is dominated by the execution-mode
-      guard (INV-KNOW-0004), and every subprocess/multiprocessing/resource import under adapters/knowledge
-      lives in parser_sandbox.py alone"
+      (static, AST), every InlineIngestionRunner construction in api/ is dominated by the
+      execution-mode guard (INV-KNOW-0004), and every subprocess/multiprocessing/resource
+      import under adapters/knowledge lives in parser_sandbox.py alone"
     proof:
     kind: unit
     disposition: blocking
