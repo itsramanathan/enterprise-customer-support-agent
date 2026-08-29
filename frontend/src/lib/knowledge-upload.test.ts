@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDownloadHref, titleFromFilename, validateFileForUpload } from "./knowledge-upload";
+import { buildDownloadHref, isValidUuid, titleFromFilename, validateFileForUpload } from "./knowledge-upload";
 
 // Pure functions only (no jsdom in this project — see knowledge-source-display.ts:99-104), so
 // a "File" here is a minimal stand-in carrying just the fields validateFileForUpload reads
@@ -71,5 +71,32 @@ describe("buildDownloadHref", () => {
     });
     expect(href).toContain("ws=ws+1");
     expect(href).toContain("agent=agent%261");
+  });
+});
+
+describe("isValidUuid", () => {
+  it("accepts a lowercase UUID", () => {
+    expect(isValidUuid("11111111-1111-4111-8111-111111111111")).toBe(true);
+  });
+
+  it("accepts an uppercase UUID", () => {
+    expect(isValidUuid("11111111-1111-4111-8111-111111111111".toUpperCase())).toBe(true);
+  });
+
+  // Traversal payload from the review finding: must not be mistaken for a valid id.
+  it("rejects a path-traversal payload", () => {
+    expect(isValidUuid("../../auth/logout")).toBe(false);
+  });
+
+  it("rejects an embedded full URL", () => {
+    expect(isValidUuid("http://evil.example/x")).toBe(false);
+  });
+
+  it("rejects a non-UUID string", () => {
+    expect(isValidUuid("not-a-uuid")).toBe(false);
+  });
+
+  it("rejects an empty string", () => {
+    expect(isValidUuid("")).toBe(false);
   });
 });
