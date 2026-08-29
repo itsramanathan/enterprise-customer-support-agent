@@ -100,10 +100,12 @@ subtasks:
   brief: .harness/briefs/TASK-0014.4.md
   agent: opus st-0014-4
   model: opus
-  status: failed
+  status: done
   commits:
   - 5ff96b8
   - ee2e124
+  - 6082d8c
+  - 2ebd3b5
   proof:
   - tests/api/test_safe_http_fetcher.py::test_success_path_with_injected_public_resolver_and_local_connector
   - tests/api/test_safe_http_fetcher.py::test_real_resolver_refuses_a_loopback_decoy_host
@@ -119,13 +121,8 @@ subtasks:
   - tests/api/test_url_fetch_settings.py::test_crawl_settings_fail_closed
   - tests/api/test_url_fetch_settings.py::test_contact_is_required_for_the_user_agent
   - tests/invariants/test_outbound_fetch_single_egress.py::test_no_module_under_src_opens_an_outbound_socket_outside_the_connector
-  blocking_reason: 'Independent review rejected 6deb09e. D1 (blocker): _read_chunked calls
-    read_up_to(size) with the origin-declared chunk size before the cap check, so a single
-    20 MB chunk is buffered whole even when max_body_bytes is 1000; and _BufferedReader._fill
-    re-arms the read timeout per read, so a dribbling origin extends the total read indefinitely.
-    D2: the single-egress invariant does not detect urllib.request/urlopen. D3: safe_http_fetcher_for
-    must call crawl_user_agent eagerly so no fetcher can be constructed without a contact.'
-  updated_at: '2026-08-29T18:05:00+00:00'
+  blocking_reason:
+  updated_at: '2026-08-29T18:40:00+00:00'
   summary_plain: 'Built the one place the service is allowed to reach out to a web address
     a customer named: it looks the name up, checks every address it gets back against the
     forbidden list, and only then opens the connection - to that exact approved address, while
@@ -148,9 +145,18 @@ subtasks:
     ingestion_worker.py (socket.gethostname only, pinned narrowly). (5) .env.example is outside
     owned_paths, so the seven KNOWLEDGE_CRAWL_* lines are documented only in api/config.py;
     §14.10 also asks for .env.example. (6) two extra tests beyond the 14 proof nodes: chunked-body
-    decoding and the §14.10 env-name pins.'
-  blocking_reason_plain: A website could make the fetcher hold a huge chunk of data in 
-    memory before the size limit kicked in.
+    decoding and the §14.10 env-name pins. REVIEW ROUND 2 (rejected 6deb09e -> fixed at RED
+    6082d8c / GREEN 2ebd3b5): D1 fixed - _read_chunked now reads min(declared_size, remaining
+    allowance) and stops at max_body_bytes+1 decoded bytes, and _BufferedReader holds ONE
+    monotonic whole-response deadline instead of a per-read timeout; head probing reduced
+    to 1 KiB reads so total bytes read stay near the cap. D2 fixed - the egress detector matches
+    urllib.request by full dotted name (urllib.parse stays allowed, since canonical.py uses
+    it) plus urlopen calls; Request is scoped to urllib.request imports only because fastapi.Request
+    is imported across api/. D3 - safe_http_fetcher_for already called crawl_user_agent eagerly,
+    so its new test passed at RED; the call was moved to the first statement of the factory
+    so argument-evaluation order cannot regress it, and the test now pins it. Minor: dead
+    _connect_timeout_s removed from PolicyEnforcingHttpFetcher (the connector owns it).'
+  blocking_reason_plain:
 - id: '0014.5'
   title: robots.txt (fixed UA, per-host cache) + sitemap (depth ≤2, gzip cap, 
     cross-domain drop) via SafeHttpFetcher
