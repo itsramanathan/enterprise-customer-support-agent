@@ -240,8 +240,14 @@ subtasks:
     (01-files-empty through 10-upload-error), alongside knowledge-sources-visual.spec.ts's own
     12 -- 27 total. Compose stack rebuilt at >=78387bd for the final run, torn down after
     (`docker compose down`). Neither of the two sanctioned gate-loop flakes recorded for
-    TASK-0011/0012 appeared in either full-suite run.
-  updated_at: '2026-08-29T18:15:00+00:00'
+    TASK-0011/0012 appeared in either full-suite run. Final re-verification (orchestrator's
+    2abca07 RSC fix + relay minors, HEAD 0989cf7+): rebuilt the compose image at HEAD (this
+    branch already had 2abca07 as an ancestor), re-ran `npx playwright test tests --headed
+    --workers=1` -- 58 passed, 0 skipped, 1.9m -- and ran a one-off ad-hoc check (not committed)
+    confirming the live relay end to end: POST upload 201, PUT new-version 200, GET download
+    200 with sha256-identical bytes, and a viewer's GET on the same relay URL 403. Stack torn
+    down after.
+  updated_at: '2026-08-29T18:40:00+00:00'
 - id: '0013.6'
   title: 'Endgame: risk/analysis records, retrieve, gates, review, reconcile; re-gate the
     11 stale tasks'
