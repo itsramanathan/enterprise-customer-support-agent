@@ -86,6 +86,8 @@ subtasks:
   - frontend/src/app/api/knowledge/download/route.ts
   - frontend/src/lib/knowledge-upload.ts
   - frontend/src/lib/knowledge-upload.test.ts
+  - frontend/src/app/api/knowledge/_relay.ts
+  - frontend/src/app/api/knowledge/upload/route.ts
   brief: .harness/briefs/TASK-0013.3.md
   agent: sonnet st-0013-3
   model: sonnet
@@ -100,7 +102,7 @@ subtasks:
   proof:
   - frontend/src/lib/knowledge-upload.test.ts
   blocking_reason: download traversal + non-streaming upload relay
-  updated_at: '2026-08-29T16:45:00+00:00'
+  updated_at: '2026-08-29T17:00:00+00:00'
   summary_plain: 'Upload control (drag/drop + keyboard-operable input), same-origin download
     relay (/api/knowledge/download), knowledge-upload.ts (validateFileForUpload, titleFromFilename,
     buildDownloadHref) with tests, UploadSlot wired. Skipped upload-actions.ts per brief fallback
