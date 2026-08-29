@@ -59,6 +59,23 @@ _Kind = Literal[
     "length_required",
     "multipart_invalid",
     "blob_not_available",
+    # TASK-0012 (contracts §13.4/ADR 0041 decision 7): the secure file-
+    # processing amendment's eight new closed-set members. Each is
+    # produced either by `parser_sandbox.ParseError.kind` /
+    # `parser_policy.check_policy`'s returned `ParseError.kind` (parse_*,
+    # content_*, unsupported_media_type, empty_extraction) or directly by
+    # the train pipeline's scan stage (malware_flagged,
+    # scanner_unavailable) — none of these carry parser text, a path, or
+    # a traceback; `translate` renders exactly one static sentence per
+    # kind, same as every other member of this closed set.
+    "malware_flagged",
+    "scanner_unavailable",
+    "parse_timeout",
+    "parse_limit_exceeded",
+    "content_encrypted",
+    "content_type_mismatch",
+    "unsupported_media_type",
+    "empty_extraction",
 ]
 
 
@@ -79,6 +96,14 @@ class IngestionFailureKind:
     LENGTH_REQUIRED: _Kind = "length_required"
     MULTIPART_INVALID: _Kind = "multipart_invalid"
     BLOB_NOT_AVAILABLE: _Kind = "blob_not_available"
+    MALWARE_FLAGGED: _Kind = "malware_flagged"
+    SCANNER_UNAVAILABLE: _Kind = "scanner_unavailable"
+    PARSE_TIMEOUT: _Kind = "parse_timeout"
+    PARSE_LIMIT_EXCEEDED: _Kind = "parse_limit_exceeded"
+    CONTENT_ENCRYPTED: _Kind = "content_encrypted"
+    CONTENT_TYPE_MISMATCH: _Kind = "content_type_mismatch"
+    UNSUPPORTED_MEDIA_TYPE: _Kind = "unsupported_media_type"
+    EMPTY_EXTRACTION: _Kind = "empty_extraction"
 
 
 class IngestionFailureInjected(RuntimeError):
@@ -168,6 +193,41 @@ USER_MESSAGES: dict[_Kind, str] = {
     IngestionFailureKind.BLOB_NOT_AVAILABLE: (
         "This file is not currently available. Try again in a moment, and contact support if "
         "it keeps happening."
+    ),
+    # TASK-0012 (§13.4/§13.8): file-processing failure messages, written
+    # for a builder watching a train job (no exception names, no
+    # component names, no parser output).
+    IngestionFailureKind.MALWARE_FLAGGED: (
+        "This file was flagged by malware scanning and could not be trained. "
+        "Remove it and upload a different file."
+    ),
+    IngestionFailureKind.SCANNER_UNAVAILABLE: (
+        "The malware scanner was unavailable during training. "
+        "Wait a moment and try training again."
+    ),
+    IngestionFailureKind.PARSE_TIMEOUT: (
+        "This file took too long to process and training was stopped. "
+        "Try again with a smaller or simpler file."
+    ),
+    IngestionFailureKind.PARSE_LIMIT_EXCEEDED: (
+        "This file exceeds a processing limit (size, page count, or extracted content). "
+        "Try again with a smaller file."
+    ),
+    IngestionFailureKind.CONTENT_ENCRYPTED: (
+        "This file is password-protected or encrypted and could not be processed. "
+        "Upload an unencrypted version and try again."
+    ),
+    IngestionFailureKind.CONTENT_TYPE_MISMATCH: (
+        "This file's contents do not match its declared type and could not be processed. "
+        "Check the file and try uploading it again."
+    ),
+    IngestionFailureKind.UNSUPPORTED_MEDIA_TYPE: (
+        "This file type is not supported for training. "
+        "Upload a supported file type and try again."
+    ),
+    IngestionFailureKind.EMPTY_EXTRACTION: (
+        "No usable text could be extracted from this file. "
+        "Check the file's contents and try uploading it again."
     ),
 }
 

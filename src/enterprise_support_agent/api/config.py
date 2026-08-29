@@ -247,6 +247,24 @@ Env vars:
                            `clamd` adapter passes to `socket.create_connection`/`settimeout` for
                            both its INSTREAM and VERSION connections (default: 30). Must be
                            positive (fail closed at construction).
+  KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT  TASK-0012 (§13.3 memory enforcement policy, in-task
+                           revision 2026-08-29 — group (c)'s own dev host proved the plan's
+                           "RLIMIT_AS works on macOS" premise false: this repo's arm64/Darwin
+                           25.6.0 dev host refuses to lower RLIMIT_AS OR RLIMIT_DATA to any finite
+                           value, even in a fresh minimal subprocess with both already at
+                           RLIM_INFINITY): "rlimit" | "none" (default: "rlimit"). "rlimit" is
+                           `parser_sandbox.py`'s existing behaviour — the child installs
+                           `RLIMIT_AS`, falling back to `RLIMIT_DATA` (a real, honored limit on
+                           this worker's actual Linux/compose target), and fails the parse
+                           `internal` if NEITHER installs; RLIMIT_CPU and the wall-clock kill are
+                           ALWAYS applied regardless of this setting. "none" skips the memory
+                           rlimit attempt entirely — for local development on a host that cannot
+                           enforce one, NEVER for production. Fail closed at construction, with NO
+                           skip-style escape hatch (unlike KNOWLEDGE_MALWARE_SCANNER's `none`+
+                           `unavailable_policy=skip` pairing): any value other than "rlimit"/
+                           "none" refuses, and "none" is refused OUTRIGHT outside
+                           ENVIRONMENT=development|test — production must always enforce a memory
+                           ceiling, with no operator override.
 
 No other model identifiers live here: Phase 0 makes no model calls, so there
 is nothing else to route through config yet. When a phase adds one, it
@@ -375,6 +393,9 @@ class Settings(BaseSettings):
     knowledge_parse_memory_mb: int = 512
     knowledge_malware_scanner: str = "none"
     knowledge_malware_unavailable_policy: str = "refuse"
+    # TASK-0012 (§13.3 memory enforcement policy, in-task revision
+    # 2026-08-29) — see module docstring above.
+    knowledge_parse_memory_enforcement: str = "rlimit"
     knowledge_clamd_host: str = "clamd"
     knowledge_clamd_port: int = 3310
     knowledge_clamd_timeout_s: int = 30
@@ -627,6 +648,21 @@ class Settings(BaseSettings):
         if self.knowledge_clamd_timeout_s <= 0:
             raise ValueError(
                 f"knowledge_clamd_timeout_s must be positive, got {self.knowledge_clamd_timeout_s!r}"
+            )
+        if self.knowledge_parse_memory_enforcement not in ("rlimit", "none"):
+            raise ValueError(
+                "knowledge_parse_memory_enforcement must be 'rlimit' or 'none', got "
+                f"{self.knowledge_parse_memory_enforcement!r}"
+            )
+        if self.knowledge_parse_memory_enforcement == "none" and self.environment not in (
+            Environment.development,
+            Environment.test,
+        ):
+            raise ValueError(
+                "knowledge_parse_memory_enforcement='none' is refused outside "
+                f"ENVIRONMENT=development|test (got {self.environment!r}) — unlike "
+                "knowledge_malware_scanner, there is no skip-policy override here: a production "
+                "process must always enforce a memory ceiling on the parser child."
             )
         return self
 

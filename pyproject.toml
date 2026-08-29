@@ -18,6 +18,19 @@ dependencies = [
     "python-multipart>=0.0.9", # streaming multipart/form-data parser (TASK-0011 §12.3/§12.8):
                                 # api/multipart_stream.py drives its raw callback API directly
                                 # from request.stream() -- never request.form()/UploadFile
+    "pypdf>=4.0",             # PDF text extraction + encryption/page-count structural checks
+                                # (TASK-0012 §13.3/§13.7); imported in the parser child's entry
+                                # point for extraction, and in parser_policy.py for the parent-side
+                                # structural checks (encrypted?, page count) that must refuse BEFORE
+                                # a child is spawned -- see parser_policy.py's module docstring for
+                                # why this is a deliberate, documented exception to "parser libraries
+                                # are imported only inside the child's entry point"
+    "python-docx>=1.1",       # DOCX text extraction (TASK-0012 §13.3/§13.7); child entry point only
+    "openpyxl>=3.1",          # XLSX text extraction (TASK-0012 §13.3/§13.7); child entry point only
+    "defusedxml>=0.7",        # XML parsing with entity expansion / external entities forbidden
+                                # (TASK-0012 §13.3); used in both parser_policy.py (parent-side
+                                # inertness check) and the parser child (actual extraction)
+    "beautifulsoup4>=4.12",   # HTML text extraction (TASK-0012 §13.3/§13.7); child entry point only
 ]
 
 [project.optional-dependencies]
