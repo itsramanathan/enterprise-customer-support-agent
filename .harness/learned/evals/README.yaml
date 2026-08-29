@@ -109,6 +109,49 @@ evals:
     and the object under `KNOWLEDGE_BLOB_ROOT` stays the one recorded exception."
   location: tests/invariants/test_knowledge_raw_bytes_boundary.py
   status: passing
+- invariant: INV-KNOW-0006
+  proves: "Untrusted file bytes are parsed only inside a sacrificial child process, never
+    in a request or worker address space: under `src/enterprise_support_agent/adapters/knowledge/`
+    and `api/`, `subprocess`, `multiprocessing` and `resource` are imported only in `adapters/knowledge/parser_sandbox.py`;
+    every parser library (`pypdf`, `docx`, `openpyxl`, `bs4`, `defusedxml`) is imported only
+    inside that module's child entry point; the child entry point imports no `asyncpg`, `Settings`,
+    `BlobStore` or repository (spawn context, nothing inherited); `parse_in_child` takes every
+    limit (`timeout_s`, `memory_mb`, `max_chars`, `max_pages`, `max_decompressed_bytes`, `memory_enforcement`)
+    as a required keyword parameter with no default; and the only value that crosses back
+    to the parent is `str | ParseError` (a frozen dataclass with a kind and an integer detail
+    — never a message string, an exception object or bytes). Parent-side policy (`parser_policy.py`)
+    inspects bytes and stdlib `zipfile` metadata only."
+  location: tests/invariants/test_knowledge_parser_isolation.py
+  status: passing
+- invariant: INV-KNOW-0007
+  proves: "A knowledge version's extracted text is written exactly once and only by the parse
+    stage: under `src/` there is exactly ONE `UPDATE knowledge_source_versions` statement
+    that sets `content`, it lives in `api/repository.py::record_parse_result`, and its `WHERE`
+    carries `content = ''`, `status = 'staged'`, `blob_id IS NOT NULL` and the job's lease
+    guard (`lease_owner = … AND status = 'running'`) — the same predicate as migration 0010's
+    trigger one-shot, so the trigger's single allowance can never be spent by another code
+    path, a second claimant or a re-claim after a lost lease finds `content <> ''` and skips
+    parse, and `content` on a `text|qa` version (blob_id NULL) or on any non-staged version
+    stays frozen exactly as contracts §1 promised."
+  location: tests/invariants/test_knowledge_content_written_once.py
+  status: passing
+- invariant: INV-KNOW-0008
+  proves: "Poisoned knowledge content cannot change what the ingestion or retrieval path executes
+    (plan §8.3, narrowed): (1) the parser boundary returns text only — `parse_in_child` is
+    annotated `str | ParseError` and the child module opens no socket; (2) the only call site
+    of `parse_in_child(` under `src/` is `adapters/knowledge/file_processing.py` and the only
+    call site of `process_file_bytes_for_version(` is `adapters/knowledge/ingestion_pipeline.py`
+    — no route calls the parser, and the API reaches stages only through the execution-mode-guarded
+    `InlineIngestionRunner` (INV-KNOW-0004); (3) `adapters/knowledge/*` and `api/routes/knowledge.py`
+    import nothing from the execution-capable port modules `ports.tool_registry`, `ports.agent_runtime`,
+    `ports.platform_runtime` (module family, not class names — `ports/agent_runtime.py` no
+    longer defines a class named `AgentRuntime`); and (4) chunk/preview text is rendered as
+    a text node — no `dangerouslySetInnerHTML` under `frontend/src`, `RetrievalPreviewPanel`
+    interpolates `{chunk.text}` as a plain JSX child. The corpus `tests/fixtures/poison/`
+    (prompt injection, script/link HTML, entity bomb, polyglot) is present and data-only,
+    retained for Phase 3's prompt-boundary and tool-isolation proofs."
+  location: tests/invariants/test_knowledge_poisoned_content_boundary.py
+  status: passing
 - invariant: INV-PROVIDER-0001
   proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
     satisfy its port's Protocol — not just by public-method-name superset (what discovery

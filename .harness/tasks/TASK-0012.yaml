@@ -312,7 +312,33 @@ commits:
 - 4cc252d
 - 97adf05
 - 761f773
+# Group (e) — invariants: content written once (static: exactly one
+# content UPDATE site, CAS-shaped), poisoned-content boundary (plan §8.3:
+# parser returns text only; parse_in_child/process_file_bytes_for_version
+# call-site pins; no execution-capable port MODULE imported by
+# adapters/knowledge/* or routes/knowledge.py — module family, since
+# ports/agent_runtime.py no longer defines a class named AgentRuntime;
+# poison corpus present and data-only), INV-KNOW-0003's lease-guarded set
+# gains record_scan_result/record_parse_result, frontend source-text proof
+# that chunk text is a JSX text child (vitest env is node — the rendered
+# check is group (g) headed). Fable review 2026-08-29: RED 8e893fa in a
+# worktree = 1 failed (corpus absent; every other static assertion already
+# held at HEAD, as expected for invariants over landed code); GREEN 1c60c3a
+# = 21 passed; vitest 95/95. INV-KNOW-0006/0007/0008 written by Fable from
+# these proofs; INV-KNOW-0003/0005 statements extended. Implementer found
+# tests/harness/test_record_preservation.py red on TASK-0012.risk.yaml —
+# Fable's own wording edit (df234fb) skipped round-trip normalisation;
+# fixed fdcb646. One non-reproducing full-suite failure seen once by the
+# implementer (tests/api/test_ingestion_worker.py::test_a_job_crashed_mid_
+# stage_is_recovered_to_the_identical_chunk_set; passed in isolation and
+# on re-run) — recorded for the between-tasks sanctioned-limitation batch
+# alongside TASK-0011's two, not laundered here.
+- 8e893fa
+- 1c60c3a
 pr:
-learned: []
+learned:
+- INV-KNOW-0006
+- INV-KNOW-0007
+- INV-KNOW-0008
 created_at: "2026-08-29T05:18:00Z"
 updated_at: "2026-08-29T05:50:00Z"

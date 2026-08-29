@@ -3,12 +3,14 @@ statement: 'Raw uploaded bytes have exactly one home and are never read back int
   path after extraction: the `BlobStore` port (`ports/blob_store.py`) and every adapter that
   structurally conforms to it expose no method returning `bytes` (streaming writer/iterator
   only); under `src/` the only call site of `open_read(` is the download route module (`api/routes/knowledge.py`,
-  pinned allowlist — the reconciler calls only `stat`/`delete`, and TASK-0012''s parse stage
-  must be added to the allowlist explicitly); and no repository function that inserts into
-  `knowledge_source_versions`, `knowledge_chunks` or `audit_events` accepts a `bytes`-typed
-  parameter — so the sanitize-before-persist rule (contracts §1, restated §12.1 for every
-  database row derived from content) cannot be bypassed by handing a raw body to a writer,
-  and the object under `KNOWLEDGE_BLOB_ROOT` stays the one recorded exception.
+  pinned allowlist — the reconciler calls only `stat`/`delete`) and, since TASK-0012, the
+  worker''s file-processing stage (`adapters/knowledge/file_processing.py`, the second and
+  last reader, which buffers at most the ledger''s `byte_size` and hands the repository only
+  a sanitized `str`); and no repository function that inserts into `knowledge_source_versions`,
+  `knowledge_chunks` or `audit_events` accepts a `bytes`-typed parameter — so the sanitize-before-persist
+  rule (contracts §1, restated §12.1 for every database row derived from content) cannot be
+  bypassed by handing a raw body to a writer, and the object under `KNOWLEDGE_BLOB_ROOT` stays
+  the one recorded exception.
 
   '
 severity: critical
@@ -46,12 +48,15 @@ not_applicable_when:
   — the proof's premise (no bytes-typed insert parameter) would then be wrong, not merely
   stale"
 expires_when:
-- "TASK-0012 adds the parse stage: its `open_read` call site must be added to the pinned allowlist
-  in the proof file in the same group, or this proof fails closed"
+- "a future `open_read` caller (TASK-0015's URL connector does NOT read blobs; a hard-delete
+  route calls only `delete`) must be added to the pinned allowlist in the proof file in the
+  same group, or this proof fails closed — the TASK-0012 parse-stage entry this line originally
+  named was closed 2026-08-29 (group (c), `file_processing.py` joined the allowlist in the
+  same group)"
 risk_tags:
 - pii-boundary
 - raw-bytes
 - blob-store
-last_verified_sha: d87c05ba4859b5362a93adfad4f9a814b5791a2e
+last_verified_sha: fdcb6460f80371b796e93a28fb7672c0f19cf56e
 interpreter: /opt/anaconda3/bin/python3
 python_version: 3.14.6

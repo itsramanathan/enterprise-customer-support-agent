@@ -1,0 +1,59 @@
+id: INV-KNOW-0008
+statement: 'Poisoned knowledge content cannot change what the ingestion or retrieval path
+  executes (plan §8.3, narrowed): (1) the parser boundary returns text only — `parse_in_child`
+  is annotated `str | ParseError` and the child module opens no socket; (2) the only call
+  site of `parse_in_child(` under `src/` is `adapters/knowledge/file_processing.py` and the
+  only call site of `process_file_bytes_for_version(` is `adapters/knowledge/ingestion_pipeline.py`
+  — no route calls the parser, and the API reaches stages only through the execution-mode-guarded
+  `InlineIngestionRunner` (INV-KNOW-0004); (3) `adapters/knowledge/*` and `api/routes/knowledge.py`
+  import nothing from the execution-capable port modules `ports.tool_registry`, `ports.agent_runtime`,
+  `ports.platform_runtime` (module family, not class names — `ports/agent_runtime.py` no longer
+  defines a class named `AgentRuntime`); and (4) chunk/preview text is rendered as a text
+  node — no `dangerouslySetInnerHTML` under `frontend/src`, `RetrievalPreviewPanel` interpolates
+  `{chunk.text}` as a plain JSX child. The corpus `tests/fixtures/poison/` (prompt injection,
+  script/link HTML, entity bomb, polyglot) is present and data-only, retained for Phase 3''s
+  prompt-boundary and tool-isolation proofs.
+
+  '
+severity: high
+covers:
+- provider_adapters
+derived_from: []
+origin: 'TASK-0012 group (e) (docs/phase2-remaining-plan.md §8.3 — the poisoned-content claim
+  narrowed per review to three structural facts, plus the frontend text-node clause; contracts
+  §13.8). The original TASK-0012 risk wording "the API process imports no parser_sandbox/file_processing"
+  was withdrawn before proof: the guarded dev/test inline runner already pulls the pipeline
+  into the API import graph, so the honest static fact is call-site confinement + the existing
+  guard proof. Clause (4) is a source-text proof because the frontend vitest environment is
+  `node` with no DOM; the headed Playwright leg (TASK-0012 group (g)) is the rendered check.
+  Discovery by AST over `src/` with synthetic negative fixtures (EXP-0006).
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_poisoned_content_boundary.py
+  command: python3 -m pytest -q 
+    tests/invariants/test_knowledge_poisoned_content_boundary.py
+proof_kind: static
+quantification: universal
+preconditions:
+- "retrieval is read-only (contracts §4) and no tool/agent runtime consumes chunk text in
+  this phase"
+not_applicable_when:
+- "Phase 3 wires retrieved chunks into prompts or tool calls — then the claim 'never changes
+  what the system does' needs the prompt-boundary and tool-isolation proofs this corpus is
+  retained for"
+expires_when:
+- "TASK-0015 adds a URL connector that calls the parser: clause (2)'s call-site pin must gain
+  its stage module"
+risk_tags:
+- poisoned-content
+- prompt-injection
+- untrusted-content
+proof_status: passing
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE
+last_verified_sha: fdcb6460f80371b796e93a28fb7672c0f19cf56e
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

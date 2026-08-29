@@ -1,0 +1,61 @@
+id: INV-KNOW-0006
+statement: 'Untrusted file bytes are parsed only inside a sacrificial child process, never
+  in a request or worker address space: under `src/enterprise_support_agent/adapters/knowledge/`
+  and `api/`, `subprocess`, `multiprocessing` and `resource` are imported only in `adapters/knowledge/parser_sandbox.py`;
+  every parser library (`pypdf`, `docx`, `openpyxl`, `bs4`, `defusedxml`) is imported only
+  inside that module''s child entry point; the child entry point imports no `asyncpg`, `Settings`,
+  `BlobStore` or repository (spawn context, nothing inherited); `parse_in_child` takes every
+  limit (`timeout_s`, `memory_mb`, `max_chars`, `max_pages`, `max_decompressed_bytes`, `memory_enforcement`)
+  as a required keyword parameter with no default; and the only value that crosses back to
+  the parent is `str | ParseError` (a frozen dataclass with a kind and an integer detail —
+  never a message string, an exception object or bytes). Parent-side policy (`parser_policy.py`)
+  inspects bytes and stdlib `zipfile` metadata only.
+
+  '
+severity: critical
+covers:
+- provider_adapters
+derived_from: []
+origin: 'TASK-0012 groups (c)+(e) (docs/specs/phase2-contracts.md §13.3; ADR 0041 §2.2–§2.3;
+  plan §8.3 (1)/(3)). The review of group (c) found `parser_policy.py` running `pypdf` and
+  `defusedxml` in the PARENT (encrypted check, page count, entity inertness) — a structural
+  parse of hostile bytes outside the sandbox; fixed RED-first (01c89e6 → 395a412) by moving
+  those checks into the child and adding `test_parser_libraries_are_imported_only_in_the_child_entry_point`.
+  Discovery is by AST over `src/` with synthetic negative fixtures (EXP-0006). The memory
+  ceiling itself is an `infra` proof gated by a real `probe_memory_enforcement()` (Darwin/arm64
+  cannot install RLIMIT_AS/RLIMIT_DATA — contracts §13.7 in-task revision); the MemoryError
+  → `parse_limit_exceeded` mapping is a unit proof everywhere.
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_parser_isolation.py
+  command: python3 -m pytest -q tests/invariants/test_knowledge_parser_isolation.py 
+    tests/api/test_parser_sandbox.py::test_limits_are_required_keyword_parameters_with_no_defaults
+    tests/api/test_parser_sandbox.py::test_child_uses_spawn_and_imports_no_settings_blobstore_or_asyncpg
+    tests/api/test_parser_sandbox.py::test_a_crashing_child_yields_internal_and_parse_error_carries_no_message_string
+proof_kind: static
+quantification: universal
+proof_status: passing
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE
+preconditions:
+- "parsing of uploaded files happens in the worker's train job through `adapters/knowledge/file_processing.py`
+  (contracts §13.4)"
+- "the host honours `resource.setrlimit(RLIMIT_CPU)`; the memory ceiling is policy-gated (§13.7
+  `KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT`)"
+not_applicable_when:
+- "a future amendment replaces the child process with a separate service (a parsing sidecar
+  or a WASM runtime) — the proof's premise (one in-tree module owns the process boundary)
+  would then be wrong, not merely stale"
+expires_when:
+- "TASK-0015 routes fetched URL bodies through the same sandbox: the call-site pin in INV-KNOW-0008
+  must gain the connector's stage module in the same group"
+risk_tags:
+- parser-isolation
+- resource-limits
+- untrusted-content
+last_verified_sha: fdcb6460f80371b796e93a28fb7672c0f19cf56e
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

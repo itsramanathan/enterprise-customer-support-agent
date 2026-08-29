@@ -1,0 +1,50 @@
+id: INV-KNOW-0007
+statement: 'A knowledge version''s extracted text is written exactly once and only by the
+  parse stage: under `src/` there is exactly ONE `UPDATE knowledge_source_versions` statement
+  that sets `content`, it lives in `api/repository.py::record_parse_result`, and its `WHERE`
+  carries `content = ''''`, `status = ''staged''`, `blob_id IS NOT NULL` and the job''s lease
+  guard (`lease_owner = … AND status = ''running''`) — the same predicate as migration 0010''s
+  trigger one-shot, so the trigger''s single allowance can never be spent by another code
+  path, a second claimant or a re-claim after a lost lease finds `content <> ''''` and skips
+  parse, and `content` on a `text|qa` version (blob_id NULL) or on any non-staged version
+  stays frozen exactly as contracts §1 promised.
+
+  '
+severity: critical
+covers:
+- persistent_entities
+derived_from: []
+origin: 'TASK-0012 groups (a)+(e) (docs/specs/phase2-contracts.md §13.1–§13.2; ADR 0041 §2.1,
+  which supersedes ADR 0039 §2.5''s "never UPDATE content" sentence). The alternative — a
+  new version row per parse — was rejected because the train job names one `source_version_id`
+  (0008''s CHECK), `Source.file` reads the latest version, and a re-claim would mint N+2.
+  The trigger half is an infra proof (`tests/api/test_knowledge_file_processing.py` trigger
+  tests); this record pins the static half so the allowance cannot be burnt elsewhere. Discovery
+  by AST over every string literal under `src/` with a synthetic negative fixture (EXP-0006).
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_content_written_once.py
+  command: python3 -m pytest -q tests/invariants/test_knowledge_content_written_once.py
+proof_kind: static
+quantification: universal
+preconditions:
+- "migration 0010's `knowledge_source_versions_guard()` one-shot branch is applied (INV-DB-0001
+  pins 0010 immutable)"
+- "every write to `knowledge_source_versions` is issued from `src/enterprise_support_agent/api/repository.py`"
+not_applicable_when:
+- "a future amendment moves extracted text out of `knowledge_source_versions.content` (a separate
+  texts table or object) — the proof's premise (one column, one UPDATE) would then be wrong"
+expires_when: []
+risk_tags:
+- immutability
+- one-shot-write
+- ingestion
+proof_status: passing
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE
+last_verified_sha: fdcb6460f80371b796e93a28fb7672c0f19cf56e
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6
