@@ -193,10 +193,10 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 9b0496efd69fbfd2ba651c5db98f28ef74b093d0
-    head_sha: c9865e7d95b48de6979b714a077649c92b431811
+    head_sha: 9638226372297900cf9be7e0da607109bb7cbf73
     tree_clean: true
     command: review.py TASK-0011 --verdict pass --range 
-      9b0496efd69fbfd2ba651c5db98f28ef74b093d0..c9865e7d95b48de6979b714a077649c92b431811
+      9b0496efd69fbfd2ba651c5db98f28ef74b093d0..9638226372297900cf9be7e0da607109bb7cbf73
       --reviewer reviewer-fable
     evidence: 'Re-verdict after TASK-0012 secure file processing (2026-08-29): 1410 pytest
       (2 skipped: pre-existing + infra-gated memory ceiling), mypy clean, 99 vitest, e2e 45/45
@@ -205,11 +205,11 @@ gates:
       its parent in a scratchpad worktree and inspected every diff (see TASK-0012.yaml group
       notes); reviewer != implementer (sonnet t12-a..g).'
     evidence_digest: e1c93a78a2c940cdd9f5b988f1fb24baa6200674a49d66dcd66ba20a3b1c602f
-    diff_sha256: 88b05633196e80bf016222d99ce3f61b9e3daa802c8888721909c75035683dae
+    diff_sha256: 81f1924bcdff1d129ec606ff4c8962e4a693932fe88f6ffbcfbbd6a1175a0459
     reviewer: reviewer-fable
     implementer: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by
       fable-5
-    ran_at: '2026-08-29T09:10:53.427768+00:00'
+    ran_at: '2026-08-29T09:20:08.296880+00:00'
   browser_qa:
     status: pass
     base_sha: a664221560a0916c733b5b4ab5c7a8bfa40ac6ea
@@ -522,7 +522,7 @@ learned:
 - EXP-0013
 - INV-KNOW-0005
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-29T09:10:53.427768+00:00"
+updated_at: "2026-08-29T09:20:08.296880+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0009_knowledge_files_and_blobs.py
