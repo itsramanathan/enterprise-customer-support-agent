@@ -2,10 +2,9 @@ import { apiClient } from "@/lib/api-client";
 import { getCurrentWorkspace } from "@/lib/workspace";
 import { ErrorState } from "@/components/states/ErrorState";
 import { KnowledgeSource } from "@/lib/types";
-import { SourcesBoard } from "./SourcesBoard";
+import { DataSourcesBoardClient } from "./DataSourcesBoardClient";
 import { UploadSlot } from "./UploadSlot";
 import { StorageSlot } from "./StorageSlot";
-import { VersionDownloadLink } from "./UploadControl";
 
 // §5: viewer can list/read/preview; create/edit/disable/train require editor+.
 function canMutate(role: string): boolean {
@@ -34,16 +33,13 @@ export default async function BuildDataSourcesPage({
 
   return (
     <div className="data-sources">
-      <SourcesBoard
+      <DataSourcesBoardClient
         agentId={agentId}
         workspaceId={workspaceId}
+        mutable={mutable}
         initialSources={sources}
-        canMutate={mutable}
         uploadSlot={<UploadSlot agentId={agentId} workspaceId={workspaceId} canMutate={mutable} />}
         storageSlot={<StorageSlot agentId={agentId} workspaceId={workspaceId} canMutate={mutable} />}
-        fileActionsSlot={(ctx) => (
-          <VersionDownloadLink ctx={ctx} workspaceId={workspaceId} agentId={agentId} canMutate={mutable} />
-        )}
       />
     </div>
   );
