@@ -466,6 +466,11 @@ async def preview_source_version(
     flagged active version serving. Reads only — like `retrieval_preview`
     and the `/storage` routes, this writes no audit event.
     """
+    # Order matters: membership (the dependency) and then `_require_agent`
+    # run BEFORE `which` is validated, so a non-member or a caller naming
+    # another workspace's agent gets I2's 404 rather than a 422. Validating
+    # the query param first would make a malformed `which` answer 422 where
+    # a well-formed one answers 404 — a workspace-existence oracle.
     await _require_agent(repository, workspace_id, agent_id)
     if which not in _PREVIEW_WHICH:
         raise _validation_error(
