@@ -119,6 +119,13 @@ class SourceVersion:
     blob_sha256: str | None = None
     scan_status: str | None = None
     scan_engine: str | None = None
+    # TASK-0012 (`docs/specs/phase2-contracts.md` §13.1): the other two of
+    # the FOUR mutable scan columns (migration 0010) — the engine's
+    # signature/database version at scan time, and when the recorded
+    # `scan_status` was written. `None` for `text`/`qa` versions and for a
+    # `file` version that has not been scanned yet.
+    scan_signature_version: str | None = None
+    scanned_at: datetime | None = None
 
 
 @dataclass(frozen=True)

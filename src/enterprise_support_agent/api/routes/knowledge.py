@@ -275,6 +275,11 @@ def _serialize_file(f: FileSourceSummary | None) -> dict[str, object] | None:
         "byte_size": f.byte_size,
         "scan_status": f.scan_status,
         "blob_state": f.blob_state,
+        # TASK-0012 (§13.1): null until a scan (or rescan) has actually
+        # run — see `FileSourceSummary`'s own docstring in api/repository.py.
+        "scan_engine": f.scan_engine,
+        "scan_signature_version": f.scan_signature_version,
+        "scanned_at": f.scanned_at.isoformat() if f.scanned_at else None,
     }
 
 

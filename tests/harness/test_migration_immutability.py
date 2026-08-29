@@ -46,6 +46,10 @@ MANIFEST: dict[str, str] = {
     # that migration's own docstring for why editing in place (rather
     # than a new revision) is correct here.
     "0009": "d3bca468ea68cd8645a6c1cbbae48822e85cfe91d9449c5b45f29e9d8a8349c0",
+    # TASK-0012 group (a) (contracts §13.1, ADR 0041 §2.1): scan metadata
+    # columns, ingestion_jobs kind='rescan', and the one-shot content
+    # write allowance — see that migration's own docstring.
+    "0010": "aecfe29a9522f28a6ba2d0e6448d569ed4772072968b1da0ee48c88b86146863",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)

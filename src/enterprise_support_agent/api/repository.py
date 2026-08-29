@@ -132,6 +132,13 @@ class FileSourceSummary:
     byte_size: int
     scan_status: str
     blob_state: str
+    # TASK-0012 (§13.1): `null` until a scan has actually run — the LATEST
+    # version's `scan_engine`/`scan_signature_version`/`scanned_at`
+    # columns, same "populated from the latest version" rule the four
+    # fields above already follow.
+    scan_engine: str | None = None
+    scan_signature_version: str | None = None
+    scanned_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -177,6 +184,11 @@ class SourceVersionRow:
     blob_sha256: str | None = None
     scan_status: str | None = None
     scan_engine: str | None = None
+    # TASK-0012 (§13.1, migration 0010): the other two of the FOUR mutable
+    # scan columns of a version — see `domain.knowledge.SourceVersion`'s
+    # matching fields for the same docstring.
+    scan_signature_version: str | None = None
+    scanned_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -663,7 +675,113 @@ class WorkspaceAgentRepository(Protocol):
         queue-agnostic ON PURPOSE (checked against ALL open jobs for the
         source, not just this queue's): "one open job per source" is a
         product invariant across every queue, not per-queue isolation —
-        only claiming is queue-scoped."""
+        only claiming is queue-scoped.
+
+        TASK-0012 (§13.1/§13.5): kind-aware now. `0008`'s partial unique
+        index (`ux_ingestion_jobs_one_open_per_source`) has no `kind`
+        column in its predicate, so an open `train` row and an open
+        `rescan` row on one source are mutually exclusive by
+        construction — at most one open row of EITHER kind can ever
+        exist. Supersession above still applies only when that one open
+        row is itself a `train` row (the "queued -> superseded" flip);
+        when it is a `rescan` row instead, this method raises
+        `IngestionJobConflictError` the same way a `running` row already
+        does — no supersession, no new row (13.5: "Neither kind ever
+        supersedes the other")."""
+        ...
+
+    async def enqueue_rescan_job(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        source_version_id: uuid.UUID,
+        *,
+        request_id: str,
+        actor_user_id: uuid.UUID | None = None,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        """§13.5: `POST …/versions/{vid}/rescan` (group (d), out of this
+        task's scope) enqueues a `kind='rescan'` row naming BOTH the
+        source and the specific version to rescan — unlike `train`, which
+        always targets the source's LATEST version, a rescan targets
+        whichever version the caller named (13.1: "a rescan row always
+        names its source AND version, like train"). Symmetric with
+        `create_ingestion_job`'s own kind-awareness: an open row for this
+        source of EITHER kind (`train` or `rescan`) raises
+        `IngestionJobConflictError` — never a supersession, never a new
+        row, even when the open row is itself a `rescan` (13.5: "409
+        while any job is open for the source ... no supersession, no
+        row"). Raises `SourceNotFoundError` for a source outside
+        `(workspace_id, agent_id)` — the route (group (d)) is responsible
+        for the additional 404 cases 13.5 lists (a version outside the
+        source, or a non-`file` version); this method only enforces
+        tenancy on the source row itself, the same division of labor
+        `create_ingestion_job` already has with its own caller."""
+        ...
+
+    async def record_parse_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        content: str,
+        content_sha256: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
+        now: datetime,
+    ) -> bool:
+        """§13.2: the ONE-SHOT content write, and the ONLY `UPDATE` of
+        `knowledge_source_versions.content` anywhere under `src/` (a
+        static invariant pins this — 13.7). One statement, one
+        transaction: a lease-guarded compare-and-set matching migration
+        0010's trigger allowance exactly — `WHERE id = version_id AND
+        content = '' AND status = 'staged' AND blob_id IS NOT NULL AND
+        EXISTS (a `running` job row with this `job_id`/`lease_owner`)`.
+        `content` here is the SANITIZED extracted text
+        (`adapters/knowledge/sanitizer.py`), never raw parser output, and
+        `content_sha256` is over that sanitized text (so the chunk
+        stage's hash short-circuit compares like with like). Returns
+        `True` on exactly one row updated, `False` on zero — the caller
+        (13.4's parse stage, out of this task's scope) distinguishes "an
+        earlier claimant already parsed this version" (re-read shows
+        `content <> ''`) from "this caller's lease was lost" (re-read
+        still shows `content == ''`) by reading the row again; this
+        method itself makes no such distinction.
+
+        `now` is accepted for the same clock-seam symmetry
+        `record_scan_result`'s `scanned_at` parameter gives that method
+        (EXP-0013: "jobs ... take `now` as a parameter"), even though
+        this write touches no timestamp column — `content`/
+        `content_sha256` carry no `updated_at`-shaped column of their
+        own, unlike `record_scan_result`'s `scanned_at`."""
+        ...
+
+    async def record_scan_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        scan_status: str,
+        scan_engine: str,
+        scan_signature_version: str | None,
+        scanned_at: datetime,
+        job_id: uuid.UUID,
+        lease_owner: str,
+    ) -> bool:
+        """§13.2's closing sentence: "`record_scan_result` (same guard
+        shape, no CAS) writes the four scan columns." Unlike
+        `record_parse_result`, there is no compare-and-set on the scan
+        columns themselves — migration 0010's trigger leaves
+        `scan_status`/`scan_engine`/`scan_signature_version`/`scanned_at`
+        outside the frozen-column list entirely (0009's docstring, 13.1),
+        so a `rescan` job (13.5) can rewrite all four on an ALREADY-
+        scanned version. The only guard is the lease: `WHERE id =
+        version_id AND EXISTS (a `running` job row with this
+        `job_id`/`lease_owner`)`. `scanned_at` is caller-supplied (the
+        injected clock, EXP-0013), not `now()` inside the SQL — the
+        caller decides the instant the recorded status was written, same
+        discipline as every other clock-coupled write in this module.
+        Returns `True` on one row updated, `False` on zero (lost lease)."""
         ...
 
     async def get_job(
@@ -1253,12 +1371,15 @@ _SOURCE_SELECT_SQL = """
            lv.status AS lv_status, lv.created_at AS lv_created_at,
            lv.file_name AS lv_file_name, lv.mime_type AS lv_mime_type, lv.byte_size AS lv_byte_size,
            lv.scan_status AS lv_scan_status, lvb.state AS lvb_state,
+           lv.scan_engine AS lv_scan_engine, lv.scan_signature_version AS lv_scan_signature_version,
+           lv.scanned_at AS lv_scanned_at,
            lj.id AS lj_id, lj.status AS lj_status, lj.error AS lj_error, lj.finished_at AS lj_finished_at
     FROM knowledge_sources s
     LEFT JOIN knowledge_source_versions av ON av.id = s.active_version_id
     LEFT JOIN LATERAL (
         SELECT v.id, v.version, v.content_sha256, v.status, v.created_at,
-               v.file_name, v.mime_type, v.byte_size, v.scan_status, v.blob_id
+               v.file_name, v.mime_type, v.byte_size, v.scan_status, v.blob_id,
+               v.scan_engine, v.scan_signature_version, v.scanned_at
         FROM knowledge_source_versions v
         WHERE v.source_id = s.id
         ORDER BY v.version DESC
@@ -1287,7 +1408,8 @@ _SOURCE_PAGE_CLAUSE = (
 
 _VERSION_COLUMNS = (
     "id, source_id, version, content_sha256, content, qa, status, created_by, created_at, "
-    "file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine"
+    "file_name, mime_type, byte_size, blob_id, blob_sha256, scan_status, scan_engine, "
+    "scan_signature_version, scanned_at"
 )
 
 # TASK-0011 (§12.1): knowledge_blobs' full column list, one place, reused by
@@ -1367,6 +1489,9 @@ def _file_summary(record: asyncpg.Record) -> FileSourceSummary | None:
         byte_size=record["lv_byte_size"],
         scan_status=record["lv_scan_status"],
         blob_state=record["lvb_state"],
+        scan_engine=record["lv_scan_engine"],
+        scan_signature_version=record["lv_scan_signature_version"],
+        scanned_at=record["lv_scanned_at"],
     )
 
 
@@ -1409,6 +1534,8 @@ def _version_row(record: asyncpg.Record) -> SourceVersionRow:
         blob_sha256=record["blob_sha256"],
         scan_status=record["scan_status"],
         scan_engine=record["scan_engine"],
+        scan_signature_version=record["scan_signature_version"],
+        scanned_at=record["scanned_at"],
     )
 
 
@@ -2377,11 +2504,19 @@ class AsyncpgWorkspaceAgentRepository:
                     raise SourceDisabledError(str(source_id))
 
                 existing_job = await connection.fetchrow(
-                    "SELECT id, status FROM ingestion_jobs WHERE source_id = $1 AND status IN ('queued', 'running') "
-                    "FOR UPDATE",
+                    "SELECT id, status, kind FROM ingestion_jobs WHERE source_id = $1 "
+                    "AND status IN ('queued', 'running') FOR UPDATE",
                     source_id,
                 )
                 if existing_job is not None and existing_job["status"] == "running":
+                    raise IngestionJobConflictError(str(source_id))
+                # TASK-0012 (§13.1/§13.5): the open-job index is kind-blind
+                # (module docstring of migration 0010), so `existing_job`
+                # here may be a `rescan` row. Only a `queued` TRAIN row is
+                # superseded; an open `rescan` row is a conflict instead —
+                # never a supersession, never a new row (13.5: "Neither
+                # kind ever supersedes the other").
+                if existing_job is not None and existing_job["kind"] != "train":
                     raise IngestionJobConflictError(str(source_id))
 
                 latest_version_id = await connection.fetchval(
@@ -2425,6 +2560,123 @@ class AsyncpgWorkspaceAgentRepository:
                 row = await connection.fetchrow(f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id)
             assert row is not None
             return _job_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def enqueue_rescan_job(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        source_version_id: uuid.UUID,
+        *,
+        request_id: str,
+        actor_user_id: uuid.UUID | None = None,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT id FROM knowledge_sources WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 "
+                    "FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    raise SourceNotFoundError(str(source_id))
+
+                # §13.1's kind-blind open-job index: at most one open row
+                # (either kind) can exist for this source. Symmetric with
+                # `create_ingestion_job`'s own rule — an open row of
+                # EITHER kind is a conflict here, never a supersession.
+                existing_job = await connection.fetchrow(
+                    "SELECT id FROM ingestion_jobs WHERE source_id = $1 AND status IN ('queued', 'running') "
+                    "FOR UPDATE",
+                    source_id,
+                )
+                if existing_job is not None:
+                    raise IngestionJobConflictError(str(source_id))
+
+                job_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, requested_by, request_id, "
+                    "attempt, max_attempts, queue) "
+                    "VALUES ($1, $2, $3, 'queued', 'rescan', $4, $5, 1, $6, $7)",
+                    job_id,
+                    source_id,
+                    source_version_id,
+                    actor_user_id,
+                    request_id,
+                    max_attempts,
+                    queue,
+                )
+                row = await connection.fetchrow(f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id)
+            assert row is not None
+            return _job_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def record_parse_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        content: str,
+        content_sha256: str,
+        job_id: uuid.UUID,
+        lease_owner: str,
+        now: datetime,
+    ) -> bool:
+        # `now` is accepted for clock-seam symmetry with `record_scan_result`
+        # (see this method's Protocol docstring) but this write touches no
+        # timestamp column, so it is not read here.
+        del now
+        connection = await self.pool.acquire()
+        try:
+            result = await connection.execute(
+                "UPDATE knowledge_source_versions SET content = $1, content_sha256 = $2 "
+                "WHERE id = $3 AND content = '' AND status = 'staged' AND blob_id IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = $4 AND lease_owner = $5 AND status = 'running')",
+                content,
+                content_sha256,
+                version_id,
+                job_id,
+                lease_owner,
+            )
+            return result == "UPDATE 1"
+        finally:
+            await self.pool.release(connection)
+
+    async def record_scan_result(
+        self,
+        version_id: uuid.UUID,
+        *,
+        scan_status: str,
+        scan_engine: str,
+        scan_signature_version: str | None,
+        scanned_at: datetime,
+        job_id: uuid.UUID,
+        lease_owner: str,
+    ) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            result = await connection.execute(
+                "UPDATE knowledge_source_versions SET scan_status = $1, scan_engine = $2, "
+                "scan_signature_version = $3, scanned_at = $4 "
+                "WHERE id = $5 "
+                "AND EXISTS (SELECT 1 FROM ingestion_jobs WHERE id = $6 AND lease_owner = $7 AND status = 'running')",
+                scan_status,
+                scan_engine,
+                scan_signature_version,
+                scanned_at,
+                version_id,
+                job_id,
+                lease_owner,
+            )
+            return result == "UPDATE 1"
         finally:
             await self.pool.release(connection)
 

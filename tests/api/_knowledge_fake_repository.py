@@ -205,6 +205,9 @@ class FakeKnowledgeRepository:
             byte_size=latest.byte_size or 0,
             scan_status=latest.scan_status or "pending",
             blob_state=blob.state if blob is not None else "",
+            scan_engine=latest.scan_engine,
+            scan_signature_version=latest.scan_signature_version,
+            scanned_at=latest.scanned_at,
         )
 
     # --- source CRUD (c2 surface 1) -------------------------------------
@@ -323,6 +326,11 @@ class FakeKnowledgeRepository:
         existing = next((j for j in state.jobs if j.status in ("queued", "running")), None)
         if existing is not None and existing.status == "running":
             raise IngestionJobConflictError(f"a job is already running for source {source_id}")
+        # TASK-0012 (§13.1/§13.5): mirrors the real repository's kind-aware
+        # supersession — an open `rescan` row is a conflict here too,
+        # never superseded by a train enqueue.
+        if existing is not None and existing.kind != "train":
+            raise IngestionJobConflictError(f"a rescan job is already open for source {source_id}")
         if not state.versions:
             raise SourceNotFoundError(f"source {source_id} has no version to train")
         latest = state.versions[-1]
@@ -350,6 +358,85 @@ class FakeKnowledgeRepository:
         )
         state.jobs.append(job)
         return job
+
+    async def enqueue_rescan_job(
+        self,
+        workspace_id,
+        agent_id,
+        source_id,
+        source_version_id,
+        *,
+        request_id,
+        actor_user_id: uuid.UUID | None = None,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        state = self._get(workspace_id, agent_id, source_id)
+        if state is None:
+            raise SourceNotFoundError(f"source {source_id} not found")
+        # §13.1's kind-blind open-job index: at most one open row (either
+        # kind) — symmetric with create_ingestion_job's own rule.
+        existing = next((j for j in state.jobs if j.status in ("queued", "running")), None)
+        if existing is not None:
+            raise IngestionJobConflictError(f"a job is already open for source {source_id}")
+        job = IngestionJobRow(
+            id=uuid.uuid4(), source_id=source_id, source_version_id=source_version_id, status="queued",
+            error=None, started_at=None, finished_at=None, created_at=_now(),
+            kind="rescan", requested_by=actor_user_id, request_id=request_id, attempt=1,
+            max_attempts=max_attempts, queue=queue,
+        )
+        state.jobs.append(job)
+        return job
+
+    async def record_parse_result(
+        self, version_id, *, content: str, content_sha256: str, job_id, lease_owner: str, now
+    ) -> bool:
+        for state in self._sources.values():
+            for i, v in enumerate(state.versions):
+                if v.id != version_id:
+                    continue
+                if not (v.content == "" and v.status == "staged" and v.blob_id is not None):
+                    return False
+                job = next((j for j in state.jobs if j.id == job_id), None)
+                if job is None or job.lease_owner != lease_owner or job.status != "running":
+                    return False
+                state.versions[i] = SourceVersionRow(
+                    id=v.id, source_id=v.source_id, version=v.version, content_sha256=content_sha256,
+                    content=content, qa=v.qa, status=v.status, created_by=v.created_by, created_at=v.created_at,
+                    file_name=v.file_name, mime_type=v.mime_type, byte_size=v.byte_size, blob_id=v.blob_id,
+                    blob_sha256=v.blob_sha256, scan_status=v.scan_status, scan_engine=v.scan_engine,
+                    scan_signature_version=v.scan_signature_version, scanned_at=v.scanned_at,
+                )
+                return True
+        return False
+
+    async def record_scan_result(
+        self,
+        version_id,
+        *,
+        scan_status: str,
+        scan_engine: str,
+        scan_signature_version: str | None,
+        scanned_at,
+        job_id,
+        lease_owner: str,
+    ) -> bool:
+        for state in self._sources.values():
+            for i, v in enumerate(state.versions):
+                if v.id != version_id:
+                    continue
+                job = next((j for j in state.jobs if j.id == job_id), None)
+                if job is None or job.lease_owner != lease_owner or job.status != "running":
+                    return False
+                state.versions[i] = SourceVersionRow(
+                    id=v.id, source_id=v.source_id, version=v.version, content_sha256=v.content_sha256,
+                    content=v.content, qa=v.qa, status=v.status, created_by=v.created_by, created_at=v.created_at,
+                    file_name=v.file_name, mime_type=v.mime_type, byte_size=v.byte_size, blob_id=v.blob_id,
+                    blob_sha256=v.blob_sha256, scan_status=scan_status, scan_engine=scan_engine,
+                    scan_signature_version=scan_signature_version, scanned_at=scanned_at,
+                )
+                return True
+        return False
 
     async def get_job(self, workspace_id, agent_id, job_id) -> IngestionJobRow | None:
         for state in self._sources.values():
