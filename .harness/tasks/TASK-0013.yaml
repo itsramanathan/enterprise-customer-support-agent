@@ -2,7 +2,8 @@ id: TASK-0013
 phase: 2
 title: File product journey — upload → train → latest-vs-active preview → storage UI, 
   headed, accessible
-status: in-progress
+# owner: user_outcome confirmed by the headed 58-test browser run at 1280 and 390 (all green); all gates pass at head_sha 8077c32 with provenance; reconciliation present.
+status: complete
 user_outcome: An editor uploads a file (drag/drop or picker, keyboard operable) as a 
   knowledge source or a new version of one, sees it as a row with name/size/type/scan 
   badge and a latest-vs-active version indicator, previews either version without 
@@ -351,7 +352,7 @@ commits:
 - 384cade8b33278fd48d843f8dbf792cc4be4ba96
 - 88498f70126bf736a435466fe6584adf82cade09
 created_at: '2026-08-29T15:40:00+00:00'
-updated_at: '2026-08-29T18:24:41.666575+00:00'
+updated_at: '2026-08-29T18:25:01.461795+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/routes/knowledge.py
