@@ -45,14 +45,33 @@ function isErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
 }
 
 function missingParam(name: string): NextResponse {
-  return NextResponse.json(
-    {
-      code: "invalid_request",
-      message: `Query parameter "${name}" is required.`,
-      request_id: crypto.randomUUID(),
-    },
-    { status: 400 },
+  return jsonError(400, `Query parameter "${name}" is required.`);
+}
+
+// Review finding (rejected 0013.3 at fe0c3d5): ws/agent/source/version used to be interpolated
+// raw into the upstream URL. A query value like `..%2F..%2Fauth%2Flogout` decodes to
+// `../../auth/logout`, and spliced into a template-literal path that becomes a path segment
+// this relay was never meant to reach — a traversal payload must never reach the network, not
+// merely fail once it gets there. Every id the backend types as `uuid.UUID` is validated
+// against this strict pattern BEFORE `fetch` is ever called; `encodeURIComponent` on top is
+// defense in depth, not the primary control.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
+function invalidParam(name: string): NextResponse {
+  return jsonError(400, `Query parameter "${name}" must be a valid id.`);
+}
+
+function jsonError(status: number, message: string): NextResponse {
+  const response = NextResponse.json(
+    { code: "invalid_request", message, request_id: crypto.randomUUID() },
+    { status },
   );
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
 // §17.3 / §12.5 / §13.6: GET /api/knowledge/download?ws=&agent=&source=&version= — a
@@ -81,10 +100,18 @@ export async function GET(req: NextRequest) {
   if (!source) return missingParam("source");
   if (!version) return missingParam("version");
 
+  // Strict-UUID gate, checked before `fetch` is ever reachable — see UUID_PATTERN's doc
+  // comment. Every one of these ids is a `uuid.UUID` path parameter on the backend route
+  // (routes/knowledge.py), so nothing valid is ever excluded by this check.
+  if (!isValidUuid(ws)) return invalidParam("ws");
+  if (!isValidUuid(agent)) return invalidParam("agent");
+  if (!isValidUuid(source)) return invalidParam("source");
+  if (!isValidUuid(version)) return invalidParam("version");
+
   const cookieHeader = await sessionCookieHeader();
   const upstreamUrl =
-    `${apiBaseUrl()}/api/v1/workspaces/${ws}/agents/${agent}/knowledge/sources/${source}` +
-    `/versions/${version}/download`;
+    `${apiBaseUrl()}/api/v1/workspaces/${encodeURIComponent(ws)}/agents/${encodeURIComponent(agent)}` +
+    `/knowledge/sources/${encodeURIComponent(source)}/versions/${encodeURIComponent(version)}/download`;
 
   let upstream: Response;
   try {
@@ -93,14 +120,7 @@ export async function GET(req: NextRequest) {
       cache: "no-store",
     });
   } catch {
-    return NextResponse.json(
-      {
-        code: "upstream_unreachable",
-        message: "The file storage backend could not be reached.",
-        request_id: crypto.randomUUID(),
-      },
-      { status: 502 },
-    );
+    return jsonError(502, "The file storage backend could not be reached.");
   }
 
   if (!upstream.ok) {
@@ -112,7 +132,9 @@ export async function GET(req: NextRequest) {
           message: `The download failed with status ${upstream.status}.`,
           request_id: upstream.headers.get("x-request-id") ?? "unknown",
         };
-    return NextResponse.json(envelope, { status: upstream.status });
+    const response = NextResponse.json(envelope, { status: upstream.status });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   }
 
   const headers = new Headers();
@@ -120,6 +142,9 @@ export async function GET(req: NextRequest) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // Downloaded bytes are per-viewer/per-session-authorized (§12.5's editor+ gate) and can
+  // change across versions/scan-status transitions — never cacheable by a shared cache.
+  headers.set("Cache-Control", "no-store");
 
   return new NextResponse(upstream.body, { status: upstream.status, headers });
 }
