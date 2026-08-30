@@ -104,6 +104,9 @@ subtasks:
   - a0c295b
   - 46331be
   - 3901c0c
+  - 53aed3f
+  - 0e98930
+  - 0ff7993
   proof:
   - pytest tests/api/test_knowledge_pages_migration.py 
     tests/api/test_knowledge_pages_repository.py -> 24 passed (0 skipped)
@@ -129,7 +132,7 @@ subtasks:
     and test_knowledge_poisoned_content_boundary.py."
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T07:18:48.511229+00:00'
+  updated_at: '2026-08-30T07:22:29.713281+00:00'
 - id: '0015.3'
   title: 'Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher → parser sandbox
     → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
