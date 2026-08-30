@@ -1228,7 +1228,14 @@ class WorkspaceAgentRepository(Protocol):
         Tenancy is structural rather than parameterised: the statement
         resolves the owning source from `source_version_id` itself and
         copies only rows already belonging to that source, so a crafted
-        `page_version_id` from another tenant selects nothing."""
+        `page_version_id` from another tenant selects nothing.
+
+        SAFE TO CALL CONCURRENTLY for many pages of one snapshot. Copies
+        into the same target snapshot are serialised inside this method by
+        a transaction-scoped advisory lock keyed on that snapshot; the
+        caller does not have to (and must not need to) know that
+        `knowledge_chunks`'s `UNIQUE (source_version_id, ordinal)` makes
+        the ordinal assignment a read-then-write."""
         ...
 
     async def record_sync_outcome(
@@ -3606,9 +3613,24 @@ class AsyncpgWorkspaceAgentRepository:
             # the copied rows are numbered from one past the highest
             # ordinal already present in the target snapshot — computed in
             # the same statement, so two pages copied in sequence cannot
-            # collide.
-            result = await connection.execute(
-                """
+            # collide — but only against copies that have already
+            # COMMITTED, which is why the advisory lock below is not
+            # optional.
+            async with connection.transaction():
+                # A crawl copies up to KNOWLEDGE_CRAWL_CONCURRENCY pages at
+                # once into the same target snapshot. Without this,
+                # overlapping calls each read the same MAX(ordinal) before
+                # either commits, compute the same base and one dies on
+                # UNIQUE (source_version_id, ordinal) — a read-then-write
+                # race, and the frozen signature gives the caller no way to
+                # see that it must serialise. The lock is keyed on the
+                # target snapshot (so two different snapshots never wait on
+                # each other) and is released at commit by construction.
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", str(source_version_id)
+                )
+                result = await connection.execute(
+                    """
                 WITH target AS (
                     SELECT sv.id AS source_version_id, sv.source_id, s.active_version_id
                     FROM knowledge_source_versions sv
@@ -3633,9 +3655,9 @@ class AsyncpgWorkspaceAgentRepository:
                 WHERE c.source_version_id = t.active_version_id
                   AND c.page_version_id = $2
                 """,
-                source_version_id,
-                page_version_id,
-            )
+                    source_version_id,
+                    page_version_id,
+                )
             # asyncpg's execute() returns "INSERT 0 N" for an INSERT.
             return int(result.rsplit(" ", 1)[-1])
         finally:
