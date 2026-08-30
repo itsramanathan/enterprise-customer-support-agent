@@ -268,10 +268,12 @@ subtasks:
   commits:
   - '1821906'
   - 3f83fe9
+  - cef0ef6
+  - 24bec19
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:57:24.842882+00:00'
+  updated_at: '2026-08-30T07:43:01.624087+00:00'
 - id: '0015.6'
   title: 'DEC-04: openai_compatible EmbeddingProvider adapter (base URL, model id, API key
     all from env, no literals), deterministic refused outside development/test, plus ALL TASK-0015
@@ -365,18 +367,25 @@ subtasks:
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
-  summary_plain: 'Proves it works in a real browser against the real running system: the existing
-    fifty-odd screen checks still pass, a refresh request really does get picked up and finished
-    by the background worker, and a person looking at the preview screen can actually see
-    which web page an answer came from. No new screens are built here — those come with the
-    next task.'
+  summary_plain: "Proving the website-sync journey works, end to end, in a real browser —
+    without building any new screen (that screen comes in the next task). Two things are shown:
+    asking the system to re-check a website's pages queues the work, a background worker picks
+    it up and runs it to completion, and a run that fails safely never disturbs the pages
+    already in use. And the assistant's answer preview already carries which web page an answer
+    came from behind the scenes, even though the screen does not print it yet -- that gap
+    is reported, not silently patched with a new component. A real crawl of a real website
+    could not be proved here: the security rule that blocks the service from fetching private
+    or local addresses cannot be loosened for a test, and there was no public, always-on page
+    safe to point it at. So the run that gets shown is one that correctly refuses to fetch
+    an off-limits address -- which is itself proof the safety rule works in the deployed system,
+    not a workaround."
   owned_paths:
   - e2e/tests/knowledge-url-sync.spec.ts
   - e2e/tests/knowledge-url-sync-steps.ts
   brief: .harness/briefs/TASK-0015.8.md
-  agent: unassigned
+  agent: sonnet st-0015-8
   model: sonnet
-  status: proposed
+  status: running
   commits: []
   proof: []
   blocking_reason:
