@@ -385,5 +385,143 @@ describe("apiClient", () => {
         status: 422,
       });
     });
+
+    // --- URL source journey (TASK-0016 §16) --------------------------------------------
+
+    const CRAWL_CONFIG = {
+      seed_urls: ["https://example.com/"],
+      sitemap_urls: [],
+      allowed_domains: ["example.com"],
+      path_rules: { allow: [], deny: [] },
+      max_pages: 50,
+      max_depth: 2,
+      allowed_ports: [],
+      schedule_enabled: false,
+      schedule_hours: 24 as const,
+    };
+
+    it("createSource POSTs a url source body carrying crawl_config in the SAME request", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ source: { id: "s1" } }), { status: 201 }),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const apiClient = await importClient();
+      await apiClient.createSource("ws-1", "agent-1", {
+        source_type: "url",
+        title: "Docs site",
+        crawl_config: CRAWL_CONFIG,
+      });
+
+      const [, init] = fetchMock.mock.calls[0];
+      expect(JSON.parse(init.body)).toEqual({
+        source_type: "url",
+        title: "Docs site",
+        crawl_config: CRAWL_CONFIG,
+      });
+    });
+
+    it("updateSource PUTs a crawl_config-only body (no content/qa)", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ source: { id: "s1" } }), { status: 200 }),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const apiClient = await importClient();
+      await apiClient.updateSource("ws-1", "agent-1", "s1", { crawl_config: CRAWL_CONFIG });
+
+      const [, init] = fetchMock.mock.calls[0];
+      expect(JSON.parse(init.body)).toEqual({ crawl_config: CRAWL_CONFIG });
+    });
+
+    it("getSource parses the url block back (crawl_config + sync_state)", async () => {
+      const urlBlock = {
+        crawl_config: CRAWL_CONFIG,
+        sync_state: {
+          last_synced_at: "2026-08-30T10:00:00Z",
+          next_sync_at: null,
+          last_sync_error: null,
+          page_count: 12,
+          tombstoned_count: 0,
+        },
+      };
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ source: { id: "s1", source_type: "url", url: urlBlock }, versions: [] }),
+          { status: 200 },
+        ),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const apiClient = await importClient();
+      const result = await apiClient.getSource("ws-1", "agent-1", "s1");
+
+      expect(result.source.url).toEqual(urlBlock);
+    });
+
+    it("listSources adds q/source_type/status filters as query params", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ sources: [] }), { status: 200 }),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const apiClient = await importClient();
+      await apiClient.listSources("ws-1", "agent-1", undefined, {
+        q: "refund",
+        source_type: "url",
+        status: "active",
+      });
+
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        "http://backend.test/api/v1/workspaces/ws-1/agents/agent-1/knowledge/sources?q=refund&source_type=url&status=active",
+      );
+    });
+
+    it("enableSource POSTs to the enable endpoint with an optional reason body", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ source: { id: "s1" } }), { status: 200 }),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const apiClient = await importClient();
+      await apiClient.enableSource("ws-1", "agent-1", "s1", "re-enabling");
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "http://backend.test/api/v1/workspaces/ws-1/agents/agent-1/knowledge/sources/s1/enable",
+      );
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body)).toEqual({ reason: "re-enabling" });
+    });
+
+    it("bulkSourceAction POSTs ids/action/reason to the bulk endpoint", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ results: [{ id: "s1", status: "queued", job_id: "job-1" }] }), {
+          status: 200,
+        }),
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const apiClient = await importClient();
+      const result = await apiClient.bulkSourceAction(
+        "ws-1",
+        "agent-1",
+        ["s1", "s2"],
+        "train",
+        "batch retrain",
+      );
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "http://backend.test/api/v1/workspaces/ws-1/agents/agent-1/knowledge/sources:bulk",
+      );
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(init.body)).toEqual({
+        ids: ["s1", "s2"],
+        action: "train",
+        reason: "batch retrain",
+      });
+      expect(result).toEqual({ results: [{ id: "s1", status: "queued", job_id: "job-1" }] });
+    });
   });
 });
