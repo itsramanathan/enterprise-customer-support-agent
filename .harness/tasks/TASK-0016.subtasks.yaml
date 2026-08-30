@@ -143,7 +143,7 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T19:53:51.907233+00:00'
+  updated_at: '2026-08-30T20:06:59.350131+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real signature
     is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the shipped one
@@ -258,8 +258,18 @@ subtasks:
     an allowlist hole. Supporting argument: a disabled source's pointer is QUIESCENT, because
     the CAS itself requires `disabled_at IS NULL` - activate_version can never race enable's
     clear, and a pre-disable job surviving the window fails its CAS as 'activation lost',
-    which is fail-safe. TASK-0016.3's 15/15 probe did not cover this: it ran the 15 enable
-    and bulk tests only, never tests/invariants, so its merged probe tree is red here too."
+    which is fail-safe. TASK-0016.3's 15/15 probe did not cover this, but NOT for the reason
+    first recorded here. I wrote that its merged probe tree was red on this invariant too;
+    that was an inference I stated as fact and it is FALSE. .3 re-ran with tests/invariants
+    and tests/harness included and got 897 passed / 5 failed, all five the base's own environment
+    failures, with test_knowledge_activation_atomicity PASSING. The reason is structural and
+    sharper than 'they forgot to run it': .3's probe patched only the test FAKE, and this
+    invariant walks string literals under src/ ONLY (SRC_ROOT.rglob at :157). A fake-only
+    patch cannot trip it whatever enable shape is tried, so running tests/invariants would
+    not have saved them. Catching it required implementing the clear in the asyncpg layer,
+    i.e. in this subtask's own file. .3's 15/15 is therefore sound evidence for the observable
+    BEHAVIOUR of the conditional shape, and the invariant finding stands independently of
+    it; both are true at once."
   - "UNBLOCKED AND LANDED. The orchestrator granted an explicit carve-out for tests/invariants/test_knowledge_activation_atomicity.py
     (precedent: .3's enqueue_bulk_train carve-out) and ruled the guarded-SQL + two-named-writers
     shape. That file is added to owned_paths above to record the carve-out rather than leaving
