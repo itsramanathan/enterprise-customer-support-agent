@@ -258,11 +258,11 @@ subtasks:
   - cdf2997
   - d7bae09
   - 8698f14
-  - GREEN_SHA
+  - 34cda9f
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:49:13+00:00'
+  updated_at: '2026-08-30T06:49:40+00:00'
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
