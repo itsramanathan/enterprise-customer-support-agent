@@ -169,64 +169,70 @@ subtasks:
     re-synced), backoff 1h→4h→24h'
   summary_plain: "Decides when a website gets re-checked, and who is allowed to ask for it.
     An administrator (and only an administrator or an owner - an editor is refused) can now
-    ask for one assistant's websites to be refreshed, and the request is queued rather than
-    run on the spot, so the button answers immediately instead of holding the page open for
-    the length of a crawl. Asking twice does not queue the work twice: anything already in
-    progress is reported back as already running rather than started again, and that is enforced
+    ask for one assistant's websites to be refreshed. The request is queued rather than run
+    on the spot, so the button answers straight away instead of holding the page open for
+    the length of a crawl, and every request is written into the service's own history book
+    saying who asked and when. Asking twice does not queue the work twice: anything already
+    under way is reported back as already running rather than started again, and that is guaranteed
     by the database itself, so two administrators pressing the button at the same instant
-    still get one crawl. Asking about someone else's assistant gives exactly the same answer
-    as asking about one that does not exist, so the button cannot be used to find out what
-    other customers have. Uploaded files are never swept up by the nightly check, because
-    a file on our own disk does not change on its own; that is now enforced by the query itself
-    rather than by anyone remembering, and has its own test that fails if the rule is removed.
-    Two things were found and written down rather than left as accidents. The overnight check
-    runs once a day, so the first two waiting periods after a failure - one hour and four
-    hours - are in practice both 'tomorrow night'; that is accepted, and the reason it is
-    acceptable (and what would have to change to make it exact) is now recorded next to the
-    loop instead of being a surprise to the next reader. And the new address was very nearly
-    registered twice-over as a nonsense path that would have passed every automated count
-    while failing every real request - caught, fixed, and explained in place so the next person
-    to add an address here does not repeat it."
+    still get one crawl. Asking about someone else's assistant gives word for word the same
+    answer as asking about one that does not exist, so the button cannot be used to discover
+    what other customers have. Uploaded files are never swept up by the overnight check, because
+    a file on our own disk does not change by itself; that is now enforced by the query that
+    picks the work, not by anyone remembering, and it has its own test that fails the moment
+    the rule is taken out. Three things were found and fixed rather than left to be discovered
+    later. The most serious: the new address worked perfectly for anyone calling it, but the
+    service's own internal list of what it answers on recorded it under a shortened name that
+    no caller ever uses - so the safeguard that notices when an address is added by accident
+    was looking at the wrong entry. Every test that called the address passed the whole time;
+    only checking the list itself could see it, and nothing was checking the list. There is
+    now a test that does, and the address is registered in one place only. Second, the overnight
+    check runs once a day, so the first two waiting periods after a failure - one hour, then
+    four - are in practice both 'tomorrow night'. That is accepted rather than papered over,
+    and the reason it is acceptable, plus what would have to change to make it exact, is written
+    down beside the schedule instead of being a surprise to the next reader. Third, a request
+    to refresh an assistant's websites deliberately leaves no record of its own behind - it
+    turns straight into one job per website. A record of the request itself would be something
+    no part of the system knows how to carry out, and it would sit in the queue forever; a
+    test now fails if one is ever created."
   owned_paths:
   - src/enterprise_support_agent/api/routes/knowledge_sync.py
   - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/main.py
   - src/enterprise_support_agent/knowledge/sync_due.py
   - src/enterprise_support_agent/knowledge/sync_scheduler.py
   - tests/api/test_knowledge_sync_route.py
   - tests/api/test_sync_backoff_and_due_set.py
-  - tests/invariants/test_discovery_matches_declaration.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
   brief: .harness/briefs/TASK-0015.4.md
   agent: opus st-0015-4
   model: opus
-  status: blocked
+  status: done
   commits:
   - ce86778
   - 155fe98
   - '8357308'
   - 6be6ab3
   - e6ead61
+  - d764356
+  - 33123fb
   proof:
   - pytest tests/api/test_knowledge_sync_route.py 
-    tests/api/test_sync_backoff_and_due_set.py -> 10 passed, 0 skipped
-  - pytest tests/api/test_sync_due.py tests/api/test_sync_due_cli.py -> still passing; 
-    the CLI's exact output string is unchanged
-  - mypy src -> Success, 117 files
-  - "pytest tests/invariants -> 212 passed, 3 failed: two are this subtask's route-count pins
-    (unowned files, grant requested) and one is 0015.2's stage_page_chunks TOCTOU"
+    tests/api/test_sync_backoff_and_due_set.py -> 11 passed, 0 skipped
+  - pytest tests/api tests/adapters tests/domain -> 883 passed, 2 skipped, 0 failed
+  - 'pytest tests/invariants -> 215 passed, 0 failed (the three granted route-count pins landed:
+    32->33 total, 25->26 scoped, 25->26 indistinguishability)'
+  - mypy src -> Success, 118 files
+  - tools.harness.check -> 84 blocking / 13 warnings, none naming any owned path of this
+    subtask
   - "the due-set predicate is non-vacuous by falsification: deleting `source_type = 'url'`
     from enqueue_due_source_syncs reddens test_due_set_excludes_file_sources and nothing else"
-  blocking_reason: "Only the route-count pins remain: test_route_authz.py:69-70 (32->33, 25->26)
-    and test_route_indistinguishability.py:135 (25->26). Both files are outside this subtask's
-    owned_paths and outside every other subtask's, so a grant was requested rather than taken
-    (EXP-0004). The audit block is cleared - 0015.2 landed the write inside enqueue_agent_syncs'
-    own transaction and this route now passes it a request_id."
-  blocking_reason_plain: 'The refresh button is finished and working. One clerical thing is
-    left that belongs to no one in particular: three places in the test suite count how many
-    web addresses the service answers on, so that nobody can add one by accident without being
-    noticed. This work adds one on purpose, so those three counts each need to go up by one.
-    Permission to edit those files was asked for rather than taken, because quietly editing
-    a file that is not yours is how this team has broken things before.'
-  updated_at: '2026-08-30T07:08:22.035159+00:00'
+  - the registered path is pinned as a literal against the generated OpenAPI document, 
+    which is what caught the missing /api/v1 prefix that every client-driven test missed
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T07:24:42.898606+00:00'
 - id: '0015.5'
   title: 'Retrieval preview provenance: page {canonical_url, page_version_id, fetched_at}
     for URL chunks, key absent for text/Q&A/file chunks'
