@@ -60,6 +60,11 @@ pytestmark = pytest.mark.infra
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+# The minimum §14.9 shape. A url source cannot exist without one once 0011's
+# pairing CHECK lands — "a crawl cannot start without its seed_urls" becomes a
+# schema fact rather than a hope (§15.1 item 2).
+CRAWL_CONFIG = '{"seed_urls": ["https://example.invalid/"]}'
+
 # The tables migration 0011 creates or alters. `downgrade()` must restore
 # every one of them to the shape 0010 left behind — the two ALTERed tables
 # just as strictly as the three new ones, since a forgotten
@@ -91,12 +96,13 @@ async def _insert_url_source(
     source_id = uuid.uuid4()
     await connection.execute(
         """
-        INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title)
-        VALUES ($1, $2, $3, 'url', 'infra test url source')
+        INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title, crawl_config)
+        VALUES ($1, $2, $3, 'url', 'infra test url source', $4::jsonb)
         """,
         source_id,
         workspace_id,
         agent_id,
+        CRAWL_CONFIG,
     )
     return source_id
 
@@ -600,6 +606,69 @@ def test_crawl_config_is_a_nullable_jsonb_column(infra_settings: Settings) -> No
             assert column["data_type"] == "jsonb"
             assert column["is_nullable"] == "YES"
             assert column["column_default"] is None
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+def test_crawl_config_is_paired_with_the_url_source_type(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """`(source_type = 'url') = (crawl_config IS NOT NULL)` — an
+    equivalence, so it is proven in BOTH directions and in both failing
+    directions:
+
+    - a `url` source WITHOUT a `crawl_config` is refused (§15.1: "a crawl
+      cannot start without its `seed_urls`", made a schema fact rather
+      than a hope that TASK-0016's route validates);
+    - a NON-`url` source WITH a `crawl_config` is refused — a text or file
+      source carrying crawl settings is a contradiction, and leaving that
+      half unconstrained would let one accumulate silently;
+    - the two legal combinations both insert.
+
+    It is also proven that the pairing survives an UPDATE, not only an
+    INSERT: flipping a text source to `'url'` without supplying a config
+    must fail, which is exactly the shape a careless data fix takes."""
+
+    async def _run() -> None:
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, infra_workspace["workspace_id"])
+
+            async def _insert(source_type: str, crawl_config: str | None) -> uuid.UUID:
+                source_id = uuid.uuid4()
+                await connection.execute(
+                    "INSERT INTO knowledge_sources "
+                    "(id, workspace_id, agent_id, source_type, title, crawl_config) "
+                    "VALUES ($1, $2, $3, $4, 'pairing test', $5::jsonb)",
+                    source_id,
+                    infra_workspace["workspace_id"],
+                    agent_id,
+                    source_type,
+                    crawl_config,
+                )
+                return source_id
+
+            # Legal: url with a config, text without one.
+            url_source = await _insert("url", CRAWL_CONFIG)
+            text_source = await _insert("text", None)
+
+            # Illegal, both directions.
+            with pytest.raises(asyncpg.CheckViolationError):
+                await _insert("url", None)
+            with pytest.raises(asyncpg.CheckViolationError):
+                await _insert("text", CRAWL_CONFIG)
+
+            # And the pairing binds UPDATEs, not only INSERTs.
+            with pytest.raises(asyncpg.CheckViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_sources SET source_type = 'url' WHERE id = $1", text_source
+                )
+            with pytest.raises(asyncpg.CheckViolationError):
+                await connection.execute(
+                    "UPDATE knowledge_sources SET crawl_config = NULL WHERE id = $1", url_source
+                )
         finally:
             await connection.close()
 
