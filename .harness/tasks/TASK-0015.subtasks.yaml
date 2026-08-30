@@ -224,65 +224,34 @@ subtasks:
 - id: '0015.7'
   title: 'Test isolation class fix for LIM-live-stack-test-races: backend infra tests resolve
     their own database; RED reproduces the recorded flake shapes'
-  summary_plain: "Found out why four automated checks failed at random, and it was not the
-    reason everyone assumed. The team believed the checks and the always-running background
-    services were fighting over the same database. Measurement showed something else: the
-    database briefly turned away a single connection, the way a shop does when it is a moment
-    from opening. It was not busy at all - it was using 3 of its 100 available connections
-    - and the background services were never touching the checks' data. This matters because
-    the planned fix, giving the checks their own separate database, would not have prevented
-    any of the four failures: the separate database would sit behind the very same briefly-closed
-    door. The fix built instead is the obvious one: when the database turns a check away,
-    wait a moment and knock again, up to four times. It is proven to work on the exact failure
-    from the logs, it does nothing at all when the database is healthy, and it deliberately
-    still gives up if the database is genuinely down, so a real outage can never be mistaken
-    for everything working. Waiting on the coordinator to confirm the new file name before
-    saving the work."
+  summary_plain: "Fixes a recorded source of random test failures, but not in the way the
+    plan assumed. The plan blamed the checks and the always-running background services for
+    sharing one database. Measurement showed otherwise: in all four cases the database briefly
+    turned away a single connection, the way a shop does in the moment before it opens. It
+    was not busy (3 of 100 connections in use) and the background services were not touching
+    the checks' data. So the planned fix - giving the checks their own separate database -
+    was dropped, because that database would sit behind the very same briefly-closed door
+    and would have prevented none of the four failures. The fix instead is the obvious human
+    one: when the database turns a check away, wait a moment and knock again, up to four times.
+    It is proven against the exact failure from the logs, it does nothing at all when the
+    database is healthy, and it still gives up if the database is genuinely down, so a real
+    outage can never be mistaken for everything working. One residual is recorded and left
+    open: a separate, real clash over shared data was seen once during this work, so the sharing
+    question is worth revisiting on its own merits later."
   owned_paths:
-  - docker/postgres/init.sql
   - tests/api/conftest.py
-  - tools/harness/gate.py
-  - tests/invariants/test_infra_tests_do_not_share_the_app_database.py
+  - tests/api/test_transient_connect_refusal.py
+  - .harness/briefs/TASK-0015.7.md
   brief: .harness/briefs/TASK-0015.7.md
   agent: opus st-0015-7
   model: opus
-  status: blocked
+  status: running
   commits:
   - cdf2997
   proof: []
-  blocking_reason: "Prep complete and verified; code uncommitted pending an orchestrator ruling.
-    FINDING: LIM-live-stack-test-races' recorded cause is contradicted by measurement. All
-    three backend failures in .harness/evidence/regate-2026-08-30 are ONE shape - asyncpg.connect()
-    raising ConnectionError 'rejected SSL upgrade' at connect_utils.py:977, which per asyncpg
-    source means the postmaster answered SSLRequest with an ErrorResponse (momentary refusal
-    of new connections). Measured max_connections=100 with 3 live client backends; forced
-    saturation raises TooManyConnectionsError, a different string - so saturation was never
-    the cause and no docker-compose.yml change is warranted. A separate database shares the
-    same postmaster and socket, so option (a) covers 0 of the 4 recorded shapes. FIX BUILT
-    (uncommitted, tests/api/conftest.py): bounded 4-attempt retry on connection establishment
-    only, patched at asyncpg.connect_utils._connect (the one choke point both asyncpg.connect
-    and create_pool reach). Transient family only; TooManyConnectionsError and other PostgresError
-    are never retried. EVIDENCE: RED (retries disabled) reproduces the exact recorded string
-    and line; GREEN with the retry; negative leg (permanent refusal) still raises so SKIPPED-BLOCKING
-    is preserved; guard file passes 5/5 consecutive runs; tests/api -m infra 130 passed x2
-    with ZERO retries fired on a healthy stack; the brief's named non-regression set (gate_browser_env_handoff,
-    e2e_environment_identity, e2e_fixture_disposal, database_resolver_parity, postgres_port_resolution_parity,
-    database_identity_parity, fixture_disposal_concurrency, blob_reconciler) 45 passed; mypy
-    clean over 325 files; e2e browser suite 58 passed, 0 leaked. NEW EVIDENCE FOR ISOLATION:
-    infra run 3 hit test_ingestion_worker::test_run_once_returns_false_on_an_empty_queue (assert
-    True is False) - a genuine shared-database row race, distinct from the 4 recorded shapes.
-    This supports isolation having independent value (option C) even though it does not fix
-    the recorded flakes. Not chased: that file is .3's, not mine. CAVEAT: full-suite runs
-    are contaminated by .2/.6 committing concurrently into this shared worktree (34 -> 26
-    -> 17 failures, all in their files, none in mine). BLOCKER unchanged: the guard needs
-    tests/api/conftest.py's infra_settings fixture so it cannot live in the owned tests/invariants/
-    slot, whose name describes a fix the evidence contradicts. Proposed tests/api/test_transient_connect_refusal.py
-    (currently untracked in the worktree). Awaiting A(fix-only, recommended)/B/C plus the
-    filename ruling."
-  blocking_reason_plain: Waiting for the coordinator to confirm where the new test file 
-    should live. The work itself is finished and checked; only the filename decision is 
-    outstanding, and that is the coordinator's to make, not mine.
-  updated_at: '2026-08-30T06:43:45+00:00'
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T06:47:17+00:00'
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
