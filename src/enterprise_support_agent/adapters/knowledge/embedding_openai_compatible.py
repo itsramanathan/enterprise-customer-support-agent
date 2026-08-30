@@ -78,7 +78,16 @@ class OpenAiCompatibleEmbeddingProvider:
 
     `dimensions` is public because the Protocol declares it so; `api_key`
     is private because nothing outside this object has any business
-    reading it."""
+    reading it.
+
+    `dimensions` is annotated at class level, not only assigned in
+    `__init__`: `tests/invariants/test_provider_adapters_reachable_conform.py`
+    reads the Protocol's `dimensions: int` as an `ast.AnnAssign` and looks
+    for the same shape on every reachable adapter, so an instance-only
+    assignment would be invisible to the conformance check even though it
+    typechecks."""
+
+    dimensions: int
 
     def __init__(
         self,
