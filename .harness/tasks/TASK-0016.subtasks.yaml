@@ -108,7 +108,7 @@ subtasks:
   brief: .harness/briefs/TASK-0016.2.md
   agent: opus st-0016-2
   model: opus
-  status: done
+  status: blocked
   commits:
   - 021bf8a
   - e75fb51
@@ -136,9 +136,21 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_source_type_filter_selects_only_that_type
   - tests/api/test_source_list_filters.py::test_status_filter_distinguishes_active_disabled_and_never_trained
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
-  blocking_reason:
-  blocking_reason_plain:
-  updated_at: '2026-08-30T19:16:19.184909+00:00'
+  blocking_reason: "enable_source's conditional clear of active_version_id is forbidden by
+    tests/invariants/test_knowledge_activation_atomicity.py, which asserts that the ONLY
+    UPDATE literal touching knowledge_sources.active_version_id lives inside
+    activate_version's AST body. Landing the orchestrator's 2026-08-30 conditional-clear
+    ruling requires amending that invariant; tests/invariants is nobody's owned_path in
+    overview §3. Awaiting a ruling on the amendment and on who lands it."
+  blocking_reason_plain: "Switching a source back on is supposed to leave it needing to be
+    retrained before it answers again. Making that true means clearing the pointer that says
+    which answers are live — but a standing safety rule says only one place in the whole
+    codebase is allowed to touch that pointer, and this is not that place. The rule was
+    written years-of-decisions ago and its own explanation names this exact situation as the
+    thing it was guarding against. Both rules are binding, so somebody above this subtask has
+    to decide which one bends. The code change itself is written and saved, and takes minutes
+    to apply once that decision arrives."
+  updated_at: '2026-08-30T19:39:44.395146+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real
     signature is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the
@@ -226,6 +238,35 @@ subtasks:
     (7 tests failing on AttributeError, 2 mypy attr-defined errors at its call sites), so the
     RED for this method is real and recorded, just not in this branch's history. .3 verifies
     on rebase. Flagged rather than left for the reviewer to notice."
+  - "BLOCKER DETAIL, 2026-08-30. The orchestrator ruled the CONDITIONAL clear (was_disabled ->
+    NULL both columns; already-enabled -> true no-op; cleared pointer id in the audit `after`).
+    I implemented it, verified all three paths by probe (re-enable ends not-serving with the
+    pointer null; the idempotent path leaves pointer and updated_at byte-identical yet still
+    audits; an absent source returns None), and mypy stayed clean — then
+    tests/invariants/test_knowledge_activation_atomicity.py failed. That invariant walks every
+    string literal under src/ containing both 'UPDATE knowledge_sources' and
+    'active_version_id' and asserts each one sits inside activate_version's own AST body. Its
+    docstring names this exact change: 'A second write path to this column - even a
+    well-intentioned one added later for, say, a re-enable route - would bypass the CAS and
+    reintroduce the half-flip §2 exists to prevent.' So §16.4's leaves-alone sentence and this
+    invariant are two artifacts of the SAME design lineage, and the conflict is real rather
+    than a test standing in the way."
+  - "NOT COMMITTED, deliberately. A knowingly-failing invariant must not enter the history, so
+    the working tree was restored to 2a1f402 and the invariant re-verified green (5 passed).
+    The change is preserved as a 183-line patch at scratchpad/0016-2-conditional-clear.patch
+    and re-applies in seconds. Every route to a null pointer after enable needs a second
+    writer to that column, including the alternative of clearing at DISABLE time, so the
+    invariant has to be amended whichever shape is chosen."
+  - "RECOMMENDATION sent to the orchestrator: move the guard into the SQL where the static
+    checker can see it - add `AND disabled_at IS NOT NULL` to enable_source's UPDATE - and
+    amend the invariant to permit exactly two named writers, each with its guard asserted as a
+    literal: activate_version carrying the CAS predicate, enable_source carrying `disabled_at
+    IS NOT NULL`. The no-half-flip property then survives as a mechanical fact rather than an
+    allowlist hole. Supporting argument: a disabled source's pointer is QUIESCENT, because the
+    CAS itself requires `disabled_at IS NULL` - activate_version can never race enable's
+    clear, and a pre-disable job surviving the window fails its CAS as 'activation lost',
+    which is fail-safe. TASK-0016.3's 15/15 probe did not cover this: it ran the 15 enable and
+    bulk tests only, never tests/invariants, so its merged probe tree is red here too."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
