@@ -119,11 +119,17 @@ subtasks:
     draft; fixed at the root by collapsing the read into a CTE of the same INSERT, not 
     by exempting it
   - mypy src -> Success, 117 files
-  - python3 -m tools.harness.check -> 79 blocking, 11 warnings — the count 0015.1 
-    recorded as pre-existing; no TASK-0015.2 finding
+  - "python3 -m tools.harness.check at ae103f9 -> 82 blocking, 14 warnings. Baseline at the
+    branch point was 79/11; the seven new findings are all traced to sibling subtasks and
+    none to a path 0015.2 owns: INV-API-0001 and INV-AUTHZ-0001 both prove via tests/invariants/test_route_authz.py
+    (0015.4's route-count pin, which its new POST .../knowledge/sync route moves from 32 to
+    33); INV-NET-0002 evals drift proves via tests/api/test_embedding_provider_selection.py
+    and the cross_service_calls uncovered category and the three memory.stale warnings all
+    follow 0015.6 editing that test plus test_outbound_fetch_single_egress.py, test_provider_adapters_reachable_conform.py
+    and test_knowledge_poisoned_content_boundary.py."
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T07:09:23.487778+00:00'
+  updated_at: '2026-08-30T07:18:48.511229+00:00'
 - id: '0015.3'
   title: 'Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher → parser sandbox
     → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
