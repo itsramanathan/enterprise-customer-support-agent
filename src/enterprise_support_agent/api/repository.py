@@ -723,36 +723,52 @@ class WorkspaceAgentRepository(Protocol):
         reason: str | None,
         request_id: str,
     ) -> KnowledgeSourceRow | None:
-        """TASK-0016 (§16.4). Clears `disabled_at` and **leaves
-        `active_version_id` alone**.
+        """TASK-0016 (§16.4). A **conditional** clear, branching on
+        whether the source was actually disabled:
 
-        It leaves it alone because there is nothing to restore: today's
-        `disable_source` sets `disabled_at` and touches no pointer, so a
-        source that was serving when it was disabled still names its old
-        version. §16.4 says the re-enabled source comes back with **no
-        active version and must be trained again**, and EXP-0002/EXP-0010
-        name the class — a source nobody re-approved starting to answer
-        again. Those two statements only agree if enable neither restores
-        nor clears the pointer and the *route* is what reports the state.
-        Deliberately recorded rather than silently resolved: a future
-        disable that DOES clear the pointer needs no change here, and one
-        that restores it is the defect.
+        - **was disabled** -> `disabled_at = NULL` **and
+          `active_version_id = NULL`**;
+        - **already enabled** -> touch nothing at all.
 
-        **Idempotent**: enabling an already-enabled source is a no-op that
-        still returns the row and still writes `knowledge_source.enable`.
-        A second enable must not 409 — a retry after a dropped response
-        would read as a failure — and must not succeed without auditing,
-        which would lose the record that somebody acted.
+        Both branches return the row and both write
+        `knowledge_source.enable`.
+
+        Why the pointer is cleared, when §16.4 also says "leaves
+        `active_version_id` alone". `disable_source` sets `disabled_at`
+        and touches no pointer, `_SOURCE_SELECT_SQL` joins the active
+        version with no `disabled_at` predicate, and
+        `derive_source_status` returns `"active"` as soon as `disabled_at`
+        clears. So an enable that left the pointer would hand back
+        `status="active"` with a populated `active_version` — a source
+        answering from a snapshot nobody re-approved, which is EXP-0010's
+        class and EXP-0002's shipped instance. That contradicts everything
+        else §16.4 says: its own wire comment (`# active_version_id is
+        null`), its "comes back with no active version and must be trained
+        again", and the §16.8-frozen proof id
+        `test_enable_clears_disabled_at_and_leaves_active_version_null`.
+        "Leaves alone" forbids **restoring** a pointer — the risk oracle
+        names its falsifiers as restore, infer, back-fill — and clearing
+        is none of those. Measured, not reasoned: TASK-0016.3's suite
+        scores 13/15 with no clear and 15/15 with this one.
+
+        Why the clear is **conditional**. An unconditional clear passes
+        the two pointer tests and breaks idempotency: enabling a source
+        that was never disabled and is currently serving would take a
+        working source offline — the mirror-image availability defect, and
+        14/15 on the same suite. §16.4's "no-op" has to mean no writes,
+        not "the same writes again".
+
+        **Idempotent**: a second enable must not 409 — a retry after a
+        dropped response would read as a failure — and must not succeed
+        without auditing, which would lose the record that somebody acted.
+        The audit `after` carries the cleared pointer id, so the trail
+        answers which version stopped serving and when.
 
         Returns `None` for an absent or foreign source (404), and takes no
-        `now` — `updated_at` comes from SQL `now()`. This mirrors
-        `disable_source` exactly, which is the orchestrator's ruling of
-        2026-08-30 and supersedes subtask-overview §4a's non-optional
-        return and `now: datetime` parameter. The pairing matters more
-        than either alternative on its own merits: enable and disable are
-        one two-way state transition, and a reader who has understood one
-        should not have to re-derive the other's error channel or its
-        clock."""
+        `now` — `updated_at` comes from SQL `now()`, mirroring
+        `disable_source`. That pairing supersedes subtask-overview §4a's
+        non-optional return and `now: datetime` parameter (orchestrator
+        rulings, 2026-08-30)."""
         ...
 
     async def update_crawl_config(
@@ -3051,7 +3067,7 @@ class AsyncpgWorkspaceAgentRepository:
         try:
             async with connection.transaction():
                 source = await connection.fetchrow(
-                    "SELECT disabled_at FROM knowledge_sources "
+                    "SELECT disabled_at, active_version_id FROM knowledge_sources "
                     "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
                     workspace_id,
                     agent_id,
@@ -3061,17 +3077,38 @@ class AsyncpgWorkspaceAgentRepository:
                     return None
 
                 was_disabled = source["disabled_at"] is not None
-                # `active_version_id` is NOT in this SET list, deliberately
-                # (§16.4): a "helpful" restore of the previous pointer
-                # makes a source nobody re-approved start answering again —
-                # the class EXP-0002 shipped once and EXP-0010 names.
-                await connection.execute(
-                    "UPDATE knowledge_sources SET disabled_at = NULL, updated_at = now() "
-                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3",
-                    workspace_id,
-                    agent_id,
-                    source_id,
-                )
+                cleared_active_version_id = source["active_version_id"] if was_disabled else None
+                if was_disabled:
+                    # `active_version_id` IS cleared here: disable leaves the
+                    # pointer in the column, so an enable that did not clear
+                    # it would return status="active" with a populated
+                    # active_version — a source answering from a snapshot
+                    # nobody re-approved (EXP-0010 / EXP-0002). §16.4's
+                    # "leaves alone" forbids RESTORING a pointer, which this
+                    # is not.
+                    # `AND disabled_at IS NOT NULL` is this writer's GUARD,
+                    # and it is in the SQL rather than only in the Python
+                    # branch above so that
+                    # tests/invariants/test_knowledge_activation_atomicity.py
+                    # can see it: that check reads string literals, not
+                    # control flow, and it now asserts each of the two
+                    # permitted pointer-writers carries its guard verbatim.
+                    # Redundant with the `if` at runtime, load-bearing
+                    # statically — and it makes the write idempotent against
+                    # a concurrent enable as well.
+                    await connection.execute(
+                        "UPDATE knowledge_sources "
+                        "SET disabled_at = NULL, active_version_id = NULL, updated_at = now() "
+                        "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 "
+                        "AND disabled_at IS NOT NULL",
+                        workspace_id,
+                        agent_id,
+                        source_id,
+                    )
+                # else: NO write at all. §16.4's idempotent enable is a
+                # no-op, and an unconditional clear here would take an
+                # already-enabled, currently-serving source offline — the
+                # mirror-image availability defect.
                 row = await connection.fetchrow(
                     _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
                 )
@@ -3088,7 +3125,19 @@ class AsyncpgWorkspaceAgentRepository:
                     resource_id=source_id,
                     request_id=request_id,
                     reason=reason,
-                    after={"disabled": False, "was_disabled": was_disabled},
+                    # The cleared pointer id is recorded so the trail
+                    # answers WHICH version stopped serving and when, not
+                    # merely that an enable happened. `None` on the
+                    # idempotent path, where nothing stopped serving.
+                    after={
+                        "disabled": False,
+                        "was_disabled": was_disabled,
+                        "cleared_active_version_id": (
+                            str(cleared_active_version_id)
+                            if cleared_active_version_id is not None
+                            else None
+                        ),
+                    },
                 )
             assert row is not None
             return _source_row(row)

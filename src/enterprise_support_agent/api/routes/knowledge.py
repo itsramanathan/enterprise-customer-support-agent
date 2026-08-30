@@ -446,7 +446,7 @@ def _serialize_version(v: SourceVersionRow, *, include_content: bool) -> dict[st
 
 
 def _serialize_job(job: IngestionJobRow) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "id": str(job.id),
         "source_id": str(job.source_id),
         "source_version_id": str(job.source_version_id),
@@ -463,6 +463,26 @@ def _serialize_job(job: IngestionJobRow) -> dict[str, object]:
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "created_at": job.created_at.isoformat(),
     }
+    # TASK-0016 (§15.8): the crawl worker records per-page failures on
+    # `ingestion_jobs.progress`, but nothing here ever emitted them — the
+    # rows existed in the database and no client could read them, so the
+    # per-page failure UI had no data source. Found during TASK-0016.4's
+    # orientation.
+    #
+    # Rendered VERBATIM: `error_kind` is a member of §15.8's closed
+    # CRAWL_FAILURE_KINDS vocabulary, authored in the backend, and is
+    # never a raw exception string and never a resolved IP address — a
+    # failure record leaking the address a hostname resolved to would
+    # hand back exactly the network information §14.2 exists to withhold.
+    # So this reshapes nothing and authors no string of its own.
+    #
+    # ABSENT, not an empty object, when there is nothing to report — the
+    # same discipline the retrieval preview's `page` key follows (§16.2).
+    # An empty `progress` on a text/qa/file train job would invite a UI to
+    # render "0 pages failed" for a source that was never crawled.
+    if job.progress:
+        payload["progress"] = job.progress
+    return payload
 
 
 # --- routes ----------------------------------------------------------------

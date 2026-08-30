@@ -1,17 +1,52 @@
-"""Static proof of §2's activation compare-and-set exclusivity (TASK-0004
-c1-6): the only place `knowledge_sources.active_version_id` is ever
-UPDATEd anywhere in `src/` is `AsyncpgWorkspaceAgentRepository.
-activate_version`, and that UPDATE carries the CAS predicate verbatim.
+"""Static proof that every write to `knowledge_sources.active_version_id`
+anywhere in `src/` is GUARDED (§2's activation compare-and-set,
+TASK-0004 c1-6; extended by §16.4's re-enable, TASK-0016).
 
 Formulation: walk every `.py` file under `src/`, find every string
 literal containing `UPDATE knowledge_sources` AND `active_version_id`
-(an UPDATE statement that touches the pointer), and assert every such
-literal appears inside `activate_version`'s own AST body, in
-`api/repository.py`. A second write path to this column — even a
-well-intentioned one added later for, say, a "re-enable" route — would
-bypass the CAS and reintroduce the half-flip §2 exists to prevent; this
-makes "there is exactly one writer" mechanical rather than a convention
-nobody re-checks.
+(an UPDATE statement that touches the pointer), and assert each one
+belongs to a permitted writer AND carries that writer's guard predicate
+**verbatim in its own SQL**.
+
+AMENDED 2026-08-30 (TASK-0016, orchestrator ruling, advisor-reviewed).
+This file previously required exactly ONE writer, `activate_version`, and
+its docstring named the anticipated violation: *"A second write path to
+this column — even a well-intentioned one added later for, say, a
+'re-enable' route — would bypass the CAS and reintroduce the half-flip §2
+exists to prevent."* That prediction was exactly right about the shape
+and wrong about this case, and the reason is worth keeping:
+
+**§16.4's re-enable must clear the pointer.** `disable_source` leaves
+`active_version_id` in place, `_SOURCE_SELECT_SQL` joins the active
+version with no `disabled_at` predicate, and `derive_source_status`
+returns `"active"` as soon as `disabled_at` clears. So an enable that did
+NOT clear the pointer would hand back a source that is `"active"` and
+answering from a snapshot nobody re-approved — EXP-0010's class and
+EXP-0002's shipped instance. §16.4's own wire comment
+(`# active_version_id is null`), its "must be trained again" prose, and
+the frozen proof id
+`test_enable_clears_disabled_at_and_leaves_active_version_null` all
+require the null. "Leaves alone" there forbids RESTORING a pointer.
+
+**Why the second writer cannot half-flip.** A disabled source's pointer
+is QUIESCENT: `_ACTIVATE_VERSION_CAS_SQL` itself requires
+`disabled_at IS NULL`, so `activate_version` can never race
+`enable_source`'s clear. A job in flight before the disable that survives
+the window fails its own CAS and reports "activation lost" — fail-safe,
+and exactly what §2 already does. The two writers are therefore disjoint
+by predicate, not merely by convention.
+
+**Why guards are asserted as strings.** The real property was never "one
+writer"; it was "no UNGUARDED writer". A bare method-name allowlist would
+let a future unguarded `UPDATE ... SET active_version_id = ...` inside a
+permitted method straight through — the original hole, reopened. So each
+permitted writer's guard predicate must appear verbatim in the same
+literal, and `test_every_permitted_pointer_writer_is_present_and_guarded`
+checks the other direction so the rule cannot shrink to whatever happens
+to still match.
+
+No ADR: this docstring and TASK-0016's §16.4 contract line carry the
+decision record and cross-reference each other.
 """
 from __future__ import annotations
 
@@ -53,34 +88,136 @@ def test_discovery_of_active_version_id_updates_is_non_vacuous() -> None:
     )
 
 
-def test_active_version_id_is_written_only_inside_activate_version() -> None:
+# TASK-0016 (§16.4): the TWO permitted writers of this column, and the
+# guard predicate each one must carry VERBATIM in its own SQL.
+#
+# This is deliberately not a method-name allowlist. Naming `enable_source`
+# as permitted and stopping there would let a future UNGUARDED
+# `UPDATE knowledge_sources SET active_version_id = ...` inside that same
+# method through — precisely the hole the original single-writer rule
+# existed to close. Requiring the guard as a string keeps the real
+# property mechanical: **no unguarded writer**, rather than "one writer".
+_PERMITTED_POINTER_WRITERS: dict[str, tuple[str, ...]] = {
+    # §2's compare-and-set. `disabled_at IS NULL` is also what makes the
+    # second writer safe — see this module's docstring.
+    "activate_version": (
+        "disabled_at IS NULL",
+        "active_version_id IS NOT DISTINCT FROM",
+    ),
+    # §16.4's re-enable. Only ever fires on the disabled -> enabled
+    # transition, which is what stops it clearing a serving source.
+    "enable_source": ("disabled_at IS NOT NULL",),
+}
+
+
+def _repository_methods_containing(literal: str) -> list[str]:
+    """Methods of `AsyncpgWorkspaceAgentRepository` whose own body
+    contains `literal` as a string constant. Adjacent string literals are
+    concatenated by the compiler, so a multi-line SQL string written as
+    several quoted fragments is ONE constant here — which is what lets a
+    guard clause on its own line still be found."""
+    tree = ast.parse(REPOSITORY_PATH.read_text(encoding="utf-8"))
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AsyncpgWorkspaceAgentRepository"
+    )
+    return [
+        m.name
+        for m in cls.body
+        if isinstance(m, ast.AsyncFunctionDef) and literal in _string_literals(m)
+    ]
+
+
+def _owning_writer(literal: str) -> str | None:
+    """The single permitted writer this literal belongs to, or `None`.
+
+    Two shapes are recognised, because the two writers are written
+    differently and neither should be forced to imitate the other:
+    a module-level constant consumed by exactly one method
+    (`_ACTIVATE_VERSION_CAS_SQL`), and a literal inline in one method's
+    own body (`enable_source`'s UPDATE)."""
+    inline = _repository_methods_containing(literal)
+    if len(inline) == 1:
+        return inline[0]
+    if inline:
+        # The same SQL inline in two methods is two writers, however it is
+        # spelled.
+        return None
+    return _module_constant_consumer(literal)
+
+
+def test_active_version_id_is_written_only_by_a_guarded_permitted_writer() -> None:
+    """Amended 2026-08-30 (TASK-0016, orchestrator ruling) from
+    single-writer to TWO GUARDED writers. See this module's docstring for
+    why the second writer is safe; the §16.4 pre-gate contract line
+    cross-references this test."""
     # Sanity: the method itself must exist and its own AST must be
-    # non-trivial before it's trusted as the sole legitimate writer below.
+    # non-trivial before it's trusted as a legitimate writer below.
     assert ast.dump(_activate_version_method())
 
     py_files = sorted(SRC_ROOT.rglob("*.py"))
     violations: list[str] = []
     for path in py_files:
         for literal in _active_version_id_update_literals_in_file(path):
-            if not (path == REPOSITORY_PATH and _literal_used_only_by_activate_version(literal)):
-                violations.append(f"{path.relative_to(REPO_ROOT)}: {literal.strip()[:80]!r}")
+            if path != REPOSITORY_PATH:
+                violations.append(
+                    f"{path.relative_to(REPO_ROOT)}: pointer write outside repository.py: "
+                    f"{literal.strip()[:80]!r}"
+                )
+                continue
+            writer = _owning_writer(literal)
+            if writer not in _PERMITTED_POINTER_WRITERS:
+                violations.append(
+                    f"{path.relative_to(REPO_ROOT)}: writer {writer!r} is not permitted: "
+                    f"{literal.strip()[:80]!r}"
+                )
+                continue
+            # THE GUARD, asserted as a string. A permitted method name is
+            # not enough — the predicate has to be there.
+            missing = [g for g in _PERMITTED_POINTER_WRITERS[writer] if g not in literal]
+            if missing:
+                violations.append(
+                    f"{path.relative_to(REPO_ROOT)}: {writer} writes active_version_id without "
+                    f"its guard {missing!r}: {literal.strip()[:80]!r}"
+                )
     assert not violations, (
-        f"knowledge_sources.active_version_id is UPDATEd outside activate_version — "
+        f"knowledge_sources.active_version_id is UPDATEd by an unpermitted or UNGUARDED writer — "
         f"bypasses the §2 compare-and-set: {violations}"
     )
 
 
-def _literal_used_only_by_activate_version(literal: str) -> bool:
-    """The literal is `_ACTIVATE_VERSION_CAS_SQL` (a module constant) —
-    true iff activate_version is the ONLY method in
-    AsyncpgWorkspaceAgentRepository whose body references that same
-    constant name AND no OTHER string literal elsewhere independently
-    declares an `UPDATE knowledge_sources ... active_version_id` SQL
-    string. Since `_active_version_id_update_literals_in_file` only ever
-    returns the module-level constant's own literal value (the sole
-    place it's declared as a string), confirming it's declared exactly
-    once at module scope and consumed only inside activate_version is
-    sufficient."""
+def test_every_permitted_pointer_writer_is_present_and_guarded() -> None:
+    """The other direction, so the check above cannot pass by finding
+    nothing. Each permitted writer must actually exist and must actually
+    carry its guard — a rename, or a guard quietly dropped, fails here
+    rather than silently shrinking the rule to whatever still matches."""
+    found: dict[str, list[str]] = {name: [] for name in _PERMITTED_POINTER_WRITERS}
+    for literal in _active_version_id_update_literals_in_file(REPOSITORY_PATH):
+        writer = _owning_writer(literal)
+        if writer in found:
+            found[writer].append(literal)
+
+    for name, guards in _PERMITTED_POINTER_WRITERS.items():
+        assert found[name], (
+            f"{name} no longer contains an 'UPDATE knowledge_sources ... active_version_id' "
+            f"literal — either it was renamed/restructured (update _PERMITTED_POINTER_WRITERS) "
+            f"or this invariant has silently stopped covering it"
+        )
+        for literal in found[name]:
+            for guard in guards:
+                assert guard in literal, f"{name} lost its guard {guard!r}: {literal.strip()[:80]!r}"
+
+
+def _module_constant_consumer(literal: str) -> str | None:
+    """For a literal declared as a module-level constant (that is
+    `_ACTIVATE_VERSION_CAS_SQL`): the name of the ONE method that
+    consumes it, or `None` if it is declared more than once at module
+    scope or consumed by anything other than exactly one method.
+
+    Returning the consumer's NAME rather than a bool is what lets the
+    caller then demand that consumer's guard predicate — the amendment's
+    whole point. Two consumers is `None`, i.e. a violation: a shared CAS
+    constant would make "which method may flip the pointer" unanswerable
+    from the constant alone."""
     tree = ast.parse(REPOSITORY_PATH.read_text(encoding="utf-8"))
     module_level_assignments = [
         n
@@ -92,7 +229,7 @@ def _literal_used_only_by_activate_version(literal: str) -> bool:
         and n.value.value == literal
     ]
     if len(module_level_assignments) != 1:
-        return False
+        return None
     constant_name = next(t.id for t in module_level_assignments[0].targets if isinstance(t, ast.Name))
 
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AsyncpgWorkspaceAgentRepository")
@@ -102,7 +239,7 @@ def _literal_used_only_by_activate_version(literal: str) -> bool:
         if isinstance(m, ast.AsyncFunctionDef)
         and any(isinstance(n, ast.Name) and n.id == constant_name for n in ast.walk(m))
     ]
-    return referencing_methods == ["activate_version"]
+    return referencing_methods[0] if len(referencing_methods) == 1 else None
 
 
 # --- TASK-0010 group (d): both hosts reach stages ONLY through run_claimed_job ---
