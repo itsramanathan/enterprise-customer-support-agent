@@ -865,6 +865,19 @@ async def run_claimed_job(
                 # looks injectable.
                 now=lambda: datetime.now(timezone.utc),
             )
+            if result is None:
+                # The crawl lost its lease and stopped, having written
+                # nothing further (INV-KNOW-0003). There is no terminal
+                # state to write here either: the row belongs to a
+                # recovering claimant now, and `mark_job_failed` would at
+                # best be a no-op against its own lease guard and at
+                # worst a claim about a job this process no longer owns.
+                logger.warning(
+                    "source_sync job %s lost its lease mid-crawl — abandoned, writing nothing further",
+                    job_id,
+                    extra={"request_id": request_id},
+                )
+                return
             logger.info(
                 "source_sync job %s built snapshot %s (%s reused, %s fetched, %s failed)",
                 job_id,

@@ -1048,6 +1048,14 @@ def test_two_frontier_urls_that_redirect_to_one_page_produce_one_membership_row(
         members = [(sv, pv) for sv, pv, _ in repository.members if sv == result.source_version_id]
         assert len(members) == 1, f"one page must produce one membership row, got {members}"
         assert len(repository.page_versions) == 1, "one page must produce one page version"
-        assert len([o for o in result.pages if o.status != PageStatus.FAILED]) == 1
+        # Two frontier entries were attempted, so there are two outcomes —
+        # but only ONE of them did any work. The second reports the page
+        # it collapsed onto, under the FINAL url, so a reader of
+        # `progress` sees where the duplicate went rather than a
+        # phantom second page.
+        assert len(result.pages) == 2
+        assert [o.canonical_url for o in result.pages] == [final, final]
+        assert len([o for o in result.pages if o.status == PageStatus.NEW]) == 1
+        assert result.fetched == 1
 
     asyncio.run(_run())

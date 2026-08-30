@@ -149,11 +149,21 @@ _RETRYABLE_REFUSAL_KINDS: frozenset[str] = frozenset(
 # (`KNOWLEDGE_CRAWL_PAGE_ATTEMPTS`).
 _BACKOFF_BASE_SECONDS = 1.0
 
-# `content-type` assumed when an origin sends none. The parser sandbox
-# needs a media type to dispatch on, and a page fetched from an http(s)
-# crawl with no declared type is overwhelmingly HTML. Not a literal
-# standing in for config: `parser_policy.MIME_HTML` is the module that
-# owns the media-type vocabulary, and this is a reference to it.
+# EVERY crawled page is handed to the parser as HTML. This is a
+# deliberate simplification, not a place the origin's `Content-Type` got
+# lost: §15 and the subtask brief both define the crawl's parse step as
+# "HTML -> text", and a crawl that dispatched on the header would be
+# choosing a parser from a value the REMOTE ORIGIN controls — the same
+# class of decision §14 spends its whole length taking away from remote
+# origins.
+#
+# What happens to a non-HTML page is therefore fail-closed, not silent:
+# `parser_policy.check_policy` rejects a PDF or an OOXML payload
+# presented as `text/html` on its magic bytes (content_type_mismatch),
+# `_extract_text` returns `None`, and the page is recorded as
+# `page_parse_failed` and carried forward on its previous version. If a
+# later task wants PDFs in a crawl, that is a contract change with its
+# own proof, not a header check added here.
 _DEFAULT_PAGE_MIME = "text/html"
 
 
@@ -503,7 +513,7 @@ async def run_source_sync(
     lease_owner: str,
     now: Callable[[], datetime],
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-) -> CrawlResult:
+) -> CrawlResult | None:
     """Runs one claimed `source_sync` row to a snapshot (§15.3/§15.8).
 
     Returns a `CrawlResult` on success, having activated the new snapshot
@@ -512,6 +522,16 @@ async def run_source_sync(
     snapshot-level failures; the caller (`run_claimed_job`'s single
     `except Exception`) turns that into the claimed row's translated
     terminal state.
+
+    Returns `None` — writing nothing further and raising nothing — when
+    the LEASE IS LOST, which `record_job_progress` reports by returning
+    `False`. That is not a failure to report: a job whose lease expired
+    belongs to a recovering claimant now, and the correct behaviour is to
+    go quiet (INV-KNOW-0003, and the same shape `_run_rescan` and
+    `_run_file_train_prestage` already use for a lost lease). It matters
+    here more than elsewhere because `record_sync_outcome` is scoped to
+    the SOURCE and carries no lease guard, so a stale worker that kept
+    going would overwrite the new claimant's schedule.
 
     `record_sync_outcome` is written on BOTH paths before returning or
     raising — a sync that failed still has to be rescheduled, and §15.9
@@ -563,14 +583,30 @@ async def run_source_sync(
     started_at = now()
     deadline = started_at.timestamp() + settings.knowledge_crawl_wall_clock_s
 
-    async def _fail(exc: CrawlFailedError, kind: str, outcomes: Sequence[PageOutcome]) -> CrawlFailedError:
-        """Persist what happened, then hand the exception back to be
-        raised. `error` is a TRANSLATED code (§15.8/§15.9,
+    async def _fail(exc: CrawlFailedError, kind: str, outcomes: Sequence[PageOutcome]) -> None:
+        """Persist what happened and then RAISE `exc` — or RETURN, having
+        written nothing further, when the lease is gone.
+
+        `error` is a TRANSLATED code (§15.8/§15.9,
         `tests/invariants/test_job_errors_are_translated.py`), never
-        `str(exc)`."""
-        await repository.record_job_progress(
+        `str(exc)`.
+
+        The two exits are why this raises rather than handing the
+        exception back to its caller: every call site is `await _fail(...)`
+        followed by `return None`, so "the lease was lost" is the only way
+        control ever returns from it, and a caller cannot accidentally
+        keep going after either outcome."""
+        if not await repository.record_job_progress(
             row.id, progress=_progress_payload(outcomes), lease_owner=lease_owner
-        )
+        ):
+            logger.warning(
+                "source_sync job %s lost its lease before its failure was recorded — abandoning, "
+                "writing nothing further (record_sync_outcome is source-scoped and unguarded, so "
+                "writing it here would clobber the recovering claimant's schedule)",
+                row.id,
+                extra={"request_id": request_id},
+            )
+            return
         await repository.record_sync_outcome(
             source.id,
             now=now(),
@@ -578,16 +614,17 @@ async def run_source_sync(
             error=translate(kind, request_id),  # type: ignore[arg-type]
             schedule_hours=schedule_hours,
         )
-        return exc
+        raise exc
 
     max_pages = min(int(config.get("max_pages") or settings.knowledge_crawl_max_pages), settings.knowledge_crawl_max_pages)
     seed_urls = [u for u in (_canonical_or_none(str(s)) for s in config.get("seed_urls") or []) if u is not None]
     if not seed_urls:
-        raise await _fail(
+        await _fail(
             CrawlSeedFetchFailedError(f"source {source.id} has no usable seed_urls"),
             IngestionFailureKind.SEED_FETCH_FAILED,
             (),
         )
+        return None
 
     policy = _policy_from(config, seed_urls, settings)
     # ONE `RobotsCache` per sync, never a process-global (EXP-0013, and
@@ -628,6 +665,23 @@ async def run_source_sync(
             return existing
 
     deadline_hit = False
+
+    # Final urls already claimed by a completed page in THIS snapshot.
+    # The frontier is deduped by REQUEST url (`dedupe_by_canonical`), but
+    # a snapshot is keyed by the FINAL url the fetcher answers with
+    # (§14.6) — and those differ the moment a redirect is involved.
+    # Sitemaps routinely list both `/a` and `/a/`, or a `www.` and a bare
+    # host, that resolve to one page. Without this set both entries reach
+    # `add_snapshot_member` for the same page version and migration
+    # 0011's composite primary key raises, which escapes the gather and
+    # fails the whole sync as an internal error.
+    #
+    # Guarded by its own lock rather than relying on the semaphores:
+    # `KNOWLEDGE_CRAWL_PER_HOST` can be greater than 1, so two requests
+    # to the same host really can be in flight together, and the
+    # check-then-add would be a race exactly when it matters.
+    claimed_final_urls: set[str] = set()
+    claimed_lock = asyncio.Lock()
 
     async def _carry_forward_or_absent(url: str, ordinal: int, kind: str) -> PageOutcome:
         """§15.8: "A page whose fetch fails keeps its PREVIOUS page
@@ -687,6 +741,23 @@ async def run_source_sync(
             # text, never `fetched.body`.
             content_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
             canonical_url = fetched.final_url
+
+            async with claimed_lock:
+                if canonical_url in claimed_final_urls:
+                    # Another frontier entry already redirected here and
+                    # is in the snapshot. Reported as REUSED with no
+                    # further write: the page is in the snapshot exactly
+                    # once, which is what §15.1's composite primary key
+                    # means, and counting it as a second fetch would
+                    # overstate what actually changed.
+                    return PageOutcome(
+                        canonical_url=canonical_url,
+                        status=PageStatus.REUSED,
+                        http_status=fetched.status,
+                        content_sha256=content_sha256,
+                        error_kind=None,
+                    )
+                claimed_final_urls.add(canonical_url)
 
             existing = await repository.get_active_page_version(source.id, canonical_url=canonical_url)
             if existing is not None and existing.content_sha256 == content_sha256:
@@ -753,11 +824,12 @@ async def run_source_sync(
         # exists for no other reason, and §15.2's "a page version is
         # never deleted" already commits this schema to keeping content
         # that no snapshot serves.
-        raise await _fail(
+        await _fail(
             CrawlDeadlineExceededError(f"crawl of source {source.id} exceeded its wall-clock cap"),
             IngestionFailureKind.CRAWL_DEADLINE_EXCEEDED,
             outcomes,
         )
+        return None
 
     if outcomes and len(failures) == len(outcomes):
         # §15.8 conditions 1 and 2, and the ORDER of these two branches is
@@ -790,20 +862,29 @@ async def run_source_sync(
         # normally has not stopped being syncable.
         seed_only_frontier = len(frontier) == len(seed_outcomes)
         if seed_only_frontier:
-            raise await _fail(
+            await _fail(
                 CrawlSeedFetchFailedError(f"every seed of source {source.id} failed"),
                 IngestionFailureKind.SEED_FETCH_FAILED,
                 outcomes,
             )
-        raise await _fail(
+            return None
+        await _fail(
             CrawlAllPagesFailedError(f"every page of source {source.id} failed"),
             IngestionFailureKind.ALL_PAGES_FAILED,
             outcomes,
         )
+        return None
 
-    await repository.record_job_progress(
+    if not await repository.record_job_progress(
         row.id, progress=_progress_payload(outcomes), lease_owner=lease_owner
-    )
+    ):
+        logger.warning(
+            "source_sync job %s lost its lease before the progress write — abandoning, "
+            "writing nothing further",
+            row.id,
+            extra={"request_id": request_id},
+        )
+        return None
 
     activated = await repository.activate_version(
         workspace_id,
@@ -816,11 +897,12 @@ async def run_source_sync(
         lease_owner=lease_owner,
     )
     if not activated:
-        raise await _fail(
+        await _fail(
             CrawlActivationLostError(f"activation of {version.id} lost the compare-and-swap"),
             IngestionFailureKind.ACTIVATION_LOST,
             outcomes,
         )
+        return None
 
     # AFTER the CAS, never before: the tombstone flag describes what the
     # ACTIVE snapshot contains, and setting it against a snapshot that
