@@ -1023,7 +1023,7 @@ def test_enqueue_due_source_syncs_excludes_non_url_sources(
 def test_enqueue_agent_syncs_audits_in_the_same_transaction_as_the_enqueue(
     infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
 ) -> None:
-    """One `knowledge.sync_requested` audit row per request, written
+    """One `knowledge_source.sync_requested` audit row per request, written
     inside the SAME transaction as the fan-out — the repo-wide rule that
     the audit row and its mutation succeed or fail as one unit
     (`api/repository.py`'s module docstring).
@@ -1061,7 +1061,7 @@ def test_enqueue_agent_syncs_audits_in_the_same_transaction_as_the_enqueue(
         try:
             events = await connection.fetch(
                 "SELECT action, resource_type, resource_id, actor_user_id, request_id, after "
-                "FROM audit_events WHERE resource_id = $1 AND action = 'knowledge.sync_requested'",
+                "FROM audit_events WHERE resource_id = $1 AND action = 'knowledge_source.sync_requested'",
                 agent_id,
             )
             assert len(events) == 1, "exactly one audit row per sync REQUEST, not one per enqueued job"
