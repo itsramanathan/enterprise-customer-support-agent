@@ -72,7 +72,11 @@ subtasks:
     returns to the normal schedule. Three things were found broken or missing along the way
     and fixed: the database was refusing to accept 'website' as a kind of source at all, there
     was nowhere to store which addresses to visit, and the nightly job was queueing uploaded
-    files for a website re-visit they can never have."
+    files for a website re-visit they can never have. One more fault was found and fixed before
+    handing over: when the service re-visits several unchanged pages at the same time — which
+    it does by default — two of them could try to file their entries under the same slot and
+    one would fail outright. The pages now take turns automatically, so whoever builds the
+    crawling step does not have to know about the hazard or work around it."
   owned_paths:
   - migrations/versions/0011_knowledge_pages.py
   - src/enterprise_support_agent/api/repository.py
@@ -87,20 +91,23 @@ subtasks:
   - 44c6e7f
   - b24285c
   - 5d14cf1
+  - d75428f
+  - da5ccb5
   proof:
   - pytest tests/api/test_knowledge_pages_migration.py 
-    tests/api/test_knowledge_pages_repository.py -> 16 passed (0 skipped)
-  - alembic upgrade head on the task-0015 stack -> 0011 applied; downgrade/upgrade round
-    trip proven in a throwaway database
-  - pytest tests/api tests/adapters tests/domain tests/invariants -> 1044 passed; 11 
-    remaining failures all trace to 0015.6 (DEC-04 settings refusal + the httpx 
-    embedding adapter), none to files this subtask owns
-  - pytest tests/harness -> migration manifest and gate-mypy tests green after pinning 
-    0011
-  - mypy src -> Success (116 files); mypy over the two new test modules -> Success
+    tests/api/test_knowledge_pages_repository.py -> 17 passed (0 skipped)
+  - alembic upgrade head on the task-0015 stack -> 0011 applied; the downgrade/upgrade 
+    round trip is proven in a throwaway database against a full catalog snapshot 
+    (columns, constraints, indexes, triggers, guard functions)
+  - pytest tests/api tests/adapters tests/domain tests/invariants tests/harness -> 1734 
+    passed, 2 skipped, 0 failed
+  - mypy src -> Success (116 files); the gate mypy target (src tools/harness 
+    tools/controlplane tests) is clean for this subtask files
+  - python3 -m tools.harness.check -> 79 blocking, 11 warnings — exactly the count 
+    0015.1 recorded as pre-existing; no TASK-0015.2 finding
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:45:48.390767+00:00'
+  updated_at: '2026-08-30T06:51:20.291450+00:00'
 - id: '0015.3'
   title: 'Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher → parser sandbox
     → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
