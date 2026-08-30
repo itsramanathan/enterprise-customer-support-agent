@@ -10,6 +10,26 @@ same discipline as `sync_due.py` — this module never imports
 `blob_reconciler`, or any `embedding_*`/`chunking_*` module. A K8s
 CronJob replaces this loop in Phase 7.
 
+TASK-0015 (§15.9), backoff vs. this loop's tick — stated because it is a
+real rounding, not an accident. `_sync_due_loop` fires ONCE A DAY, at
+`KNOWLEDGE_SYNC_DUE_AT`. §15.9's first two backoff steps (+1 h, +4 h) are
+both shorter than that interval, so in this deployment they do not
+produce a retry an hour or four hours later: they produce one at the next
+nightly tick. A source that fails three times gets `next_sync_at = now +
+24 h`, and if that lands even a minute after the tick it waits until the
+tick AFTER — two nights, not one.
+
+That is accepted rather than worked around. `schedule_hours` is 24 or
+168, so the sub-tick backoff steps were never going to be observable at
+this cadence; what they exist for is ORDERING — a failing source is
+always scheduled later than a healthy one, and never re-enqueued inside
+the same sweep. Fixing the rounding would mean a scheduler tick shorter
+than the shortest backoff, i.e. an hourly loop, which is a different
+design (and the K8s CronJob that replaces this loop in Phase 7 is where
+that decision belongs). Nothing here computes backoff: the arithmetic is
+`repository.record_sync_outcome`'s alone (§15.9), and this loop only ever
+reads its result through `next_sync_at`.
+
 TASK-0011 (§12.4): the same process ALSO fires
 `blob_reconcile.enqueue_blob_reconcile` every
 `KNOWLEDGE_BLOB_RECONCILE_INTERVAL_SECONDS` — one loop, two independent
