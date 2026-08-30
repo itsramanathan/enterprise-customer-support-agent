@@ -1867,6 +1867,7 @@ at the repository:
 - `tests/api/test_knowledge_pages_repository.py::test_copy_chunks_by_reference_re_embeds_nothing`
 - `tests/api/test_knowledge_pages_repository.py::test_retrieve_returns_only_chunks_in_the_active_snapshot`
 - `tests/api/test_knowledge_pages_repository.py::test_a_page_absent_from_the_new_snapshot_stops_being_retrievable_without_row_mutation`
+- `tests/api/test_knowledge_pages_repository.py::test_a_ui_set_tombstoned_at_does_not_change_retrieval`
 - `tests/api/test_knowledge_pages_repository.py::test_record_sync_outcome_backs_off_one_four_twentyfour_hours`
 - `tests/api/test_knowledge_pages_repository.py::test_fake_repository_satisfies_every_new_protocol_method`
 

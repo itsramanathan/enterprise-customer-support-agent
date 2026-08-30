@@ -550,7 +550,7 @@ surfaces:
       — membership of the active snapshot is the sole authority and no retrieval query reads
       tombstoned_at, so the two representations of one fact cannot disagree'
     proof: 
-      tests/api/test_knowledge_pages_repository.py::test_retrieve_returns_only_chunks_in_the_active_snapshot
+      tests/api/test_knowledge_pages_repository.py::test_a_ui_set_tombstoned_at_does_not_change_retrieval
     kind: api
     disposition: blocking
     required_by: production
@@ -607,4 +607,4 @@ surfaces:
       Recorded deferred, never counted as proof
 production_impacting: true
 created_at: '2026-08-30T06:12:42.475796+00:00'
-updated_at: '2026-08-30T06:12:42.475796+00:00'
+updated_at: '2026-08-30T06:30:31.864918+00:00'

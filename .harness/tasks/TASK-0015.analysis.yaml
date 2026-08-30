@@ -94,6 +94,9 @@ impact:
   - path: ADR/0042-url-snapshot-and-differential-reuse-posture.md
     role: primary
     in_scope: true
+  - path: .harness/tasks/TASK-0015.yaml
+    role: primary
+    in_scope: true
   - path: .harness/tasks/TASK-0015.risk.yaml
     role: primary
     in_scope: true
@@ -323,4 +326,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: '2026-08-30T06:14:12.901059+00:00'
-updated_at: '2026-08-30T06:14:12.901059+00:00'
+updated_at: '2026-08-30T06:30:31.864918+00:00'
