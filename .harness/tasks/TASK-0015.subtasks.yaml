@@ -17,7 +17,12 @@ subtasks:
     to cover anything else. Two things were found missing that would have stopped the work
     later: the database currently refuses to accept ''website'' as a kind of source at all,
     and there is nowhere to store which web addresses to visit. Both are now written into
-    the plan for the storage step. No program code was written.'
+    the plan for the storage step. No program code was written. Review fix applied afterwards:
+    the claim that a page marked ''gone'' in the interface must not change what gets quoted
+    now has its own dedicated test rather than sharing one with a different claim — sharing
+    it meant the thing being promised was never actually checked. The task''s own record is
+    also now listed among the files it expects to change, which the two previous tasks only
+    discovered at the very end.'
   owned_paths:
   - docs/specs/phase2-contracts.md
   - ADR/0042-url-snapshot-and-differential-reuse-posture.md
@@ -30,15 +35,21 @@ subtasks:
   status: done
   commits:
   - bc92782
+  - b48fbf6
+  - 46590de
   proof:
   - python3 -m tools.harness.risk lint TASK-0015 -> clean
   - python3 -m tools.harness.analysis lint TASK-0015 -> clean
-  - python3 -m pytest tests/harness -q -> 673 passed, 1 deselected
-  - python3 -m tools.harness.check -> no TASK-0015 finding (79 pre-existing blocking, 80
-    at the branch point)
+  - python3 -m tools.harness.analysis sync TASK-0015 --dry-run -> no change (41 in-scope
+    sites)
+  - python3 -m pytest tests/harness -q -> 672 passed, 1 failed at 46590de; the one 
+    failure is test_gate_mypy_target_clean_reason_code, tripping over .2/.6/.7's 
+    uncommitted files, not this subtask's (673 passed at b48fbf6 with identical record 
+    content)
+  - python3 -m tools.harness.check -> no TASK-0015 finding
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:16:22.249748+00:00'
+  updated_at: '2026-08-30T06:33:17.912807+00:00'
 - id: '0015.2'
   title: Migration 0011_knowledge_pages (pages, immutable page versions, snapshot 
     membership, chunks.page_version_id, sync-state columns) + all repository methods + 
