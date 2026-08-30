@@ -173,47 +173,34 @@ subtasks:
   blocking_reason:
   blocking_reason_plain:
   updated_at:
-- id: '0016.6'
-  title: Poisoned-content claim (plan §8.3 property 2) — chunk and preview text renders 
-    as text nodes only, vitest static half extended plus the headed half
-  summary_plain: 'Proves that text taken from a website can never act on the screen. A page
-    that contains something designed to run when displayed is put through the real product
-    in a real browser: the dangerous text shows up as words a person can read, nothing runs,
-    nothing is fetched, and no clickable link is made out of it. Also extends the existing
-    source-code check to cover the new screens.'
+- id: '0016.7'
+  title: Headed browser proofs 1280/390 + axe a11y + poisoned-content text-node proof; 
+    route-coverage invariant
+  summary_plain: 'Walks the whole journey in a real browser on a laptop screen and on a phone
+    screen: add a website, see what it found, see where an answer came from, change the settings
+    and confirm the assistant keeps answering from what it already has, search, select several,
+    switch them off with a typed confirmation, switch them back on. Also proves that text
+    taken from a website can never act on the screen: a page containing something designed
+    to run when displayed is put through the real product and shows up as words a person can
+    read, with nothing executed, nothing fetched, and no clickable link made out of it, extending
+    the existing source-code check to the new screens. Then checks the same journey against
+    the accessibility pattern the product already uses (accessible names, keyboard reachability,
+    and announced state) for every control TASK-0016 added.'
   owned_paths:
+  - e2e/tests/knowledge-url-journey.spec.ts
+  - e2e/tests/knowledge-url-journey-steps.ts
+  - e2e/tests/knowledge-url-journey-a11y.spec.ts
   - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
   - tests/fixtures/poison/url_page_poison.html
   - e2e/tests/knowledge-poisoned-render.spec.ts
   - e2e/tests/knowledge-poisoned-render-steps.ts
-  brief: .harness/briefs/TASK-0016.6.md
+  brief: .harness/briefs/TASK-0016.7.md
   agent: unassigned
   model: sonnet
   status: proposed
   commits: []
   proof:
   - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
-  blocking_reason:
-  blocking_reason_plain:
-  updated_at:
-- id: '0016.7'
-  title: Headed browser proofs at 1280 and 390 plus accessibility for the whole URL 
-    journey; route-coverage invariant checked
-  summary_plain: 'Walks the whole journey in a real browser on a laptop screen and on a phone
-    screen: add a website, see what it found, see where an answer came from, change the settings
-    and confirm the assistant keeps answering from what it already has, search, select several,
-    switch them off with a typed confirmation, switch them back on. Then checks the same journey
-    works with a keyboard alone and reads correctly to a screen reader.'
-  owned_paths:
-  - e2e/tests/knowledge-url-journey.spec.ts
-  - e2e/tests/knowledge-url-journey-steps.ts
-  - e2e/tests/knowledge-url-journey-a11y.spec.ts
-  brief: .harness/briefs/TASK-0016.7.md
-  agent: unassigned
-  model: sonnet
-  status: proposed
-  commits: []
-  proof: []
   blocking_reason:
   blocking_reason_plain:
   updated_at:

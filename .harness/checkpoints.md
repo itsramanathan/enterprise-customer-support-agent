@@ -369,8 +369,11 @@ batch re-gate after TASK-0016 merges.
 - TASK-0016 prepared, not started: worktree `../wt/TASK-0016` (branch `task/0016-url-ui`,
   ports frontend 3500 / api 8500 / postgres 55932, clamd port 3410, redis 6879) exists with
   `.env`/npm installed; briefs `.harness/briefs/TASK-0016.*` and sidecar
-  `.harness/tasks/TASK-0016.subtasks.yaml` installed; kickoff/factory point at 0016. Planned
-  wave order: `.1` alone first, then `(.2, .3)`, then `(.4, .5, .6)`, then `.7`, then `.8`
+  `.harness/tasks/TASK-0016.subtasks.yaml` installed; kickoff/factory point at 0016. Trimmed
+  2026-08-30 (owner decision): `.6` (poisoned-content text-node proof) merged into `.7`
+  verbatim, and `.7`'s accessibility scope narrowed to the existing accessible-name/keyboard/
+  announced-state precedent (`knowledge-file-journey-a11y.spec.ts`) — no new a11y library.
+  Planned wave order: `.1` alone first, then `(.2, .3)`, then `(.4, .5)`, then `.7`, then `.8`
   endgame.
 - Open items: 80 stale-gate findings recorded at `921e69c` still unresolved, folded into the
   final batch re-gate; the retrieval-preview panel never renders `page:` provenance — first
@@ -378,6 +381,7 @@ batch re-gate after TASK-0016 merges.
   mutation surface remain open against the final re-gate; push to GitHub remains an owner
   decision, unmade.
 - Next-session trigger, verbatim from `docs/phase2-close-plan.md` §0:
-  > Resume Phase 2: execute docs/phase2-close-plan.md step 3. Start TASK-0016 in
-  > ../wt/TASK-0016 — briefs are installed; dispatch .1 (opus).
+  > Resume Phase 2: execute docs/phase2-close-plan.md step 3 (trimmed 2026-08-30: .6 merged
+  > into .7 verbatim; a11y = existing file-journey precedent). Start TASK-0016 in
+  > ../wt/TASK-0016 — briefs installed; dispatch .1 (opus).
   Applies when: resuming Phase 2 work after TASK-0015, or orchestrating TASK-0016's subtasks.

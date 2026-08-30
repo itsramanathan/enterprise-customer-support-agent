@@ -16,8 +16,10 @@ intermediate re-gate — ONE batch re-gate of all 16 tasks at final HEAD after 0
 (step 4). Known from 0015.8: the retrieval-preview panel never renders `page:` — 0016.4
 must. In the next session say:
 
-> Resume Phase 2: execute docs/phase2-close-plan.md step 3. Start TASK-0016 in
-> ../wt/TASK-0016 — briefs are installed; dispatch .1 (opus).
+> Resume Phase 2: execute docs/phase2-close-plan.md step 3 (trimmed
+> 2026-08-30: .6 merged into .7 verbatim; a11y = existing file-journey
+> precedent). Start TASK-0016 in ../wt/TASK-0016 — briefs installed;
+> dispatch .1 (opus).
 
 Original trigger (historical):
 
@@ -85,11 +87,10 @@ columns; verify). Worktree `../wt/TASK-0016`, branch `task/0016-url-ui`, ports 3
 | .3 | API: `POST /sources/{sid}/enable` (audit, no active version), `POST /knowledge/sources:bulk` (ids 1..100 dedup, train/disable/enable, per-id results in request order, non-member 404 twin, out-of-agent ids `not_found`) — route-count pins move with the routes | opus | .1 |
 | .4 | Frontend: URL source create/edit form (crawl_config fields, validation messages translated), sync-state block, per-page failures list, latest-vs-active preview drawer reuse (§17), provenance `page:` in preview | sonnet | .2 |
 | .5 | Frontend: search/filter (`q`, type, status), bulk selection on current page, typed-count confirmation for bulk disable, re-enable with "must train again" notice | sonnet | .3 |
-| .6 | Poisoned-content claim (plan §8.3): tests that chunk/preview text renders as text nodes only (vitest + Playwright), no active markup/link execution | sonnet | .4 |
-| .7 | Headed proofs 1280/390 + a11y for the whole URL journey; closes route-coverage invariant for any new page | sonnet | .4–.6 |
+| .7 | Headed proofs 1280/390 + a11y for the whole URL journey (a11y scoped to the existing `knowledge-file-journey-a11y.spec.ts` accessible-name/keyboard/announced-state precedent; no new a11y library) + poisoned-content claim (plan §8.3: chunk/preview text renders as text nodes only, vitest + Playwright, no active markup/link execution — merged in verbatim from the former `.6`, owner decision 2026-08-30); closes route-coverage invariant for any new page | sonnet | .4, .5 |
 | .8 | Endgame + re-gate | fable | all |
 
-Parallelism: .1 → (.2, .3) → (.4, .5, .6) → .7 → .8.
+Parallelism: .1 → (.2, .3) → (.4, .5) → .7 → .8.
 
 ## 4. Phase 2 launch (plan §12)
 
