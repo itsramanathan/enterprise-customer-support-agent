@@ -87,6 +87,8 @@ class _SourceState:
     # so the backoff arithmetic needs no null guard here either.
     schedule_enabled: bool = False
     schedule_hours: int = 24
+    # TASK-0015 (§15.1): paired with source_type='url' in the schema.
+    crawl_config: dict[str, object] | None = None
     next_sync_at: datetime | None = None
     last_sync_error: str | None = None
     consecutive_sync_failures: int = 0
@@ -130,6 +132,7 @@ class FakeKnowledgeRepository:
         active_index: int | None = None,
         scan_status: str | None = None,
         file_name: str | None = None,
+        crawl_config: dict[str, object] | None = None,
     ) -> uuid.UUID:
         """Seed a source carrying `contents` as versions 1..N, optionally
         with the serving pointer parked on `contents[active_index]`.
@@ -171,6 +174,13 @@ class FakeKnowledgeRepository:
             title=title,
             versions=versions,
             active_version_id=None if active_index is None else versions[active_index].id,
+            # Mirrors 0011's pairing CHECK: a url source always has a
+            # config, anything else never does. A caller that seeds a url
+            # source without one gets the default the real schema would
+            # have refused, so offline tests cannot drift into a shape the
+            # database would reject.
+            crawl_config=(crawl_config if crawl_config is not None
+                          else ({"seed_urls": ["https://example.invalid/"]} if source_type == "url" else None)),
         )
         self._sources[source_id] = state
         return source_id
@@ -273,6 +283,7 @@ class FakeKnowledgeRepository:
                 else None
             ),
             file=self._file_summary(state, latest),
+            crawl_config=state.crawl_config,  # type: ignore[arg-type]
         )
 
     def _file_summary(self, state: "_SourceState", latest: SourceVersionRow | None) -> FileSourceSummary | None:
@@ -823,7 +834,7 @@ class FakeKnowledgeRepository:
         state.next_sync_at = now + timedelta(hours=backoff)
 
     async def enqueue_agent_syncs(
-        self, workspace_id, agent_id, *, max_attempts: int, queue: str, requested_by
+        self, workspace_id, agent_id, *, max_attempts: int, queue: str, requested_by, request_id: str
     ) -> AgentSyncEnqueueResult:
         enqueued: list[uuid.UUID] = []
         already_queued: list[uuid.UUID] = []
@@ -854,6 +865,17 @@ class FakeKnowledgeRepository:
             )
             state.jobs.append(job)
             enqueued.append(job.id)
+        # One row per REQUEST, targeting the agent — never one per
+        # enqueued job. Same shape and same count as the real repository's
+        # write_audit_event call, so a route test that counts audit rows
+        # offline counts the same number live.
+        self._audit(
+            action="knowledge.sync_requested",
+            resource_type="agent",
+            resource_id=agent_id,
+            actor_user_id=requested_by,
+            details={"enqueued_count": len(enqueued), "already_queued_count": len(already_queued)},
+        )
         return AgentSyncEnqueueResult(enqueued=enqueued, already_queued=already_queued)
 
     async def get_source_sync_state(self, workspace_id, agent_id, source_id) -> SourceSyncStateRow | None:
@@ -896,6 +918,46 @@ class FakeKnowledgeRepository:
                 self._pages[page_id] = replace(page, tombstoned_at=now)
                 tombstoned += 1
         return tombstoned
+
+    async def record_job_progress(self, job_id, *, progress: dict[str, object], lease_owner: str) -> bool:
+        for state in self._sources.values():
+            for index, job in enumerate(state.jobs):
+                if job.id != job_id:
+                    continue
+                # Exactly heartbeat_job's guard: holder + running, or the
+                # write does not land. A fake that is more permissive here
+                # would let .3's offline tests believe a lost-lease worker
+                # can still report progress.
+                if job.lease_owner != lease_owner or job.status != "running":
+                    return False
+                state.jobs[index] = replace(job, progress=dict(progress))
+                return True
+        return False
+
+    async def stage_page_chunks(
+        self, source_version_id, page_version_id, chunks, *, workspace_id, agent_id, source_id
+    ) -> int:
+        if not chunks:
+            return 0
+        # Ordinals assigned here, appended after the snapshot's current
+        # maximum — the same rule the SQL follows, so a caller cannot come
+        # to depend on offline numbering the database would not reproduce.
+        highest = max(
+            (c.ordinal for c in self._chunks if c.source_version_id == source_version_id), default=-1
+        )
+        for offset, (text, embedding) in enumerate(chunks, start=1):
+            self._chunks.append(
+                _Chunk(
+                    id=uuid.uuid4(),
+                    source_id=source_id,
+                    source_version_id=source_version_id,
+                    ordinal=highest + offset,
+                    text=text,
+                    embedding=list(embedding),
+                    page_version_id=page_version_id,
+                )
+            )
+        return len(chunks)
 
     # --- TASK-0011: file storage foundation (§12, ADR 0039) -------------
 

@@ -157,6 +157,14 @@ class KnowledgeSourceRow:
     latest_job: JobSummary | None = None
     # TASK-0011 (§12.1) — see FileSourceSummary above.
     file: FileSourceSummary | None = None
+    # TASK-0015 (§15.1, migration 0011): the crawl settings a URL source
+    # was created with (§14.9's shape). `None` for text/qa/file, and
+    # migration 0011's ck_knowledge_sources_crawl_config_pairs_with_url
+    # makes that pairing a schema fact rather than a convention. Carried
+    # on the row every read already returns so the crawl loop reads
+    # `seed_urls` off the source it already has instead of re-querying.
+    # TASK-0015 never WRITES this from a request — CRUD is TASK-0016's.
+    crawl_config: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1038,7 +1046,18 @@ class WorkspaceAgentRepository(Protocol):
         `executemany`) converge to the identical chunk set rather than
         raising a unique-violation on the ordinals that already landed
         (§11.2 step 3: "a re-run after a partial stage yields the
-        identical chunk set")."""
+        identical chunk set").
+
+        TASK-0015: this method takes NO advisory lock, unlike
+        `stage_page_chunks` and `copy_chunks_by_reference`, and that is
+        deliberate rather than an oversight. This is the TRAIN path: the
+        caller supplies the ordinals, one train job owns its source
+        version outright, and a train never interleaves with the page
+        copies of a URL crawl — the two write disjoint source versions of
+        disjoint source types. The lock exists on the URL pair because
+        THEY derive their ordinals from the snapshot's current maximum
+        and genuinely race each other; adding it here would serialise the
+        train path against nothing."""
         ...
 
     async def copy_chunks(
@@ -1269,6 +1288,7 @@ class WorkspaceAgentRepository(Protocol):
         max_attempts: int,
         queue: str,
         requested_by: uuid.UUID,
+        request_id: str,
     ) -> AgentSyncEnqueueResult:
         """§15.6's fan-out: one `queued` `source_sync` row per eligible URL
         source of this agent, enqueue-only — nothing is executed here.
@@ -1287,7 +1307,17 @@ class WorkspaceAgentRepository(Protocol):
         simultaneously therefore cannot double-enqueue. A DIRECT duplicate
         enqueue of one named source while another is running remains
         `409` under §11's supersession rule, which this method does not
-        touch."""
+        touch.
+
+        Writes exactly ONE `knowledge.sync_requested` audit event, in the
+        SAME transaction as the fan-out (the repo-wide "audit row and
+        mutation succeed or fail as one unit" rule). It targets the
+        AGENT, not any one source: the admin asked to sync an agent, and
+        one row per enqueued job would make the number of audit rows a
+        function of how many sources happened to be eligible. `after`
+        carries `{enqueued_count, already_queued_count}` — counts, not
+        ids, since the ids are already in the response and in
+        `ingestion_jobs`."""
         ...
 
     async def get_source_sync_state(
@@ -1318,7 +1348,53 @@ class WorkspaceAgentRepository(Protocol):
         §15.1 gives `knowledge_pages` a `tombstoned_at` column that
         nothing else in the repository surface ever writes, which would
         leave it permanently `NULL` and the count it feeds permanently
-        zero."""
+        zero.
+
+        Idempotent: the return is how many were NEWLY tombstoned, so a
+        retried sync reports 0 rather than double-counting."""
+        ...
+
+    async def record_job_progress(
+        self, job_id: uuid.UUID, *, progress: dict[str, Any], lease_owner: str
+    ) -> bool:
+        """Write `ingestion_jobs.progress` for a RUNNING job held by
+        `lease_owner`, returning whether the write landed.
+
+        Lease-guarded on exactly the predicate `heartbeat_job` uses
+        (`id`, `lease_owner`, `status = 'running'`) and for the same
+        reason: a worker whose lease expired and was re-claimed elsewhere
+        must not be able to overwrite the new owner's progress with its
+        own stale view of a crawl it is no longer running. `False` is an
+        ordinary outcome — the caller has lost the lease and should stop
+        — not an error."""
+        ...
+
+    async def stage_page_chunks(
+        self,
+        source_version_id: uuid.UUID,
+        page_version_id: uuid.UUID,
+        chunks: list[tuple[str, list[float]]],
+        *,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+    ) -> int:
+        """Stage freshly-embedded chunks for ONE page of a URL snapshot,
+        each carrying `page_version_id`. Returns the number inserted.
+
+        Unlike `stage_chunks`, the caller does NOT supply ordinals: they
+        are assigned here, contiguously, appended after the target
+        snapshot's current maximum. A crawl chunks many pages
+        independently and has no way to know what ordinal range another
+        page is about to take, so a caller-numbered API would either
+        force the crawl to serialise or collide on
+        `UNIQUE (source_version_id, ordinal)`.
+
+        SAFE TO CALL CONCURRENTLY, and concurrently with
+        `copy_chunks_by_reference` — both take the same snapshot-keyed
+        advisory lock, which is what a real crawl needs: a sync stages the
+        changed pages and copies the unchanged ones into the same
+        snapshot at the same time."""
         ...
 
     # --- TASK-0011: file storage foundation (§12, ADR 0039) --------------
@@ -1651,7 +1727,7 @@ _CONFIG_VERSION_COLUMNS = """
 # clause below, same pattern as _AGENT_SELECT_SQL + _AGENT_LIST_CLAUSE.
 _SOURCE_SELECT_SQL = """
     SELECT s.id, s.workspace_id, s.agent_id, s.source_type, s.title, s.active_version_id,
-           s.disabled_at, s.created_at, s.updated_at,
+           s.disabled_at, s.created_at, s.updated_at, s.crawl_config,
            av.id AS av_id, av.version AS av_version, av.content_sha256 AS av_sha,
            av.status AS av_status, av.created_at AS av_created_at,
            lv.id AS lv_id, lv.version AS lv_version, lv.content_sha256 AS lv_sha,
@@ -1782,6 +1858,18 @@ def _file_summary(record: asyncpg.Record) -> FileSourceSummary | None:
     )
 
 
+def _json_object(value: object) -> dict[str, Any] | None:
+    """asyncpg hands a `jsonb` column back as `str` unless a codec is
+    registered, and this repository registers none — so decode at the row
+    boundary rather than leaving callers to guess which they got."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        decoded = json.loads(value)
+        return decoded if isinstance(decoded, dict) else None
+    return value if isinstance(value, dict) else None
+
+
 def _source_row(record: asyncpg.Record) -> KnowledgeSourceRow:
     return KnowledgeSourceRow(
         id=record["id"],
@@ -1797,6 +1885,7 @@ def _source_row(record: asyncpg.Record) -> KnowledgeSourceRow:
         latest_version=_version_summary(record, "lv"),
         latest_job=_job_summary(record),
         file=_file_summary(record),
+        crawl_config=_json_object(record["crawl_config"]),
     )
 
 
@@ -3724,6 +3813,7 @@ class AsyncpgWorkspaceAgentRepository:
         max_attempts: int,
         queue: str,
         requested_by: uuid.UUID,
+        request_id: str,
     ) -> AgentSyncEnqueueResult:
         connection = await self.pool.acquire()
         try:
@@ -3759,10 +3849,28 @@ class AsyncpgWorkspaceAgentRepository:
                     queue,
                     requested_by,
                 )
-            enqueued_sources = {r["source_id"] for r in inserted}
+                enqueued_sources = {r["source_id"] for r in inserted}
+                already_queued = [r["id"] for r in eligible if r["id"] not in enqueued_sources]
+                # Inside the transaction, deliberately: the audit row and
+                # the fan-out succeed or fail together. An audit trail
+                # saying a sync was requested when no job was created is
+                # a lie the trail itself can never correct.
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=requested_by,
+                    action="knowledge.sync_requested",
+                    resource_type="agent",
+                    resource_id=agent_id,
+                    request_id=request_id,
+                    after={
+                        "enqueued_count": len(inserted),
+                        "already_queued_count": len(already_queued),
+                    },
+                )
             return AgentSyncEnqueueResult(
                 enqueued=[r["id"] for r in inserted],
-                already_queued=[r["id"] for r in eligible if r["id"] not in enqueued_sources],
+                already_queued=already_queued,
             )
         finally:
             await self.pool.release(connection)
@@ -3845,6 +3953,89 @@ class AsyncpgWorkspaceAgentRepository:
                 )
             # asyncpg's execute() returns "UPDATE N".
             return int(result.rsplit(" ", 1)[-1])
+        finally:
+            await self.pool.release(connection)
+
+    async def record_job_progress(
+        self, job_id: uuid.UUID, *, progress: dict[str, Any], lease_owner: str
+    ) -> bool:
+        connection = await self.pool.acquire()
+        try:
+            result = await connection.execute(
+                "UPDATE ingestion_jobs SET progress = $3::jsonb "
+                "WHERE id = $1 AND lease_owner = $2 AND status = 'running'",
+                job_id,
+                lease_owner,
+                json.dumps(progress),
+            )
+            return result != "UPDATE 0"
+        finally:
+            await self.pool.release(connection)
+
+    async def stage_page_chunks(
+        self,
+        source_version_id: uuid.UUID,
+        page_version_id: uuid.UUID,
+        chunks: list[tuple[str, list[float]]],
+        *,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+    ) -> int:
+        if not chunks:
+            return 0
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                # The SAME lock copy_chunks_by_reference takes, keyed on
+                # the same snapshot. A crawl stages its changed pages and
+                # copies its unchanged ones into one snapshot at the same
+                # time; both number their rows from the snapshot's current
+                # maximum, so a lock held by only one of them lets the
+                # other read a stale maximum and lose rows to
+                # ON CONFLICT DO NOTHING — silently, which is the whole
+                # reason this is a lock and not a retry.
+                await connection.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", str(source_version_id)
+                )
+                # ONE statement: the highest existing ordinal is read in
+                # a CTE of the very INSERT that consumes it, so there is
+                # no read-then-write pair to protect
+                # (tests/invariants/test_read_then_write_atomicity.py
+                # rightly flags the two-statement form — a separate
+                # SELECT MAX() followed by an INSERT is the same TOCTOU
+                # shape this repository has closed elsewhere, and the
+                # advisory lock above is a guard the static check cannot
+                # see and callers should not have to trust).
+                # `unnest(...) WITH ORDINALITY` supplies both the row set
+                # and its 1-based position, which is the ordinal offset.
+                await connection.execute(
+                    """
+                    WITH base AS (
+                        SELECT COALESCE(MAX(ordinal), -1) AS highest
+                        FROM knowledge_chunks
+                        WHERE source_version_id = $1
+                    )
+                    INSERT INTO knowledge_chunks
+                        (id, workspace_id, agent_id, source_id, source_version_id,
+                         ordinal, text, embedding, page_version_id)
+                    SELECT gen_random_uuid(), $3, $4, $5, $1,
+                           base.highest + t.n, t.text, t.embedding::vector, $2
+                    FROM unnest($6::text[], $7::text[]) WITH ORDINALITY AS t(text, embedding, n)
+                    CROSS JOIN base
+                    """,
+                    source_version_id,
+                    page_version_id,
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                    [text for text, _ in chunks],
+                    [_vector_literal(embedding) for _, embedding in chunks],
+                )
+            # No ON CONFLICT clause: under the lock the ordinals cannot
+            # collide, so a unique violation here is a real defect and
+            # must surface rather than be swallowed into a short count.
+            return len(chunks)
         finally:
             await self.pool.release(connection)
 

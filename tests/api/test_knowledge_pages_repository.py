@@ -937,6 +937,7 @@ def test_enqueue_agent_syncs_covers_url_sources_once_and_reports_already_queued(
                 max_attempts=3,
                 queue="task-0015-test",
                 requested_by=infra_workspace["user_id"],
+                request_id=f"req-{uuid.uuid4().hex[:8]}",
             )
             assert len(first.enqueued) == 2
             assert first.already_queued == []
@@ -947,6 +948,7 @@ def test_enqueue_agent_syncs_covers_url_sources_once_and_reports_already_queued(
                 max_attempts=3,
                 queue="task-0015-test",
                 requested_by=infra_workspace["user_id"],
+                request_id=f"req-{uuid.uuid4().hex[:8]}",
             )
             assert second.enqueued == []
             assert sorted(second.already_queued) == sorted([url_a, url_b])
