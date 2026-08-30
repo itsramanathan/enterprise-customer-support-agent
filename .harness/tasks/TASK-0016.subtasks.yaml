@@ -112,7 +112,7 @@ subtasks:
   commits:
   - 021bf8a
   - e75fb51
-  - 4e_enable_sig
+  - c76136e
   proof:
   - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
   - tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
