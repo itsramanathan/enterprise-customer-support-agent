@@ -833,14 +833,20 @@ async def retrieval_preview(
         # null. `retrieve`'s own membership join (§15.4) already restricts
         # `chunk.page_version_id` to the active snapshot, so no re-query is
         # needed here to enforce that guarantee.
-        if chunk.page_version_id is not None:
-            # `RetrievedChunkRow`'s own contract: the three provenance
-            # fields are set together (all `None` for a non-URL chunk, all
-            # populated for a URL chunk) — never independently, so
-            # `page_fetched_at` is guaranteed non-None here too. Asserted,
-            # not defaulted, so a repository that breaks that invariant
-            # fails loudly instead of silently dropping provenance.
-            assert chunk.page_fetched_at is not None
+        #
+        # `RetrievedChunkRow`'s own contract is that the three provenance
+        # fields are set together (all `None` for a non-URL chunk, all
+        # populated for a URL chunk) — never independently. The guard
+        # below checks all three explicitly rather than trusting that
+        # contract and dereferencing just one or two of them: a
+        # repository that ever breaks it should make `page` absent, not
+        # emit a null member inside a present `page` object (review
+        # advisory on TASK-0015.5).
+        if (
+            chunk.page_version_id is not None
+            and chunk.page_canonical_url is not None
+            and chunk.page_fetched_at is not None
+        ):
             result["page"] = {
                 "canonical_url": chunk.page_canonical_url,
                 "page_version_id": str(chunk.page_version_id),
