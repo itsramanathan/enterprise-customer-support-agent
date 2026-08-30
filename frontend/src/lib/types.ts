@@ -180,6 +180,57 @@ export interface LatestJobSummary {
   finished_at: string | null;
 }
 
+// --- URL source journey (docs/specs/phase2-contracts.md §16, TASK-0016) -------------------
+// Frozen verbatim in the subtask overview §4c. `crawl_config`'s `path_rules` is ONE wire
+// object for TWO dataclass fields on the backend (`path_allow`/`path_deny`) — `to_json` in
+// `knowledge/crawl_config.py` documents this; do not split it back into two top-level arrays.
+export interface CrawlConfig {
+  seed_urls: string[];
+  sitemap_urls: string[];
+  allowed_domains: string[];
+  path_rules: { allow: string[]; deny: string[] };
+  max_pages: number;
+  max_depth: number;
+  allowed_ports: number[];
+  schedule_enabled: boolean;
+  schedule_hours: 24 | 168;
+}
+
+// `_serialize_sync_state` in `api/routes/knowledge.py`: `last_synced_at` is DERIVED from the
+// active version's own `created_at` (there is no such column on `SourceSyncStateRow`), `null`
+// before the first sync. `page_count`/`tombstoned_count` are independent numbers over
+// different tables on purpose (§15.4) — never derive one from the other in display code.
+export interface SyncState {
+  last_synced_at: string | null;
+  next_sync_at: string | null;
+  last_sync_error: string | null;
+  page_count: number;
+  tombstoned_count: number;
+}
+
+// §15.8's `progress.page_failures` shape, exactly. `error_kind` is a member of the closed
+// vocabulary `CRAWL_FAILURE_KINDS`; NEVER a raw exception string or a resolved IP address.
+export interface PageFailure {
+  canonical_url: string;
+  error_kind: string;
+  http_status: number | null;
+}
+
+export type BulkAction = "train" | "disable" | "enable";
+
+export interface BulkResultRow {
+  id: string;
+  status: "queued" | "disabled" | "enabled" | "skipped" | "not_found";
+  job_id?: string;
+  reason?: string;
+}
+
+export interface SourceListFilters {
+  q?: string;
+  source_type?: "text" | "qa" | "file" | "url";
+  status?: "active" | "disabled" | "never_trained";
+}
+
 export interface KnowledgeSource {
   id: string;
   agent_id: string;
@@ -193,6 +244,15 @@ export interface KnowledgeSource {
   // version row (i.e. always non-null once source_type is "file" — the upload route never
   // persists a version until finalize).
   file: FileSourceSummary | null;
+  // TASK-0016 §16.2: `null` for text/qa/file (the wire ALWAYS carries this key — an absent
+  // key, or an empty/default-filled crawl_config on a non-url source, would suggest crawl
+  // settings that can never take effect; same shape `file` above is already serialized in).
+  // Typed optional here (not just nullable) per this repo's rule for adding a field to a
+  // type imported everywhere: existing fixtures that predate TASK-0016 (e.g.
+  // knowledge-source-display.test.ts, knowledge-file-filters.test.ts — unowned by this
+  // subtask) build a KnowledgeSource literal with no `url` key at all, and requiring the key
+  // would be a typecheck break in files this subtask may not edit.
+  url?: { crawl_config: CrawlConfig; sync_state: SyncState } | null;
   disabled_at: string | null;
   created_at: string;
   updated_at: string;
@@ -225,6 +285,12 @@ export interface IngestionJob {
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+  // TASK-0016 §15.8: `progress.page_failures` on the job row (`repository.py`'s
+  // `IngestionJobRow.progress`, TASK-0015). Optional because `_serialize_job`
+  // (`api/routes/knowledge.py:448`) does not currently put `progress` on the wire at all —
+  // reported to the orchestrator (TASK-0016.4 finding #3). `PageFailuresList` renders nothing
+  // when this key, or `page_failures` within it, is absent — never a fabricated empty state.
+  progress?: { page_failures?: PageFailure[] };
 }
 
 export interface RetrievalChunkSource {
@@ -235,11 +301,23 @@ export interface RetrievalChunkSource {
   version: number | null;
 }
 
+// TASK-0016 §16.3/§4c: set by `api/routes/knowledge.py` only when `page_version_id`,
+// `page_canonical_url` and `page_fetched_at` are ALL non-None on the retrieved chunk row — a
+// text/qa/file chunk carries no `page` key at all (absence, never `null`). `.4`'s "required
+// deliverable" is exactly this: TASK-0015 `.8` found the backend already emitting this and the
+// frontend discarding it (no field on this type, no render in RetrievalPreviewPanel.tsx).
+export interface PageProvenance {
+  canonical_url: string;
+  page_version_id: string;
+  fetched_at: string;
+}
+
 export interface RetrievalChunk {
   chunk_id: string;
   text: string;
   score: number;
   source: RetrievalChunkSource;
+  page?: PageProvenance;
 }
 
 // §6.1: mirrors PaginatedAgents' shape amendment — `total` only appears when the request
