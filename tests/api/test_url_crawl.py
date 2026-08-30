@@ -251,6 +251,7 @@ class CrawlRepositoryDouble:
     tombstone_calls: list[tuple[uuid.UUID, uuid.UUID]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     activation_succeeds: bool = True
+    progress_write_succeeds: bool = True
     schedule_hours: int = 24
 
     # -- reads ---------------------------------------------------------
@@ -383,7 +384,7 @@ class CrawlRepositoryDouble:
     async def record_job_progress(self, job_id, *, progress, lease_owner: str) -> bool:
         self.calls.append("record_job_progress")
         self.progress_writes.append({"job_id": job_id, "progress": progress, "lease_owner": lease_owner})
-        return True
+        return self.progress_write_succeeds
 
     async def activate_version(
         self, workspace_id, source_id, version_id, *, expected_previous, actor_user_id, request_id, job_id, lease_owner
@@ -978,5 +979,75 @@ def test_the_sha_is_computed_over_sanitized_text_not_raw_bytes() -> None:
         assert stored.content == sanitize(stored.content)
         assert stored.content_sha256 == hashlib.sha256(stored.content.encode("utf-8")).hexdigest()
         assert stored.content_sha256 != hashlib.sha256(body).hexdigest()
+
+    asyncio.run(_run())
+
+
+def test_a_lost_lease_at_the_progress_write_stops_the_sync_writing_anything_further() -> None:
+    """`record_job_progress` returns `False` when the lease is gone — its
+    own docstring: "the caller has lost the lease and should stop".
+
+    This matters more than it looks. `record_sync_outcome` is scoped to
+    the SOURCE, not to the job, and carries no lease guard of its own, so
+    a worker that kept going after losing its lease would overwrite the
+    recovering claimant's freshly written `next_sync_at` /
+    `last_sync_error` / failure counter with its own stale view — the
+    INV-KNOW-0003 class ("a worker that lost its lease can never
+    overwrite a successor's work"), reached through the one write that
+    cannot defend itself.
+
+    So: nothing further is written. No activation, no tombstone sweep, no
+    sync outcome."""
+    seed = "https://example.com/"
+
+    async def _run() -> None:
+        repository, job, fetcher = one_source_fixture(
+            {seed: ok_response(seed, html_page("index"))}, seed_urls=[seed]
+        )
+        repository.progress_write_succeeds = False
+
+        result = await crawl(repository, job, fetcher)
+
+        assert result is None, "a crawl that lost its lease returns nothing to act on"
+        assert repository.activations == [], "a lost lease must not activate a snapshot"
+        assert repository.tombstone_calls == [], "a lost lease must not sweep tombstones"
+        assert repository.sync_outcomes == [], (
+            "record_sync_outcome is source-scoped and unguarded — a worker that lost its lease "
+            "writing it would clobber the recovering claimant's schedule"
+        )
+
+    asyncio.run(_run())
+
+
+def test_two_frontier_urls_that_redirect_to_one_page_produce_one_membership_row() -> None:
+    """Sitemaps routinely list both `/a` and `/a/`, or a `www.` and a bare
+    host, that redirect to a single canonical page. The frontier is
+    deduped by REQUEST url; the snapshot is keyed by the FINAL url the
+    fetcher returns, and those are different things.
+
+    Two frontier entries collapsing to one page must produce ONE
+    membership row. Without a guard the reuse path calls
+    `add_snapshot_member` twice for the same page version and migration
+    0011's composite primary key raises — which escapes the gather and
+    fails the whole sync as an internal error, on input a real sitemap
+    produces."""
+    slash = "https://example.com/a/"
+    bare = "https://example.com/a"
+    final = "https://example.com/a"
+
+    async def _run() -> None:
+        repository, job, _ = one_source_fixture({}, seed_urls=[slash, bare], active_version_id=uuid.uuid4())
+        body = html_page("one canonical page")
+        # BOTH requests land on the same final url — that is what a
+        # redirect looks like through `SafeHttpFetcher`, which returns the
+        # canonical url of the hop that actually answered (§14.6).
+        fetcher = FakeFetcher({slash: ok_response(final, body), bare: ok_response(final, body)})
+
+        result = await crawl(repository, job, fetcher)
+
+        members = [(sv, pv) for sv, pv, _ in repository.members if sv == result.source_version_id]
+        assert len(members) == 1, f"one page must produce one membership row, got {members}"
+        assert len(repository.page_versions) == 1, "one page must produce one page version"
+        assert len([o for o in result.pages if o.status != PageStatus.FAILED]) == 1
 
     asyncio.run(_run())
