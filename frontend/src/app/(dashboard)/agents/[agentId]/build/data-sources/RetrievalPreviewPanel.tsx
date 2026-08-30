@@ -85,6 +85,18 @@ export function RetrievalPreviewPanel({ agentId }: RetrievalPreviewPanelProps) {
                   {chunk.source.title ?? "Unknown source"} · v{chunk.source.version ?? "?"} · score{" "}
                   {chunk.score.toFixed(3)}
                 </p>
+                {/* TASK-0016 §16.3/§4c: `page` is ABSENT (not null) on a text/qa/file chunk —
+                    this row renders only when the key is present, never an empty/placeholder
+                    row. Rendered as visible text nodes only (the canonical URL is
+                    attacker-influenced content, same rule PageFailuresList follows) — never a
+                    clickable link, never raw/unescaped markup. This closes the gap TASK-0015
+                    .8 found: the backend already emits this, this panel used to discard it. */}
+                {chunk.page ? (
+                  <p className="retrieval-preview__result-provenance" data-testid="retrieval-preview-result-page">
+                    Page: {chunk.page.canonical_url} · fetched {chunk.page.fetched_at} · snapshot{" "}
+                    {chunk.page.page_version_id}
+                  </p>
+                ) : null}
               </li>
             ))
           )}

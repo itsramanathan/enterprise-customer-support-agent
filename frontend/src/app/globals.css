@@ -1392,6 +1392,14 @@ a.agent-card:focus-visible {
   color: var(--ink-500);
 }
 
+/* TASK-0016.4: retrieval provenance row — the page a chunk was crawled from. */
+.retrieval-preview__result-provenance {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  word-break: break-word;
+}
+
 /* --- Data sources: narrow-viewport stacking --- */
 
 @media (max-width: 720px) {
