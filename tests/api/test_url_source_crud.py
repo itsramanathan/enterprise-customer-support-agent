@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import asyncpg
@@ -408,3 +409,72 @@ def test_a_url_source_is_created_with_its_crawl_config_in_one_insert(
     assert "crawl_config" in inserts[0], inserts[0]
     assert updates == [], updates
     assert seen["crawl_config"] is not None
+
+
+# --- §15.8 page failures on the wire (orchestrator request, 2026-08-30) ----
+
+
+def _job_with_progress(repository: FakeKnowledgeRepository, source_id, progress: dict) -> uuid.UUID:
+    """Give the source's job row a `progress` payload, the way the crawl
+    worker's `record_job_progress` does mid-run."""
+    async def _make() -> uuid.UUID:
+        job = await repository.create_ingestion_job(
+            WORKSPACE_ID, AGENT_ID, source_id,
+            request_id="r", actor_user_id=EDITOR_USER_ID, max_attempts=3, queue="default",
+        )
+        repository._replace_job(job.id, replace(job, progress=progress))
+        return job.id
+
+    return asyncio.run(_make())
+
+
+def test_job_progress_page_failures_reach_the_wire() -> None:
+    """§15.8's per-page failures are written to `ingestion_jobs.progress`
+    by the crawl worker, but `_serialize_job` never emitted them — so the
+    data existed in the database and no client could read it, and the
+    per-page failure UI had no source. Not a §16.8-frozen id: the frozen
+    list is a floor, not a ceiling.
+
+    The list is rendered VERBATIM. `error_kind` is a member of §15.8's
+    closed CRAWL_FAILURE_KINDS vocabulary, authored in the backend, and
+    is never a raw exception string and never a resolved IP address — a
+    failure record leaking the address a hostname resolved to would hand
+    back exactly the network information §14.2 exists to withhold. So
+    this route reshapes nothing.
+    """
+    app, repository = _app_and_repo()
+    client = _editor(app)
+
+    source_id = repository.seed_source(
+        workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["snapshot"],
+        source_type="url", title="Docs", active_index=0, crawl_config=_config(),
+    )
+    failures = [
+        {"canonical_url": "https://example.com/a", "error_kind": "page_fetch_failed", "http_status": 503},
+        {"canonical_url": "https://example.com/b", "error_kind": "page_too_large", "http_status": None},
+    ]
+    job_id = _job_with_progress(repository, source_id, {"page_failures": failures})
+
+    response = client.get(f"{_BASE}/jobs/{job_id}")
+    assert response.status_code == 200, response.text
+    assert response.json()["job"]["progress"] == {"page_failures": failures}
+
+
+def test_a_job_with_no_page_failures_carries_no_progress_key() -> None:
+    """Absence, not an empty object — the same discipline the retrieval
+    preview's `page` key already follows (§16.2). A text/qa/file train job
+    has no page failures to report, and an empty `progress` on it would
+    invite a UI to render "0 pages failed" for a source that was never
+    crawled."""
+    app, repository = _app_and_repo()
+    client = _editor(app)
+
+    source_id = repository.seed_source(
+        workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["body"],
+        source_type="text", title="Doc", active_index=0,
+    )
+    job_id = _job_with_progress(repository, source_id, {})
+
+    response = client.get(f"{_BASE}/jobs/{job_id}")
+    assert response.status_code == 200, response.text
+    assert "progress" not in response.json()["job"], response.json()["job"]
