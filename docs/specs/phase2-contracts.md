@@ -1441,6 +1441,497 @@ cross-domain sitemap entries being dropped (api). TASK-0014 renders nothing,
 so the adversarial trio's role-variant journey and keyboard-path rows are
 recorded `deferred` to TASK-0016's corpus-management UI — not skipped, and
 never counted as proof.
+### 14.12 Egress exemptions (amended 2026-08-30, TASK-0015)
+
+*Appended to §14, not written into §14.11 — §14.11 is this amendment's bound
+proof list and adding a decision to it would corrupt what TASK-0014's gates
+certify.*
+
+§14.1's single-egress rule — no module under `src/` opens an outbound socket
+outside the connector adapter, enforced statically by
+`tests/invariants/test_outbound_fetch_single_egress.py` — gains exactly
+**one** new exemption:
+
+- `src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py`
+
+That module MAY open an outbound connection. Nothing else added by TASK-0015
+may, and this clause widens for no future adapter: a second exemption is a
+second recorded decision, argued on its own terms in its own amendment.
+
+**Why an exemption rather than routing through `SafeHttpFetcher`.**
+`SafeHttpFetcher`'s guarantee is precisely stated in §14.1–§14.3: pin an
+**operator-untrusted, tenant-supplied** host to an address the policy
+approved, and refuse loopback, link-local, RFC1918, ULA, multicast and
+metadata addresses. The embedding endpoint is the exact opposite kind of
+destination. Its base URL is **operator-configured** and is frequently and
+legitimately a private address — a model server on the same compose network,
+`127.0.0.1:8000` on the host, a `10.x` endpoint inside a VPC. Running it
+through the address policy would refuse every correct local deployment; and
+widening the address policy so that it admits private addresses would destroy
+the SSRF guarantee for the tenant URLs it exists to protect. The two callers
+want **opposite** policies from the same component, so they get different
+components. A single component holding both policies would need a per-call
+flag selecting which one applies, and a flag that disables the address policy
+is the runtime bypass §14.1 already withdrew.
+
+**How the exemption is pinned** (the same shape as the standing clamd
+exemption in §14.11):
+
+1. The exempt module is named **by path** in the invariant's allowlist. The
+   allowlist is a closed list of paths, never a pattern, so no second module
+   can claim this exemption by analogy or by naming convention.
+2. The destination comes **only** from `KNOWLEDGE_EMBEDDING_BASE_URL`, read
+   off `Settings` (§15.10). It is never derived from tenant input — not from
+   a crawled page, not from a source's `crawl_config`, not from an uploaded
+   file, not from a request body, not from a header. There is no code path by
+   which a tenant can influence which host this adapter dials. This is the
+   whole basis of the exemption: if a tenant could influence the base URL, the
+   destination would be attacker-controlled and the exemption would be a hole.
+3. The adapter follows **no** redirects. A `Location:` header from the
+   embedding endpoint is not followed and is not a destination.
+4. No request body derived from tenant text may influence the destination.
+   Tenant text is the *payload* being embedded; it never reaches the URL, the
+   host, the port, the path or the headers.
+5. `KNOWLEDGE_EMBEDDING_API_KEY` is never logged and never echoed in an error
+   or an exception message.
+
+## 15. Amendment (2026-08-30, TASK-0015): URL snapshot model and synchronisation
+
+*Numbering, checked in the TASK-0015 worktree at `921e69c` on 2026-08-30 and
+recorded here so it is not re-derived. `docs/phase2-remaining-plan.md` §7's
+header labels this amendment "§12"; that label is **stale** — §12 is
+TASK-0011's file-storage amendment. The headings in this document run §0…§14
+and then §17, so §15 and §16 are unused and this amendment is **§15**; §16 is
+reserved for TASK-0016 by `docs/phase2-close-plan.md`. **§17 is out of numeric
+order on purpose**: TASK-0013 took §17 while TASK-0014 was taking §14, in that
+wall-clock order. That is recorded, intentional, and is not to be "fixed" —
+and it does not mean §15/§16 are taken. This section is inserted between
+§14.12 and §17 so the document reads in ascending order; its number, not its
+position, is what other records cite. The plan's §7 also names ADR "0039" for
+the fetch posture, which is likewise stale — the decision record for this
+amendment is **ADR 0042**, `ADR/0041` being the highest accepted ADR. The
+migration is `0011_knowledge_pages`; `0010` is the applied head and, like
+`0001`–`0010`, is immutable. The egress exemption for the DEC-04 embedding
+adapter is **§14.12** above, not §14.11.*
+
+**Scope.** Every knowledge source the system has held so far is written once
+and is then inert: text is pasted, a Q&A pair is typed, a file is uploaded
+(§12, ADR 0039) and parsed (§13, ADR 0041). A website is the first source that
+**changes underneath the system**. This amendment fixes what a URL
+`SourceVersion` *is* (§15.1–§15.2), what a re-crawl guarantees about the
+corpus before and after it (§15.3–§15.4), what an answer may cite (§15.5),
+how a sync is triggered and scheduled (§15.6–§15.7), what happens when part
+of a crawl fails (§15.8–§15.9), and the settings the whole of it reads
+(§15.10–§15.11). Nothing in §0–§14 is edited; §14.12 is an append to §14, and
+every clause below is additive. TASK-0015 consumes TASK-0014's fetch kernel
+unchanged — it opens no socket of its own and adds no address policy.
+
+### 15.1 The snapshot model (migration `0011_knowledge_pages`)
+
+For a URL source, a `SourceVersion` is a **snapshot**, not a body. It stores
+**no** concatenated content. What it stores is a membership set over page
+versions.
+
+Three ideas are kept apart because they have three different lifetimes:
+
+```
+knowledge_pages(                       -- IDENTITY. Survives every crawl.
+  id uuid pk, workspace_id uuid, agent_id uuid, source_id uuid,
+  canonical_url text, first_seen_at timestamptz,
+  tombstoned_at timestamptz NULL,
+  UNIQUE (source_id, canonical_url))
+
+knowledge_page_versions(               -- CONTENT. Immutable (§15.2).
+  id uuid pk, page_id uuid, fetched_at timestamptz, http_status int,
+  content_sha256 text, content text, byte_size int)
+
+knowledge_source_version_pages(        -- MEMBERSHIP. One atomic snapshot.
+  source_version_id uuid, page_version_id uuid, ordinal int,
+  PRIMARY KEY (source_version_id, page_version_id))
+
+knowledge_chunks.page_version_id uuid NULL   -- added column
+```
+
+- `knowledge_pages` carries `workspace_id` and `agent_id` denormalised, as
+  `tests/invariants/test_persistent_entities_workspace_scoped.py` requires of
+  every persistent entity and as retrieval needs in order to scope without a
+  three-table join.
+- `knowledge_chunks.page_version_id` is **nullable, and the nullability is
+  load-bearing**: text, Q&A and file chunks have no page. It carries no
+  default and no check constraint.
+- The membership table's composite **primary key** is the mechanism that
+  forbids the same page appearing twice in one snapshot. It is a proof, not a
+  nicety.
+- `ordinal` fixes a deterministic order over a snapshot's pages for display
+  and for chunk numbering; it carries no other meaning.
+
+**Sync state on `knowledge_sources`.** `next_sync_at timestamptz NULL` and
+`schedule_enabled boolean NOT NULL DEFAULT false` **already exist** as of
+migration `0008` and MUST NOT be re-added. Migration `0011` adds the three
+that do not exist: `last_sync_error text NULL`,
+`consecutive_sync_failures int NOT NULL DEFAULT 0`, and
+`schedule_hours int NOT NULL DEFAULT 24`.
+
+**Two further changes migration `0011` MUST make** (dated note, 2026-08-30:
+neither appears in this task's subtask briefs, and both were found by checking
+the applied schema at `0010` rather than the plan's prose; without them
+TASK-0015 cannot run at all):
+
+1. `knowledge_sources.source_type`'s CHECK constraint is
+   `IN ('text', 'qa', 'file')` as of `0009` and **does not admit `'url'`**.
+   `0011` widens it to `IN ('text', 'qa', 'file', 'url')` by the same
+   DROP CONSTRAINT / ADD CONSTRAINT pattern `0009` used, and `downgrade()`
+   restores the `0009` three-value form exactly. Without this widening no URL
+   source can be inserted and §15.7's `source_type = 'url'` predicate can
+   never match a row.
+2. `knowledge_sources.crawl_config JSONB NULL` is added — **persistence
+   only**. Its shape is §14.9's, frozen there and not restated here. A crawl
+   cannot start without its `seed_urls`, so the column must exist in this
+   task; but **route validation and CRUD over `crawl_config` remain
+   TASK-0016** (`docs/phase2-remaining-plan.md` §8.1). TASK-0015 reads the
+   column and never writes it from a request.
+
+`downgrade()` drops in reverse, drops the guard function of §15.2, and
+restores `knowledge_chunks` and `knowledge_sources` to their `0010` shape
+exactly.
+
+### 15.2 Immutability
+
+`knowledge_page_versions` gets its **own** guard trigger,
+`knowledge_page_versions_guard`. It is **not** folded into
+`knowledge_source_versions_guard`: a page version is not a source version, and
+`0009`'s docstring is explicit that the existing trigger is extended for its
+own table by `CREATE OR REPLACE FUNCTION`, never generalised over another
+table and never replaced by a second trigger. `downgrade()` restores the
+previous function body verbatim.
+
+Unlike `knowledge_source_versions`, `knowledge_page_versions` has **no status
+column** and therefore no legal-transition half: **every** column is immutable
+after insert. There is no update path — a changed page produces a *new row*.
+
+`knowledge_pages` is an identity row. `tombstoned_at` is the only field on it
+that is ever updated after insert; `canonical_url`, `source_id` and
+`first_seen_at` are fixed for the life of the page. Note what this buys:
+because content is never mutated, no crawl can destroy the answer to "what did
+this page say when we answered that question in March".
+
+**A page version's lifetime is not tied to any snapshot's activity.** A
+`knowledge_page_versions` row is never deleted, never expired and never
+garbage-collected when the snapshot that first created it is superseded. This
+is what makes §15.3's reuse and §15.8's carry-forward safe: a page version
+reused into snapshot *N+3* may have been created by snapshot *N*, and
+snapshots *N*, *N+1* and *N+2* being superseded changes nothing about it.
+Membership rows therefore cannot dangle.
+
+### 15.3 Differential reuse
+
+For each page fetched in a crawl, `content_sha256` (computed over the
+**sanitized extracted text**, not the raw bytes) is compared against the
+`content_sha256` of that page's version in the source's **active** snapshot:
+
+- **Equal** — the page is *reused*. The new snapshot gets a **membership row
+  only**, pointing at the **existing** `knowledge_page_versions` row. No
+  content row is written. The page's chunks are **copied by reference**: chunk
+  rows for the new `source_version_id` are inserted carrying the *same*
+  `page_version_id` and the *same* text and embedding vector, copied inside
+  the database. **Nothing is re-embedded.**
+- **Different, or the page is new** — a new `knowledge_page_versions` row is
+  written, the page is chunked, and only those chunks are embedded.
+
+**Only changed and new pages are re-embedded.** Cost is the obvious reason and
+the weaker one. The binding reason is behavioural: re-embedding unchanged text
+produces *different vectors* whenever the provider, the model or its version
+changes, so an unchanged page would silently change its retrieval behaviour on
+every nightly sync. Reuse by reference is what makes "the content did not
+change" mean "the retrieval behaviour did not change" — a property the system
+would otherwise not have.
+
+Activation flips the source's `active_version_id` to the new snapshot through
+the **existing compare-and-swap**; no second activation path is introduced.
+
+### 15.4 Retrieval, and what tombstoning means
+
+Retrieval joins chunks → page versions → **membership of the active
+snapshot**:
+
+```
+LEFT JOIN knowledge_page_versions pv ON pv.id = c.page_version_id
+LEFT JOIN knowledge_pages         p  ON p.id  = pv.page_id
+```
+
+and admits a chunk when
+
+```
+c.page_version_id IS NULL
+OR EXISTS (SELECT 1 FROM knowledge_source_version_pages m
+           WHERE m.source_version_id = s.active_version_id
+             AND m.page_version_id   = c.page_version_id)
+```
+
+The `IS NULL` arm is not optional: text, Q&A and file chunks have no page and
+must still be returned. Omitting it silently removes every non-URL source from
+retrieval.
+
+**Tombstone = membership absence, and membership is the sole authority.** A
+page that vanished from the site is simply **not a member** of the new
+snapshot; its chunks are therefore not returned. No row is mutated, no chunk
+is deleted, no history is destroyed, and the removal is atomic with
+activation because activation is already a CAS.
+
+`knowledge_pages.tombstoned_at` is a **UI hint only**. It records, for
+display, that a page was observed to have gone; it **MUST NOT** gate
+retrieval, and no query in the retrieval path may read it. This is stated as a
+prohibition rather than an omission because the two are representations of one
+fact, and a design in which a UI-set `tombstoned_at` could change what is
+retrievable is a split brain: the same page would be present by membership and
+absent by flag, with no rule saying which wins. Membership wins, always, and
+`tombstoned_at` has no say.
+
+### 15.5 Provenance in the retrieval preview
+
+A retrieved chunk that came from a URL source carries
+
+```json
+"page": {"canonical_url": "…", "page_version_id": "…", "fetched_at": "…"}
+```
+
+For a text, Q&A or file chunk the `page` key is **absent** — not present with
+null members. Absence and null are different claims on the wire, and a
+consumer that must distinguish "this is not a web page" from "this is a web
+page whose provenance we lost" is entitled to that distinction.
+
+Provenance is drawn from the page version the chunk actually references, and
+because §15.4 admits only chunks in the active snapshot, a page version
+outside the active snapshot can never appear in a preview.
+
+### 15.6 Job kinds and the sync endpoint
+
+- **`source_sync`** — one source. It is already enqueued today by
+  `repository.enqueue_due_source_syncs`, and the worker currently **refuses**
+  it as `unsupported_job_kind` (`adapters/knowledge/ingestion_pipeline.py`'s
+  closed kind set). TASK-0015 flips that: `source_sync` becomes a supported,
+  claimable job kind and is what actually runs a crawl.
+- **`agent_sync`** — the name of a **request, not of a job**. Decided
+  2026-08-30: the sync route **fans out directly** to one `source_sync` row
+  per eligible URL source of the agent, and **no `agent_sync` row is ever
+  persisted**. `agent_sync` is therefore NOT added to the worker's closed
+  supported-kind set — there is no `agent_sync` row for a worker to claim, so
+  there is no half-finished fan-out to resume after a crash, and no second
+  place where the same fan-out could be performed differently.
+
+`POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sync` — the ADR 0003
+rule-4 endpoint. **admin+**, audited, typed body, **enqueue-only** (it
+executes no job inline), responding `202` with
+
+```json
+{"enqueued": ["<job_id>", …], "already_queued": ["<source_id>", …]}
+```
+
+A source that already has a `queued` or `running` `source_sync` is **not**
+re-enqueued; it is reported in `already_queued`. Direct duplicate enqueue of
+the *same* source while one is running remains `409` under §11's supersession
+rule, which is unchanged. On an agent the caller cannot see, the response is
+the tenancy `404` — indistinguishable from an agent that does not exist.
+
+### 15.7 The due set
+
+The scheduled sweep selects exactly:
+
+```
+next_sync_at <= now
+AND schedule_enabled
+AND source_type = 'url'
+AND disabled_at IS NULL
+```
+
+**Files are never re-synced.** This is a MUST, and `source_type = 'url'` is
+the mechanism that enforces it — not a convention, not a caller-side filter.
+`docs/phase2-remaining-plan.md` §7 withdrew revision 1's nightly file
+re-sync (files do not change externally); `rescan` (malware, §13.5) remains
+the only scheduled file job and is untouched here. This clause owes its own
+proof, listed in §15.12.
+
+### 15.8 Partial failure
+
+**A per-page failure does not fail the snapshot.** A page whose fetch fails
+keeps its **previous page version** in the new snapshot, if it has one, by the
+same membership-row mechanism §15.3 uses for reuse — §15.2's lifetime rule is
+what makes that reference valid however old the version is.
+
+Each page gets up to `KNOWLEDGE_CRAWL_PAGE_ATTEMPTS` attempts with exponential
+backoff between attempts. A `FetchRefused` is a **policy decision, not a
+transient error**, and is never retried; only transport and timeout kinds are.
+
+The snapshot fails only when:
+
+1. the **seed fetch** fails (there is nothing to crawl), or
+2. **every** page fails (`all_pages_failed`), or
+3. the job exceeds its wall-clock cap, `KNOWLEDGE_CRAWL_WALL_CLOCK_S`.
+
+The alternative — all-or-nothing — is rejected in ADR 0042: one 503 on a
+40-page site would mean the site never syncs again.
+
+`progress.page_failures` on the job row is
+
+```json
+[{"canonical_url": "…", "error_kind": "…", "http_status": 503}, …]
+```
+
+`error_kind` is a member of the closed vocabulary `CRAWL_FAILURE_KINDS` =
+`{page_fetch_failed, page_parse_failed, page_too_large, seed_fetch_failed,
+all_pages_failed, crawl_deadline_exceeded}`. It is **never a raw exception
+string and never a resolved IP address** — a failure record that leaked the
+address a hostname resolved to would hand back exactly the network
+information §14.2 exists to withhold.
+
+`knowledge_sources.last_sync_error` likewise stores a **translated** code from
+`adapters/knowledge/errors.py`'s `translate`, never `str(exc)`;
+`tests/invariants/test_job_errors_are_translated.py` enforces this statically.
+
+### 15.9 Backoff
+
+Computed in **one** place — `repository.record_sync_outcome`, the single write
+path for `next_sync_at`, `last_sync_error` and `consecutive_sync_failures`.
+Neither the worker nor the route may compute it, so the two cannot disagree.
+`now` is an explicit parameter (EXP-0013), never read from the clock inside.
+
+- **Failure**: `consecutive_sync_failures` increments to *n*, and
+  `next_sync_at = now + [1h, 4h, 24h][min(n, 3) - 1]` — 1st failure `+1 h`,
+  2nd `+4 h`, 3rd and every subsequent failure `+24 h`.
+- **Success**: the counter resets to `0`, `last_sync_error` becomes `NULL`,
+  and `next_sync_at = now + schedule_hours`.
+
+### 15.10 Settings (`api/config.py`; documented in `.env.example`)
+
+The complete TASK-0015 set. Every value is env-backed; **a value outside its
+stated range is refused at `Settings` construction, never clamped** — the same
+fail-closed discipline as `_validate_file_processing_and_scanner`.
+
+| Env var | Type / default | Rule |
+|---|---|---|
+| `KNOWLEDGE_EMBEDDING_PROVIDER` | existing field; default `deterministic` | recognised set becomes `{deterministic, openai_compatible}` |
+| `KNOWLEDGE_EMBEDDING_BASE_URL` | `str \| None` = `None` | operator-configured; never from tenant input (§14.12) |
+| `KNOWLEDGE_EMBEDDING_MODEL` | `str \| None` = `None` | no model id literal may appear under `src/` |
+| `KNOWLEDGE_EMBEDDING_API_KEY` | `str \| None` = `None` | never logged, never echoed in an error |
+| `KNOWLEDGE_EMBEDDING_TIMEOUT_S` | `float` = `30.0` | must be positive |
+| `KNOWLEDGE_EMBEDDING_BATCH_SIZE` | `int` = `32` | must be `1..256` |
+| `KNOWLEDGE_CRAWL_CONCURRENCY` | `int` = `4` | must be `1..16` |
+| `KNOWLEDGE_CRAWL_PER_HOST` | `int` = `1` | must be `1..4` **and** `<= KNOWLEDGE_CRAWL_CONCURRENCY` |
+| `KNOWLEDGE_CRAWL_PAGE_ATTEMPTS` | `int` = `3` | must be `1..5` |
+| `KNOWLEDGE_CRAWL_WALL_CLOCK_S` | `int` = `1800` | must be positive |
+| `KNOWLEDGE_CRAWL_MAX_PAGES` | `int` = `200` | must be `1..2000` |
+
+The crawl loop and the sync route **read** these off `Settings` and **declare
+none** of them; `api/config.py` and `.env.example` have a single owner in this
+task. Where this table and the declaration disagree, **this table wins** and
+the difference is reported rather than resolved in code.
+
+### 15.11 DEC-04, resolved
+
+`docs/phase2-remaining-plan.md` §9 left DEC-04 as a recommendation to the
+owner. It is now decided (`docs/phase2-close-plan.md` §2):
+
+- The **reference deployment default** is
+  `KNOWLEDGE_EMBEDDING_PROVIDER=openai_compatible`, with base URL, model id
+  and API key from env. This covers a hosted provider and a local model server
+  with the same code path.
+- `deterministic` remains the **development and test** default, and is
+  **refused outside development/test**: `KNOWLEDGE_EMBEDDING_PROVIDER` unset
+  or `"deterministic"` while `environment not in (development, test)` fails at
+  `Settings` construction. Precedent: the environment-gated refusals already
+  in `api/config.py`.
+- `openai_compatible` with **any** of base URL, model or API key unset also
+  fails at `Settings` construction. A half-configured remote provider must not
+  start and then fail on the first embed.
+
+The adapter this decision selects is the single egress exemption recorded in
+**§14.12**; read that clause with this one.
+
+### 15.12 Proofs this amendment binds
+
+The snapshot model is proven by every non-status column of a page version
+being immutable after insert, by the membership primary key forbidding a
+duplicate page in one snapshot, by `chunks.page_version_id` remaining nullable
+for file and text sources, and by `downgrade()` restoring the `0010` schema
+exactly:
+
+- `tests/api/test_knowledge_pages_migration.py::test_page_version_non_status_columns_are_immutable`
+- `tests/api/test_knowledge_pages_migration.py::test_downgrade_restores_the_0010_schema_exactly`
+- `tests/api/test_knowledge_pages_migration.py::test_chunks_page_version_id_is_nullable_for_file_and_text_sources`
+- `tests/api/test_knowledge_pages_migration.py::test_membership_primary_key_forbids_a_duplicate_page_in_one_snapshot`
+
+Identity, reuse, tombstoning-by-absence and the single backoff path are proven
+at the repository:
+
+- `tests/api/test_knowledge_pages_repository.py::test_upsert_page_is_idempotent_on_source_and_canonical_url`
+- `tests/api/test_knowledge_pages_repository.py::test_copy_chunks_by_reference_re_embeds_nothing`
+- `tests/api/test_knowledge_pages_repository.py::test_retrieve_returns_only_chunks_in_the_active_snapshot`
+- `tests/api/test_knowledge_pages_repository.py::test_a_page_absent_from_the_new_snapshot_stops_being_retrievable_without_row_mutation`
+- `tests/api/test_knowledge_pages_repository.py::test_record_sync_outcome_backs_off_one_four_twentyfour_hours`
+- `tests/api/test_knowledge_pages_repository.py::test_fake_repository_satisfies_every_new_protocol_method`
+
+Differential reuse is proven end to end over three site behaviours — unchanged,
+changed, removed:
+
+- `tests/adapters/test_url_crawl_differential_reuse.py::test_equal_content_sha256_reuses_the_existing_page_version`
+- `tests/adapters/test_url_crawl_differential_reuse.py::test_changed_content_creates_a_new_page_version_and_new_chunks`
+- `tests/adapters/test_url_crawl_differential_reuse.py::test_page_removed_from_the_site_is_absent_from_the_new_snapshot`
+
+§15.8's partial-failure rules, the retry and concurrency bounds, the leak
+prohibition on `page_failures`, and activation reusing the existing CAS:
+
+- `tests/api/test_url_crawl.py::test_a_single_page_failure_does_not_fail_the_snapshot`
+- `tests/api/test_url_crawl.py::test_a_failed_page_keeps_its_previous_version_in_the_new_snapshot`
+- `tests/api/test_url_crawl.py::test_seed_fetch_failure_fails_the_snapshot`
+- `tests/api/test_url_crawl.py::test_all_pages_failing_fails_the_snapshot`
+- `tests/api/test_url_crawl.py::test_wall_clock_cap_ends_the_crawl_and_fails_the_job`
+- `tests/api/test_url_crawl.py::test_a_page_is_retried_three_times_with_growing_backoff`
+- `tests/api/test_url_crawl.py::test_per_host_concurrency_is_never_exceeded`
+- `tests/api/test_url_crawl.py::test_page_failures_progress_never_contains_a_raw_exception_or_an_ip`
+- `tests/api/test_url_crawl.py::test_activation_uses_the_existing_compare_and_swap`
+
+§15.6's route — role, fan-out, already-queued reporting, enqueue-only, and the
+tenancy 404:
+
+- `tests/api/test_knowledge_sync_route.py::test_sync_requires_admin`
+- `tests/api/test_knowledge_sync_route.py::test_sync_enqueues_one_source_sync_per_enabled_url_source`
+- `tests/api/test_knowledge_sync_route.py::test_sync_skips_a_source_that_already_has_a_queued_job`
+- `tests/api/test_knowledge_sync_route.py::test_sync_is_audited_and_executes_no_job_inline`
+- `tests/api/test_knowledge_sync_route.py::test_sync_on_a_foreign_agent_is_indistinguishable_from_absent`
+
+§15.7's due set — including its own proof that files are never re-synced — and
+§15.9's success path:
+
+- `tests/api/test_sync_backoff_and_due_set.py::test_due_set_excludes_file_sources`
+- `tests/api/test_sync_backoff_and_due_set.py::test_due_set_excludes_schedule_disabled_and_disabled_sources`
+- `tests/api/test_sync_backoff_and_due_set.py::test_success_resets_the_failure_counter_and_clears_last_sync_error`
+- `tests/api/test_sync_backoff_and_due_set.py::test_last_sync_error_is_a_translated_code_not_an_exception_string`
+
+§15.5's provenance, including the absent-vs-null rule and the guarantee that a
+non-active page version never appears:
+
+- `tests/api/test_retrieval_preview_page_provenance.py::test_url_chunk_carries_page_provenance`
+- `tests/api/test_retrieval_preview_page_provenance.py::test_file_and_text_chunks_carry_no_page_key`
+- `tests/api/test_retrieval_preview_page_provenance.py::test_provenance_never_leaks_a_non_active_page_version`
+
+§15.10/§15.11's settings and the §14.12 adapter, including that no model id or
+base URL literal appears under `src/`:
+
+- `tests/api/test_embedding_openai_compatible.py::test_adapter_posts_to_the_configured_base_url_and_model`
+- `tests/api/test_embedding_openai_compatible.py::test_adapter_batches_at_the_configured_size`
+- `tests/api/test_embedding_openai_compatible.py::test_a_short_or_wrong_width_vector_is_refused`
+- `tests/api/test_embedding_openai_compatible.py::test_api_key_never_appears_in_a_log_line_or_an_error`
+- `tests/api/test_embedding_provider_selection.py::test_openai_compatible_without_base_url_model_or_key_refuses_at_settings_load`
+- `tests/api/test_embedding_provider_selection.py::test_deterministic_outside_development_or_test_refuses`
+- `tests/api/test_embedding_provider_selection.py::test_no_model_id_or_base_url_literal_appears_under_src`
+
+And the infra-test isolation this task's live-stack proofs depend on:
+
+- `tests/invariants/test_infra_tests_do_not_share_the_app_database.py::test_infra_settings_resolve_a_database_the_compose_app_containers_do_not_use`
+
+The headed browser proof (`e2e/tests/knowledge-url-sync.spec.ts`) is bound by
+the `browser_qa` gate's own evidence record, not by a pytest node id.
+
 ## 17. Amendment (2026-08-29, TASK-0013): file product journey
 
 *Plan mapping: `docs/phase2-remaining-plan.md` rev 2 §5 labels this

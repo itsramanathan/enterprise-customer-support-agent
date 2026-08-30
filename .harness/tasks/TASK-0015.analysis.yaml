@@ -1,0 +1,326 @@
+id: TASK-0015
+tier: full
+kind: feature
+why:
+  statement: "The system has never had a knowledge source that CHANGES UNDERNEATH IT. Text
+    is pasted, a Q&A pair is typed, a file is uploaded (ADR 0039) and parsed in a sacrificial
+    child (ADR 0041): in every case the bytes arrive once, are interpreted once, and never
+    change again unless a person acts. A website is different in kind. Nobody tells the service
+    that a page was edited, that a section was deleted, or that a URL now 404s; the service
+    finds out only by looking again, and looking again is a scheduled job that will run hundreds
+    of times over a corpus's life. That single difference invalidates the design the other
+    three source types share, and every naive way of tracking a moving target has a specific,
+    nameable failure. Re-crawl-and-replace destroys history — 'what did this page say when
+    we answered that question in March' becomes unanswerable — and races with any retrieval
+    in flight, which can then read a corpus that existed at no single moment. Re-embed-everything
+    is not merely expensive: embeddings are not a pure function of text over time, because
+    the provider, the model and its version all move, so an UNCHANGED page would get different
+    vectors on every nightly sync and silently change what it matches without anyone changing
+    it. Delete-what-vanished destroys evidence, cannot be rolled back, and races a concurrent
+    read. All-or-nothing failure means one flaky page freezes the whole corpus: a 40-page
+    site with a single intermittent 503 would never sync again, the operator would disable
+    the schedule, and the corpus would go stale in silence. Underneath all four is one confusion
+    — treating a URL SourceVersion as a BODY, the shape that works perfectly for text, Q&A
+    and files, when what a crawl actually produces is a SET OF THINGS OBSERVED AT A POINT
+    IN TIME. The question this task must answer is therefore NOT 'how do we fetch pages' —
+    TASK-0014 and ADR 0040 answered that completely and separately, and this task adds no
+    socket and no address policy of its own. It is: WHAT IS THE UNIT OF ATOMICITY FOR A RE-CRAWL,
+    AND WHAT DOES A SYNC GUARANTEE ABOUT THE CORPUS BEFORE AND AFTER IT. A secondary decision
+    falls out of the same work: DEC-04 has been left open since the plan was written, and
+    slice 3's retrieval provenance is only meaningful if the corpus was embedded by the provider
+    a real deployment will use, so the reference deployment default is decided here rather
+    than inherited."
+  evidence:
+  - docs/phase2-remaining-plan.md §7 (the snapshot schema, differential reuse, sync 
+    semantics, per-page failure rules, 1h/4h/24h backoff, and the withdrawal of revision
+    1's nightly file re-sync) and §9 (DEC-04)
+  - "docs/phase2-close-plan.md §2 (the binding subtask table, and the owner's DEC-04 decision:
+    openai_compatible as the reference deployment default)"
+  - docs/specs/phase2-contracts.md §14 (TASK-0014's URL security kernel, which this task
+    consumes unchanged — §14.1 one trusted boundary, §14.2 address policy, §14.6 
+    canonical form, §14.7 robots, §14.8 sitemaps, §14.9 crawl_config shape) and the new 
+    §14.12 / §15 written by this task
+  - "ADR/0042-url-snapshot-and-differential-reuse-posture.md (new). ADR 0040 is NOT reopened:
+    TASK-0015 is its first consumer and adds no socket and no address policy of its own; the
+    plan's §7 label 'ADR 0039' is stale"
+  - "ADR/0039 (blob ledger) and ADR/0041 (isolated parser): the crawl reuses TASK-0012's parser
+    sandbox and sanitizer rather than parsing in the worker process, so poisoned page content
+    is already covered by an accepted posture"
+  - 'migrations/versions/0009_knowledge_files_and_blobs.py — the template for 0011: the immutability
+    guard is extended with CREATE OR REPLACE FUNCTION and downgrade() restores the previous
+    body verbatim. EXP-0005: 0001-0010 are applied and immutable and none may be edited'
+  - "SCHEMA CHECK performed at proposal time against the applied head (0010), not against
+    the plan's prose, and recorded in contracts §15.1 because NO subtask brief carries it:
+    knowledge_sources.source_type's CHECK is IN ('text','qa','file') as of 0009 and does not
+    admit 'url', so §15.7's due-set predicate could never match a row; and knowledge_sources.crawl_config
+    does not exist, so a crawl would have no seed_urls to start from. Migration 0011 must
+    do both. next_sync_at and schedule_enabled DO already exist (0008) and must not be re-added"
+  - src/enterprise_support_agent/api/repository.py:2967 (enqueue_due_source_syncs) and 
+    adapters/knowledge/ingestion_pipeline.py's closed SUPPORTED_JOB_KINDS set — 
+    source_sync is already enqueued today and is refused by the worker as 
+    unsupported_job_kind; this task flips that
+  - tests/invariants/test_job_errors_are_translated.py and 
+    tests/invariants/test_outbound_fetch_single_egress.py — the two static invariants 
+    this task must keep passing; the second needs the §14.12 module added to its 
+    allowlist, which .6 reports and the orchestrator lands
+  - "tests/api/conftest.py's docstring: there is no pytest-asyncio in this repo — every test
+    is def test_...() with asyncio.run(...) inside"
+  - .harness/learned/experiences EXP-0004 (concurrent edits to a shared config file are 
+    the recorded failure mode — hence api/config.py and 
+    tests/api/_knowledge_fake_repository.py each have exactly one writer), EXP-0005 
+    (never edit an applied revision), EXP-0011 (a gate's exit code promotes a task's 
+    status, never the agent), EXP-0013 (now is an explicit parameter, never read from 
+    the clock inside a write path)
+  - LIM-live-stack-test-races — infra tests sharing the compose app database is why .7 
+    exists; this task's infra-kind proofs depend on that isolation
+  reproduction:
+class: "A remotely-owned corpus that must be re-observed on a schedule: a set of items the
+  system does not control is fetched repeatedly, and each observation must be reconciled against
+  the last one while readers are concurrently querying the result. The class-defining hazard
+  is that RECONCILIATION AND VISIBILITY ARE TWO EVENTS. Any design that reconciles by MUTATING
+  the currently-visible corpus — overwriting a body, deleting what vanished, re-deriving what
+  did not change — makes the corpus observable in states that correspond to no single observation,
+  destroys the evidence needed to explain a past answer, and races every reader. The same
+  shape recurs wherever a periodically-refreshed external set becomes queryable state: a mirrored
+  index, a synced directory, a cached upstream catalogue. Closing it structurally means the
+  reconciliation writes only APPEND-ONLY rows and a MEMBERSHIP set, and visibility flips in
+  exactly one atomic write — so 'what changed' is expressible as a diff between two immutable
+  sets rather than as a sequence of mutations to a live one."
+impact:
+  sites:
+  - path: docs/specs/phase2-contracts.md
+    role: primary
+    in_scope: true
+  - path: ADR/0042-url-snapshot-and-differential-reuse-posture.md
+    role: primary
+    in_scope: true
+  - path: .harness/tasks/TASK-0015.risk.yaml
+    role: primary
+    in_scope: true
+  - path: .harness/tasks/TASK-0015.analysis.yaml
+    role: primary
+    in_scope: true
+  - path: migrations/versions/0011_knowledge_pages.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/repository.py
+    role: primary
+    in_scope: true
+  - path: tests/api/_knowledge_fake_repository.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_pages_migration.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_pages_repository.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/url_crawl.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/ingestion_worker.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/errors.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_url_crawl.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_url_crawl_differential_reuse.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_ingestion_worker.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge_sync.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/v1.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/sync_due.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/sync_scheduler.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_sync_route.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_sync_backoff_and_due_set.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_discovery_matches_declaration.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_retrieval_preview_page_provenance.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/config.py
+    role: primary
+    in_scope: true
+  - path: .env.example
+    role: primary
+    in_scope: true
+  - path: tests/api/test_embedding_openai_compatible.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_embedding_provider_selection.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_config_defaults_drift.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_config_fields.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_outbound_fetch_single_egress.py
+    role: primary
+    in_scope: true
+  - path: docker/postgres/init.sql
+    role: primary
+    in_scope: true
+  - path: tests/api/conftest.py
+    role: primary
+    in_scope: true
+  - path: tools/harness/gate.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_infra_tests_do_not_share_the_app_database.py
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-url-sync.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-url-sync-steps.ts
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+    role: sibling
+    in_scope: false
+    reason: "the crawl parses page content through TASK-0012's existing sandbox and sanitizer
+      rather than reimplementing either. Recorded as a sibling so .3 does not discover it
+      as a surprise dependency, but it needs no change: a crawled page is the same untrusted
+      bytes an uploaded file already was"
+  - path: src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+    role: sibling
+    in_scope: false
+    reason: TASK-0014's kernel. Every fetch in this task goes through it unchanged; ADR 
+      0040 is consumed, not revised. Any edit here would be a contract amendment, not a 
+      crawl convenience
+  - path: src/enterprise_support_agent/api/routes/knowledge_sources.py
+    role: sibling
+    in_scope: false
+    reason: URL source CRUD, crawl_config route validation, re-enable and bulk actions 
+      are TASK-0016 (plan §8.1/§8.2). Migration 0011 adds the crawl_config COLUMN 
+      because a crawl cannot start without seeds, but no request writes it in this task
+  - path: frontend/
+    role: sibling
+    in_scope: false
+    reason: the corpus-management UI that renders sync state, page counts, tombstoned 
+      counts and the sync button is TASK-0016. TASK-0015's browser proof drives the 
+      EXISTING retrieval-preview surface to show page provenance; it adds no page route
+  - path: migrations/versions/0010_knowledge_scan_metadata.py
+    role: sibling
+    in_scope: false
+    reason: 'the applied head. EXP-0005: 0001-0010 are immutable and none may be edited; 0011
+      is additive and its downgrade restores this shape exactly'
+  contracts:
+  - docs/specs/phase2-contracts.md §15 (new dated amendment — snapshot model and 
+    migration 0011, page-version immutability, differential reuse, 
+    retrieval-by-membership with tombstone = membership absence, page provenance, job 
+    kinds and the sync endpoint, the due set, partial failure, backoff, Settings, 
+    DEC-04, proofs)
+  - docs/specs/phase2-contracts.md §14.12 (new subsection APPENDED to TASK-0014's §14 — 
+    the single egress exemption for the DEC-04 embedding adapter. Appended as §14.12 and
+    NOT written into §14.11, which is §14's bound proof list)
+  - ADR 0042 (new — URL snapshot and differential reuse posture)
+  invariants_affected:
+  - tests/invariants/test_outbound_fetch_single_egress.py — its allowlist gains exactly 
+    one module, adapters/knowledge/embedding_openai_compatible.py, pinned by path under 
+    contracts §14.12
+  - 'tests/invariants/test_job_errors_are_translated.py — extends to the new crawl failure
+    paths: last_sync_error and progress.page_failures carry translated closed-vocabulary codes,
+    never str(exc)'
+  - tests/invariants/test_persistent_entities_workspace_scoped.py — knowledge_pages 
+    carries workspace_id and agent_id denormalised to satisfy it
+  - tests/invariants/test_discovery_matches_declaration.py — the route-count pin moves 
+    by one for POST .../knowledge/sync (.4's edit only)
+  - status_enums — CRAWL_FAILURE_KINDS is a frozenset of string constants, never an 
+    enum.Enum under src/
+  - 'NEW: infra tests must not share the compose app database (tests/invariants/test_infra_tests_do_not_share_the_app_database.py,
+    closing LIM-live-stack-test-races)'
+  adrs:
+  - ADR 0042 (new — URL snapshot and differential reuse posture; the decision this 
+    task's analysis argues for)
+  - ADR 0040 (outbound fetch and URL security posture — CONSUMED unchanged, not revised;
+    §14.12 records one narrow egress exemption alongside it and does not weaken the 
+    address policy)
+  - ADR 0003 (document ingestion and sync strategy — rule 4's POST …/knowledge/sync 
+    endpoint is implemented here at the path it specifies)
+  - ADR 0038 (durable job execution and worker posture — source_sync becomes a supported
+    job kind under the existing lease protocol; no second execution path is added)
+  - ADR 0037 (pgvector retrieval store and ingestion port — retrieval gains the 
+    membership join and the provenance columns; the store itself is unchanged)
+  - ADR 0041 (isolated parser — the crawl parses page content through the existing 
+    sandbox rather than in the worker process)
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Make the snapshot, not the body, the unit. (1) Separate three lifetimes: knowledge_pages
+  is stable identity keyed (source_id, canonical_url); knowledge_page_versions is immutable
+  content with its OWN guard trigger and no status column, so every column is immutable after
+  insert and a change produces a new row rather than an update; knowledge_source_version_pages
+  is the membership set of one crawl, with a composite primary key that makes 'the same page
+  twice in one snapshot' a schema refusal rather than caller discipline. A page version's
+  lifetime is explicitly NOT tied to any snapshot's activity, which is what stops reuse and
+  carry-forward from creating dangling members. (2) Reconcile by content hash over the SANITIZED
+  text: equal means a membership row only, with chunks copied by reference inside the database
+  carrying the same page_version_id, text and vector — nothing re-embedded; different or new
+  means a new version row and new chunks. This is argued as a correctness property, not an
+  optimisation: it is what makes 'the content did not change' mean 'the retrieval behaviour
+  did not change' across a provider or model change. (3) Make removal absence, not deletion:
+  a vanished page is simply not a member, so nothing is mutated, nothing is destroyed, and
+  the change is atomic with activation because activation is already a compare-and-swap on
+  active_version_id. tombstoned_at is a UI hint that is FORBIDDEN from gating retrieval, because
+  two authorities for one fact is a split brain. (4) Make per-page failure survivable: a failed
+  page keeps its previous version by the same membership mechanism, retries are bounded, a
+  FetchRefused is a policy decision and is never retried, and the snapshot fails only on seed
+  failure, all-pages failure, or the wall-clock cap. The honest cost — a permanently failing
+  page serves indefinitely-old content while appearing in the snapshot — is stated in ADR
+  0042 §3.2 rather than hidden, and is mitigated by reporting rather than by silent removal.
+  (5) Give sync state ONE write path: record_sync_outcome owns next_sync_at, last_sync_error
+  and consecutive_sync_failures, and the 1h/4h/24h backoff arithmetic, so the worker and the
+  route cannot disagree. (6) Make 'files are never re-synced' a PREDICATE (source_type = 'url')
+  with its own proof, not a convention. (7) Resolve DEC-04 by adding an openai_compatible
+  adapter as the reference deployment default with deterministic refused outside development/test
+  — and record its egress exemption narrowly in a NEW contracts §14.12 (never in §14.11, which
+  is TASK-0014's bound proof list), pinned by module path, env-only destination, no redirects,
+  no tenant-derived influence, because the fetcher and the embedding client want opposite
+  address policies and a single component holding both would need exactly the runtime bypass
+  §14.1 withdrew. Sequencing: .1 lands the records first so the risk YAML's property_framing
+  precedes any code (HAR-004); .2 owns ALL persistence including the fake repository, and
+  .6 owns ALL settings, so the two files that EXP-0004 records as the concurrent-edit failure
+  mode have exactly one writer each; .3/.4/.5 then run disjointly. RED before GREEN in separate
+  commits throughout, and the proof node ids are frozen in .harness/briefs/TASK-0015.overview.md
+  §4 and restated verbatim in contracts §15.12 so risk.py verify's narrowness rule holds across
+  all eight subtasks."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: '2026-08-30T06:14:12.901059+00:00'
+updated_at: '2026-08-30T06:14:12.901059+00:00'
