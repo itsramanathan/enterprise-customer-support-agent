@@ -112,11 +112,38 @@ predicted_files:
 - e2e/tests/knowledge-url-sync-steps.ts
 risk: TASK-0015.risk.yaml
 retrieval:
-  experiences: []
-  invariants: []
+  experiences:
+  - EXP-0012
+  - EXP-0021
+  - EXP-0020
+  - EXP-0010
+  - EXP-0013
+  - EXP-0014
+  - EXP-0017
+  - EXP-0019
+  - EXP-0006
+  - EXP-0011
+  - EXP-0008
+  - EXP-0004
+  - EXP-0007
+  - EXP-0015
+  - EXP-0018
+  invariants:
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DB-0001
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-KNOW-0006
+  - INV-KNOW-0007
+  - INV-NET-0001
+  - INV-SEC-0001
   skills: []
 worktree: /Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0015
-agent:
+agent: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents per 
+  TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
 gates:
   developer_loop:
     status: pending
@@ -153,7 +180,45 @@ gates:
     reviewer:
     implementer:
     ran_at:
-commits: []
+commits:
+- 9805504abe16833e3c95df8be44458bf8d810f88
+- 44c6e7fdfcd2735d08219439c73ae019aae34da8
+- 65c077c9b33eea0b5424d3a768477a32a30f2d1f
+- 467a47de97f638cfa866f40f27af944268264d2a
+- b24285c3b5b693f89623555ab5c2fe1d1ab80af4
+- 4b47967003c5c7f71024b01ed2135d5f63026612
+- 5d14cf13e617e1621a00ad53fedb4d28ca575169
+- 8698f1459a8b89e024a475ee92c00fa5977ad2bf
+- d75428f16968736de34e11e9fa45a1d7b8b60b49
+- da5ccb507feef87cbaa3775db861a0e23a2eaa5f
+- 34cda9fb243ed77524954a6c11e2259afbbcd7fa
+- 4154855023c5240dfcbf37ec3ad1c90d947c621a
+- 182190640f2eb20b834facf3a56ed1cd8b7e5975
+- 3f83fe9f72f9f600a3d6df13753113a84b1ec9a3
+- a0c295b0f27ceb531307033599cf66990bcab06d
+- ce8677809a56a22b4e6512f9ad4f7946b7767e88
+- 83573088ef590d299584c9a26064e99ea7a0f31a
+- 46331bef3101085c9d6ca649d409370ee407e427
+- 9a2c2bc50896280dfda2d1bd7a251bf0b8694ce5
+- acdc9d226a95cbfbfe0c7b74e0154ab3a9d16af6
+- e6ead619776b65f90bb83dcbb27e3239c77810d0
+- 80287eff0461d680c7da5370072786b2df6708cf
+- 3901c0c02677aaef17cd7e9f58c011c8aeb9b429
+- c1f06957055e1b34461b3959294320f0b0142fe1
+- 0e989301ed90dab574bc7011d86c0670154ada97
+- 0ff79932f96bf8b5a87a1c3c34e47ce283318960
+- 33123fb17061df024e07d18f53b7031c5bc1b378
+- 9c0488b07d304c858dba99e3a99b095be75f43d8
+- c520eee991c32e30238435f2b0a0a3bbaebb0c15
+- cef0ef6942ab7bf07a1aae91c889b1c34dae71d8
+- 24bec1915f4c493946283ea840099aa45f5510ba
+- 9a2cca380700111e27d81a27ad19582d68957633
+- 0a8d33edee6d9b3e2f65f8761876acfe748962c2
+- 19be81b2e64f557dfa4843a09327db222757aa58
+- ba68f18de7a91928d3a466c659c57bf117aa3c9a
+- bd6b596647f59d02bed845327c597814c552c948
+- 6d08ca284c37227b60133537b386c647ed4279c9
+- c55f73f59437e2e87f1f18ff8e0c5dcdee0c1249
 pr:
 learned: []
 created_at: '2026-08-30T06:08:56.102005+00:00'
