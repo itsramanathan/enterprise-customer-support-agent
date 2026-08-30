@@ -76,7 +76,13 @@ subtasks:
     handing over: when the service re-visits several unchanged pages at the same time — which
     it does by default — two of them could try to file their entries under the same slot and
     one would fail outright. The pages now take turns automatically, so whoever builds the
-    crawling step does not have to know about the hazard or work around it."
+    crawling step does not have to know about the hazard or work around it. Two late additions
+    from the owner. The database now refuses to hold a website source that does not say which
+    addresses to visit, and equally refuses to let a pasted note or an uploaded file carry
+    visiting instructions it could never use — so the two can never drift apart or be half-filled
+    in. And a page that someone marks as gone in the interface, but which the latest visit
+    still found, keeps being quoted: what the newest visit saw is the only thing that decides
+    what the assistant may say, and a label in the interface cannot overrule it."
   owned_paths:
   - migrations/versions/0011_knowledge_pages.py
   - src/enterprise_support_agent/api/repository.py
@@ -93,21 +99,25 @@ subtasks:
   - 5d14cf1
   - d75428f
   - da5ccb5
+  - '4154855'
+  - a0c295b
   proof:
   - pytest tests/api/test_knowledge_pages_migration.py 
-    tests/api/test_knowledge_pages_repository.py -> 17 passed (0 skipped)
-  - alembic upgrade head on the task-0015 stack -> 0011 applied; the downgrade/upgrade 
-    round trip is proven in a throwaway database against a full catalog snapshot 
-    (columns, constraints, indexes, triggers, guard functions)
-  - pytest tests/api tests/adapters tests/domain tests/invariants tests/harness -> 1734 
+    tests/api/test_knowledge_pages_repository.py -> 19 passed (0 skipped)
+  - the 0010->0011->0010 round trip is proven in a throwaway database against a full 
+    catalog snapshot, so the in-task revision to 0011 is proven from scratch, not only 
+    as an applied delta
+  - 'the tombstone pin is non-vacuous by falsification: adding "AND p.tombstoned_at IS NULL"
+    to retrieve() reddens exactly that one test and leaves the other ten green (mutation reverted)'
+  - pytest tests/api tests/adapters tests/domain tests/invariants tests/harness -> 1739 
     passed, 2 skipped, 0 failed
-  - mypy src -> Success (116 files); the gate mypy target (src tools/harness 
-    tools/controlplane tests) is clean for this subtask files
-  - python3 -m tools.harness.check -> 79 blocking, 11 warnings — exactly the count 
-    0015.1 recorded as pre-existing; no TASK-0015.2 finding
+  - mypy src tools/harness tools/controlplane tests (the gate target) -> Success, 332 
+    files
+  - python3 -m tools.harness.check -> 79 blocking, 11 warnings — the count 0015.1 
+    recorded as pre-existing; no TASK-0015.2 finding
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:51:20.291450+00:00'
+  updated_at: '2026-08-30T06:58:25.391145+00:00'
 - id: '0015.3'
   title: 'Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher → parser sandbox
     → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
@@ -175,14 +185,16 @@ subtasks:
   - src/enterprise_support_agent/api/routes/knowledge.py
   - tests/api/test_retrieval_preview_page_provenance.py
   brief: .harness/briefs/TASK-0015.5.md
-  agent: unassigned
+  agent: sonnet st-0015-5
   model: sonnet
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - '1821906'
+  - 3f83fe9
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T00:00:00+00:00'
+  updated_at: '2026-08-30T06:57:24.842882+00:00'
 - id: '0015.6'
   title: 'DEC-04: openai_compatible EmbeddingProvider adapter (base URL, model id, API key
     all from env, no literals), deterministic refused outside development/test, plus ALL TASK-0015
