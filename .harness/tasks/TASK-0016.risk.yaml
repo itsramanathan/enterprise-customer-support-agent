@@ -300,7 +300,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'More than 5 sitemap_urls is REFUSED. FALSIFIED BY: a 6-entry sitemap list that
       is accepted, or accepted-and-trimmed to 5'
     proof: 
@@ -308,7 +308,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'allowed_domains, when the caller supplies none, defaults to exactly the HOSTS
       OF THE SEED URLS — so an unspecified domain list can never be wider than the seeds.
       FALSIFIED BY: a config with no allowed_domains whose parsed value is empty, wildcard,
@@ -319,7 +319,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'In the path rules, DENY WINS OVER ALLOW. FALSIFIED BY: a path matching both an
       allow pattern and a deny pattern that is admitted — precedence resolved the permissive
       way is how an excluded section of a site gets crawled anyway'
@@ -328,7 +328,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'A max_pages above settings.knowledge_crawl_max_pages is REFUSED, NOT CLAMPED.
       FALSIFIED BY: a request naming a max_pages above the configured cap that returns 2xx
       — whatever value is stored. A clamp is the specific defect: it returns success while
@@ -341,7 +341,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'A max_depth above 5 is REFUSED, not clamped. FALSIFIED BY: max_depth 6 accepted,
       or accepted with 5 stored'
     proof: 
@@ -349,7 +349,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'schedule_hours is EXACTLY 24 or 168 and nothing else. FALSIFIED BY: any third
       value (1, 0, 72, -24) that is accepted, or coerced to the nearest legal value The trust
       input crawl_config.schedule_hours is required; an unrecognised value is refused rather
@@ -359,7 +359,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'respect_robots is NOT A FIELD: a body carrying it is REFUSED, not silently ignored.
       FALSIFIED BY: a request whose body contains respect_robots (true OR false) that returns
       2xx. Silent ignoring is worse than acceptance here — the operator who sent respect_robots:
@@ -371,7 +371,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "A seed URL refused by TASK-0014's address policy is a 422 AT ITS INDEX in the
       body (loc ('body','crawl_config','seed_urls',N)) — crawl_config.py imports the existing
       canonicaliser and admission and adds no second opinion. FALSIFIED BY: a loopback, private
@@ -386,7 +386,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "Creating a URL source persists the CANONICAL form of its crawl_config — the URLs
       TASK-0014's canonicaliser produced, not the raw strings the caller typed. FALSIFIED
       BY: a stored seed_urls that differs from the canonical form of the submitted input"
@@ -395,7 +395,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "A URL source's row and its crawl_config are written in ONE INSERT. FALSIFIED BY:
       an implementation that inserts the source row and then UPDATEs crawl_config — which
       does not merely offend style, it fails at the database, because ck_knowledge_sources_crawl_config_pairs_with_url
@@ -409,7 +409,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: ef3fecc084ee6a5864680c16293056ea835517a8
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "A URL source with no crawl_config cannot be created. FALSIFIED BY: a source_type
       'url' request with no crawl_config that returns 2xx, or that reaches the database and
       raises a raw constraint-violation 500 instead of a typed 422 — the constraint is the
@@ -419,7 +419,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "A crawl_config edit CREATES NO VERSION and leaves the active version live and
       serving. FALSIFIED BY: a PUT that inserts a knowledge_source_versions row, or changes
       active_version_id, or makes any retrieval over that agent return different chunks than
@@ -435,7 +435,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'A crawl_config edit records the knowledge_source.crawl_config_update audit event.
       FALSIFIED BY: a successful PUT after which no such event exists for that source, or
       an event recorded under a different verb — a change to what a crawler will fetch must
@@ -445,7 +445,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "GET /sources/{sid} returns a url block carrying BOTH crawl_config and sync_state,
       the latter sourced from 0015's EXISTING get_source_sync_state. FALSIFIED BY: a URL source
       whose response has no url block; or a sync_state assembled by a second, newly-written
@@ -457,7 +457,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'A text, Q&A or file source carries a NULL url block. FALSIFIED BY: a non-url source
       presenting a url object — an empty or default-filled crawl_config on a text source would
       suggest crawl settings that can never take effect DECLARED SHAPE COVERED: a non-url
@@ -468,7 +468,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "page_count is membership in the ACTIVE SNAPSHOT and tombstoned_count is knowledge_pages
       rows with tombstoned_at IS NOT NULL — two independent numbers over different tables,
       reported as 0015 defined them. FALSIFIED BY: a page_count derived from anything but
@@ -482,7 +482,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: '?q= matches the title OR any seed URL of a url source, case-insensitively, as
       a substring. FALSIFIED BY: a source findable by its title but not by a substring of
       its seed URL, or a match that is case-sensitive — either makes a corpus of hundreds
@@ -492,7 +492,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "A ?q= longer than 200 characters is REFUSED at ('query','q'), never truncated.
       FALSIFIED BY: a 201-character query that returns 200 — a silently truncated search returns
       results for a query the operator did not type DECLARED SHAPE COVERED: an over-length
@@ -502,7 +502,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: '?source_type= selects only that type. FALSIFIED BY: any row of another type in
       a filtered response'
     proof: 
@@ -510,7 +510,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: '?status= distinguishes active, disabled and never_trained as three DIFFERENT sets.
       FALSIFIED BY: a never-trained source appearing under active — the case that matters,
       because a source with no active version is not serving and must not be listed among
@@ -522,7 +522,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: '`total` is computed under the SAME predicate as the returned page. FALSIFIED BY:
       a filtered response whose total equals the unfiltered count — count_sources ignoring
       a filter list_sources applied is a lying paginator, and it lies in the direction that
@@ -533,14 +533,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'The enable route requires editor or above. FALSIFIED BY: a viewer receiving anything
       but 403 within a workspace they belong to'
     proof: tests/api/test_source_enable_route.py::test_enable_requires_editor
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "Enable clears disabled_at and DELIBERATELY LEAVES active_version_id NULL — the
       source comes back not serving and must be trained again. FALSIFIED BY: an enable that
       restores, infers or back-fills an active version. A helpful restore is the defect: it
@@ -554,14 +554,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'Every enable writes a knowledge_source.enable audit event. FALSIFIED BY: a successful
       enable with no event'
     proof: tests/api/test_source_enable_route.py::test_enable_is_audited
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'Enable is IDEMPOTENT: enabling an already-enabled source is a no-op that still
       returns the row and still audits. FALSIFIED BY: a second enable that 409s or 4xxs, which
       would make a retried request after a dropped response look like a failure; or one that
@@ -570,7 +570,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "Enabling a source in another agent or workspace is BYTE-IDENTICAL to enabling
       one that does not exist (I2). FALSIFIED BY: any observable difference — status, body,
       or timing class — between the two, which would turn the enable route into an existence
@@ -582,14 +582,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'The bulk route requires editor or above. FALSIFIED BY: a viewer receiving anything
       but 403 within their own workspace'
     proof: tests/api/test_sources_bulk_route.py::test_bulk_requires_editor
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'Results are one row per DISTINCT id, in REQUEST ORDER, after dedupe preserving
       first occurrence. FALSIFIED BY: a duplicated id producing two rows (which would double-apply
       an action, or double-count it in a confirmation), or results in an order the caller
@@ -600,7 +600,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'An empty ids list, or one above 100, is REFUSED. FALSIFIED BY: a 101-id request
       that succeeds, or one that succeeds having silently processed only the first 100 — a
       truncated bulk action reports success over items it never touched'
@@ -609,7 +609,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "An id outside this agent is a PER-ID 'not_found' and does not fail the call. FALSIFIED
       BY: a 404 for the whole call (which destroys the other 99 results over one stale id),
       or a per-id status that distinguishes 'exists elsewhere' from 'does not exist' (which
@@ -622,7 +622,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'A NON-MEMBER of the workspace gets the same 404 as an unknown workspace, for the
       WHOLE call (I2). FALSIFIED BY: a 403, or a per-id result list returned to a non-member
       — the tenancy boundary is a whole-call fact, unlike an item-level one, and returning
@@ -632,7 +632,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "Bulk 'train' ENQUEUES and executes no job inline (INV-KNOW-0004). FALSIFIED BY:
       any ingestion work performed within the request — a hundred-source bulk train that runs
       inline is a request that never returns and a worker protocol bypassed"
@@ -641,7 +641,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "A source with a queued or running job is 'skipped' WITH A REASON, not a 409. FALSIFIED
       BY: a 409 for the whole call when one of many sources is busy — the per-id result IS
       the error channel for bulk, and collapsing it to a status code discards every other
@@ -656,7 +656,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "Every bulk action writes ONE audit event PER AFFECTED SOURCE. FALSIFIED BY: a
       single event for the batch (which makes 'who disabled this source' unanswerable per
       source), or an event written for a source whose result was skipped or not_found (which
@@ -666,7 +666,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 3ac11128ca3bf076b4ff78f48930daa7ecca808e
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'STATIC HALF, already passing and kept passing: no component under frontend/src
       uses dangerouslySetInnerHTML, so chunk and preview text cannot reach the DOM as markup.
       FALSIFIED BY: any component — including the URL components .4 and .5 add — introducing
@@ -678,7 +678,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 67df97c1f1db42f37df109e382aedef0af536dbc
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'M8 TRIO (1/3) ROLE-VARIANT JOURNEY, rendered: an editor completes the corpus-management
       journey, a viewer is refused the destructive controls, and a non-member sees the tenancy
       404. FALSIFIED BY: a viewer reaching a working bulk-disable or enable control on screen
@@ -690,7 +690,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "M8 TRIO (2/3) TRANSPORT-FAILURE INJECTION: a bulk call whose transport fails is
       reported to the operator and DISABLES NOTHING. FALSIFIED BY: a UI that shows success
       after a failed request, or one that renders a locally-authored error string rather than
@@ -700,7 +700,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "M8 TRIO (3/3) KEYBOARD PATH ON A PRODUCTION-IMPACTING CONFIRMATION: the typed-count
       bulk-disable confirmation is completable by keyboard alone, and its accessible name
       states the action and the count. FALSIFIED BY: a confirmation reachable only by mouse,
@@ -715,7 +715,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "The bulk header checkbox's accessible name says 'on this page'. FALSIFIED BY:
       a header checkbox named 'Select all' — selection is explicit ids on the current page
       only, 'select all matching filter' is DEFERRED and not built, and the label is the only
@@ -727,7 +727,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "The 'must train again' notice is DURABLE and associated with the source row it
       describes — present after a reload, not a toast. FALSIFIED BY: the notice appearing
       only transiently, or rendered as floating text a screen reader reads out of context.
@@ -737,7 +737,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'The journey works at 390x844 as well as 1280x800: the bulk action bar does not
       cover the rows it acts on, the confirmation input stays reachable, and long canonical
       URLs wrap rather than forcing sideways scroll. FALSIFIED BY: horizontal page scroll
@@ -747,7 +747,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: A REAL outbound crawl of a live site is exercised end to end in the browser 
       proof. NOT CLAIMED. TASK-0014's address policy refuses loopback, private and 
       link-local addresses, so a compose-internal hostname resolving to a 172.x bridge 
@@ -791,7 +791,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: "TASK-0015's already_queued is never rendered as a failure. FALSIFIED BY: a UI
       that shows an error, a red badge, or a retry prompt when the sync route reports sources
       that were already queued. That route has no 409 and no source_ids field, so already_queued
@@ -802,7 +802,7 @@ surfaces:
     kind: e2e
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
   - claim: 'INTERLEAVING — bulk disable against a sync running for one of the selected sources:
       the disable writes only disabled_at and removes the source from the due set, so the
       in-flight crawl finishes and activates normally. FALSIFIED BY: a disable that aborts,
@@ -839,4 +839,4 @@ surfaces:
         is NOT accepted, and is proven blocking, is the two using different predicates.
 production_impacting: true
 created_at: '2026-08-30T18:33:17.033394+00:00'
-updated_at: '2026-08-30T20:26:29.893711+00:00'
+updated_at: '2026-08-30T21:35:25.650615+00:00'
