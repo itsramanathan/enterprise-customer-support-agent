@@ -163,6 +163,55 @@ def test_url_chunk_carries_page_provenance() -> None:
     }
 
 
+class _MalformedProvenanceRepository(FakeKnowledgeRepository):
+    """Advisory finding on review: the route asserted only
+    `page_fetched_at is not None` before building `page`, so a row that
+    somehow has `page_version_id`/`page_fetched_at` set but
+    `page_canonical_url` still `None` would have serialized
+    `"canonical_url": null` inside `page` — a null *inside* the object,
+    which is a different (and here, unintended) violation from the
+    absent-vs-null distinction §15.5 is actually about. `.2`'s real
+    `retrieve()` never produces this combination (the three fields are
+    always set together), so this double bypasses `retrieve()` entirely
+    to hand the route a deliberately inconsistent row and prove the
+    guard checks all three fields, not just two of them."""
+
+    def __init__(self, *, malformed_chunk, **kwargs):
+        super().__init__(**kwargs)
+        self._malformed_chunk = malformed_chunk
+
+    async def retrieve(self, workspace_id, agent_id, embedding, *, limit):
+        return [self._malformed_chunk]
+
+
+def test_page_omitted_when_canonical_url_is_missing_but_other_fields_are_set() -> None:
+    from enterprise_support_agent.api.repository import RetrievedChunkRow
+
+    malformed = RetrievedChunkRow(
+        chunk_id=uuid.uuid4(),
+        source_id=uuid.uuid4(),
+        source_version_id=uuid.uuid4(),
+        ordinal=0,
+        text="partial provenance chunk",
+        distance=0.0,
+        page_canonical_url=None,
+        page_version_id=uuid.uuid4(),
+        page_fetched_at=_FETCHED_AT,
+    )
+    repository = _MalformedProvenanceRepository(
+        agents=[DEMO_AGENT], memberships=_memberships(), malformed_chunk=malformed
+    )
+    app = create_app(SETTINGS, now=lambda: _NOW)
+    app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
+    editor = _editor(app)
+
+    resp = editor.post(f"{_BASE}/retrieval-preview", json={"query": "partial provenance chunk"})
+    assert resp.status_code == 200, resp.text
+    chunks = resp.json()["chunks"]
+    assert len(chunks) == 1
+    assert "page" not in chunks[0], chunks[0]
+
+
 def test_file_and_text_chunks_carry_no_page_key() -> None:
     app, repo = _app_and_repo()
     editor = _editor(app)
