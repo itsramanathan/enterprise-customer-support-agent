@@ -106,10 +106,13 @@ subtasks:
   - tests/api/test_url_source_crud.py
   - tests/api/test_source_list_filters.py
   brief: .harness/briefs/TASK-0016.2.md
-  agent: unassigned
+  agent: opus st-0016-2
   model: opus
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - 021bf8a
+  - e75fb51
+  - c76136e
   proof:
   - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
   - tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
@@ -135,7 +138,94 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T19:16:19.184909+00:00'
+  notes:
+  - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real
+    signature is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the
+    shipped one is used. (b) KnowledgeSourceRow.crawl_config, the source SELECT, _source_row
+    and the fake's _SourceState ALREADY carry crawl_config: TASK-0015 added them, so overview
+    §4a's 'this IS .2's to add' is stale and nothing was added. (c) enable_source raises
+    SourceNotFoundError rather than returning None — §4a froze its return as KnowledgeSourceRow
+    with no `| None`, and the create_ingestion_job precedent makes raising the shape that keeps
+    the route's absent-vs-foreign 404 identical. .3 codes against this."
+  - "DECISION recorded for the reviewer: create_source and update_crawl_config write the
+    schedule_enabled/schedule_hours COLUMNS from the same parsed config that goes into the
+    jsonb. §14.9 puts both inside crawl_config while knowledge/url_crawl.py:596 reads
+    schedule_hours off the COLUMN and records that the column is what §15.7's due set and
+    §15.9's backoff operate on. Writing only the jsonb would have shown one cadence in the
+    url block and run another in the scheduler. next_sync_at is deliberately NOT written —
+    record_sync_outcome is §15.9's single write path for it, so a newly created url source
+    becomes due only after its first manual or bulk sync. Derived in ONE helper
+    (_schedule_columns_from) so create and update cannot drift."
+  - "FINDING FIXED AT THE ROOT, not suppressed. The first GREEN attempt assembled the filtered
+    list/count SQL into a local variable, which made both call sites invisible to
+    tests/invariants/test_read_then_write_atomicity.py — its E4 silent-skip failure, reported
+    as UnresolvedCall. Both statements are now single f-strings at the call site, which that
+    checker resolves; predicate and page_clause only ever add WHERE/LIMIT text, never a FROM,
+    a write keyword or a FOR UPDATE, so the shape it certifies is the shape that runs."
+  - "REPORT FOR THE ORCHESTRATOR — a PRE-EXISTING ledger defect in .1's file, not touched here.
+    tests/harness/test_record_preservation.py::test_real_ledger_round_trips_byte_identical fails
+    at base 373b21c and at HEAD on .harness/tasks/TASK-0016.analysis.yaml: 'round-trip bytes
+    differ'. Cause is line 64, the V3 CONFIRMED entry under `why:` — a folded scalar whose
+    wrapped line carries trailing whitespace after ':67', which the dumper re-wraps. Fix is to
+    strip that trailing whitespace. That file is .1's owned_path and .1 is done, so this is
+    reported rather than edited (EXP-0004). It is the ONLY ledger file that does not round-trip;
+    TASK-0016.risk.yaml and TASK-0016.subtasks.yaml, both edited here, round-trip clean."
+  - "REPORT — semantic drift, no code change needed. tests/api/test_knowledge_sources.py::
+    test_missing_content_missing_source_type_and_unsupported_source_type_422 posts
+    source_type='url' with a content field and asserts 422 under the name 'unsupported
+    source_type'. It STILL PASSES, because that body is refused twice over now (content is not
+    allowed on a url source, and crawl_config is required), but its name no longer describes
+    what it proves. That file is not in .2's owned_paths so it was left alone."
+  - "WORKTREE SETUP, no repository change. wt/TASK-0016.2 had no .env and no e2e/node_modules,
+    which failed five tests for environment reasons: the two e2e port invariants, the
+    playwright-config dotenv invariant, both e2e-environment-identity tests, and the
+    DB-backed migration/sync-due/transient-connect files. .env was copied from the main
+    checkout per overview §6 (it is gitignored and cannot enter a commit) and `npm install`
+    was run in e2e/. All five pass afterwards. NOTE for the orchestrator: that .env carries
+    POSTGRES_PORT=55432, the MAIN checkout's stack, not §6's 55932 — no 0016 stack was
+    running. The one infra test here creates and deletes its own throwaway
+    workspace/user/agent with fresh UUIDs and mutates no shared row, so it is safe against
+    that database, but a dedicated stack is preferable before the browser_qa gate."
+  - "VERIFICATION AT ead5718. PYTHONPATH=src pytest -q tests/: 2043 passed, 1 failed,
+    1 skipped, 0 SKIPPED-BLOCKING — the single failure is the pre-existing analysis.yaml
+    round-trip reported above, which fails at base 373b21c and was not touched here. Zero
+    skips were ADDED: the same command before the worktree's .env and e2e/node_modules were
+    installed reported 135 skipped, so the count went down by 134, not up. PYTHONPATH=src
+    mypy src: clean, 119 files. risk verify TASK-0016: all 23 evidence rows for this
+    subtask report [pass proof_passed] and are stamped verified_sha e75fb51; the 21 that
+    still fail all name proof files .3 and .7 have not written yet (test_source_enable_route
+    .py, test_sources_bulk_route.py, and the three e2e specs), down from .1's recorded 44.
+    tools.harness.check at ead5718: 85 blocking / 11 warnings against the stated 86/11
+    baseline — one FEWER, not one more, because risk verify stamped verified_sha on this
+    subtask's 23 evidence rows and thereby resolved one provenance finding. Zero new
+    findings. The single skip is tests/api/test_parser_sandbox.py:102, a host limitation
+    (macOS/arm64 refuses any finite RLIMIT_AS/RLIMIT_DATA; real enforcement is verified on
+    the Linux compose worker) — pre-existing, unrelated to this subtask. git status clean,
+    with .env and e2e/node_modules both gitignored so neither can enter a commit."
+  - "ORCHESTRATOR RULING 2026-08-30, APPLIED — enable_source now mirrors disable_source
+    exactly: `(workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id)
+    -> KnowledgeSourceRow | None`, None on a miss, updated_at from SQL now(), and NO `now`
+    parameter. This supersedes overview §4a's non-optional return and `now: datetime`, and
+    supersedes the raise-SourceNotFoundError decision this sidecar recorded earlier. The
+    pairing is the point: enable and disable are one two-way state transition, so a reader
+    who has understood one should not have to re-derive the other's error channel or clock.
+    Landed in the Protocol, the asyncpg implementation and the fake together. The four §16.4
+    behaviours are unchanged — clears disabled_at, leaves active_version_id ALONE, idempotent,
+    always writes knowledge_source.enable via write_audit_event in the same transaction."
+  - "BREAKING FOR .3, REPORTED THE MOMENT IT LANDED. .3's two call sites in
+    api/routes/knowledge_bulk.py (committed at b28b0c9) pass `now=now` unconditionally. The
+    ruling removes that parameter, so those calls now raise TypeError: unexpected keyword
+    argument 'now'. .3 must drop `now=now` from both call sites on rebase; its own _clock()
+    helper may become unused. .3 had stated it handles both RETURN conventions defensively
+    but said nothing about the parameter, so this is not covered by that defensiveness. Both
+    the orchestrator and .3 were messaged."
+  - "NO RED COMMIT FOR THIS CHANGE, and why. enable_source's five proofs are §16.8-frozen in
+    tests/api/test_source_enable_route.py, which is .3's owned_path — writing a local RED
+    would duplicate node ids .3 owns. The failing state exists and is measured on .3's branch
+    (7 tests failing on AttributeError, 2 mypy attr-defined errors at its call sites), so the
+    RED for this method is real and recorded, just not in this branch's history. .3 verifies
+    on rebase. Flagged rather than left for the reviewer to notice."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
