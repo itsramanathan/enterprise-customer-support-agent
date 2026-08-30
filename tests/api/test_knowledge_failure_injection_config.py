@@ -37,6 +37,15 @@ def test_refused_in_staging() -> None:
         Settings(
             session_secret="a" * 32,
             environment=Environment.staging,
+            # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+            # outside development|test, so an explicit provider with its complete
+            # base-URL/model/key triple is what licenses this construction --
+            # same precedent as knowledge_job_execution="worker" and
+            # knowledge_malware_scanner="clamd".
+            knowledge_embedding_provider="openai_compatible",
+            knowledge_embedding_base_url="https://embeddings.invalid/v1",
+            knowledge_embedding_model="fixture-embed-model",
+            knowledge_embedding_api_key="sk-fixture-key",
             knowledge_ingestion_failure_injection=True,
         )
 
@@ -46,5 +55,14 @@ def test_refused_in_production() -> None:
         Settings(
             session_secret="a" * 32,
             environment=Environment.production,
+            # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+            # outside development|test, so an explicit provider with its complete
+            # base-URL/model/key triple is what licenses this construction --
+            # same precedent as knowledge_job_execution="worker" and
+            # knowledge_malware_scanner="clamd".
+            knowledge_embedding_provider="openai_compatible",
+            knowledge_embedding_base_url="https://embeddings.invalid/v1",
+            knowledge_embedding_model="fixture-embed-model",
+            knowledge_embedding_api_key="sk-fixture-key",
             knowledge_ingestion_failure_injection=True,
         )

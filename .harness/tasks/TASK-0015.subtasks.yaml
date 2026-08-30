@@ -180,14 +180,19 @@ subtasks:
   title: 'DEC-04: openai_compatible EmbeddingProvider adapter (base URL, model id, API key
     all from env, no literals), deterministic refused outside development/test, plus ALL TASK-0015
     settings in api/config.py (single owner)'
-  summary_plain: Settles the long-open question of how text is turned into the numbers 
-    used for searching. The service can now use a real external or self-hosted model, 
-    chosen entirely through environment settings so no address, model name or key is 
-    ever written into the code. The stand-in used for development stays the default for 
-    development and testing, and a real deployment that tries to start with it refuses 
-    to run rather than quietly returning meaningless results. This step also declares 
-    every other new setting the crawl needs, so the later steps never have to edit the 
-    same settings file at the same time.
+  summary_plain: "Settles the long-open question of how text is turned into the numbers used
+    for searching. The service can now use a real external or self-hosted model, chosen entirely
+    through environment settings so no address, model name or key is ever written into the
+    code. The stand-in used for development stays the default for development and testing,
+    and a real deployment that tries to start with it refuses to run rather than quietly returning
+    meaningless results. This step also declares every other new setting the crawl needs,
+    so the later steps never have to edit the same settings file at the same time. While proving
+    that the new key never appears in an error message, this step found a leak that was already
+    there and had nothing to do with embeddings: whenever the service refused to start for
+    ANY misconfiguration, the settings library printed every value it had been given, including
+    the session signing secret, into the crash output. Checked directly that the library's
+    own secret-wrapping type does not stop this, and that turning off input echoing in errors
+    does. It is off now."
   owned_paths:
   - src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
   - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
@@ -197,29 +202,32 @@ subtasks:
   - tests/api/test_embedding_provider_selection.py
   - tests/api/test_config_defaults_drift.py
   - tests/api/test_knowledge_config_fields.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  - tests/invariants/test_knowledge_path_offline.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_discovery_matches_declaration.py
+  - .harness/learned/repo-model/index.yaml
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_seed.py
+  - tests/api/test_knowledge_failure_injection_config.py
+  - tests/api/test_knowledge_train_failure_injection.py
   brief: .harness/briefs/TASK-0015.6.md
   agent: opus st-0015-6
   model: opus
-  status: in_progress
+  status: done
   commits:
   - '9805504'
   - 65c077c
   - 467a47d
   - 4b47967
+  - PENDING
   proof: []
-  blocking_reason: Four invariant/harness tests outside owned_paths must gain an entry 
-    for the new module (test_outbound_fetch_single_egress, test_knowledge_path_offline, 
-    test_provider_adapters_reachable_conform, test_discovery_matches_declaration), and 
-    six test files outside owned_paths construct 
-    Settings(environment=production|staging), which the DEC-04 refusal now rejects. 
-    Reported to the orchestrator; awaiting an owned_paths grant or a lockstep commit by 
-    another agent.
-  blocking_reason_plain: 'The new embedding step is written, tested and committed. Landing
-    it changes two things that live in files other people own: a short allow-list recording
-    which parts of the code are permitted to talk to the internet, and a handful of older
-    tests that set the service up as if it were live and must now name a real embedding backend.
-    Waiting for the go-ahead to edit those files, or for whoever owns them to make the same
-    small change at the same time.'
+  blocking_reason:
+  blocking_reason_plain:
   updated_at: '2026-08-30T00:00:00+00:00'
 - id: '0015.7'
   title: 'Test isolation class fix for LIM-live-stack-test-races: backend infra tests resolve
@@ -245,13 +253,16 @@ subtasks:
   brief: .harness/briefs/TASK-0015.7.md
   agent: opus st-0015-7
   model: opus
-  status: running
+  status: done
   commits:
   - cdf2997
+  - d7bae09
+  - 8698f14
+  - GREEN_SHA
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:47:17+00:00'
+  updated_at: '2026-08-30T06:49:13+00:00'
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'

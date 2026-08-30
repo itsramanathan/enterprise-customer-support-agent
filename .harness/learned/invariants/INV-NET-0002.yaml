@@ -1,0 +1,55 @@
+id: INV-NET-0002
+statement: "The §14.12 exemption from INV-NET-0001's single-egress rule covers exactly one
+  module (adapters/knowledge/embedding_openai_compatible.py) and stays narrow: its destination
+  is resolved from Settings alone — the adapter is constructed at exactly one call site, select_embedding_provider(settings),
+  so no tenant, crawled page, crawl_config, uploaded file or request body can influence the
+  URL it dials — and its client is built with follow_redirects=False and trust_env=False,
+  so neither a 302 nor an ambient proxy variable can move that destination after the fact.
+  TASK-0015 §14.12/§15.11 (DEC-04).\n"
+severity: critical
+derived_from:
+- INV-NET-0001
+origin: "TASK-0015 (docs/specs/phase2-contracts.md §14.12/§15.11, ADR 0042, DEC-04): resolving
+  DEC-04 required a real EmbeddingProvider that speaks to an OpenAI-compatible /v1/embeddings
+  endpoint, which cannot route through the URL kernel's SafeHttpFetcher — that fetcher exists
+  to police TENANT-supplied URLs, and this destination is operator configuration. The exemption
+  was granted on three specific properties rather than on the module's category, and this
+  record is what makes those properties falsifiable instead of reviewed: a second construction
+  site, a removed follow_redirects=False, or a removed trust_env=False each turn the exemption
+  into an SSRF hole that bypasses TASK-0014's entire guarantee through the embeddings path.
+  The single-construction-site claim in particular was verified by hand during implementation
+  (api/main.py, knowledge/ingestion_worker.py) and then pinned mechanically, because a hand
+  trace expires the moment someone adds a third call site."
+proof:
+  path: tests/api/test_embedding_provider_selection.py
+  command: python3 -m pytest -q 
+    tests/api/test_embedding_provider_selection.py::test_the_adapter_is_constructed_only_from_settings
+    tests/invariants/test_outbound_fetch_single_egress.py::test_no_module_under_src_opens_an_outbound_socket_outside_the_connector
+    tests/invariants/test_knowledge_path_offline.py::test_no_knowledge_module_imports_a_network_client
+    "tests/api/test_embedding_openai_compatible.py::test_the_client_does_not_follow_redirects_or_trust_the_ambient_env"
+proof_kind: static
+quantification: universal
+preconditions:
+- KNOWLEDGE_EMBEDDING_PROVIDER remains the only selector for this adapter, and 
+  select_embedding_provider remains the only place that reads Settings to build one
+- the base URL, model id and API key remain env-sourced with no default and no literal 
+  anywhere under src/ (tests/api/test_embedding_provider_selection.py's literal scan)
+not_applicable_when:
+- a future embedding backend needs tenant-influenced destinations — that adapter does 
+  NOT inherit this exemption and must route through the URL security kernel like any 
+  other tenant-supplied URL
+expires_when:
+- the adapter is constructed anywhere other than select_embedding_provider, or its 
+  client drops follow_redirects=False or trust_env=False — any of the three revokes the 
+  exemption rather than merely weakening it, because §14.12 was granted on those three 
+  properties
+risk_tags:
+- ssrf
+- egress
+- secrets
+proof_status: unverified
+created_at: '2026-08-30'
+last_verified:
+superseded_by:
+state: ACTIVE
+last_verified_sha:

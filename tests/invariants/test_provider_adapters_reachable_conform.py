@@ -62,6 +62,13 @@ def test_reachable_provider_adapters_are_exactly_the_known_floor() -> None:
     assert identifiers == {
         "SeededIdentityProvider -> IdentityProvider",
         "DeterministicEmbeddingProvider -> EmbeddingProvider",
+        # TASK-0015 (§15.11, DEC-04): select_embedding_provider now
+        # resolves to one of TWO adapters, so the openai_compatible one
+        # is reachable from create_app() exactly as the deterministic one
+        # is — see
+        # test_openai_compatible_embedding_provider_conforms_to_embedding_provider_signatures
+        # below.
+        "OpenAiCompatibleEmbeddingProvider -> EmbeddingProvider",
         # TASK-0004 c2: routes/knowledge.py's train_source handler
         # constructs both of these per request (InlineIngestionRunner
         # wraps FixedWindowChunkingStrategy + the embedding provider),
@@ -171,6 +178,64 @@ def test_deterministic_embedding_provider_conforms_to_embedding_provider_signatu
         if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
     }
     assert "dimensions" in adapter_field_names, "DeterministicEmbeddingProvider is missing the `dimensions` field"
+
+
+def test_openai_compatible_embedding_provider_conforms_to_embedding_provider_signatures() -> None:
+    """TASK-0015 (§15.11, DEC-04): the second `EmbeddingProvider` became
+    reachable from `create_app()` through the same
+    `select_embedding_provider` call site (`api/main.py`,
+    `knowledge/ingestion_worker.py`) — same pattern as the deterministic
+    check above, for the newly-wired adapter.
+
+    Structural typing means nothing checks this at the seam: the
+    Protocol is satisfied by shape, so a signature that drifts apart from
+    `EmbeddingProvider` fails only when a real embed runs in a real
+    deployment, which for this adapter means production."""
+    embedding_path = (
+        SRC_ROOT / "enterprise_support_agent" / "adapters" / "knowledge" / "embedding_openai_compatible.py"
+    )
+    ports_path = SRC_ROOT / "enterprise_support_agent" / "ports" / "knowledge_ingestion.py"
+
+    adapter_tree = ast.parse(embedding_path.read_text(encoding="utf-8"))
+    port_tree = ast.parse(ports_path.read_text(encoding="utf-8"))
+
+    adapter_cls = next(
+        n
+        for n in adapter_tree.body
+        if isinstance(n, ast.ClassDef) and n.name == "OpenAiCompatibleEmbeddingProvider"
+    )
+    port_cls = next(n for n in port_tree.body if isinstance(n, ast.ClassDef) and n.name == "EmbeddingProvider")
+
+    adapter_methods = {n.name: n for n in adapter_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    port_methods = {
+        n.name: n
+        for n in port_cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_")
+    }
+
+    assert port_methods, "EmbeddingProvider Protocol has no public methods to verify against"
+    for name, port_fn in port_methods.items():
+        assert name in adapter_methods, (
+            f"OpenAiCompatibleEmbeddingProvider is missing {name}(...) from EmbeddingProvider"
+        )
+        assert _method_arity(adapter_methods[name]) == _method_arity(port_fn), (
+            f"OpenAiCompatibleEmbeddingProvider.{name} has a different parameter count than "
+            f"EmbeddingProvider.{name} — the name matches but the signature doesn't"
+        )
+
+    # Same reasoning as the deterministic check: `dimensions` is a
+    # class-level annotation on the Protocol, so ast sees an AnnAssign
+    # rather than a FunctionDef and it is checked separately. The adapter
+    # assigns it in __init__ AND annotates it at class level for exactly
+    # this reason.
+    adapter_field_names = {
+        n.target.id
+        for n in adapter_cls.body
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+    }
+    assert "dimensions" in adapter_field_names, (
+        "OpenAiCompatibleEmbeddingProvider is missing the `dimensions` field"
+    )
 
 
 def test_fixed_window_chunking_strategy_conforms_to_chunking_strategy_signatures() -> None:

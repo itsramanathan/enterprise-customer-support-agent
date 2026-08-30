@@ -118,6 +118,15 @@ def test_scanner_none_is_refused_outside_development_and_test_unless_policy_is_s
         Settings(
             session_secret="a" * 32,
             environment=Environment.production,
+            # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+            # outside development|test, so an explicit provider with its complete
+            # base-URL/model/key triple is what licenses this construction --
+            # same precedent as knowledge_job_execution="worker" and
+            # knowledge_malware_scanner="clamd".
+            knowledge_embedding_provider="openai_compatible",
+            knowledge_embedding_base_url="https://embeddings.invalid/v1",
+            knowledge_embedding_model="fixture-embed-model",
+            knowledge_embedding_api_key="sk-fixture-key",
             knowledge_malware_scanner="none",
             knowledge_job_execution="worker",
         )
@@ -125,6 +134,15 @@ def test_scanner_none_is_refused_outside_development_and_test_unless_policy_is_s
     settings = Settings(
         session_secret="a" * 32,
         environment=Environment.production,
+        # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+        # outside development|test, so an explicit provider with its complete
+        # base-URL/model/key triple is what licenses this construction --
+        # same precedent as knowledge_job_execution="worker" and
+        # knowledge_malware_scanner="clamd".
+        knowledge_embedding_provider="openai_compatible",
+        knowledge_embedding_base_url="https://embeddings.invalid/v1",
+        knowledge_embedding_model="fixture-embed-model",
+        knowledge_embedding_api_key="sk-fixture-key",
         knowledge_malware_scanner="none",
         knowledge_malware_unavailable_policy="skip",
         knowledge_job_execution="worker",
@@ -138,6 +156,15 @@ def test_scanner_none_is_refused_outside_development_and_test_unless_policy_is_s
     settings = Settings(
         session_secret="a" * 32,
         environment=Environment.production,
+        # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+        # outside development|test, so an explicit provider with its complete
+        # base-URL/model/key triple is what licenses this construction --
+        # same precedent as knowledge_job_execution="worker" and
+        # knowledge_malware_scanner="clamd".
+        knowledge_embedding_provider="openai_compatible",
+        knowledge_embedding_base_url="https://embeddings.invalid/v1",
+        knowledge_embedding_model="fixture-embed-model",
+        knowledge_embedding_api_key="sk-fixture-key",
         knowledge_malware_scanner="clamd",
         knowledge_job_execution="worker",
     )
@@ -160,6 +187,15 @@ def test_memory_enforcement_none_is_refused_outside_development_and_test_with_no
         Settings(
             session_secret="a" * 32,
             environment=Environment.production,
+            # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+            # outside development|test, so an explicit provider with its complete
+            # base-URL/model/key triple is what licenses this construction --
+            # same precedent as knowledge_job_execution="worker" and
+            # knowledge_malware_scanner="clamd".
+            knowledge_embedding_provider="openai_compatible",
+            knowledge_embedding_base_url="https://embeddings.invalid/v1",
+            knowledge_embedding_model="fixture-embed-model",
+            knowledge_embedding_api_key="sk-fixture-key",
             knowledge_malware_scanner="clamd",
             knowledge_parse_memory_enforcement="none",
             knowledge_job_execution="worker",
@@ -173,6 +209,15 @@ def test_memory_enforcement_none_is_refused_outside_development_and_test_with_no
     settings = Settings(
         session_secret="a" * 32,
         environment=Environment.production,
+        # TASK-0015 (§15.11, DEC-04): 'deterministic' (the default) is refused
+        # outside development|test, so an explicit provider with its complete
+        # base-URL/model/key triple is what licenses this construction --
+        # same precedent as knowledge_job_execution="worker" and
+        # knowledge_malware_scanner="clamd".
+        knowledge_embedding_provider="openai_compatible",
+        knowledge_embedding_base_url="https://embeddings.invalid/v1",
+        knowledge_embedding_model="fixture-embed-model",
+        knowledge_embedding_api_key="sk-fixture-key",
         knowledge_malware_scanner="clamd",
         knowledge_parse_memory_enforcement="rlimit",
         knowledge_job_execution="worker",

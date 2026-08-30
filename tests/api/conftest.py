@@ -32,11 +32,14 @@ a missing database cannot be mistaken for a passing run.
 from __future__ import annotations
 
 import asyncio
+import sys
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import asyncpg
+import asyncpg.connect_utils
 import pytest
 from _pytest.terminal import TerminalReporter
 
@@ -149,6 +152,123 @@ def infra_workspace(
 
     yield {"workspace_id": workspace_id, "user_id": user_id}
     asyncio.run(_teardown())
+
+
+# Marker every retried connect writes to stderr. A retry must never be
+# silent: a run that only passed because it knocked twice has to be
+# countable in gate evidence afterwards, exactly like SKIPPED_BLOCKING_MARKER
+# makes an unproven infra claim countable.
+INFRA_CONNECT_RETRY_MARKER = "INFRA-CONNECT-RETRY:"
+
+# Attempts INCLUDING the first, and the backoff before each retry. Bounded
+# and short on purpose: a genuinely-down database must still reach
+# `_skip_blocking` promptly (it costs +0.7s per connect, not a hang), while a
+# momentary refusal — the recorded LIM-live-stack-test-races shape, which
+# lasts milliseconds — is absorbed.
+_CONNECT_ATTEMPTS = 4
+_CONNECT_BACKOFF_S = (0.1, 0.2, 0.4)
+
+
+def _is_transient_connect_failure(exc: BaseException) -> bool:
+    """True for the transport-level family that means "the endpoint refused
+    or dropped THIS connection attempt", never for anything that means "the
+    database answered and the answer was bad".
+
+    Measured against the real failures in
+    `.harness/evidence/regate-2026-08-30/` (TASK-0015.7): all three backend
+    flakes were `ConnectionError: PostgreSQL server at "localhost:55432"
+    rejected SSL upgrade`, raised from `asyncpg/connect_utils.py:977`.
+    Per asyncpg's `TLSUpgradeProto.data_received`, that string means the
+    server answered the SSLRequest with something that was neither `S` nor
+    `N` — i.e. an ErrorResponse from a postmaster momentarily refusing new
+    connections (starting up, shutting down, or failing to fork).
+
+    Deliberately NOT retried:
+      - `asyncpg.TooManyConnectionsError` — real saturation. Retrying hides
+        a pool leak. (Measured: the compose stack holds 3 of 100 backends,
+        so saturation was never this flake's cause; forcing it produces
+        "sorry, too many clients already", a different string entirely.)
+      - `InvalidPasswordError`, `InvalidCatalogNameError`, and every other
+        `PostgresError` — a misconfigured DSN must fail on attempt 1.
+    """
+    if isinstance(exc, asyncpg.CannotConnectNowError):
+        # "the database system is starting up / shutting down" — the same
+        # momentary refusal, caught one layer later.
+        return True
+    if isinstance(exc, asyncpg.PostgresError):
+        # Any other server-side error is an answer, not a refusal.
+        return False
+    if isinstance(exc, ConnectionError):
+        # Covers `rejected SSL upgrade`, `unexpected connection_lost() call`
+        # and ConnectionResetError (a ConnectionError subclass).
+        return True
+    if isinstance(exc, (OSError, asyncio.TimeoutError)):
+        # ECONNREFUSED while the container is rebinding its port, and a
+        # connect that never completed.
+        return True
+    return False
+
+
+@pytest.fixture(autouse=True)
+def _retry_transient_infra_connects(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Absorb a momentary connection refusal by knocking again, for infra
+    tests only.
+
+    This is an ENVIRONMENT fix, not a test fix: it retries the act of
+    opening a connection and nothing else. No assertion is retried, no test
+    body is re-run, and a database that is genuinely down still exhausts the
+    budget and lands in `_skip_blocking`'s loud SKIPPED-BLOCKING path. That
+    boundary is the whole point — `docs/harness-fix-plan.md` M8's rule is
+    that an unproven claim must never read as a pass, and a retry that could
+    swallow a failing assertion would break it.
+
+    Patched at `asyncpg.connect_utils._connect` because that is the single
+    choke point both call shapes reach: `asyncpg.connect(...)` (which the
+    infra tests and `infra_workspace` use directly) and
+    `asyncpg.create_pool(...)` (which `infra_repository` uses) each land
+    there. Patching `asyncpg.connect` alone would leave every pooled
+    connection unprotected — and `test_enqueue_blob_reconcile...`'s recorded
+    failure was in fixture TEARDOWN, which is the path a partial patch
+    misses.
+    """
+    if request.node.get_closest_marker("infra") is None:
+        return
+
+    original = getattr(asyncpg.connect_utils, "_connect", None)
+    assert original is not None, (
+        "asyncpg.connect_utils._connect is gone — this fixture patches a "
+        "private asyncpg symbol on purpose (it is the one choke point both "
+        "asyncpg.connect and asyncpg.create_pool reach). Re-point it at the "
+        "new choke point rather than dropping the retry."
+    )
+
+    async def _connect_with_retry(*args: Any, **kwargs: Any) -> Any:
+        last: BaseException | None = None
+        for attempt in range(1, _CONNECT_ATTEMPTS + 1):
+            try:
+                return await original(*args, **kwargs)
+            except BaseException as exc:  # noqa: BLE001 - re-raised below
+                if attempt == _CONNECT_ATTEMPTS or not _is_transient_connect_failure(exc):
+                    raise
+                last = exc
+                # Never the DSN (it carries a password — fix 08 §5); the
+                # node id and the exception are enough to find this later.
+                print(
+                    f"{INFRA_CONNECT_RETRY_MARKER} {request.node.nodeid} "
+                    f"attempt {attempt}/{_CONNECT_ATTEMPTS} "
+                    f"({exc.__class__.__name__}: {exc}) — retrying",
+                    file=sys.stderr,
+                )
+                await asyncio.sleep(_CONNECT_BACKOFF_S[attempt - 1])
+        raise AssertionError("unreachable") from last
+
+    # Expose the unwrapped callable so the retry's own regression test can
+    # reproduce the RAW recorded shape (a refusal with no retry) without
+    # having to dismantle the fixture. Nothing else may use this.
+    _connect_with_retry.__wrapped__ = original  # type: ignore[attr-defined]
+    monkeypatch.setattr(asyncpg.connect_utils, "_connect", _connect_with_retry)
 
 
 def pytest_configure(config: pytest.Config) -> None:

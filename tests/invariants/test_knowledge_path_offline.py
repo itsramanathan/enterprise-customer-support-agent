@@ -49,10 +49,44 @@ _NETWORK_CLIENT_MODULES = frozenset(
 )
 
 
+
+# §14.12 (TASK-0015, DEC-04). The offline-first guarantee this file proves
+# is about the DEFAULT path: KNOWLEDGE_EMBEDDING_PROVIDER defaults to
+# "deterministic", so no test and no development run ever reaches the
+# openai_compatible adapter — reaching it requires an operator to set a
+# base URL, a model id and a key that have no defaults and no literals
+# anywhere under src/. An adapter whose whole purpose is to call a
+# configured HTTP endpoint cannot also satisfy "imports no network
+# client", so it is excluded by name rather than by weakening the scan.
+#
+# What keeps the exclusion honest: the module still cannot be reached by
+# accident (test_the_default_deterministic_embedding_provider_performs_no_io
+# below proves the default-wired provider does no I/O at runtime), and
+# the exclusion is asserted non-vacuous in
+# test_the_contract_exempt_module_still_exists.
+_CONTRACT_EXEMPT_MODULES = frozenset({"embedding_openai_compatible.py"})
+
+
 def _knowledge_module_files() -> list[Path]:
-    files = sorted(_ADAPTERS_KNOWLEDGE_DIR.glob("*.py"))
+    files = [
+        path
+        for path in sorted(_ADAPTERS_KNOWLEDGE_DIR.glob("*.py"))
+        if path.name not in _CONTRACT_EXEMPT_MODULES
+    ]
     assert files, f"no modules found under {_ADAPTERS_KNOWLEDGE_DIR} — discovery is broken."
     return [*files, _ROUTES_KNOWLEDGE_FILE]
+
+
+def test_the_contract_exempt_module_still_exists() -> None:
+    """EXP-0006, for the exclusion rather than the scan: a §14.12
+    exemption naming a module that has been renamed or deleted quietly
+    covers nothing, and the next module to take that filename inherits
+    the silence. Fail on the absence, not only on a violation."""
+    for name in _CONTRACT_EXEMPT_MODULES:
+        assert (_ADAPTERS_KNOWLEDGE_DIR / name).is_file(), (
+            f"{name} is exempted from the offline-first scan but does not exist — "
+            "remove the exemption rather than leaving it to cover a future module silently"
+        )
 
 
 def _top_level_imports(source: str, path: Path) -> set[str]:
