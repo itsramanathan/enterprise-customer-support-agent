@@ -1,5 +1,9 @@
 # Release notes — Phase 2: Knowledge sources & training pipeline (cumulative)
 
+**Revision 7 (2026-08-29, evening).** Adds the file product journey (TASK-0013, §6), the URL security kernel (TASK-0014, §7), the control plane (§8) and the TASK-0001..0014 re-gate batch (§9). Revision 6's text below is unchanged.
+
+**Branch state at revision 7.** Everything through `3b9e9a5` is **local on `phase-2` and has not been pushed**; `dev` stays the baseline at `ab5d8a0`. **CI has never run on this branch** — `docs/controlplane/design.md` §1 records that CI does not trigger on `phase-2`, so local gate runs are the only verification any claim in this file rests on. Harness `check.py` at `3b9e9a5`: **0 blocking findings, 10 warnings** with the compose stack up. With the stack down the same commit reports 2 blocking findings — `INV-KNOW-0001` (`proof_kind: infra`, needs compose Postgres) and `INV-QA-0002` (`proof_kind: browser`) surface as skipped-blocking by design rather than as silent passes; both are stamped `passing` at `743333c`.
+
 **Revision 6 (2026-08-29).** Cumulative record of everything Phase 2 has shipped, in the order it landed: slice 1 (TASK-0004, revision 1), the handoff defect batch (TASK-0006–0009, revision 2), durable job execution (TASK-0010, revision 3), file storage foundation (TASK-0011, revisions 4–5; revision 5 is the post-endgame correction of revision 4's numbers and adds group (g)). Earlier revisions of this file remain in git (`6aa9b52` rev 1, `953db66` rev 2) and in the artifact's version history.
 
 **Branch:** `phase-2`, pushed after the TASK-0012 endgame (`dev` stays the baseline at `ab5d8a0`). Harness `check.py`: **0 blocking findings** at `db1a249` (the `complete` promotion); the docs commits after it (dream, this revision, the progress/learning documents) re-stale the eleven gates by design — TASK-0013's endgame re-gates once. Revision 6 also adds `.gitattributes` (test fixtures are `-diff`; `review.py` computes its range diff as text) and `docs/dreams/2026-08-29-task-0012-file-processing-dream.md`.
@@ -14,8 +18,9 @@
 | 2 — handoff defect batch (TASK-0006–0009) | P2-033/034 (critical), P2-037/038 remediated at root cause; clean-environment re-verification | 1043 pytest · mypy 229 · 28/28 headed · 8/8 gates · 40/40 claims (5 tasks) · check 0 at `74d4d39` |
 | 3 — durable jobs (TASK-0010) | Postgres-leased worker, enqueue-only API/CLI, execution-mode gating, supersession, scheduler (enqueue half) | 1182 pytest (63 infra, worker running) · mypy 241 · vitest 83 · 31/31 headless + headed · 9/9 gates · 18/18 claims · check 0 at `85816dc` |
 | 4–5 — file storage foundation (TASK-0011) | Blob ledger with row-locked reserved quota, streaming upload/download, reconciler job kind on its own queue, two storage scopes; two suite-wide latent defects fixed at the class | 1295 pytest (97 infra, worker+scheduler+reconciler running) · mypy 256 · vitest 91 · 39/39 headless + 4/4 headed · 10/10 gates · 35/35 blocking claims · check 0 at `7cdaeb0` |
-| Next — TASK-0012 → 0016 | Secure processing → file journey → URL kernel → URL snapshots & sync → corpus UI | Phase 3 starts only after all seven remaining-plan tasks are `complete` |
 | 6 | TASK-0012 secure file processing — scan → parse (isolated child) → sanitize as train stages; MIME/magic/encryption/polyglot/XML policy; MalwareScanner port (none/clamd); scan metadata + rescan; §13, `0010`, ADR 0041 | 1410 pytest · mypy · 99 vitest · 45 headless / 6 headed · live compose upload→train |
+| 7 — file journey + URL kernel (TASK-0013, TASK-0014) | Upload → preview → download → storage UI (§17, no migration); `SafeHttpFetcher` owning resolve **and** connect, address policy, canonicaliser, robots/sitemaps (§14 + ADR 0040, no migration); the read-only control plane; the TASK-0001..0014 re-gate batch | 1855 / 1854 pytest · mypy · 167 vitest (15 files) · 58 headed Playwright · 3/3 gates each · 21 + 27 blocking claims · check 0 blocking / 10 warnings at `3b9e9a5` |
+| Next — TASK-0015 → 0016 | URL snapshots & sync → corpus UI | Phase 3 starts only after every remaining-plan task is `complete` |
 
 ## 1. Slice 1 — the knowledge spine (TASK-0004, revision 1)
 
@@ -117,45 +122,101 @@ Guardrails honoured: no port special-cased; no startup failure suppressed; no is
 
 **Deferred (recorded in §13/ADR 0041).** Warm parser pool; streaming into the child; automatic deactivation of a flagged active version; OCR; per-type parse limits; the upload/scan-status UI (TASK-0013).
 
+## 6. File product journey (TASK-0013, revision 7)
+
+**Outcome.** An editor uploads a file (drag/drop or picker, keyboard operable) as a knowledge source or as a new version of one, sees it as a row with name/size/type/scan badge and a latest-vs-active version indicator, previews either version without confusing which is live, downloads it, and sees the agent's storage bar; an admin sees the workspace **Settings › Storage** card. Errors are translated. Proven headed at 1280 and 390 with screenshots. This is the UI that TASK-0011 and TASK-0012 deferred.
+
+**Contract.** `docs/specs/phase2-contracts.md` **§17** — a dated amendment (2026-08-29), numbered 17 because TASK-0014's §14 was written in the same session and §15/§16 stay reserved for TASK-0015/0016. It adds one backend route, `GET /sources/{sid}/preview?which=latest|active`, plus the latest-vs-active labelling rule, the download relay and the storage UI shape. §12 (upload/download/storage routes, filename policy) and §13 (scan status, flagged-download refusal) are **consumed, not amended**. **Migration: none** — `git log db1a249..HEAD -- migrations/` is empty for both tasks in this revision; the DB stays at `0010`.
+
+**What shipped.** Backend preview route + `KNOWLEDGE_PREVIEW_TEXT_MAX_CHARS` (drift-pinned); file source rows with scan badge, type/status/scan filters and translated errors; a drag/drop + input upload control with a keyboard path; two Next.js relay routes (`app/api/knowledge/upload/route.ts`, the download relay) sharing `isValidUuid` and `_relay.ts`, the upload relay streaming `request.body` unbuffered with `duplex: 'half'`; the agent storage bar and the `/agents/{id}/settings/storage` page. 60 files touched against 38 predicted.
+
+**Proofs (ledger gate blocks at `ec95bcb` are authoritative).** developer_loop **pass** — **1855 pytest** (1 skipped) · mypy clean over `src tools/harness tools/controlplane tests` · frontend lint/typecheck clean · **167 vitest across 15 files**. browser_qa **pass** — **58 Playwright tests headed in 1.8 min**. agentic_loop **pass** (`93b00b6`): §17.1–17.4 MUSTs met end to end, seams sound, no test weakened. 21 blocking risk claims stamped at `891bd29`; reconciliation 38 predicted / 60 actual, zero unpredicted contracts. 35 non-ledger commits. Merged at `f27f7dc`.
+
+**Deferred.** Bulk operations and per-page failure surfaces stay with TASK-0016; no automatic deactivation of a flagged active version (still TASK-0012's deferral).
+
+**Limitations.** The screenshots are written outside the repository by default (fixed in-task at `ba532bc` after a RED at `0a4bc33`), so the headed evidence lives in the run's evidence directory, not in git. Two e2e environment defects were fixed at the class rather than the instance during the endgame: a second `POSTGRES_PORT` resolver (`ef86b87`) and the screenshot-directory default — both generalised into `EXP-0016`/`EXP-0017`.
+
+## 7. URL security kernel (TASK-0014, revision 7)
+
+**Outcome.** The service can fetch a URL a tenant named without becoming a proxy into its own network. One component — `SafeHttpFetcher` — owns **both** resolution and connection: it resolves the host, refuses if *any* candidate address is loopback, link-local, RFC1918, IPv6 ULA, multicast, metadata (`169.254.169.254`), a `::ffff:`-mapped form of any of those, a decimal/octal/hex/short IPv4 spelling of them, or an IPv6 literal with a zone id — and otherwise opens the socket to the exact address it approved, with the `Host` header, TLS SNI and certificate verification still on the original hostname. There is deliberately **no separable "is this URL safe?" predicate** a caller could call and then connect on its own, so DNS rebinding has no window to open in. `trust_env=False` means ambient `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`/`.netrc` cannot redirect a fetch. Each of at most five redirect hops is canonicalised and re-runs the entire policy inside `allowed_domains`; the sixth is refused. robots.txt is fetched through the same component under a fixed contactable User-Agent, cached per host, and always obeyed; sitemap indexes recurse at most twice, gzipped sitemaps are bounded, cross-domain entries dropped.
+
+**Contract.** `docs/specs/phase2-contracts.md` **§14** (dated amendment, §14.1–§14.11) and **ADR 0040** (outbound fetch and URL security posture). ADR 0039 is **not** superseded — §14 references it. `crawl_config`'s shape is fixed here; its persistence and route validation are TASK-0016, and `respect_robots` is deliberately not a field because it is always true. **Migration: none.**
+
+**What shipped.** `knowledge/url/address_policy.py` (closed `FORBIDDEN_REASONS` vocabulary, any-forbidden-rejects) and `knowledge/url/canonical.py` (eight ordered rules, closed tracking-parameter deny list); `ports/url_fetch.py` with `url_resolver_system.py` / `url_connector_socket.py` adapters; `safe_http_fetcher.py`; `robots.py` and `sitemap.py` reaching the network only through the fetcher; `defusedxml` adopted for sitemap parsing. Two owner decisions are on the record: bare `ref` is **not** treated as a tracking parameter (`5535606`), and the single-egress invariant is widened per-library for `defusedxml` only (`49b9314`). 31 files against 23 predicted.
+
+**Proofs (ledger gate blocks at `c5d0e4b`).** developer_loop **pass** — **1854 pytest** (2 skipped) · mypy clean · **167 vitest across 15 files**. browser_qa **pass** — **58 headed in 1.9 min**. agentic_loop **pass** (`b1bfd2d`, restated at `39494d5` to carry the two non-blocking advisories on the record): MUSTs implemented and bound to live proofs; seams, no-bypass and no-weakening verified; five independent adversarial cases pass. **27/27 blocking risk proofs pass at `98aa6fe`, zero unproven.** New invariant **`INV-NET-0001`** (critical, `proof_kind: static`, `passing` at `743333c`): no module under `src/` opens an outbound socket except the two pinned kernel adapters and two named exemptions (`malware_scanner_clamd.py`, an operator-configured infra socket; `ingestion_worker.py`, `gethostname()`-only) — proven by an AST scan with a non-vacuity check and a behavioural sibling. 30 implementation commits `7523aa1..d1bcdd3`. Merged at `44be292`.
+
+**Deferred.** Crawl-config persistence and route validation (TASK-0016); the crawl driver that consumes the kernel (TASK-0015).
+
+**Limitations.** `LIM-url-kernel-reviewer-advisories` (accepted, review by **2026-09-30**) records three fail-closed reviewer advisories, none of which opens a bypass and none of which is mechanically detectable: (1) §14.10's `KNOWLEDGE_CRAWL_CONTACT` requirement is enforced at `SafeHttpFetcher` construction rather than at `Settings` load, so a misconfigured deployment fails on first fetch instead of at startup; (2) the robots per-host admission helper `_domain_admitted` does not `rstrip('.')` before comparing, so a trailing-dot host is admitted only because upstream admission already normalises it — the helper is not self-sufficient; (3) the seed fetch is not counted against `max_fetches`, so a crawl's true ceiling is `max_fetches + 1`.
+
+## 8. Control plane (revision 7)
+
+**What it is.** `tools/controlplane/` — a **read-only observer** over `.harness/` and git, built in this session before TASK-0013/0014 started (`8d0773f` design → `b5b0e47`). It never writes to the ledger; `check.run_all(write=True)` is forbidden and grep-tested. Design: `docs/controlplane/design.md`; reconnaissance and the 22 doc/implementation discrepancies it found: `docs/controlplane/architecture-map.md`.
+
+**Run it.** `python3 -m tools.controlplane --root .` (FastAPI + stdlib `string.Template` HTML, no jinja2, binds `127.0.0.1:8765` by default); `--once --json` prints one snapshot for scripting.
+
+**What it observes.** Every displayed state is labelled as one of three kinds and nothing else is invented — anything else renders `unavailable` with a reason:
+
+| kind | meaning | source |
+|---|---|---|
+| `claim` | what a record *says* | task `status`, `gates.*.status`, invariant `proof_status`, `kickoff.yaml` |
+| `observed` | what can be checked cheaply and deterministically right now | git ancestry, `diff-tree`, diff sha256, file presence, provenance completeness, timestamps |
+| `verified` | what `check.run_all(write=False)` reported, at a stated HEAD and time | the harness's own engine, cached and backgrounded |
+
+On top of that it derives a task state machine with failure classification, is **worktree-aware** (`factory.yaml` registers each task's worktree; the watcher keys on worktree HEADs and ledgers too), reads the new subtask sidecars, carries a plain-language summary column and a legend, auto-refreshes on a HEAD/mtime watcher thread, and runs a **stall detector** that flags an uncommitted gate record — added at `b5b0e47` in direct response to the endgame stall described in §9. mypy scope was widened to `tools/controlplane` in lockstep with `gate.py` and CI, per the parity invariant.
+
+## 9. Re-gate record and INV-QA-0002 (revision 7)
+
+Every task's gates went stale when the control-plane and TASK-0013/0014 commits landed, so the batch was re-gated at HEAD: **27 `harness(gates)` commits across two full passes over 13 tasks** (`git log db1a249..HEAD | wc -l` = 213 commits total in this revision). Pass 1 ran 16:08–17:32 local, pass 2 ran 17:48–19:00 — roughly **5–6 minutes of wall clock per gated task**, about 2h35m of machine time for the batch. TASK-0003 has no task record and is not in either pass; TASK-0004 was gated twice in pass 1 (`82c86aa`, then `5b29255`). **4 of those 27 gate runs failed on first attempt and were green on retry** — TASK-0004, 0008, 0012 and 0014, recorded as `.harness/evidence/regate-2026-08-30/gate-TASK-*.try1-FAILED.txt` (the batch driver's first-attempt logs; **local evidence, gitignored, not in the ledger**). The failing node ids are shared-live-stack races, not product defects — `test_blob_reconciler.py` twice and `test_fixture_disposal_concurrency.py` once, all three the class where a live compose reconciler and a test fixture contend for the same rows. Queued as `LIM-live-stack-test-races` (`docs/phase2-close-plan.md` §1); until it is registered, a retry absorbed before the commit leaves no ledger trace.
+
+The second pass exists because the invariant restamp re-staled the first. `INV-QA-0002` (every declared e2e spec actually passes in a real browser) had been `broken`: the running frontend image was 27 h old and predated the TASK-0012/0013/0014 merges, so the file-storage UI and `/api/knowledge/download` were absent from the running build and 13 knowledge-file-journey specs failed against it — **environmental, not a suite defect**. After `docker compose --profile clamd up -d --build` it was restamped `passing` at `5b29255` (`743333c`), on the stated bar that `check --write` deliberately does not auto-clear `proof_status` for `browser`/`infra` proofs: the full 58-test suite ran green in **13 consecutive full-suite executions** across the re-gate batch plus the stamping `check --write` run, with no skipped or zero-collected run among them.
+
 ---
 
-## 6. Remaining Phase 2 work (plan rev 2 §1)
+## 10. Remaining Phase 2 work (plan rev 2 §1)
 
 | Task | Outcome demonstrable at the end | Amendment · migration |
 |---|---|---|
 | ~~TASK-0012~~ (landed, revision 6, §5) | MIME/magic policy, malware adapter, isolated parser subprocess with limits, translated failures, poisoned-content boundary. | §13 · `0010_knowledge_scan_metadata` |
-| **TASK-0013** (next) | Upload → train → latest-vs-active preview → storage UI, headed, accessible. | — |
-| TASK-0014 | Canonicaliser, resolver, pinned-connection fetcher, redirect policy, robots/sitemap limits — injected resolver/connector, no bypass. | §14 · — |
-| TASK-0015 | Page identity / versions / crawl snapshots with differential reuse; manual + agent-wide sync; due-source enqueue on the worker. | §15 · `0011_knowledge_pages` |
-| TASK-0016 | URL CRUD, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures. | §16 · — |
+| ~~TASK-0013~~ (landed, revision 7, §6) | Upload → train → latest-vs-active preview → storage UI, headed, accessible. | §17 · none |
+| ~~TASK-0014~~ (landed, revision 7, §7) | Canonicaliser, resolver, pinned-connection fetcher, redirect policy, robots/sitemap limits — injected resolver/connector, no bypass. | §14 + ADR 0040 · none |
+| **TASK-0015** (next) | Page identity / versions / crawl snapshots with differential reuse; manual + agent-wide sync; due-source enqueue on the worker. Carries the DEC-04 `openai_compatible` subtask. | §15 · `0011_knowledge_pages` |
+| TASK-0016 | URL CRUD, search/filter, latest-vs-active preview, bulk train, re-enable, per-page failures; `crawl_config` persistence and route validation, whose shape §14.9 already fixed. | §16 · — |
+
+§15 and §16 are still free in `phase2-contracts.md` — TASK-0013 took §17 precisely to keep them so.
 
 Deferred beyond Phase 2, unchanged since revision 1: reranking/freshness/Bayesian authority (Phase 3); real embedding providers (DEC-04 — a Phase 3 entry blocker); train→admin escalation; Notion/ticket imports.
 
-## 7. Known limitations (open, registered in `.harness/sanctioned-exceptions.yaml`)
+## 11. Known limitations (open, registered in `.harness/sanctioned-exceptions.yaml`)
 | ID | Item | Disposition |
 |---|---|---|
 | `LIM-knowledge-cross-tenant-reverse-leg` | No workspace-B member is seeded, so the B-member→A-sources leg is API-proven, not browser-proven. | accepted, review by 2026-11-30 |
 | `LIM-e2e-builder-journey-flake-2026-08-28` | One unexplained 322 ms pre-assertion failure of the builder journey during a revision-2 gate run. Revision 3 found and fixed the same read-before-state shape in the visual spec and made the suite serial; the original diagnostic is still lost, so the entry stays open until its review date. | accepted, review by 2026-11-30 |
+| `LIM-url-kernel-reviewer-advisories` | Three fail-closed URL-kernel reviewer advisories (contact enforced at fetcher construction, `_domain_admitted` not self-sufficient on a trailing dot, seed fetch uncounted against `max_fetches`). None opens a bypass; see §7. | accepted, review by 2026-09-30 |
+| `LIM-e2e-collection-import-failure` | One spec file that fails to import zeroes Playwright's whole-suite collection — a single bad import reports "0 tests in 0 files" for every spec. | accepted, review by 2027-02-27 |
 
 By design, unchanged since revision 1: deterministic embeddings give meaningless scores (D4); Q&A bounds are contract literals (D5); failure-injection flag armed only in the dev compose stack and refused by `Settings` outside dev/test (D6); job status stored, not derived (D7). Revision 1's D1 (unstyled page) and D2 (raw error text) became P2-038/P2-037 and are closed.
 
-## 8. Harness fixes landed along the way
+## 12. Harness fixes landed along the way
 - **Fix 16 U1** — analysis-before-change records; U2–U10 parked, run as a separate batch between product tasks.
 - **Fix 17** — `complete` entailment-checked like `verified` (+ reconciliation block required). Found because a script promoted TASK-0007 to `complete` over a failed gate.
 - **Fix 18** — browser failure artifacts preserved under `.harness/evidence/`; evidence truncation keeps head **and** tail; `reconcile` refuses on a malformed field. Found because TASK-0006's reconciliation had silently never been written.
 - Discovery rule extension (rev 3): `queue_consumers` detects a Postgres-table consumer (`FOR UPDATE SKIP LOCKED`).
 - Lessons: `EXP-0010`, `EXP-0011`, `EXP-0012`.
 
-## 9. Process record (cross-revision)
+## 13. Process record (cross-revision)
 - Slice 1: every group RED→GREEN except `9f4bca3` (repository methods as one GREEN; behaviour proven afterwards by live-DB tests); pool sizes as literals → Settings; chunkless activation → `EXP-0010`; amendment §3.1.
 - Defect batch: `errors.py` inside TASK-0008's RED; fix 17 subjects mislabelled `fix16-U1`; stray `.zshrc` removed from the repo root on owner instruction.
 - Durable jobs: see §3. Six untracked `docs/transcripts/*` files from other sessions are excluded locally (`.git/info/exclude`), not committed — owner's decision.
 - File storage: see §4. Reviewer-side lessons recorded in `EXP-0013`: prove REDs in a scratchpad worktree with `PYTHONPATH=<worktree>/src` (the editable install otherwise resolves HEAD and reports false greens); never verify against an implementer's dirty tree; quote all-digit commit shas in ledger YAML (`risk verify` crashes on YAML ints); `risk verify`'s `kind` vocabulary is `unit|api|interleaving|deploy-check|seed-smoke|e2e|infra`.
 
-## 10. Operating notes
+## 14. Operating notes
 - Compose services: `postgres`, `redis`, `migrate`, `app`, `worker`, `scheduler`, `reconciler`, `frontend`; all published ports bind loopback by default. Blobs live in the `blobs` volume at `/var/blobs` (`KNOWLEDGE_BLOB_ROOT`).
 - Migrations apply only via the compose `migrate` service; the DB is at `0009` (`0009` was edited in place once, before any gate, for the per-queue reconcile index — MANIFEST re-pinned). Reapply schema with that service's downgrade/upgrade — never `docker compose down -v`.
 - `KNOWLEDGE_JOB_EXECUTION`: compose sets `worker`; `Settings` defaults to `inline` and refuses it outside development|test. e2e runs serially by config.
 - Dev database identity changed at the revision-2 clean rebuild and again at the revision-3 unasked `down -v`; nothing pins the old values.
 - Screenshots live in session scratchpads (ephemeral); ask to have them copied into the repo.
-- Next session: `docs/phase2-task-0012-launch-prompt.md` (TASK-0012, secure file processing).
+- The control plane runs read-only alongside all of this: `python3 -m tools.controlplane --root .` (see §8). `factory.yaml`'s TASK-0013/0014 worktrees were removed after the merges (`870c8c2`).
+- Gates must be run **from a clean shell**: `gate.py` builds subprocess environments as `{**os.environ, ...}`, so an exported service variable leaks into the gated pytest run and turns config-drift tests red (EXP-0021).
+- Next session: TASK-0015 (URL snapshots & sync, migration `0011_knowledge_pages`), which carries the DEC-04 `openai_compatible` subtask. Kickoff state is current at `870c8c2`; checkpoint 003 in `.harness/checkpoints.md` is the resume point.

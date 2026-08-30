@@ -77,10 +77,38 @@ orchestrator hand-restoring comments a tool stripped; quoting shas; manual workt
 RED proofs; re-sending crossed orders. None of this is the model's intelligence at work — it is
 the harness being operated by a human where it should operate itself.
 
-**The level it is at.** Between Shapiro's levels 3 and 4: agents do nearly all of the work, a model
-reviews, but a human still reads every report, decides every design revision, and can be (and
-was) misled about which side of a discrepancy was true. The fastest single step up is not more
-automation of implementation; it is moving the evaluator outside the loop.
+**What changed on 2026-08-29 (TASK-0013/0014 session).** Three of those hand-operated surfaces
+became machinery, and it is worth being precise about how much:
+
+- **An observation layer now exists.** `tools/controlplane/` (design: `docs/controlplane/design.md`)
+  is a read-only observer over `.harness/` and git. Its contribution is not the HTML; it is the
+  three-way labelling — `claim` / `observed` / `verified` — with `unavailable` plus a reason for
+  everything else. That is the first artefact in this repo that makes "what do we actually know,
+  and at which HEAD?" a *computed* answer rather than a reading exercise. It found 22 doc/
+  implementation discrepancies on its first reconnaissance pass.
+- **Work decomposition became a ledger object.** `TASK-NNNN.subtasks.yaml` sidecars plus written
+  briefs in `.harness/briefs/` gave each subtask owned paths, proofs, status, an assigned model and
+  a plain-language summary — twelve of them across two concurrent tasks, each in its own worktree.
+  Dispatch is no longer prose in a transcript; it is a record the control plane can read.
+- **Stall detection is automated.** `endgame-0014` sat for ~4 h holding an uncommitted gate record
+  and nobody noticed, because silence looks identical to work. The control plane now flags an
+  uncommitted record and a quiet worktree. This is a real (if small) instance of the harness
+  learning from its own failure inside one session.
+
+**What is still hand-operated.** The honest list is shorter but not short. **Re-gate batches** are
+still a human deciding to run 27 gates in an order that turned out to be wrong (see §10.1's
+gate-re-stale metric — half of them were avoidable). **Reviewer dispatch** is manual: a human
+chooses which subtask gets an independent Opus reviewer and when, and reads the verdict. **The
+attestation policy** — which paths re-stale which gates — is a hand-maintained allowlist that was
+widened by owner decision twice this session (`91f4fac`). And the control plane still only
+*observes*: it cannot dispatch, gate, or refuse.
+
+**The level it is at.** Still between Shapiro's levels 3 and 4, but the ceiling moved: agents do
+nearly all of the work, a model reviews *every subtask independently*, and a machine now watches
+the factory — but a human still reads every verdict, decides every design revision, sequences every
+batch, and can be (and was) misled about which side of a discrepancy was true. The fastest single
+step up is unchanged and is not more automation of implementation; it is moving the evaluator
+outside the loop.
 
 ## 4. The road to a self-learning, self-improving factory
 
@@ -98,6 +126,13 @@ costs."
   deterministic HTTP server built from its public API, the way StrongDM built theirs.
 - Payoff: implementer and reviewer run concurrently; gates can run in parallel; no more
   "who else is writing to this table?"
+- **Partially done (2026-08-29).** Twelve subtasks ran in twelve git worktrees, registered in
+  `factory.yaml` and watched by the control plane, which is the *tree* half of disposability. The
+  *environment* half did not follow and cost real hours: `EXP-0016` records five distinct worktree
+  traps in one task (the editable install resolving the main checkout, a missing `.env`, npm not
+  installed, compose port collisions), and `EXP-0021` records the operator's exported shell
+  variable leaking into a gated subprocess. A worktree is not a disposable environment until the
+  compose project, database, blob root and shell are disposable with it.
 
 ### Step 2 — Turn the risk YAML into a holdout scenario suite
 Today `TASK-NNNN.risk.yaml` claims map to test node ids the implementer writes. Move one layer out:
@@ -128,8 +163,11 @@ This is the step that changes the harness from "remembers" to "improves."
 - **Falsifiable claims.** Each accepted edit records the prediction it makes ("the next task will
   not produce a crossed-order retry") and the next task's transcript is checked against it —
   `times_prevented` on `EXP-*` finally gets written by a machine.
-- Payoff: the seventeen imperatives in the learning checklist stop being prose a human must
-  remember.
+- Payoff: the imperatives in the learning checklist stop being prose a human must remember (there
+  are 26 of them as of 2026-08-29, six added by a single session — the growth rate is itself the
+  argument for mining them mechanically).
+- **Nothing here is built yet.** The stall detector is the nearest thing: one failure mode observed,
+  one detector written, in-session. That is the *shape* of weakness mining performed by hand once.
 
 ### Step 4 — Spec as control plane
 StrongDM's bottleneck moved "from implementation speed to spec quality." This repository's
@@ -140,6 +178,13 @@ equivalents are `docs/specs/phase2-contracts.md` (frozen, amended by dated secti
 - The launch prompt becomes derived from the plan + spec + ledger state, not hand-written per task.
 - Payoff: the human's work moves to the spec and the scenarios — the two things StrongDM says
   humans still do.
+- **Begun, from the wrong end (2026-08-29).** The control plane is the *observability* half of a
+  control plane: it reads the spec-and-ledger state and renders it, labelled by epistemic kind. It
+  does not yet close anything — no brief is generated from a §-numbered MUST, no MUST is
+  automatically flagged as unverified. The subtask sidecar is the missing link's other half: briefs
+  were written by hand this session, but they were written into a *schema*, which is what a
+  generator would target. The concrete next artefact: parse §14's MUST/NEVER lines and diff them
+  against `INV-NET-0001` plus the 27 risk claims — anything unmatched is unverified.
 
 ### Step 5 — Remove the human from the loop, keep the human in the ledger
 Only after 1–4 hold for several tasks:
@@ -301,14 +346,35 @@ that a negative result is still a result.
 | **Ceremony cost** | wall-clock in endgame (reconcile → gates) ÷ wall-clock in implementation | transcript timestamps |
 | **Gate re-stale cost** | full re-gates triggered by non-attestation commits | git log × attestation allowlist |
 | **Crossed-order rate** | implementer replies of the form "already done / crossed in flight" ÷ orders sent | transcripts |
-| **Environment-race incidents** | failures whose root cause was shared state (DB, clock, tree) | `EXP-0012`, `EXP-0013`, review notes |
+| **Environment-race incidents** | failures whose root cause was shared state (DB, clock, tree) | `EXP-0012`, `EXP-0013`, `EXP-0016`, `EXP-0021`, review notes |
+| **Subtask review rejection rate** | subtasks an independent reviewer rejected ÷ implementation subtasks | `TASK-NNNN.subtasks.yaml` + `harness(TASK-*): failed review` commits |
+| **Agent stall time** | wall-clock between an agent's last commit and orchestrator intervention | worktree HEAD timestamps vs ledger commits (the control plane computes this now) |
+
+**Measured in the TASK-0013/0014 session (2026-08-29), from the ledger:**
+
+| Measure | Value | Source |
+|---|---|---|
+| Tasks completed concurrently | 2 (TASK-0013, TASK-0014) | task records, merges `f27f7dc` / `44be292` |
+| Subtasks | 12 (6 each), 10 implementation + 2 orchestrator endgames | `TASK-00{13,14}.subtasks.yaml` |
+| Independent subtask reviews | one per implementation subtask, Opus, outside the implementer | subtask sidecars, `harness(TASK-*.N)` commits |
+| Defects caught **pre-merge** by those reviews | 5 recorded rejections — octal-literal DNS bypass (`6a9e73a`), chunked-body cap + uncovered `urllib.request` (`e1d1f72`), relay path traversal (`e1f6dd6`), five canonicaliser defects (`c59525c`), RSC render-prop 500 (`8364d53`) | rejection commits + `EXP-0015`/`0018`/`0019` |
+| Blocking risk claims proven | 21 (TASK-0013, at `891bd29`) + 27 (TASK-0014, at `98aa6fe`), zero unproven | `risk verify` records |
+| Commits | 213 (`db1a249..3b9e9a5`) | `git log --oneline db1a249..HEAD \| wc -l` |
+| Re-gate cost | **27 gate commits**, two full passes over 13 tasks, 16:08–19:00 local ≈ 5–6 min per gated task | `harness(gates)` commit timestamps |
+| Avoidable share of that cost | ~half — pass 2 existed only because `INV-QA-0002` was restamped *after* pass 1 gated everything | `743333c` vs the pass-1 timestamps |
+| Gate flake rate | **4 first-attempt failures across 27 gate runs (15%), all green on retry** — TASK-0004, 0008, 0012, 0014. Node ids are live-stack shared-state races (`test_blob_reconciler.py` ×2, `test_fixture_disposal_concurrency.py`), not product defects. Cited from **local evidence, not the ledger**: `.harness/evidence/regate-2026-08-30/gate-TASK-*.try1-FAILED.txt` (gitignored batch-driver logs); queued as `LIM-live-stack-test-races`. **The ledger itself records none of this** — no gate record or commit body in `db1a249..HEAD` mentions a retry, and the only re-run visible in git is TASK-0004's duplicate pass-1 gate. That gap is the finding: **absorbed retries must be written to the ledger, or the flake rate is unmeasurable from the artefact that is supposed to be the audit trail.** | `.harness/evidence/regate-2026-08-30/`, `harness(gates)` commits, `TASK-*.yaml` gate blocks |
+| New learned records | 7 `EXP` (0015–0021), 1 `INV` (`INV-NET-0001`), 1 `LIM` | `.harness/learned/`, `sanctioned-exceptions.yaml` |
 
 ### 10.2 The dataset this project has already produced
 
 - 8 substantive sessions (~60 MB JSONL; rendered to Markdown under `docs/transcripts/`), with
   every implementer report and every reviewer re-run in sequence.
-- A git ledger of 12 tasks with per-group review notes, 50 risk claims with proof node ids and
-  verify results, 10 gate records × 2 re-gates, 13 `EXP` and 15 `INV` records with provenance.
+- A git ledger of 14 tasks (13 with records) with per-group review notes, ~100 risk claims with
+  proof node ids and verify results, 13 gate records × multiple re-gates, 21 `EXP` and 19 `INV`
+  records with provenance — plus, from 2026-08-29, **12 subtask records** carrying an assigned
+  model, owned paths, proofs and review outcome, which is the first data in this project that
+  supports a *per-subtask* difficulty-vs-model analysis (Opus on the address policy, fetcher and
+  contracts amendment; Sonnet on the canonicaliser, React work and robots/sitemap layer).
 - ~70 automated security-review sessions (a natural experiment in a *second*, independent evaluator).
 - Two documented false-alarm classes on the reviewer's own method (PYTHONPATH, dirty tree) — useful
   as labelled noise.

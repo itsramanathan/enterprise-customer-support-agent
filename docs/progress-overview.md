@@ -1,6 +1,6 @@
 # Enterprise Customer Support Agent — progress overview
 
-*Written 2026-08-29 in plain language, for anyone who needs to explain or follow the project. The
+*Written 2026-08-29, last updated 2026-08-29 (evening), in plain language, for anyone who needs to explain or follow the project. The
 technical record is `docs/releases/phase2-slice1-release-notes.md`; the mechanical truth is
 `python3 -m tools.harness.check` on the `phase-2` branch.*
 
@@ -20,11 +20,14 @@ The dashboard exists, users can sign in, and a team can create an agent, set its
 publish a version safely. An agent can now be taught: people add text and Q&A sources, press
 **Train**, and a background worker turns that material into searchable knowledge without the web
 server having to stay alive for it. As of this week the agent can also **store uploaded files**
-safely, with per-workspace storage limits and automatic clean-up of half-finished uploads — and,
-as of today, **learn from those files**: they are virus-scanned and their text is extracted inside
-an isolated, resource-limited process before the agent is trained on it. What it cannot do yet is
-show an upload screen, learn from websites, or answer customer questions in a chat — those are
-the next four steps of Phase 2 and the later phases.
+safely, with per-workspace storage limits and automatic clean-up of half-finished uploads, and
+**learn from those files**: they are virus-scanned and their text is extracted inside an isolated,
+resource-limited process before the agent is trained on it. As of this evening there is also a
+**screen for all of it** — drag-and-drop upload, file rows with scan status, a preview that says
+plainly which version the agent is actually using, downloads and storage bars — and the **safe
+way to fetch a web address** is built and proven, though nothing calls it yet. What the agent
+still cannot do is learn from websites end to end, or answer customer questions in a chat — those
+are the last two steps of Phase 2 and the later phases.
 
 ## Done so far
 
@@ -42,7 +45,7 @@ the next four steps of Phase 2 and the later phases.
   **publish** a version. Published versions are frozen — they can never be edited in place.
 - Every change that matters writes an audit record in the same database transaction.
 
-### Phase 2 so far — teaching the agent (in progress: 3 of 7 remaining steps done)
+### Phase 2 so far — teaching the agent (in progress: 5 of 7 remaining steps done)
 
 **Knowledge sources and training (shipped).** Builders add text or Q&A sources to an agent. Each
 edit creates a new, immutable version. Personal data is scrubbed *before* anything is stored.
@@ -107,31 +110,68 @@ API mid-training in a browser test and watching the job still finish.
   tests that faked "old" rows were being cleaned up by the live reconciler (now tests pass a
   clock instead of faking timestamps).
 
-**Numbers at the last checkpoint (2026-08-29, TASK-0012 complete):** 1,413 automated backend
-tests (run with the worker, scheduler and reconciler live, plus a real ClamAV scan of the EICAR
-test file), 99 frontend unit tests, 45 browser end-to-end tests (plus 6 run headed), 11 of 11
-tracked tasks gated, 0 blocking findings in the project's own mechanical checker.
+**File journey in the UI (shipped this evening, TASK-0013).** The upload screen the last two
+steps deferred. An editor drags a file in (or picks one, or uses only the keyboard) as a new
+source or a new version of an existing one; each file shows as a row with its name, size, type
+and scan badge. The version indicator distinguishes **"latest"** from **"what the agent is using
+now"**, and either can be previewed without confusing the two — the single most common way to
+misread a knowledge base. Files download through the app, an agent-level storage bar shows what is
+stored, and admins get a workspace **Settings › Storage** card. Errors are the translated
+messages, never raw text. Proven in a real browser at both desktop (1280) and phone (390) widths.
+
+**Safe web fetching (shipped this evening, TASK-0014).** Before the agent can learn from websites,
+it has to be able to fetch a web address that a *customer* typed without being tricked into
+calling into our own network. That is now one component, and only one: it looks the address up,
+refuses if any answer points anywhere private (loopback, internal ranges, cloud metadata, and the
+decimal, octal and hexadecimal spellings people use to disguise them), and then connects to the
+exact address it approved — while still verifying the site's certificate against the original
+name. There is deliberately no separate "is this address safe?" function a caller could ask and
+then ignore, which is what closes the classic rebinding hole. Proxy settings in the environment
+cannot redirect it, redirects are re-checked in full at every hop and capped at five, robots.txt
+is always obeyed, and sitemaps are depth- and size-limited. An automatic check over the whole
+codebase now enforces that **no other module may open an outbound connection**. Nothing calls this
+yet; TASK-0015 is what will.
+
+**Numbers at the last checkpoint (2026-08-29 evening, TASK-0013 and TASK-0014 complete):** 1,854
+automated backend tests (run with the worker, scheduler and reconciler live), 167 frontend unit
+tests across 15 files, 58 browser end-to-end tests all run headed against the live stack, 13 of 13
+tracked tasks gated (three gates each), 21 and 27 blocking safety claims individually proven for
+the two new steps, 0 blocking findings in the project's own mechanical checker.
+
+**A control room for the work itself.** New this session: `tools/controlplane`, a read-only
+dashboard over the project's own ledger and git history (`python3 -m tools.controlplane --root .`).
+It never writes anything. Its discipline is that every number it shows is labelled as one of three
+things — what a record *claims*, what can be *observed* right now from git, or what the checker
+actually *verified* and at which commit — and anything it cannot establish is shown as
+"unavailable" with a reason rather than guessed. It also notices when a piece of work has gone
+quiet with an unsaved result, which is how a four-hour silent stall was caught this session.
 
 ## Pending
 
-### Rest of Phase 2 (four steps, in order)
+### Rest of Phase 2 (two steps, in order)
 
 | Step | What it delivers | Why it matters |
 |---|---|---|
-| **TASK-0013 File journey in the UI** *(next)* | Drag-and-drop upload, file rows with scan status, download, storage bars, and a preview that clearly labels "latest" vs "what the agent is using now". | Makes file knowledge usable by non-technical builders — today the upload and its scan status are reachable only through the API. |
-| TASK-0014 URL security kernel | The safe way to fetch web pages: pinned connections, redirect rules, robots.txt limits, no way to reach internal networks. | Prerequisite for learning from websites without creating a security hole. |
-| TASK-0015 Web page snapshots and sync | Crawl a site into page versions, re-sync manually or nightly, only re-process what changed. | Keeps website knowledge current at low cost. |
-| TASK-0016 Corpus management UI | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures. | Day-to-day management of a large knowledge base. |
+| **TASK-0015 Web page snapshots and sync** *(next)* | Crawl a site into page versions, re-sync manually or nightly, only re-process what changed. | Keeps website knowledge current at low cost. |
+| TASK-0016 Corpus management UI | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures; storing and validating the crawl settings whose shape TASK-0014 already fixed. | Day-to-day management of a large knowledge base. |
 
-Phase 2 is finished when all four are complete, verified and gated. Before TASK-0013 starts, a
-short harness-maintenance batch is owed: registering the handful of one-off test flakes seen
-during the last two re-gates as known limitations, and the remaining "analysis before change"
-harness steps.
+Phase 2 is finished when both are complete, verified and gated. TASK-0015 also carries the
+long-open decision about which embedding provider to use in production (resolved in principle as
+"OpenAI-compatible", still to be built), which Phase 3 cannot start without. The remaining
+"analysis before change" harness steps are still owed as a separate batch.
+
+### Recently completed Phase 2 steps
+
+| Step | Status |
+|---|---|
+| TASK-0012 Secure file processing | done 2026-08-29 |
+| TASK-0013 File journey in the UI | done 2026-08-29 |
+| TASK-0014 URL security kernel | done 2026-08-29 |
 
 ### Later phases (not started)
 - **Phase 3 — Playground and conversation runtime.** Actually answer questions in the browser
-  with citations, streaming and memory. One open decision (which embedding provider to use in
-  production) must be made before this phase.
+  with citations, streaming and memory. Its entry blocker — which embedding provider to use in
+  production — is now settled in principle and built as part of TASK-0015.
 - **Phase 4 — Website channel.** Embed the agent on a customer website.
 - **Phase 5 — Activity and feedback loop.** See real conversations and correct weak answers.
 - **Phase 6 — Actions and human handoff.** Resolve requests, with approvals and escalation.
@@ -147,7 +187,12 @@ harness steps.
 - Rules the code must never break (for example: raw file bytes never enter the database; only a
   worker holding a lease may write a job's result) are written as automatic checks over the whole
   codebase, not just spot tests.
-- Known gaps are registered openly with a review date rather than hidden.
+- Known gaps are registered openly with a review date rather than hidden. Three such gaps were
+  added this session, all from the safe-fetching review: small conservative imprecisions that
+  refuse *more* than strictly necessary rather than less, each with a September review date.
+- One caveat worth stating plainly: **all of this is verified on one machine.** The work sits on a
+  local branch that has not been pushed, and the project's continuous-integration system has never
+  run on it. Every number above comes from local runs recorded in the ledger.
 
 ## Where to look
 - Release notes (technical, cumulative): `docs/releases/phase2-slice1-release-notes.md`

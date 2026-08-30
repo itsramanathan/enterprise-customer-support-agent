@@ -180,6 +180,71 @@ a hand-edited ledger YAML without the round-trip normaliser, which the next impl
 as a "pre-existing" failure. `EXP-0014`, `INV-KNOW-0006/0007/0008`. Three invariants, one
 experience, 82 commits, all eleven tasks re-gated, `check` 0 blocking at `db1a249`.
 
+### Act 8 — Two tasks at once, and a control room (08-29, session `011ysyjm`, TASK-0013 + TASK-0014)
+
+The first act with **two product tasks running concurrently**, and the first with a machine that
+watches the factory rather than the product.
+
+It opened with the control plane (`8d0773f` → `b5b0e47`): `tools/controlplane/`, a **read-only**
+observer over `.harness/` and git that is forbidden — by a grep test, not a convention — from
+calling `check.run_all(write=True)`. Its whole discipline is one table: every state it shows is a
+`claim` (what a record says), an `observed` (what git can be asked right now), or a `verified`
+(what the checker reported, at a named HEAD and time), and anything else renders `unavailable`
+with a reason. Writing it was itself an audit: the reconnaissance pass recorded **22 discrepancies
+between the docs and the implementation** before a line of it was written. That is the point worth
+keeping — a dashboard that refuses to invent a number is a *test of the ledger*, and it failed the
+ledger 22 times on its first read.
+
+Then TASK-0013 (the file journey UI, contracts §17) and TASK-0014 (the URL security kernel, §14 +
+ADR 0040) were each cut into **six subtasks**, each with a written brief in `.harness/briefs/`,
+each in **its own git worktree**, each recorded in a new `TASK-NNNN.subtasks.yaml` sidecar carrying
+owned paths, proofs, status and a plain-language summary. Model by difficulty, not by task: Opus
+for the address policy, the fetcher and the contracts amendment; Sonnet for the canonicaliser, the
+React work and the robots/sitemap layer. Every subtask was reviewed by an **independent Opus
+reviewer** before acceptance — twelve subtasks, ten of them implementation, and the reviews are
+where the act earned its keep:
+
+- **`6a9e73a`** — the address policy classified hosts by *shape*: `010.0.0.1` matched the
+  dotted-quad regex, `ipaddress` rejected it as non-canonical, and the `ValueError` branch returned
+  `None`, which the caller read as "therefore a hostname" and sent to DNS. An octal spelling of a
+  private address walked straight past the policy. The fix made literal recognition **total** before
+  any name resolution (`EXP-0018`) — recognise, *then* refuse.
+- **`e1d1f72`** — the fetcher capped the body by measuring what it had already accumulated. Under
+  `Transfer-Encoding: chunked` the chunk-size line is attacker-declared, so a whole declared chunk
+  was read into memory *before* the cap was consulted. Bound the read, never the result: a
+  remote-declared length may only ever shrink a read (`EXP-0019`). The same round found
+  `urllib.request` uncovered by the egress detector.
+- **`e1f6dd6`** — the frontend download relay took path segments unvalidated; and the upload relay
+  buffered the whole body. Fixed as strict UUID validation plus a streamed `duplex: 'half'` relay.
+- **`c59525c`** — five canonicaliser defects at once: Unicode digits accepted as port digits, no
+  post-IDNA charset check, a non-RFC dot-segment trailing slash, raw-character percent-encoding,
+  and a tracking-parameter list asserted by containment rather than equality.
+- **`8364d53`** — a server component passed `fileActionsSlot={(ctx) => …}`, a *function*, across
+  the RSC boundary into a `"use client"` component. Vitest, `tsc --noEmit` and eslint were all
+  green; Next.js returned 500 for the entire page. Only the headed subtask found it, and only
+  because it ran (`EXP-0015`). No amount of unit testing sees this class.
+
+Two lessons landed that are about the harness rather than the code. `EXP-0020`: a structural AST
+invariant needs its **behavioural sibling planned in the same breath** — the single-egress detector
+proved a rule about imports while calling no product code, so the pairing test caught it and a real
+`urllib.parse` round-trip was added (`1d10074`). `EXP-0021`: `gate.py` builds subprocess
+environments as `{**os.environ, ...}`, so a variable the operator exported while debugging leaked
+into the gated run and turned a config-drift test red — **gates must run from a clean shell**.
+
+The act's worst hour was not a defect. `endgame-0014` **stalled for roughly four hours** holding an
+uncommitted gate record; silence had been read as progress. The response was mechanical rather than
+resolute: the control plane gained a stall detector and an uncommitted-record signal (`b5b0e47`),
+and the operating rule became *poll the worktrees on a timer*. It is the same lesson as "treat every
+done as a hypothesis", one level up — an agent that reports nothing is not thereby making progress.
+
+The re-gate that followed taught its own sequencing lesson. Every task's gates had gone stale, so
+all thirteen were re-gated — and then `INV-QA-0002` was restamped, which re-staled all thirteen
+again, so the whole batch ran a **second** time: **27 gate commits, 16:08–19:00**, about half of
+them avoidable. Restamp invariants *first*, then gate. (The invariant's earlier `broken` status was
+never a suite defect: the running frontend image was 27 hours old and predated the merges under
+test. Rebuild the stack before believing a browser proof.) Merged at `f27f7dc` and `44be292`;
+`EXP-0015..0021`, `INV-NET-0001`, `LIM-url-kernel-reviewer-advisories`; 213 commits.
+
 ---
 
 ## 3. The setup — what the harness is and why it matters
@@ -580,15 +645,17 @@ the thinking process the rest of the document narrates.
 | Measure | Value (2026-08-29) |
 |---|---|
 | Calendar span | 15 days (blueprint 08-15; harness era 08-22 → 08-29) |
-| Commits on `phase-2` | ~760 — 343 `harness`, 109 `test`, 79 `fix`, 68 `docs`, 67 `feat` |
+| Commits on `phase-2` | 1,039 total; **+213 in the TASK-0013/0014 session** (`db1a249..3b9e9a5`) |
 | Product source (Python) | ~13,000 lines · frontend ~4,400 · e2e ~2,800 |
 | Tests + harness + invariants | ~37,000 lines of tests · ~27,000 lines of harness tools/invariant tests |
-| Migrations / ADRs | 11 / 41 |
-| Automated checks at last checkpoint | 1,413 pytest (live DB + live ClamAV) · 99 vitest · 45 Playwright (+6 headed) · mypy 270 files · `check` 0 blocking |
-| Tasks | 11 gated at HEAD; TASK-0004/0006–0012 `complete` |
-| Learned store | 14 EXP · 18 INV · 3 skills · ~9 sanctioned limitations (+5 owed from the TASK-0011/0012 re-gates) |
-| Implementer dispatches | Phase 0: 3 parallel · harness fixes: ~15 sequential · TASK-0004: 6 · defect batch: 4 · TASK-0010: 10 · TASK-0011: 7 · TASK-0012: 7 groups + 5 review follow-ups + 1 bookkeeping |
+| Migrations / ADRs | 11 / 41 (TASK-0013 and TASK-0014 both shipped **no migration**) |
+| Automated checks at last checkpoint | 1,855 pytest (live DB) · 167 vitest / 15 files · 58 Playwright, all headed · mypy over `src tools/harness tools/controlplane tests` · `check` 0 blocking, 10 warnings at `3b9e9a5` (stack up) |
+| Tasks | 13 gated at HEAD (TASK-0003 has no record); TASK-0004/0006–0014 `complete` |
+| Learned store | 21 EXP · 19 INV · 3 skills · 8 sanctioned limitations (+ the TASK-0011/0012 flakes still owed) |
+| Implementer dispatches | Phase 0: 3 parallel · harness fixes: ~15 sequential · TASK-0004: 6 · defect batch: 4 · TASK-0010: 10 · TASK-0011: 7 · TASK-0012: 7 groups + 5 review follow-ups + 1 bookkeeping · TASK-0013/0014: **6 subtasks each, in parallel worktrees, each independently reviewed** |
 | Defects found by re-running vs by reading reports | Every serious one by re-running; none by reading |
+| Subtask reviews that rejected before merge (TASK-0013/0014) | 5 recorded rejections across 10 implementation subtasks — octal DNS bypass, chunked-body cap, relay traversal, five canonicaliser defects, RSC render-prop 500 |
+| Re-gate cost (this session) | 27 gate commits over two full passes of 13 tasks, 16:08–19:00 local — ~5–6 min per gated task; the second pass was caused by restamping an invariant *after* gating |
 | Security-review hook | ~70 runs, 2–3 min each; 1 real finding in 6 sampled; 2 of 6 produced no verdict |
 
 ## 9. Recommendations to improve quality
@@ -658,6 +725,12 @@ the thinking process the rest of the document narrates.
 18. Probe every platform assumption before it reaches a brief; a fail-closed design on an unprobed assumption fails everywhere.
 19. Nothing that interprets untrusted bytes runs outside the sandbox — a "pre-check" with a parser library is the attack surface.
 20. Normalise a ledger file after every hand edit and run its preservation test; the next agent will otherwise report your drift as "pre-existing".
+21. Recognise, then refuse — never let "not in canonical form" mean "therefore something else"; make the recogniser total before any fallback.
+22. Bound the read, not the result; a length the remote side declares may only ever shrink a read.
+23. Plan a structural/AST invariant's behavioural sibling in the same breath, and write them in the same commit.
+24. Poll your agents on a timer — silence is not progress; an uncommitted result is the signal to look.
+25. Restamp invariants before gating a batch, not after; otherwise the restamp re-stales everything you just gated.
+26. Run gates from a clean shell, and rebuild the stack before believing a browser proof.
 
 ## 12. Glossary
 

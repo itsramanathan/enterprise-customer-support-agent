@@ -1,0 +1,102 @@
+# Phase 2 close-out plan — TASK-0015 and TASK-0016
+
+Written 2026-08-30 at `phase-2` HEAD 3b9e9a5 (`check` = 0 blocking / 10 warnings).
+Execution model: `docs/phase2-remaining-plan.md` §7–§8 (scope), `.harness/checkpoints.md`
+checkpoint 003 (state), `docs/controlplane/subtasks.md` (subtask sidecars), this file (order).
+
+## 0. Trigger
+
+In the next session say:
+
+> Resume Phase 2: execute docs/phase2-close-plan.md from step 1. Start TASK-0015.
+
+That is enough: memory holds the execution model (worktree per task, subtask sidecars,
+Opus builds complex / Sonnet builds routine / Opus reviews every slice, Fable orchestrates),
+the traps, and the re-gate recipe.
+
+## 1. Pre-gate window (first commit of the session, BEFORE any gate runs)
+
+One batch of non-attestation ledger/doc writes, because every such commit after a gate
+re-stales all gates:
+1. `.harness/sanctioned-exceptions.yaml`: limitation `LIM-live-stack-test-races` — 4 infra
+   flakes / 27 gate runs in the 2026-08-30 batch (Postgres SSL-upgrade refusal; blob
+   reconciler row race; fixture-disposal concurrency; one Playwright 30 s timeout); root
+   cause: backend infra tests share the compose database with the live `reconciler`/`worker`
+   containers. Logs: `.harness/evidence/regate-2026-08-30/` (gitignored). `review_by`
+   2026-09-30. Candidate fix (TASK-0015 subtask .7 below).
+2. `.harness/kickoff.yaml`: "a batch re-gate follows" → "re-gated at 3b9e9a5"; `active_tasks`
+   → TASK-0015; `last_verified_commit: 3b9e9a5`.
+3. Any `check --write` restamp (only if invariant proofs changed); INV restamps.
+4. Create the TASK-0015 worktree and records (they are attestation-only, order-free).
+
+## 2. TASK-0015 — URL snapshot model and synchronisation
+
+Contract amendment **§15** (next free number; §14 = kernel, §17 = preview), migration
+`0011_knowledge_pages`, ADR 0042 (snapshot/differential-reuse posture; 0040 = kernel, 0041 =
+file processing). Worktree `../wt/TASK-0015`, branch `task/0015-url-sync`, shifted compose ports
+(3400/8400/55832/6779/3710, project `task-0015`), `.env` copied, `PYTHONPATH=src`, npm install
+in `frontend/` and `e2e/`.
+
+Subtasks (sidecar `TASK-0015.subtasks.yaml`; briefs `.harness/briefs/TASK-0015.N.md`, written
+by an Opus brief-writer from plan §7 + contracts, installed by Sonnet; disjoint `owned_paths`):
+
+| id | title | model | depends |
+|---|---|---|---|
+| .1 | Contracts §15 + ADR 0042 + `TASK-0015.risk.yaml` (surface `url-sync`, production_impacting) + analysis (feature/full) | opus | — |
+| .2 | Migration `0011_knowledge_pages`: `knowledge_pages`, `knowledge_page_versions` (immutable, trigger like 0006/0009), `knowledge_source_version_pages` membership, `knowledge_chunks.page_version_id` nullable, `knowledge_pages.tombstoned_at`; repository Protocol methods; migration drift/parity tests | opus | .1 |
+| .3 | Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher (0014) → parse (existing sandbox, HTML → text) → sanitize → per-page version with `content_sha256`; **differential reuse** (equal sha → membership row referencing the existing page version, chunks by reference); per-page failures don't fail the snapshot; retries 3× backoff; `KNOWLEDGE_CRAWL_CONCURRENCY`/`PER_HOST` (4/1); wall-clock cap; activation via existing CAS | opus | .2 |
+| .4 | Sync semantics: job kinds `source_sync`, `agent_sync` (`POST /knowledge/sync`, admin), `sync_due` enqueue for `next_sync_at ≤ now` + `schedule_enabled`; backoff 1h→4h→24h on failure, `last_sync_error` translated; files never re-synced; supersession/409 rules from 0010 | opus | .2 |
+| .5 | Retrieval join: chunks → page versions → membership of the **active snapshot**; provenance `page: {canonical_url, page_version_id, fetched_at}` in retrieval preview; tombstone = membership absence | sonnet | .2 |
+| .6 | **DEC-04**: `openai_compatible` `EmbeddingProvider` adapter — base URL + model id + key from env via `api/config.py`, no literals; `deterministic` stays default; "unset in production → refuse" now; offline tests with an injected HTTP transport through `SafeHttpFetcher`? — no: embeddings are an outbound call too, so route through the single-egress connector or record an explicit, reviewed egress exemption in §14.11 (owner decision needed at brief time — default: exemption, narrowly pinned, like clamd) | opus | .1 |
+| .7 | Test isolation fix for `LIM-live-stack-test-races`: backend infra tests get their own database (`E2E_DATABASE_URL`-style resolver already exists) or the compose test profile stops `reconciler`/`worker` during gates — class fix, RED with the recorded flake shapes | opus | — |
+| .8 | Headed browser proof: existing e2e suite + a sync smoke via API + the retrieval-preview provenance visible in the existing preview UI (no new pages until 0016) | sonnet | .3–.5 |
+| .9 | Endgame (orchestrator): retrieve, risk verify, gates, independent agentic review, reconcile, complete, EXP records, merge, **single re-gate pass** | fable | all |
+
+Parallelism: .1 → (.2, .6, .7) → (.3, .4, .5) → .8 → .9. Every subtask: RED→GREEN separate
+commits, sidecar `running/done/blocked` + `summary_plain` + `blocking_reason_plain`, independent
+Opus review before acceptance (adversarial cases outside the builder's), fixes RED-first.
+
+Gates to expect: `developer_loop` (pytest incl. new migration/parity tests, mypy, frontend
+lint/typecheck/vitest), `agentic_loop` (review.py, reviewer ≠ agent), `browser_qa` headed
+(never skipped — backend task still runs the full suite; TASK-0010/0014 precedent).
+
+## 3. TASK-0016 — corpus management interface
+
+Contract amendment **§16**, no migration expected (re-enable is a state flip on existing
+columns; verify). Worktree `../wt/TASK-0016`, branch `task/0016-url-ui`, ports 3500/8500/55932.
+
+| id | title | model | depends |
+|---|---|---|---|
+| .1 | Contracts §16 + risk (surface `corpus-management-ui`) + analysis | opus | — |
+| .2 | API: `POST /sources` with `source_type: url` + `crawl_config` validation (seed 1..20, sitemap 0..5, allowed_domains default = seed hosts, path_rules deny-wins, max_pages/depth bounds, allowed_ports, schedule); `PUT` records `crawl_config_update` audit, no version; `Source.url {crawl_config, sync_state}`; `GET /sources?q=&source_type=&status=` | opus | .1 |
+| .3 | API: `POST /sources/{sid}/enable` (audit, no active version), `POST /knowledge/sources:bulk` (ids 1..100 dedup, train/disable/enable, per-id results in request order, non-member 404 twin, out-of-agent ids `not_found`) — route-count pins move with the routes | opus | .1 |
+| .4 | Frontend: URL source create/edit form (crawl_config fields, validation messages translated), sync-state block, per-page failures list, latest-vs-active preview drawer reuse (§17), provenance `page:` in preview | sonnet | .2 |
+| .5 | Frontend: search/filter (`q`, type, status), bulk selection on current page, typed-count confirmation for bulk disable, re-enable with "must train again" notice | sonnet | .3 |
+| .6 | Poisoned-content claim (plan §8.3): tests that chunk/preview text renders as text nodes only (vitest + Playwright), no active markup/link execution | sonnet | .4 |
+| .7 | Headed proofs 1280/390 + a11y for the whole URL journey; closes route-coverage invariant for any new page | sonnet | .4–.6 |
+| .8 | Endgame + re-gate | fable | all |
+
+Parallelism: .1 → (.2, .3) → (.4, .5, .6) → .7 → .8.
+
+## 4. Phase 2 launch (plan §12)
+
+After 0016 completes and `check` = 0 blocking: release notes rev 8, progress overview,
+how-built Act, checkpoint 004; owner decides push + PR `phase-2 → dev` (first CI run for the
+branch — `pull_request` triggers are unfiltered). Then Phase 3 entry (DEC-04 now resolved).
+
+## 5. Standing rules (do not relearn)
+
+- Model tiering by difficulty; Fable never types routine code; every slice independently
+  reviewed; reviewer ≠ implementer; adversarial cases beyond the builder's.
+- Worktrees: `PYTHONPATH=src`, copy `.env`, `npm install` twice, shifted ports + distinct compose
+  project, `docker compose --profile clamd down`, screenshots outside the repo
+  (`E2E_SCREENSHOT_DIR`), gates from a clean shell (gate.py spreads `os.environ`).
+- Ledger YAML: quote flow-list paths with `[`/`(`; normalize via `write_yaml_atomic`; never
+  `check --write` in a worktree; never hand-write `agent:` blank.
+- Non-attestation writes (invariant stamps, evals README, kickoff, docs outside the allowlist,
+  factory.yaml) land BEFORE the first gate of a batch; after that only `TASK-DDDD.yaml`/`EXP-*`.
+- Silent agent ≠ progress: poll its worktree after ~30 min; the panel's stall strip is the
+  mechanical signal. Never let a gate write sit uncommitted.
+- Control panel: `python3 -m tools.controlplane --root . --no-verify --stall-minutes 30` →
+  http://127.0.0.1:8765; register each task worktree in `.harness/factory.yaml` `worktrees:`
+  (that file is non-attestation — do it in the pre-gate window).
