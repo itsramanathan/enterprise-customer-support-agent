@@ -870,7 +870,7 @@ class FakeKnowledgeRepository:
         # write_audit_event call, so a route test that counts audit rows
         # offline counts the same number live.
         self._audit(
-            action="knowledge.sync_requested",
+            action="knowledge_source.sync_requested",
             resource_type="agent",
             resource_id=agent_id,
             actor_user_id=requested_by,

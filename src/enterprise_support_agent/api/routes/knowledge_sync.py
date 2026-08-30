@@ -9,7 +9,7 @@ differs. `routes/knowledge.py` is the knowledge slice's own surface and is
 edited by a different concurrent workstream, so this handler lives here to
 keep the two from opening one file. Nothing about the routing depends on
 the split: the router below carries the same prefix `routes/knowledge.py`'s
-does, and is mounted from `routes/v1.py`.
+does, and is mounted on the app from `api/main.py` right beside it.
 
 **`agent_sync` is the name of a REQUEST, not of a job** (§15.6, decided
 2026-08-30). This route fans out directly to one `source_sync` row per
@@ -56,15 +56,18 @@ from pydantic import BaseModel
 from enterprise_support_agent.api.config import Settings, get_request_settings
 from enterprise_support_agent.api.repository import MembershipRow, WorkspaceAgentRepository
 from enterprise_support_agent.api.request_context import get_request_id
+from enterprise_support_agent.api.routes.v1 import _require_agent
 from enterprise_support_agent.api.tenancy import get_repository_for_tenancy as get_repository
 from enterprise_support_agent.api.tenancy import require_membership
 
-# NOT `/api/v1/...`: this router is mounted INTO `routes/v1.py`'s router,
-# which already carries `prefix="/api/v1"`, so repeating it here would
-# register `/api/v1/api/v1/...` — a path that satisfies every route-count
-# assertion while 404ing every real request. `routes/knowledge.py` spells
-# the full prefix because it is mounted on the app directly.
-router = APIRouter(prefix="/workspaces/{workspace_id}/agents/{agent_id}/knowledge")
+# The FULL prefix, spelled exactly as `routes/knowledge.py` spells it,
+# because this router is mounted on the app in `api/main.py` rather than
+# into another router. The earlier arrangement — mounted into
+# `routes/v1.py`'s router, prefix left as the tail — served requests
+# correctly but left `/api/v1` off the APIRoute objects the invariant
+# suite enumerates, so the repo's route inventory reported a path no
+# client ever calls. Same prefix, one mount point, no discrepancy.
+router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/agents/{agent_id}/knowledge")
 
 
 class SyncAgentBody(BaseModel):
@@ -101,14 +104,6 @@ async def sync_agent_sources(
     literals here, the same discipline `enqueue_due_source_syncs`'
     signature enforces on the scheduler.
     """
-    # Imported inside the handler, not at module scope: `routes/v1.py`
-    # mounts this router at the bottom of its own module, so a top-level
-    # import here would close a `v1 -> knowledge_sync -> v1` cycle that
-    # both mypy and (on a different import order) the interpreter refuse.
-    # Reused rather than re-implemented so this route's 404 stays
-    # byte-identical to every other agent-scoped route's.
-    from enterprise_support_agent.api.routes.v1 import _require_agent
-
     await _require_agent(repository, workspace_id, agent_id)
     result = await repository.enqueue_agent_syncs(
         workspace_id,
@@ -117,7 +112,7 @@ async def sync_agent_sources(
         queue=settings.knowledge_job_queue,
         requested_by=membership.user_id,
         # TASK-0015.2: the repository writes this route's single
-        # knowledge.sync_requested audit row inside the same transaction
+        # knowledge_source.sync_requested audit row inside the same transaction
         # as the fan-out, so it needs this request's id — the same
         # get_request_id() every other mutating knowledge route passes.
         request_id=get_request_id(),

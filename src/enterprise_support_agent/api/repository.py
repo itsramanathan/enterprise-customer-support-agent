@@ -1309,7 +1309,7 @@ class WorkspaceAgentRepository(Protocol):
         `409` under §11's supersession rule, which this method does not
         touch.
 
-        Writes exactly ONE `knowledge.sync_requested` audit event, in the
+        Writes exactly ONE `knowledge_source.sync_requested` audit event, in the
         SAME transaction as the fan-out (the repo-wide "audit row and
         mutation succeed or fail as one unit" rule). It targets the
         AGENT, not any one source: the admin asked to sync an agent, and
@@ -3859,7 +3859,7 @@ class AsyncpgWorkspaceAgentRepository:
                     connection,
                     workspace_id=workspace_id,
                     actor_user_id=requested_by,
-                    action="knowledge.sync_requested",
+                    action="knowledge_source.sync_requested",
                     resource_type="agent",
                     resource_id=agent_id,
                     request_id=request_id,
