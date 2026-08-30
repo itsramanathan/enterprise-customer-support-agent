@@ -345,6 +345,14 @@ def test_downgrade_restores_the_0010_schema_exactly(infra_settings: Settings) ->
             await connection.execute(f'CREATE DATABASE "{scratch}"')
         finally:
             await connection.close()
+        # Same one line `docker/postgres/init.sql` runs against a fresh
+        # compose volume — migration 0001 refuses to run without it, and a
+        # `CREATE DATABASE`d scratch database inherits no extensions.
+        connection = await asyncpg.connect(_scratch_dsn(base_dsn, scratch))
+        try:
+            await connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        finally:
+            await connection.close()
 
     async def _drop() -> None:
         connection = await asyncpg.connect(base_dsn)

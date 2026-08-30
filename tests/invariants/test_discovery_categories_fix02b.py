@@ -229,4 +229,9 @@ def test_persistent_entities_finds_all_real_tables() -> None:
         "workspace_storage",
         "ingestion_jobs",
         "knowledge_chunks",
+        # TASK-0015, migration 0011 (contracts §15.1): the URL snapshot
+        # model's three tables — identity, immutable content, membership.
+        "knowledge_pages",
+        "knowledge_page_versions",
+        "knowledge_source_version_pages",
     }

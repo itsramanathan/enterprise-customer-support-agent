@@ -111,24 +111,24 @@ def test_enqueue_due_enqueues_only_the_due_source_with_system_actor(
         conn = await asyncpg.connect(infra_settings.database_url)
         try:
             await conn.execute(
-                "UPDATE knowledge_sources SET schedule_enabled = true, next_sync_at = $1 WHERE id = $2",
+                "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
                 now - timedelta(hours=1), due.id,
             )
             await conn.execute(
-                "UPDATE knowledge_sources SET schedule_enabled = true, next_sync_at = $1 WHERE id = $2",
+                "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
                 now + timedelta(hours=1), not_due.id,
             )
             await conn.execute(
-                "UPDATE knowledge_sources SET schedule_enabled = true, next_sync_at = $1, disabled_at = now() "
+                "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1, disabled_at = now() "
                 "WHERE id = $2",
                 now - timedelta(hours=1), disabled.id,
             )
             await conn.execute(
-                "UPDATE knowledge_sources SET schedule_enabled = false, next_sync_at = $1 WHERE id = $2",
+                "UPDATE knowledge_sources SET schedule_enabled = false, source_type = 'url', next_sync_at = $1 WHERE id = $2",
                 now - timedelta(hours=1), schedule_off.id,
             )
             await conn.execute(
-                "UPDATE knowledge_sources SET schedule_enabled = true, next_sync_at = $1 WHERE id = $2",
+                "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
                 now - timedelta(hours=1), has_open_job.id,
             )
         finally:

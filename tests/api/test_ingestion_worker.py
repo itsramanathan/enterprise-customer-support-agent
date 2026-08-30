@@ -394,7 +394,10 @@ def test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_syste
             due_conn = await asyncpg.connect(infra_settings.database_url)
             try:
                 await due_conn.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = true, "
+                    # TASK-0015 (§15.7): the due set is now url-only —
+                    # "Files are never re-synced" — so a source this test
+                    # wants enqueued has to actually be a url source.
+                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', "
                     "next_sync_at = now() - interval '1 hour' WHERE id = $1",
                     source.id,
                 )

@@ -18,11 +18,12 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 
 from enterprise_support_agent.api.repository import (
     AgentRow,
+    AgentSyncEnqueueResult,
     BlobNotAvailableError,
     ClaimedJob,
     FileSourceSummary,
@@ -31,10 +32,13 @@ from enterprise_support_agent.api.repository import (
     JobSummary,
     KnowledgeSourceRow,
     MembershipRow,
+    PageRow,
+    PageVersionRow,
     RetrievedChunkRow,
     SourceAlreadyDisabledError,
     SourceDisabledError,
     SourceNotFoundError,
+    SourceSyncStateRow,
     SourceVersionRow,
     StorageQuotaExceededError,
     VersionSummary,
@@ -58,6 +62,10 @@ class _Chunk:
     ordinal: int
     text: str
     embedding: list[float]
+    # TASK-0015 (§15.1): NULL for text/qa/file chunks, exactly as the
+    # column is. Defaulted so every pre-existing construction site in this
+    # fake keeps working unchanged.
+    page_version_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -73,6 +81,15 @@ class _SourceState:
     updated_at: datetime = field(default_factory=_now)
     versions: list[SourceVersionRow] = field(default_factory=list)
     jobs: list[IngestionJobRow] = field(default_factory=list)
+    # TASK-0015 (§15.1/§15.9): the sync-state columns migration 0011 adds
+    # to knowledge_sources, plus 0008's two. Same defaults as the real
+    # columns — `consecutive_sync_failures` starts at 0 rather than None
+    # so the backoff arithmetic needs no null guard here either.
+    schedule_enabled: bool = False
+    schedule_hours: int = 24
+    next_sync_at: datetime | None = None
+    last_sync_error: str | None = None
+    consecutive_sync_failures: int = 0
 
 
 class FakeKnowledgeRepository:
@@ -86,6 +103,14 @@ class FakeKnowledgeRepository:
         self._blobs: dict[uuid.UUID, BlobRow] = {}
         self._workspace_storage: dict[uuid.UUID, dict[str, int]] = {}
         self._reconcile_jobs: dict[uuid.UUID, IngestionJobRow] = {}
+        # TASK-0015: the URL snapshot model (§15.1). Three stores for the
+        # three lifetimes — identity, content, membership — kept apart
+        # here exactly as migration 0011 keeps them apart in the schema, so
+        # a test that relies on a page version outliving the snapshot that
+        # created it (§15.2) behaves the same offline as it does live.
+        self._pages: dict[uuid.UUID, PageRow] = {}
+        self._page_versions: dict[uuid.UUID, PageVersionRow] = {}
+        self._members: set[tuple[uuid.UUID, uuid.UUID]] = set()
         # TASK-0010 group (c): call log the worker-mode route tests assert
         # against — a worker-mode `POST .../train` must construct/run no
         # stage code, so `claim_job`/`stage_chunks`/`activate_version`
@@ -661,15 +686,216 @@ class FakeKnowledgeRepository:
             for chunk in self._chunks:
                 if chunk.source_version_id != state.active_version_id:
                     continue
+                # §15.4, spelled the same way the SQL spells it: a chunk
+                # with no page is always admitted (text/qa/file), a chunk
+                # with a page only when that page version is a member of
+                # the ACTIVE snapshot. `tombstoned_at` is deliberately not
+                # consulted — membership is the sole authority.
+                if chunk.page_version_id is not None and (
+                    state.active_version_id,
+                    chunk.page_version_id,
+                ) not in self._members:
+                    continue
                 distance = _cosine_distance(embedding, chunk.embedding)
+                page_version = (
+                    None if chunk.page_version_id is None else self._page_versions.get(chunk.page_version_id)
+                )
+                page = None if page_version is None else self._pages.get(page_version.page_id)
                 candidates.append(
                     RetrievedChunkRow(
                         chunk_id=chunk.id, source_id=chunk.source_id, source_version_id=chunk.source_version_id,
                         ordinal=chunk.ordinal, text=chunk.text, distance=distance,
+                        page_canonical_url=None if page is None else page.canonical_url,
+                        page_version_id=None if page_version is None else page_version.id,
+                        page_fetched_at=None if page_version is None else page_version.fetched_at,
                     )
                 )
         candidates.sort(key=lambda c: c.distance)
         return candidates[:limit]
+
+    # --- TASK-0015: URL snapshot model (§15.1-§15.4, §15.9, ADR 0042) ---
+
+    async def upsert_page(
+        self, workspace_id, agent_id, source_id, *, canonical_url: str, now: datetime
+    ) -> PageRow:
+        existing = next(
+            (p for p in self._pages.values() if p.source_id == source_id and p.canonical_url == canonical_url),
+            None,
+        )
+        if existing is not None:
+            # Idempotent, and first_seen_at is NOT refreshed — the real
+            # ON CONFLICT DO UPDATE never touches it either (§15.2).
+            return existing
+        page = PageRow(
+            id=uuid.uuid4(),
+            workspace_id=workspace_id,
+            agent_id=agent_id,
+            source_id=source_id,
+            canonical_url=canonical_url,
+            first_seen_at=now,
+            tombstoned_at=None,
+        )
+        self._pages[page.id] = page
+        return page
+
+    async def get_active_page_version(self, source_id, *, canonical_url: str) -> PageVersionRow | None:
+        state = self._sources.get(source_id)
+        if state is None or state.active_version_id is None:
+            return None
+        page = next(
+            (p for p in self._pages.values() if p.source_id == source_id and p.canonical_url == canonical_url),
+            None,
+        )
+        if page is None:
+            return None
+        for source_version_id, page_version_id in self._members:
+            if source_version_id != state.active_version_id:
+                continue
+            version = self._page_versions.get(page_version_id)
+            if version is not None and version.page_id == page.id:
+                return version
+        # None, never an exception: "this page has no active version" is an
+        # ordinary crawl outcome, and the real repository returns None too.
+        return None
+
+    async def insert_page_version(
+        self, page_id, *, fetched_at: datetime, http_status: int, content_sha256: str, content: str, byte_size: int
+    ) -> PageVersionRow:
+        version = PageVersionRow(
+            id=uuid.uuid4(),
+            page_id=page_id,
+            fetched_at=fetched_at,
+            http_status=http_status,
+            content_sha256=content_sha256,
+            content=content,
+            byte_size=byte_size,
+        )
+        self._page_versions[version.id] = version
+        return version
+
+    async def add_snapshot_member(self, source_version_id, page_version_id, *, ordinal: int) -> None:
+        self._members.add((source_version_id, page_version_id))
+
+    async def copy_chunks_by_reference(self, source_version_id, page_version_id) -> int:
+        state = next(
+            (s for s in self._sources.values() if any(v.id == source_version_id for v in s.versions)), None
+        )
+        if state is None or state.active_version_id is None:
+            return 0
+        source = [
+            c
+            for c in self._chunks
+            if c.source_version_id == state.active_version_id and c.page_version_id == page_version_id
+        ]
+        highest = max(
+            (c.ordinal for c in self._chunks if c.source_version_id == source_version_id), default=-1
+        )
+        for offset, chunk in enumerate(sorted(source, key=lambda c: c.ordinal), start=1):
+            self._chunks.append(
+                _Chunk(
+                    id=uuid.uuid4(),
+                    source_id=chunk.source_id,
+                    source_version_id=source_version_id,
+                    ordinal=highest + offset,
+                    text=chunk.text,
+                    # The SAME list object's values, copied — no embedder
+                    # is constructed here any more than one is in SQL.
+                    embedding=list(chunk.embedding),
+                    page_version_id=chunk.page_version_id,
+                )
+            )
+        return len(source)
+
+    async def record_sync_outcome(self, source_id, *, now: datetime, ok: bool, error, schedule_hours: int) -> None:
+        state = self._sources.get(source_id)
+        if state is None:
+            return
+        if ok:
+            state.consecutive_sync_failures = 0
+            state.last_sync_error = None
+            state.next_sync_at = now + timedelta(hours=schedule_hours)
+            return
+        state.consecutive_sync_failures += 1
+        state.last_sync_error = error
+        # §15.9: 1h, 4h, then 24h for the 3rd failure and every one after —
+        # min(n, 3), not n, so a 4th failure does not index off the end.
+        backoff = (1, 4, 24)[min(state.consecutive_sync_failures, 3) - 1]
+        state.next_sync_at = now + timedelta(hours=backoff)
+
+    async def enqueue_agent_syncs(
+        self, workspace_id, agent_id, *, max_attempts: int, queue: str, requested_by
+    ) -> AgentSyncEnqueueResult:
+        enqueued: list[uuid.UUID] = []
+        already_queued: list[uuid.UUID] = []
+        for state in sorted(self._sources.values(), key=lambda s: s.created_at):
+            if state.workspace_id != workspace_id or state.agent_id != agent_id:
+                continue
+            # §15.6's eligibility, matching the SQL: url + not disabled.
+            # schedule_enabled is NOT consulted — that gates the nightly
+            # sweep, not an admin asking for a sync by hand.
+            if state.source_type != "url" or state.disabled_at is not None:
+                continue
+            if any(j.status in ("queued", "running") for j in state.jobs):
+                already_queued.append(state.id)
+                continue
+            job = IngestionJobRow(
+                id=uuid.uuid4(),
+                source_id=state.id,
+                source_version_id=None,
+                status="queued",
+                error=None,
+                started_at=None,
+                finished_at=None,
+                created_at=_now(),
+                max_attempts=max_attempts,
+                queue=queue,
+                kind="source_sync",
+                requested_by=requested_by,
+            )
+            state.jobs.append(job)
+            enqueued.append(job.id)
+        return AgentSyncEnqueueResult(enqueued=enqueued, already_queued=already_queued)
+
+    async def get_source_sync_state(self, workspace_id, agent_id, source_id) -> SourceSyncStateRow | None:
+        state = self._get(workspace_id, agent_id, source_id)
+        if state is None:
+            return None
+        page_count = sum(1 for sv, _pv in self._members if sv == state.active_version_id)
+        tombstoned = sum(
+            1 for p in self._pages.values() if p.source_id == source_id and p.tombstoned_at is not None
+        )
+        return SourceSyncStateRow(
+            source_id=state.id,
+            source_type=state.source_type,
+            active_version_id=state.active_version_id,
+            disabled_at=state.disabled_at,
+            schedule_enabled=state.schedule_enabled,
+            schedule_hours=state.schedule_hours,
+            next_sync_at=state.next_sync_at,
+            last_sync_error=state.last_sync_error,
+            consecutive_sync_failures=state.consecutive_sync_failures,
+            page_count=page_count,
+            tombstoned_count=tombstoned,
+        )
+
+    async def tombstone_pages_absent_from(self, source_id, source_version_id, *, now: datetime) -> int:
+        member_pages = {
+            self._page_versions[pv].page_id
+            for sv, pv in self._members
+            if sv == source_version_id and pv in self._page_versions
+        }
+        tombstoned = 0
+        for page_id, page in list(self._pages.items()):
+            if page.source_id != source_id:
+                continue
+            if page.id in member_pages:
+                if page.tombstoned_at is not None:
+                    self._pages[page_id] = replace(page, tombstoned_at=None)
+                continue
+            if page.tombstoned_at is None:
+                self._pages[page_id] = replace(page, tombstoned_at=now)
+                tombstoned += 1
+        return tombstoned
 
     # --- TASK-0011: file storage foundation (§12, ADR 0039) -------------
 
