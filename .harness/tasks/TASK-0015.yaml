@@ -233,17 +233,42 @@ gates:
     ran_at: '2026-08-30T09:12:21.316159+00:00'
     reason_code: proof_passed
   agentic_loop:
-    status: pending
-    base_sha:
-    head_sha:
-    tree_clean:
-    command:
-    evidence:
-    evidence_digest:
-    diff_sha256:
-    reviewer:
-    implementer:
-    ran_at:
+    status: pass
+    base_sha: 921e69c291edf588ffe08783d80accc825d4bbc8
+    head_sha: 421e84eb149468ebbca29d67e538b02e450f097c
+    tree_clean: true
+    command: review.py TASK-0015 --verdict pass --range 921e69c..HEAD --reviewer opus 
+      audit-0015
+    evidence: "Independent agentic review, reviewer distinct from every implementer (st-0015-1..8)
+      and from the endgame agent. First verdict at 2a6c39e was FAIL on the ledger, not the
+      code: risk verify was rc=1 with 35 mutation-surface hard errors, latent until commits[]
+      was filled. Re-verdict after the repair, everything re-run rather than inherited: risk
+      verify rc=0, 47 blocking claims pass, hard-errors section empty; mypy src clean (118
+      files); full pytest 2015 passed, 1 skipped. The 12 re-proposed tests were AST-dumped
+      and compared to the originals — zero differ, zero absent, genuinely verbatim. Ledger
+      checked: 13 accepted-risk rows carry owner/date/reason with verified_sha blank and original
+      node ids intact, 13 new blocking rows bound to the clean node ids, 22 proof_amended
+      declarations on the merely-modified files; nothing laundered. RED-at-parent evidence
+      independently reproduced in throwaway worktrees and confirmed neither overstated nor
+      understated, including that one re-proposed test has no RED parent anywhere. Code clean
+      on all seven hunt items: one UPDATE of active_version_id (repository.py) reached by
+      one CAS call site; differential reuse proven by a SpyEmbeddingProvider that raises if
+      constructed plus byte-identical vector comparison on real Postgres; failure-report leak
+      test injects 10.0.0.5 and secret-token markers; all 11 new Protocol methods present
+      on Protocol, asyncpg and fake with matching signatures; all 10 Settings fields read
+      outside config.py; no new enum.Enum; egress allowlist adds exactly one path with a non-vacuity
+      assertion; route counts bumped, not exempted. One residual recorded, non-blocking: test_url_crawl_proofs.py
+      imports its doubles from test_url_crawl.py, so a future weakening of CrawlRepositoryDouble
+      or FakeFetcher there would weaken the clean file's proofs silently, since the mutation-surface
+      check reads only a proof file's own history. Two out-of-scope items confirmed untouched:
+      81 attestation findings tracing to base commit 921e69c, and a postgres_port_resolution_parity
+      flake in a file this branch never modified."
+    evidence_digest: 4d79456087c4677c9f2f7c7f48f258adaa62d47d4c536773a70511f50370ee6f
+    diff_sha256: 8a1e2be5ca61a12b1b963db9b77f04d667ed43989d9807889c1ba5932aa83f6a
+    reviewer: opus audit-0015
+    implementer: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents
+      per TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
+    ran_at: '2026-08-30T09:23:20.355541+00:00'
   browser_qa:
     status: pass
     base_sha: ae6ed39ef9801df0d8b12b9c2c788a8a47c2f04e
@@ -440,7 +465,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-30T06:08:56.102005+00:00'
-updated_at: '2026-08-30T09:16:03.057832+00:00'
+updated_at: '2026-08-30T09:23:20.355541+00:00'
 reconciliation:
   predicted_files:
   - docs/specs/phase2-contracts.md

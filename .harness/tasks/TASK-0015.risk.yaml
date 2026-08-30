@@ -243,7 +243,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'crawl-job: a page whose content changed gets a NEW page version and NEW chunks,
       so a real edit is actually re-indexed rather than masked by reuse'
     proof: 
@@ -251,7 +251,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "crawl-job: when a page's content is unchanged, no new embeddings are written —
       copied chunk rows carry byte-identical embedding vectors and no embedding provider is
       constructed, which is what makes 'the content did not change' mean 'the retrieval behaviour
@@ -261,7 +261,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -277,7 +277,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -320,7 +320,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: 'crawl-job: activation of the new snapshot uses the EXISTING compare-and-swap on
       active_version_id — no second activation path is introduced by this task (re-proposed
       2026-08-30 after the TASK-0015 endgame clean-file fix: see the accepted-risk row above)'
@@ -329,7 +340,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "crawl-job: the snapshot's page set is bounded in time — a crawl that exceeds KNOWLEDGE_CRAWL_WALL_CLOCK_S
       ends and fails the job rather than running unbounded against an origin"
     proof: 
@@ -364,7 +375,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: "crawl-job: the snapshot's page set is bounded in time — a crawl that exceeds KNOWLEDGE_CRAWL_WALL_CLOCK_S
       ends and fails the job rather than running unbounded against an origin (re-proposed
       2026-08-30 after the TASK-0015 endgame clean-file fix: see the accepted-risk row above)"
@@ -373,7 +395,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'crawl-job: per-host concurrency is never exceeded, so a crawl cannot become a
       load generator against a single origin'
     proof: tests/api/test_url_crawl.py::test_per_host_concurrency_is_never_exceeded
@@ -407,7 +429,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: 'crawl-job: per-host concurrency is never exceeded, so a crawl cannot become a
       load generator against a single origin (re-proposed 2026-08-30 after the TASK-0015 endgame
       clean-file fix: see the accepted-risk row above)'
@@ -416,7 +449,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'state: an active snapshot is never replaced in place by mutating its page versions
       or chunks — every non-status column of a page version is immutable after insert, and
       a new snapshot is a new source_version, so content history cannot be rewritten by any
@@ -426,7 +459,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
         the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
@@ -442,7 +475,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
         the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
@@ -459,7 +492,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
         the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
@@ -475,7 +508,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
         the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
@@ -491,7 +524,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -505,7 +538,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
         and completed at 33123fb, which mounted the router from main.py, pinned the real path
@@ -521,7 +554,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
         and completed at 33123fb, which mounted the router from main.py, pinned the real path
@@ -537,7 +570,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
         and completed at 33123fb, which mounted the router from main.py, pinned the real path
@@ -552,7 +585,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
         and completed at 33123fb, which mounted the router from main.py, pinned the real path
@@ -568,7 +601,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
         and completed at 33123fb, which mounted the router from main.py, pinned the real path
@@ -584,7 +617,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: 'The file was added at 1821906 (RED: retrieval-preview page provenance) and
         extended at cef0ef6 (RED: `page` omitted only when all three fields are set). The
@@ -598,7 +631,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: 'The file was added at 1821906 (RED: retrieval-preview page provenance) and
         extended at cef0ef6 (RED: `page` omitted only when all three fields are set). The
@@ -640,7 +673,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: "hostile-origin (a page that 503s): one page's fetch failure never fails the whole
       snapshot — the rest of the site still syncs, so a single flaky page cannot freeze a
       tenant's entire corpus (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file
@@ -650,7 +694,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "hostile-origin: a page that fails keeps its PREVIOUS version in the new snapshot,
       and the reference stays valid however old that version is (page version lifetime is
       not tied to any snapshot's activity — §15.2)"
@@ -686,7 +730,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: "hostile-origin: a page that fails keeps its PREVIOUS version in the new snapshot,
       and the reference stays valid however old that version is (page version lifetime is
       not tied to any snapshot's activity — §15.2) (re-proposed 2026-08-30 after the TASK-0015
@@ -696,7 +751,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "hostile-origin: a seed from crawl_config.seed_urls that cannot be fetched fails
       the snapshot rather than activating an empty one — an unreachable site must not silently
       replace a tenant's corpus with nothing"
@@ -731,7 +786,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: "hostile-origin: a seed from crawl_config.seed_urls that cannot be fetched fails
       the snapshot rather than activating an empty one — an unreachable site must not silently
       replace a tenant's corpus with nothing (re-proposed 2026-08-30 after the TASK-0015 endgame
@@ -741,7 +807,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'hostile-origin: every page failing fails the snapshot, so a wholesale outage is
       reported instead of activating a snapshot of stale carry-forwards'
     proof: tests/api/test_url_crawl.py::test_all_pages_failing_fails_the_snapshot
@@ -775,7 +841,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: 'hostile-origin: every page failing fails the snapshot, so a wholesale outage is
       reported instead of activating a snapshot of stale carry-forwards (re-proposed 2026-08-30
       after the TASK-0015 endgame clean-file fix: see the accepted-risk row above)'
@@ -783,7 +860,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "hostile-origin: a page is retried at most KNOWLEDGE_CRAWL_PAGE_ATTEMPTS times
       with growing backoff — bounded retry, so a slow origin cannot consume the crawl's whole
       wall clock"
@@ -819,7 +896,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: "hostile-origin: a page is retried at most KNOWLEDGE_CRAWL_PAGE_ATTEMPTS times
       with growing backoff — bounded retry, so a slow origin cannot consume the crawl's whole
       wall clock (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file fix: see the
@@ -829,7 +917,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'hostile-origin: a raw exception string or a resolved IP address is never written
       into progress.page_failures or last_sync_error — a hostile origin cannot use a failure
       report to read back the network information §14.2 exists to withhold; translated closed-vocabulary
@@ -866,7 +954,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: 'hostile-origin: a raw exception string or a resolved IP address is never written
       into progress.page_failures or last_sync_error — a hostile origin cannot use a failure
       report to read back the network information §14.2 exists to withhold; translated closed-vocabulary
@@ -877,7 +976,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'hostile-origin: last_sync_error stores a TRANSLATED code from adapters/knowledge/errors.py,
       never str(exc) — the same leak, closed on the source row as well as on the job row'
     proof: 
@@ -885,7 +984,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'hostile-origin: a vanished page never has its rows deleted — a page removed from
       the site is simply absent from the new snapshot and stops being retrievable, because
       removal is membership absence, atomic with the activation CAS'
@@ -894,7 +993,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "stale-reader: retrieval returns ONLY chunks that are members of the source's ACTIVE
       snapshot — the membership EXISTS is evaluated against active_version_id, so a reader
       can never see a half-built snapshot's chunks"
@@ -903,7 +1002,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -921,7 +1020,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -938,7 +1037,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: 'The file was added at 1821906 (RED: retrieval-preview page provenance) and
         extended at cef0ef6 (RED: `page` omitted only when all three fields are set). The
@@ -952,7 +1051,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'scheduler: the due set excludes schedule-disabled and disabled sources — a tenant
       that turned a source off is not crawled anyway'
     proof: 
@@ -960,7 +1059,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'scheduler: failures back off 1h -> 4h -> 24h, computed in the single record_sync_outcome
       write path, so a persistently failing source is retried more and more slowly rather
       than hammering the origin'
@@ -969,7 +1068,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -985,7 +1084,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'compose-env: the embedding adapter posts to the CONFIGURED base URL and model,
       both read off Settings — no host and no model id is a literal in src/'
     proof: 
@@ -993,7 +1092,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'compose-env: the adapter batches at the configured size, so a large corpus cannot
       become one unbounded request'
     proof: 
@@ -1001,7 +1100,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'compose-env: a short or wrong-width vector from the provider is REFUSED rather
       than stored — a malformed embedding must not silently corrupt the index'
     proof: 
@@ -1009,7 +1108,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'compose-env: KNOWLEDGE_EMBEDDING_API_KEY never appears in a log line or an error
       message'
     proof: 
@@ -1017,7 +1116,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'compose-env: openai_compatible with base URL, model or API key unset is REFUSED
       at Settings construction (fail-closed) — a half-configured provider must not start and
       then fail on the first embed'
@@ -1065,7 +1164,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'compose-env: deterministic embeddings outside development/test are REFUSED at
       Settings construction — the DEC-04 production rule, enforced rather than documented'
     proof: 
@@ -1112,7 +1211,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: "compose-env: no model id and no base URL literal appears anywhere under src/ —
       the env-backed-config rule proven statically, and the basis of §14.12's claim that the
       destination is operator-configured only"
@@ -1160,7 +1259,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: momentary connect refusal is absorbed, bounded — a postmaster that 
       momentarily refuses a new connection is retried on connection establishment only, 
       within a bounded budget, and a permanently refusing endpoint still fails
@@ -1169,7 +1268,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: 'stale-reader: a UI-set tombstoned_at never causes a change in what retrieval returns
       — membership of the active snapshot is the sole authority and no retrieval query reads
       tombstoned_at, so the two representations of one fact cannot disagree'
@@ -1178,7 +1277,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -1194,7 +1293,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -1211,7 +1310,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
         and completed at 33123fb, which mounted the router from main.py, pinned the real path
@@ -1227,7 +1326,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
     proof_amended:
       reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
         and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
@@ -1271,7 +1370,18 @@ surfaces:
         step and no commit exists where the module is present but the behaviour absent. Recorded
         as measured, not rounded up. This row is retained unlaundered as the record of why
         the re-proposal was needed; the blocking row immediately below it is what is actually
-        proven at HEAD. The original file stays in the tree and keeps running."
+        proven at HEAD. The original file stays in the tree and keeps running. RESIDUAL, raised
+        by the reviewer at re-verdict and recorded rather than left in a docstring: tests/api/test_url_crawl_proofs.py
+        IMPORTS its doubles (CrawlRepositoryDouble, FakeFetcher, SpyEmbeddingProvider, the
+        crawl helper) from tests/api/test_url_crawl.py rather than copying them, because a
+        second 500-line fake repository would rot into a divergent oracle. The mutation-surface
+        check reads only a proof file's OWN history, so a future weakening of those doubles
+        inside the original file would weaken this clean file's proofs silently — the escape
+        hatch is one import away. Judged an honest re-proposal rather than a loophole (the
+        weakened classification was about assertion text, the assertions are what moved, and
+        they are byte-equal), but the exposure is real and is named here so it is not rediscovered
+        as a defect. tests/api/test_embedding_provider_selection_proofs.py does NOT carry
+        this exposure — it is fully self-contained."
   - claim: 'transport-failure injection: a page fetch that fails at the transport layer is
       retried with growing backoff and, if it keeps failing, degrades to a reported page failure
       with the previous version carried forward — the snapshot survives the injected failure
@@ -1282,7 +1392,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 56fe2706c2d1194c11efb231337f5741e545137f
+    verified_sha: 421e84eb149468ebbca29d67e538b02e450f097c
   - claim: role-variant journey over the URL corpus surface (an admin triggers a sync, a
       viewer cannot, a non-member sees the tenancy 404)
     proof:
@@ -1305,4 +1415,4 @@ surfaces:
       Recorded deferred, never counted as proof
 production_impacting: true
 created_at: '2026-08-30T06:12:42.475796+00:00'
-updated_at: '2026-08-30T09:13:48.399309+00:00'
+updated_at: '2026-08-30T09:25:19.125433+00:00'

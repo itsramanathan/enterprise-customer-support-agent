@@ -418,18 +418,45 @@ subtasks:
 - id: '0015.9'
   title: 'Endgame (orchestrator): retrieve, risk verify, gates, independent agentic review,
     reconcile, complete, EXP records, merge, single re-gate pass'
-  summary_plain: The closing step. Runs every automated check, has an independent 
-    reviewer go through the work looking for problems the builders would not have looked
-    for, fixes what it finds test-first, records anything learned, merges the work, and 
-    re-stamps the ledger once.
+  summary_plain: "The closing step, and it found real problems rather than rubber-stamping.
+    It first corrected every mention of a test that had been planned but deliberately dropped,
+    so the records point at the guard that actually exists. Running the full checker then
+    surfaced two things the builders had left blank and one mistake this step made itself:
+    filling in the list of the task's commits switched on a check that had been dormant, and
+    that check objected to thirty-five proofs. Twenty-two were simply tests that had grown
+    over several rounds, which was declared and explained. Thirteen were flagged as having
+    been made weaker. They had not — one had been made stricter and one had been widened to
+    cover far more of the codebase — but the rule refuses that judgement call on principle,
+    so the affected checks were re-stated word for word in two brand-new files instead of
+    arguing. An independent reviewer who had not seen the work went through it twice, failed
+    it the first time for exactly the problem above, and passed it once fixed. Everything
+    was then re-run from scratch: every proof, the whole test suite, and a real browser against
+    a running copy of the product."
   owned_paths:
   - .harness/tasks/TASK-0015.yaml
   brief:
   agent: opus endgame-0015
   model: fable
-  status: running
-  commits: []
-  proof: []
+  status: done
+  commits:
+  - 86684c7
+  - 2b0b5c3
+  - 6aa91da
+  - 7fb280a
+  - 22b0cb7
+  - 7b42e84
+  - 2a6c39e
+  - 4b976bd
+  - ae6ed39
+  - 56fe270
+  - 421e84e
+  proof:
+  - python3 -m tools.harness.risk verify TASK-0015 -> rc=0, 47 blocking claims pass
+  - python3 -m tools.harness.gate TASK-0015 -> developer_loop pass, browser_qa pass 
+    (headed)
+  - python3 -m tools.harness.review TASK-0015 --verdict pass --reviewer 'opus 
+    audit-0015'
+  - python3 -m tools.harness.retrieve reconcile TASK-0015 --range 921e69c..HEAD
   blocking_reason:
   blocking_reason_plain:
   updated_at: '2026-08-30T00:00:00+00:00'
