@@ -338,6 +338,10 @@ def test_downgrade_restores_the_0010_schema_exactly(infra_settings: Settings) ->
 
     scratch = f"t0015_roundtrip_{uuid.uuid4().hex[:16]}"
     base_dsn = infra_settings.database_url
+    # Optional only so pydantic-settings can leave it for
+    # `_fill_database_url` to fill; always a string by the time a fixture
+    # hands the Settings over (see `api/config.py`'s own assertion).
+    assert base_dsn is not None
 
     async def _create() -> None:
         connection = await asyncpg.connect(base_dsn)

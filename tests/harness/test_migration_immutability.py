@@ -50,6 +50,13 @@ MANIFEST: dict[str, str] = {
     # columns, ingestion_jobs kind='rescan', and the one-shot content
     # write allowance — see that migration's own docstring.
     "0010": "aecfe29a9522f28a6ba2d0e6448d569ed4772072968b1da0ee48c88b86146863",
+    # TASK-0015 subtask .2 (contracts §15.1/§15.2, ADR 0042): the URL
+    # snapshot model — knowledge_pages, knowledge_page_versions with its
+    # own guard trigger, knowledge_source_version_pages, the nullable
+    # knowledge_chunks.page_version_id, the sync-state and crawl_config
+    # columns, and the source_type CHECK widened to admit 'url'. See that
+    # migration's own docstring.
+    "0011": "42d94187d6334c9a1fe3e7dc4ba3051aa9d9e3656a32b05293ddfc4b183baeae",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)
