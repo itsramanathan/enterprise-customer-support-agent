@@ -282,3 +282,56 @@ def test_a_base_url_or_model_id_literal_would_be_detected_red() -> None:
     assert len(violations) == 3, violations
     assert any("text-embedding" in v for v in violations)
     assert any("api.example.invalid" in v for v in violations)
+
+
+# ---------------------------------------------------------------------------
+# Structural: the §14.12 exemption's load-bearing claim
+# ---------------------------------------------------------------------------
+
+
+def test_the_adapter_is_constructed_only_from_settings() -> None:
+    """Reviewer adversarial case 1, mechanically. The §14.12 egress
+    exemption is granted on one claim: the URL this adapter dials comes
+    from `Settings` alone, so no crawled page, `crawl_config`, uploaded
+    file or request body can steer it. That claim is only as good as the
+    number of places the adapter can be constructed — so this counts
+    them. Every `OpenAiCompatibleEmbeddingProvider(...)` call site under
+    `src/` must live inside `select_embedding_provider`, whose only
+    parameter is a `Settings`.
+
+    Its behavioural sibling in this module is
+    `test_openai_compatible_selects_the_http_adapter`, which drives that
+    single construction path for real.
+
+    If this ever fails, the exemption is a hole and TASK-0014's whole
+    guarantee is bypassed through the embeddings path — do not add the
+    new call site to an allowlist; route it through Settings instead."""
+    src_root = REPO_ROOT / "src"
+    construction_sites: list[str] = []
+    for path in sorted(src_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        # Map every call node to the enclosing function, so a construction
+        # outside any function (a module-level default) is caught too.
+        enclosing: dict[ast.AST, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for child in ast.walk(node):
+                    enclosing.setdefault(child, node.name)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "OpenAiCompatibleEmbeddingProvider"
+            ):
+                construction_sites.append(
+                    f"{path.relative_to(REPO_ROOT)}::{enclosing.get(node, '<module level>')}"
+                )
+
+    # EXP-0006: fail on the ABSENCE of coverage too. A rename that made
+    # this scan find nothing would otherwise pass silently.
+    assert construction_sites, "no OpenAiCompatibleEmbeddingProvider construction found under src/ at all"
+    assert all(site.endswith("::select_embedding_provider") for site in construction_sites), (
+        "the openai_compatible adapter is constructed outside select_embedding_provider, so its "
+        "destination may no longer come from Settings alone — the §14.12 egress exemption rests "
+        f"entirely on that: {construction_sites}"
+    )
