@@ -183,7 +183,7 @@ evals:
   proves: "Every e2e/tests/** spec actually passes when run against a real browser. Execution
     half of the original INV-QA-0001 claim.\n"
   location: e2e/tests
-  status: broken
+  status: passing
 - invariant: INV-SEC-0001
   proves: "Session tokens are signed and verified; unsigned/tampered tokens are rejected.\n"
   location: tests/invariants/test_session_token_path.py
