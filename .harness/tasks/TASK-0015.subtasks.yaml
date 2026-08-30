@@ -1,0 +1,215 @@
+task: TASK-0015
+subtasks:
+- id: '0015.1'
+  title: Contracts amendment §15 + §14.12 egress exemption + ADR 0042 + risk.yaml 
+    (surface url-sync, production_impacting) + analysis.yaml (feature/full)
+  summary_plain: 'Writes the rule book before anyone writes code: how the service keeps a
+    dated snapshot of a website, how it notices a page changed, what happens when one page
+    fails to load, and the two ledger files listing every safety claim and the test that will
+    have to prove it. Also records the single narrow permission for the system to call an
+    outside embedding service. No program code is written in this step.'
+  owned_paths:
+  - docs/specs/phase2-contracts.md
+  - ADR/0042-url-snapshot-and-differential-reuse-posture.md
+  - .harness/tasks/TASK-0015.yaml
+  - .harness/tasks/TASK-0015.risk.yaml
+  - .harness/tasks/TASK-0015.analysis.yaml
+  brief: .harness/briefs/TASK-0015.1.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.2'
+  title: Migration 0011_knowledge_pages (pages, immutable page versions, snapshot 
+    membership, chunks.page_version_id, sync-state columns) + all repository methods + 
+    fake repository + migration drift/parity tests
+  summary_plain: Builds the storage. A web page gets a permanent identity that survives 
+    every re-crawl, and each time its content differs a new, unchangeable copy is saved 
+    with the date it was fetched. A crawl produces a list of which copies belong to it, 
+    so a page that disappears from the site simply stops being on the list — nothing is 
+    deleted and no history is lost. Also builds every database operation the three later
+    steps need, so they can be built at the same time.
+  owned_paths:
+  - migrations/versions/0011_knowledge_pages.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_knowledge_pages_migration.py
+  - tests/api/test_knowledge_pages_repository.py
+  brief: .harness/briefs/TASK-0015.2.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.3'
+  title: 'Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher → parser sandbox
+    → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
+    failure tolerance; 3 retries with backoff; concurrency caps; wall-clock cap; activation
+    via the existing CAS'
+  summary_plain: 'Does the actual crawling. Visits the pages of a website one polite batch
+    at a time, and for each page compares what it just read against what it read last time:
+    if the wording is identical the old copy is simply re-used, so the site costs nothing
+    to re-check and answers do not drift. A page that fails to load does not ruin the whole
+    run — it keeps serving its last good copy and is reported — but a run is abandoned if
+    the starting page fails, if every page fails, or if it takes too long.'
+  owned_paths:
+  - src/enterprise_support_agent/knowledge/url_crawl.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - tests/api/test_url_crawl.py
+  - tests/adapters/test_url_crawl_differential_reuse.py
+  - tests/api/test_ingestion_worker.py
+  brief: .harness/briefs/TASK-0015.3.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.4'
+  title: 'Sync semantics: POST /knowledge/sync (admin, enqueue-only, 202 with already_queued,
+    409 supersession), agent_sync fan-out, sync_due predicate (url sources only, files never
+    re-synced), backoff 1h→4h→24h'
+  summary_plain: Decides when a website gets re-checked and who may ask for it. An 
+    administrator can request a refresh for one assistant's websites, and the overnight 
+    schedule picks up anything that is due. Asking twice does not queue the work twice. 
+    A website that keeps failing is retried less and less often — after an hour, then 
+    four, then daily — and shows a plain reason why. Uploaded files are never 
+    re-checked, because files do not change on their own.
+  owned_paths:
+  - src/enterprise_support_agent/api/routes/knowledge_sync.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/knowledge/sync_due.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - tests/api/test_knowledge_sync_route.py
+  - tests/api/test_sync_backoff_and_due_set.py
+  - tests/invariants/test_discovery_matches_declaration.py
+  brief: .harness/briefs/TASK-0015.4.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.5'
+  title: 'Retrieval preview provenance: page {canonical_url, page_version_id, fetched_at}
+    for URL chunks, key absent for text/Q&A/file chunks'
+  summary_plain: Makes answers say where they came from. When a preview shows a passage 
+    that was read off a web page, it now also shows the page address and the date that 
+    copy was fetched. Passages from pasted text, question-and-answer pairs, or uploaded 
+    files show nothing extra. A page that has been removed from the site cannot appear 
+    at all.
+  owned_paths:
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - tests/api/test_retrieval_preview_page_provenance.py
+  brief: .harness/briefs/TASK-0015.5.md
+  agent: unassigned
+  model: sonnet
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.6'
+  title: 'DEC-04: openai_compatible EmbeddingProvider adapter (base URL, model id, API key
+    all from env, no literals), deterministic refused outside development/test, plus ALL TASK-0015
+    settings in api/config.py (single owner)'
+  summary_plain: Settles the long-open question of how text is turned into the numbers 
+    used for searching. The service can now use a real external or self-hosted model, 
+    chosen entirely through environment settings so no address, model name or key is 
+    ever written into the code. The stand-in used for development stays the default for 
+    development and testing, and a real deployment that tries to start with it refuses 
+    to run rather than quietly returning meaningless results. This step also declares 
+    every other new setting the crawl needs, so the later steps never have to edit the 
+    same settings file at the same time.
+  owned_paths:
+  - src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+  - src/enterprise_support_agent/api/config.py
+  - .env.example
+  - tests/api/test_embedding_openai_compatible.py
+  - tests/api/test_embedding_provider_selection.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_knowledge_config_fields.py
+  brief: .harness/briefs/TASK-0015.6.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.7'
+  title: 'Test isolation class fix for LIM-live-stack-test-races: backend infra tests resolve
+    their own database; RED reproduces the recorded flake shapes'
+  summary_plain: Fixes a recorded source of random test failures. The automated checks 
+    and the always-running background services were sharing one database, so they kept 
+    tripping over each other — four failures across twenty-seven checking runs. The 
+    checks now get a database of their own, and a new guard makes sure they can never 
+    quietly go back to sharing.
+  owned_paths:
+  - docker/postgres/init.sql
+  - tests/api/conftest.py
+  - tools/harness/gate.py
+  - tests/invariants/test_infra_tests_do_not_share_the_app_database.py
+  brief: .harness/briefs/TASK-0015.7.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.8'
+  title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
+    visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
+  summary_plain: 'Proves it works in a real browser against the real running system: the existing
+    fifty-odd screen checks still pass, a refresh request really does get picked up and finished
+    by the background worker, and a person looking at the preview screen can actually see
+    which web page an answer came from. No new screens are built here — those come with the
+    next task.'
+  owned_paths:
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - e2e/tests/knowledge-url-sync-steps.ts
+  brief: .harness/briefs/TASK-0015.8.md
+  agent: unassigned
+  model: sonnet
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
+- id: '0015.9'
+  title: 'Endgame (orchestrator): retrieve, risk verify, gates, independent agentic review,
+    reconcile, complete, EXP records, merge, single re-gate pass'
+  summary_plain: The closing step. Runs every automated check, has an independent 
+    reviewer go through the work looking for problems the builders would not have looked
+    for, fixes what it finds test-first, records anything learned, merges the work, and 
+    re-stamps the ledger once.
+  owned_paths:
+  - .harness/tasks/TASK-0015.yaml
+  brief:
+  agent: unassigned
+  model: fable
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T00:00:00+00:00'
