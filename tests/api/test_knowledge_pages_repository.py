@@ -45,6 +45,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -76,6 +77,8 @@ NEW_PROTOCOL_METHODS = (
     "enqueue_agent_syncs",
     "get_source_sync_state",
     "tombstone_pages_absent_from",
+    "record_job_progress",
+    "stage_page_chunks",
 )
 
 
@@ -1008,6 +1011,390 @@ def test_enqueue_due_source_syncs_excludes_non_url_sources(
             assert {r["source_id"] for r in enqueued} == {url_source}, (
                 "the due set enqueued a non-url source — §15.7's source_type predicate is missing"
             )
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_enqueue_agent_syncs_audits_in_the_same_transaction_as_the_enqueue(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """One `knowledge.sync_requested` audit row per request, written
+    inside the SAME transaction as the fan-out — the repo-wide rule that
+    the audit row and its mutation succeed or fail as one unit
+    (`api/repository.py`'s module docstring).
+
+    Atomicity is proven by forcing the enqueue to fail and showing NO
+    audit row survives. That is the direction that matters: an audit trail
+    claiming a sync was requested when no job was ever created is a lie
+    the trail cannot be corrected for later. `ingestion_jobs.requested_by`
+    references `users` while `audit_events.actor_user_id` does not, so an
+    unknown actor makes the JOB insert raise and leaves the audit write as
+    the thing that must be rolled back with it."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+        finally:
+            await connection.close()
+
+        async with infra_repository(infra_settings) as repo:
+            result = await repo.enqueue_agent_syncs(
+                workspace_id,
+                agent_id,
+                max_attempts=3,
+                queue="task-0015-audit",
+                requested_by=infra_workspace["user_id"],
+                request_id="req-sync-1",
+            )
+            assert len(result.enqueued) == 2
+
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            events = await connection.fetch(
+                "SELECT action, resource_type, resource_id, actor_user_id, request_id, after "
+                "FROM audit_events WHERE resource_id = $1 AND action = 'knowledge.sync_requested'",
+                agent_id,
+            )
+            assert len(events) == 1, "exactly one audit row per sync REQUEST, not one per enqueued job"
+            event = events[0]
+            assert event["resource_type"] == "agent", "the request targets the agent, not any one source"
+            assert event["actor_user_id"] == infra_workspace["user_id"]
+            assert event["request_id"] == "req-sync-1"
+            after = event["after"]
+            if isinstance(after, str):
+                after = json.loads(after)
+            assert after == {"enqueued_count": 2, "already_queued_count": 0}
+        finally:
+            await connection.close()
+
+        # Now the atomicity half: an actor that violates ingestion_jobs'
+        # FK to users makes the enqueue raise, and the audit row written
+        # earlier in the same transaction must go with it.
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            other_agent = await _insert_agent(connection, workspace_id)
+            await _insert_source(connection, workspace_id=workspace_id, agent_id=other_agent)
+        finally:
+            await connection.close()
+
+        async with infra_repository(infra_settings) as repo:
+            with pytest.raises(asyncpg.ForeignKeyViolationError):
+                await repo.enqueue_agent_syncs(
+                    workspace_id,
+                    other_agent,
+                    max_attempts=3,
+                    queue="task-0015-audit",
+                    requested_by=uuid.uuid4(),  # no such user
+                    request_id="req-sync-doomed",
+                )
+
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            orphans = await connection.fetchval(
+                "SELECT count(*) FROM audit_events WHERE request_id = $1", "req-sync-doomed"
+            )
+            assert orphans == 0, (
+                "an audit row survived a failed enqueue — the audit write is not in the "
+                "same transaction as the fan-out"
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_get_source_carries_crawl_config(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """`KnowledgeSourceRow.crawl_config` — the crawl loop reads its
+    `seed_urls` off the source row rather than re-querying, so the column
+    has to travel with the row every other read already returns. `None`
+    for a non-URL source, and a real dict (not the raw JSON string
+    asyncpg hands back for a jsonb column) for a URL source."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            url_source = await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            text_source = await _insert_source(
+                connection, workspace_id=workspace_id, agent_id=agent_id, source_type="text"
+            )
+        finally:
+            await connection.close()
+
+        async with infra_repository(infra_settings) as repo:
+            url_row = await repo.get_source(workspace_id, agent_id, url_source)
+            text_row = await repo.get_source(workspace_id, agent_id, text_source)
+
+        assert url_row is not None and text_row is not None
+        assert url_row.crawl_config == {"seed_urls": ["https://example.invalid/"]}, (
+            "crawl_config came back as a raw string or not at all — the crawl loop "
+            "cannot read seed_urls off it"
+        )
+        assert text_row.crawl_config is None
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_record_job_progress_is_lease_guarded(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """A crawl reports page-by-page progress while it runs, and it must
+    not be able to do so after losing its lease — the same guard
+    `heartbeat_job` uses (`id`, `lease_owner`, `status = 'running'`).
+
+    Three cases, because only the first is the happy one: the holding
+    owner writes and gets `True`; a DIFFERENT owner gets `False` and
+    changes nothing (the case that matters — a worker whose lease expired
+    and was re-claimed elsewhere must not overwrite the new owner's
+    progress with its own stale view); and a job that is not `running`
+    gets `False` too."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        queue = f"q-{uuid.uuid4().hex[:10]}"
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            source_id = await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            job_id = uuid.uuid4()
+            await connection.execute(
+                "INSERT INTO ingestion_jobs "
+                "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, "
+                " requested_by, lease_owner) "
+                "VALUES ($1, $2, NULL, 'queued', 'source_sync', 1, 3, $3, $4, NULL)",
+                job_id,
+                source_id,
+                queue,
+                infra_workspace["user_id"],
+            )
+        finally:
+            await connection.close()
+
+        progress = {"pages_done": 3, "pages_total": 10}
+        async with infra_repository(infra_settings) as repo:
+            # Not running yet: refused.
+            assert await repo.record_job_progress(job_id, progress=progress, lease_owner="worker-a") is False
+
+            connection = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await connection.execute(
+                    "UPDATE ingestion_jobs SET status = 'running', lease_owner = 'worker-a', "
+                    "lease_expires_at = now() + interval '5 minutes' WHERE id = $1",
+                    job_id,
+                )
+            finally:
+                await connection.close()
+
+            assert await repo.record_job_progress(job_id, progress=progress, lease_owner="worker-a") is True
+            # The lease moved on; the old owner must not be able to write.
+            assert (
+                await repo.record_job_progress(
+                    job_id, progress={"pages_done": 99}, lease_owner="worker-b"
+                )
+                is False
+            )
+
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            stored = await connection.fetchval("SELECT progress FROM ingestion_jobs WHERE id = $1", job_id)
+            if isinstance(stored, str):
+                stored = json.loads(stored)
+            assert stored == progress, "a non-holding owner overwrote the lease holder's progress"
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_stage_page_chunks_and_copy_by_reference_do_not_collide_concurrently(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """The real shape of a crawl: some pages changed (staged fresh, with
+    new embeddings) and some did not (copied by reference), all into ONE
+    snapshot, all concurrently.
+
+    Both writers assign ordinals from the target snapshot's current
+    maximum, so both must take the SAME snapshot-keyed advisory lock. If
+    only the copy path takes it, a stage racing a copy silently drops rows
+    through `ON CONFLICT DO NOTHING` — silently, which is why this asserts
+    the exact row COUNT and the contiguity of the ordinals rather than
+    merely that nothing raised.
+
+    `stage_chunks` (the train path) is deliberately NOT in this race: a
+    train job stages one source version's chunks and never mixes with page
+    copies, so it keeps its existing lock-free write."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            source_id = await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            old_snapshot = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=1
+            )
+            new_snapshot = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=2
+            )
+            await _set_active(connection, source_id, old_snapshot)
+        finally:
+            await connection.close()
+
+        now = datetime.now(timezone.utc)
+        async with infra_repository(infra_settings) as repo:
+            # Two unchanged pages, already chunked in the active snapshot.
+            reused: list[uuid.UUID] = []
+            ordinal = 0
+            for index in range(2):
+                page = await repo.upsert_page(
+                    workspace_id, agent_id, source_id,
+                    canonical_url=f"https://example.invalid/kept-{index}", now=now,
+                )
+                version = await repo.insert_page_version(
+                    page.id, fetched_at=now, http_status=200,
+                    content_sha256=hashlib.sha256(f"kept {index}".encode("utf-8")).hexdigest(),
+                    content=f"kept {index}", byte_size=6,
+                )
+                await repo.add_snapshot_member(old_snapshot, version.id, ordinal=index)
+                await repo.add_snapshot_member(new_snapshot, version.id, ordinal=index)
+                reused.append(version.id)
+                connection = await asyncpg.connect(infra_settings.database_url)
+                try:
+                    for _ in range(2):
+                        await _insert_chunk(
+                            connection, workspace_id=workspace_id, agent_id=agent_id,
+                            source_id=source_id, source_version_id=old_snapshot, ordinal=ordinal,
+                            text=f"kept {index} chunk {ordinal}", embedding=_vector(0.5),
+                            page_version_id=version.id,
+                        )
+                        ordinal += 1
+                finally:
+                    await connection.close()
+
+            # Two changed pages, staged fresh into the new snapshot.
+            changed: list[uuid.UUID] = []
+            for index in range(2):
+                page = await repo.upsert_page(
+                    workspace_id, agent_id, source_id,
+                    canonical_url=f"https://example.invalid/changed-{index}", now=now,
+                )
+                version = await repo.insert_page_version(
+                    page.id, fetched_at=now, http_status=200,
+                    content_sha256=hashlib.sha256(f"changed {index}".encode("utf-8")).hexdigest(),
+                    content=f"changed {index}", byte_size=9,
+                )
+                await repo.add_snapshot_member(new_snapshot, version.id, ordinal=2 + index)
+                changed.append(version.id)
+
+            staged_chunks: list[tuple[str, list[float]]] = [
+                ("fresh chunk a", _vector(0.25)),
+                ("fresh chunk b", _vector(0.75)),
+            ]
+            counts = await asyncio.gather(
+                repo.copy_chunks_by_reference(new_snapshot, reused[0]),
+                repo.stage_page_chunks(
+                    new_snapshot, changed[0], staged_chunks,
+                    workspace_id=workspace_id, agent_id=agent_id, source_id=source_id,
+                ),
+                repo.copy_chunks_by_reference(new_snapshot, reused[1]),
+                repo.stage_page_chunks(
+                    new_snapshot, changed[1], staged_chunks,
+                    workspace_id=workspace_id, agent_id=agent_id, source_id=source_id,
+                ),
+            )
+            assert list(counts) == [2, 2, 2, 2]
+
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            rows = await connection.fetch(
+                "SELECT ordinal, page_version_id FROM knowledge_chunks "
+                "WHERE source_version_id = $1 ORDER BY ordinal",
+                new_snapshot,
+            )
+            ordinals = [r["ordinal"] for r in rows]
+            assert len(ordinals) == 8, f"rows were dropped by ON CONFLICT DO NOTHING: {ordinals}"
+            assert ordinals == list(range(8)), f"ordinals are not contiguous from 0: {ordinals}"
+            assert {r["page_version_id"] for r in rows} == set(reused) | set(changed)
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_tombstone_pages_absent_from_clears_on_return_and_is_idempotent(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """A page that 404s in one sync and comes back in the next must lose
+    its tombstone — otherwise the flag records "gone" forever for a page
+    the site plainly still has, and the count TASK-0016 renders drifts up
+    and never down.
+
+    Also: calling twice for the same snapshot returns 0 the second time.
+    The return value is "how many were NEWLY tombstoned", not "how many
+    are tombstoned", so a retried sync must not double-count."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            source_id = await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            snapshot_a = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=1
+            )
+            snapshot_b = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=2
+            )
+        finally:
+            await connection.close()
+
+        now = datetime.now(timezone.utc)
+        async with infra_repository(infra_settings) as repo:
+            page = await repo.upsert_page(
+                workspace_id, agent_id, source_id,
+                canonical_url="https://example.invalid/flaky", now=now,
+            )
+            version = await repo.insert_page_version(
+                page.id, fetched_at=now, http_status=200,
+                content_sha256=hashlib.sha256(b"flaky").hexdigest(), content="flaky", byte_size=5,
+            )
+            # Snapshot A does not contain it: the page went missing.
+            assert await repo.tombstone_pages_absent_from(source_id, snapshot_a, now=now) == 1
+            # Idempotent: it is already tombstoned, so nothing is NEWLY so.
+            assert await repo.tombstone_pages_absent_from(source_id, snapshot_a, now=now) == 0
+
+            state = await repo.get_source_sync_state(workspace_id, agent_id, source_id)
+            assert state is not None and state.tombstoned_count == 1
+
+            # Snapshot B found it again.
+            await repo.add_snapshot_member(snapshot_b, version.id, ordinal=0)
+            assert await repo.tombstone_pages_absent_from(source_id, snapshot_b, now=now) == 0
+
+            state = await repo.get_source_sync_state(workspace_id, agent_id, source_id)
+            assert state is not None and state.tombstoned_count == 0, (
+                "a page that came back kept its tombstone — the flag only ever counts up"
+            )
+
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            tombstone = await connection.fetchval(
+                "SELECT tombstoned_at FROM knowledge_pages WHERE id = $1", page.id
+            )
+            assert tombstone is None
         finally:
             await connection.close()
 
