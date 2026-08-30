@@ -43,6 +43,7 @@ from enterprise_support_agent.api.repository import (
     KnowledgeSourceRow,
     PageRow,
     PageVersionRow,
+    SourceSyncStateRow,
     SourceVersionRow,
     VersionSummary,
 )
@@ -162,6 +163,18 @@ class FakeFetcher:
                 # overlap and the counters above mean something.
                 await asyncio.sleep(0)
             outcome = self.routes.get(url)
+            if outcome is None and url.endswith("/robots.txt"):
+                # A site with no robots.txt. `RobotsCache` reads 404/410
+                # as allow-all (§14.7's "Fetch outcomes"), which is what a
+                # test that is not ABOUT robots wants. A test that IS
+                # about robots routes `/robots.txt` explicitly. Without
+                # this branch the unrouted robots fetch would come back a
+                # transport refusal, `RobotsCache` would fail closed, and
+                # every crawl test would silently be testing "robots
+                # denied everything" instead of what it says it tests.
+                return FetchResponse(
+                    final_url=url, status=404, headers={}, body=b"", truncated=False
+                )
             if outcome is None:
                 raise FetchRefused("transport", "no route")
             if callable(outcome):
@@ -238,6 +251,7 @@ class CrawlRepositoryDouble:
     tombstone_calls: list[tuple[uuid.UUID, uuid.UUID]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     activation_succeeds: bool = True
+    schedule_hours: int = 24
 
     # -- reads ---------------------------------------------------------
 
@@ -246,6 +260,24 @@ class CrawlRepositoryDouble:
         if (workspace_id, agent_id, source_id) != (self.workspace_id, self.agent_id, self.source.id):
             return None
         return self.source
+
+    async def get_source_sync_state(self, workspace_id, agent_id, source_id) -> SourceSyncStateRow | None:
+        self.calls.append("get_source_sync_state")
+        if (workspace_id, agent_id, source_id) != (self.workspace_id, self.agent_id, self.source.id):
+            return None
+        return SourceSyncStateRow(
+            source_id=source_id,
+            source_type=self.source.source_type,
+            active_version_id=self.source.active_version_id,
+            disabled_at=None,
+            schedule_enabled=True,
+            schedule_hours=self.schedule_hours,
+            next_sync_at=None,
+            last_sync_error=None,
+            consecutive_sync_failures=0,
+            page_count=len(self.members),
+            tombstoned_count=0,
+        )
 
     async def get_active_page_version(self, source_id, *, canonical_url: str) -> PageVersionRow | None:
         self.calls.append("get_active_page_version")
@@ -413,6 +445,17 @@ def crawl_settings(**overrides: object) -> Settings:
         "knowledge_crawl_page_attempts": 3,
         "knowledge_crawl_wall_clock_s": 1800,
         "knowledge_crawl_max_pages": 200,
+        # TASK-0012's recorded Darwin/arm64 finding: this host cannot
+        # install an RLIMIT_AS/RLIMIT_DATA ceiling in a fresh spawned
+        # child, so `parse_in_child` under the default `rlimit` policy
+        # returns a ParseError here and every page would look
+        # unparseable — the crawl would be green on a Linux CI box and
+        # red on a developer's laptop for a reason having nothing to do
+        # with crawling. `none` is refused outside development|test at
+        # `Settings` construction (`api/config.py`), so this cannot leak
+        # into production; the sandbox's wall-clock kill and RLIMIT_CPU
+        # still apply either way.
+        "knowledge_parse_memory_enforcement": "none",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type,call-arg]
@@ -451,7 +494,9 @@ def url_source(
         active_version=(
             None
             if active_version_id is None
-            else VersionSummary(id=active_version_id, version=1, content_sha256="prev", created_at=START)
+            else VersionSummary(
+                id=active_version_id, version=1, content_sha256="prev", status="active", created_at=START
+            )
         ),
         crawl_config={
             "seed_urls": seed_urls,
@@ -637,25 +682,45 @@ def test_all_pages_failing_fails_the_snapshot() -> None:
     failures occurred". This site has three pages and `max_pages` is 200;
     3/3 failing must fail the snapshot.
 
-    The seed itself succeeds here, so this is genuinely the all-pages
-    predicate and not `seed_fetch_failed` wearing a different name."""
+    The frontier here reaches PAST its seeds — a sitemap the crawl reads
+    successfully contributes two more pages — which is what separates
+    this from `seed_fetch_failed`. §15.8 glosses condition 1 as "the seed
+    fetch fails (THERE IS NOTHING TO CRAWL)"; here there was plenty to
+    crawl and every bit of it failed. Without a non-seed frontier the two
+    conditions are indistinguishable and one of them is dead code."""
     seed = "https://example.com/"
+    sitemap = "https://example.com/sitemap.xml"
     a = "https://example.com/a"
     b = "https://example.com/b"
+    sitemap_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"<url><loc>{a}</loc></url><url><loc>{b}</loc></url>"
+        "</urlset>"
+    ).encode("utf-8")
 
     async def _run() -> None:
-        repository, job, fetcher = one_source_fixture(
+        repository, job, _ = one_source_fixture(
+            {}, seed_urls=[seed], sitemap_urls=[sitemap], max_pages=200
+        )
+        fetcher = FakeFetcher(
             {
-                seed: ok_response(seed, html_page("index"), status=500),
+                sitemap: FetchResponse(
+                    final_url=sitemap,
+                    status=200,
+                    headers={"content-type": "application/xml"},
+                    body=sitemap_xml,
+                    truncated=False,
+                ),
+                seed: FetchRefused("transport", "unreachable"),
                 a: FetchRefused("transport", "unreachable"),
                 b: FetchRefused("timeout", "slow"),
-            },
-            seed_urls=[seed, a, b],
-            max_pages=200,
+            }
         )
         with pytest.raises(CrawlAllPagesFailedError):
             await crawl(repository, job, fetcher, settings=crawl_settings(knowledge_crawl_max_pages=200))
 
+        assert {a, b} <= set(fetcher.requested), "the sitemap pages must actually have been attempted"
         assert repository.activations == []
         assert repository.sync_outcomes[-1]["ok"] is False
 

@@ -71,7 +71,14 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Protocol, cast
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Protocol, cast
+
+if TYPE_CHECKING:
+    # TASK-0015 (§15.3): type-only, and that is load-bearing. See
+    # `CrawlStage` below for why this module must not import the crawl
+    # stage or the fetcher adapter AT ALL, even function-locally.
+    from enterprise_support_agent.api.config import Settings
 
 from enterprise_support_agent.adapters.knowledge.blob_reconciler import (
     RepositoryForReconciler,
@@ -99,8 +106,33 @@ __all__ = ["SUPPORTED_JOB_KINDS", "run_claimed_job"]
 
 logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
 
-# TASK-0015/0016 add "source_sync"/"agent_sync" here once they implement
-# real execution for those kinds.
+# TASK-0015 (§15.6): "source_sync" added — the kind that actually runs a
+# crawl, dispatched (like "blob_reconcile") BEFORE the train-shaped
+# source/version loading below, because a `source_sync` row carries
+# `source_version_id = NULL` at enqueue time (migration 0008) and CREATES
+# its snapshot version itself.
+#
+# "agent_sync" is deliberately NOT here, and that is a decision, not an
+# omission. §15.6: "`agent_sync` — the name of a REQUEST, not of a job.
+# Decided 2026-08-30: the sync route fans out directly to one
+# `source_sync` row per eligible URL source of the agent, and no
+# `agent_sync` row is ever persisted. `agent_sync` is therefore NOT added
+# to the worker's closed supported-kind set — there is no `agent_sync`
+# row for a worker to claim, so there is no half-finished fan-out to
+# resume after a crash, and no second place where the same fan-out could
+# be performed differently."
+#
+# This supersedes the TASK-0015.3 brief's own paragraph, which suggested
+# adding both kinds; §15 wins by that brief's stated precedence rule and
+# the difference was reported rather than resolved silently. Migration
+# 0010's `ingestion_jobs_kind_check` still ADMITS the value 'agent_sync',
+# so such a row remains writable by an older deployment or by hand — it
+# falls through to the unsupported-kind guard below and is failed closed
+# and audited on its first claim, which
+# `tests/api/test_ingestion_worker.py::
+# test_run_once_fails_an_agent_sync_row_with_unsupported_job_kind_as_the_system_actor`
+# pins.
+#
 # TASK-0011 (§12.4): "blob_reconcile" added — dispatched BEFORE the
 # source/version loading below (a blob_reconcile row's source_id is
 # NULL), through its own repository/blob-store/Settings-bound stage
@@ -109,7 +141,34 @@ logger = logging.getLogger("enterprise_support_agent.adapters.knowledge")
 # TASK-0012 (§13.5): "rescan" added — a file-source-only kind that runs
 # ONLY the load/read/scan stages (never parse/chunk/embed/stage/activate)
 # over the SAME train-shaped get_source/get_source_version path below.
-SUPPORTED_JOB_KINDS = ("train", "blob_reconcile", "rescan")
+SUPPORTED_JOB_KINDS = ("train", "blob_reconcile", "rescan", "source_sync")
+
+
+# TASK-0015 (§15.3): the crawl stage, as a CALLABLE this module is given
+# rather than a module it imports.
+#
+# This indirection is not decoration. `api/routes/knowledge.py` reaches
+# this module through `ingestion_runner.py`, so anything importable from
+# here is reachable from `create_app()` — and
+# `tests/invariants/test_provider_adapters_reachable_conform.py` pins the
+# exact set of provider adapters that reachability admits. Importing
+# `knowledge/url_crawl.py` here, even function-locally inside the
+# dispatch branch (which is what the first implementation of this branch
+# did, and what that invariant caught), pulls in
+# `safe_http_fetcher.py` -> `url_resolver_system.py`/
+# `url_connector_socket.py` and wires `PolicyEnforcingHttpFetcher`,
+# `SystemResolver`, `SocketConnector` and `AsyncioStream` into the API
+# process's reachable floor. `safe_http_fetcher_for`'s own docstring
+# names that outcome as the thing to avoid: "wiring an adapter into the
+# API process changes INV-PROVIDER-0001's reachable floor, which is a
+# claim this task has no conformance proof for."
+#
+# The worker (`knowledge/ingestion_worker.py`) — which the API never
+# imports — supplies both this callable and the fetcher factory. The
+# dispatch itself stays HERE, so ADR 0038 §2.3's "one stage
+# implementation, two hosts" still holds: there is one place that decides
+# what a claimed `source_sync` row does, and it is this branch.
+CrawlStage = Callable[..., Awaitable[Any]]
 
 
 class _RepositoryForPipeline(Protocol):
@@ -617,6 +676,35 @@ async def run_claimed_job(
     parse_max_pages: int | None = None,
     parse_max_decompressed_bytes: int | None = None,
     parse_memory_enforcement: str | None = None,
+    # TASK-0015 (§15.3/§15.8): the crawl dependencies, all three
+    # INJECTED rather than imported — see `CrawlStage` above for why that
+    # is a hard requirement of this module and not a style choice.
+    # `crawl_settings` is the whole `Settings` object rather than a dozen
+    # unpacked crawl fields — the crawl reads eleven of them (concurrency, per-host,
+    # attempts, wall clock, max pages, max body bytes, max redirects, and
+    # the five parse limits it hands to the sandbox), and threading each
+    # one through as its own optional parameter would make this signature
+    # the place a future crawl setting gets forgotten.
+    #
+    # Optional (default `None`) for the identical reason `blob_store` and
+    # the parse limits above are: widening either to required would break
+    # every existing 'train' call site, which has no crawl to run. A
+    # 'source_sync' row that reaches this function without `crawl_settings`
+    # gets an immediate, explicit `RuntimeError` in its own branch below,
+    # caught by the same single `except Exception` every other stage
+    # failure already uses — never a silently substituted default.
+    #
+    # `fetcher_factory` is called ONLY inside the source_sync branch, and
+    # it is a factory rather than a fetcher so that a worker which never
+    # claims a crawl is not forced to satisfy §14.10's eager contact
+    # requirement at startup. It exists so a test can inject a fake
+    # WITHOUT the policy path changing (EXP-0013, and
+    # `safe_http_fetcher_for`'s own resolver/connector seams) — it is NOT
+    # an env-selected bypass: there is no setting that changes which
+    # fetcher is used, only a parameter a caller in-process can pass.
+    crawl_settings: "Settings | None" = None,
+    crawl_stage: CrawlStage | None = None,
+    fetcher_factory: Callable[[], object] | None = None,
 ) -> None:
     row: IngestionJobRow = job.job
     workspace_id = job.workspace_id
@@ -713,6 +801,87 @@ async def run_claimed_job(
         except Exception as exc:  # noqa: BLE001 - identical discipline to the outer catch below
             logger.exception(
                 "blob_reconcile job %s failed (%s)", job_id, type(exc).__name__,
+                extra={"request_id": request_id},
+            )
+            await repository.mark_job_failed(
+                job_id,
+                error=translate(exc, request_id),
+                failure_kind=classify(exc),
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+                lease_owner=lease_owner,
+            )
+        return
+
+    if row.kind == "source_sync":
+        # §15.3/§15.8: dispatched BEFORE the train-shaped source/version
+        # loading below, for the same reason `blob_reconcile` is — a
+        # `source_sync` row carries `source_version_id = NULL` (migration
+        # 0008) and CREATES its own snapshot version, so the
+        # `get_source_version` below would raise on it.
+        #
+        # This branch stays deliberately thin. Every crawl decision lives
+        # in `knowledge/url_crawl.py`; what happens here is dependency
+        # resolution and the one translated terminal write, which is the
+        # same division of labour `_run_rescan` and `run_blob_reconcile`
+        # already follow (ADR 0038 §2.3: one stage implementation, two
+        # hosts).
+        try:
+            if crawl_settings is None or crawl_stage is None or fetcher_factory is None:
+                raise RuntimeError(
+                    "source_sync job claimed but run_claimed_job was not given crawl_settings/"
+                    "crawl_stage/fetcher_factory — the host (worker deps) must thread these "
+                    "through for this kind"
+                )
+            result = await crawl_stage(
+                job,
+                # `Any`, not a named Protocol: `url_crawl`'s own
+                # `_RepositoryForCrawl` is exactly the structural subset
+                # this call needs, but importing it here at module level
+                # would drag `url_crawl` (and the fetcher adapter behind
+                # it) back into the static import graph this branch's
+                # function-local imports exist to keep it out of. The
+                # real `AsyncpgWorkspaceAgentRepository` satisfies that
+                # Protocol and `url_crawl`'s own signature checks it at
+                # the definition site, so nothing is unchecked — only
+                # this one hand-off is.
+                repository=cast(Any, repository),
+                settings=crawl_settings,
+                # Built HERE, not by the host at construction time:
+                # `safe_http_fetcher_for` refuses eagerly without
+                # KNOWLEDGE_CRAWL_CONTACT (§14.10), and every worker
+                # process — including the compose `reconciler`, which
+                # never claims a source_sync row — would otherwise refuse
+                # to start over a setting it does not use.
+                fetcher=fetcher_factory(),
+                embedding_provider=embedding_provider,
+                chunker=chunker,
+                chunk_options=chunk_options,
+                lease_owner=lease_owner,
+                # A real clock, resolved HERE rather than defaulted inside
+                # `run_source_sync` — same discipline as `now` for
+                # `blob_reconcile` above: a stage module that supplies its
+                # own hidden clock default is not injectable, it just
+                # looks injectable.
+                now=lambda: datetime.now(timezone.utc),
+            )
+            logger.info(
+                "source_sync job %s built snapshot %s (%s reused, %s fetched, %s failed)",
+                job_id,
+                result.source_version_id,
+                result.reused,
+                result.fetched,
+                len(result.failures),
+                extra={"request_id": request_id},
+            )
+            # No `mark_job_succeeded` call: `activate_version` inside
+            # `run_source_sync` IS the job-success write, exactly as it is
+            # for 'train' (see `mark_job_succeeded`'s docstring — it
+            # exists for kinds that have no "activate a version" to
+            # piggyback on, and a crawl has one).
+        except Exception as exc:  # noqa: BLE001 - identical discipline to the outer catch below
+            logger.exception(
+                "source_sync job %s failed (%s)", job_id, type(exc).__name__,
                 extra={"request_id": request_id},
             )
             await repository.mark_job_failed(

@@ -47,10 +47,12 @@ from enterprise_support_agent.adapters.knowledge.embedding_deterministic import 
 from enterprise_support_agent.adapters.knowledge.ingestion_pipeline import run_claimed_job
 from enterprise_support_agent.adapters.knowledge.malware_scanner_none import malware_scanner_for
 from enterprise_support_agent.adapters.knowledge.parser_sandbox import probe_memory_enforcement
+from enterprise_support_agent.adapters.knowledge.safe_http_fetcher import safe_http_fetcher_for
 from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.logging_config import configure_logging
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 from enterprise_support_agent.domain.knowledge import ChunkingOptions
+from enterprise_support_agent.knowledge.url_crawl import run_source_sync
 from enterprise_support_agent.ports.blob_store import BlobStore
 from enterprise_support_agent.ports.knowledge_ingestion import ChunkingStrategy, EmbeddingProvider
 from enterprise_support_agent.ports.malware_scanner import MalwareScanner
@@ -183,6 +185,42 @@ async def run_once(
             parse_max_pages=deps.settings.knowledge_parse_max_pages,
             parse_max_decompressed_bytes=deps.settings.knowledge_parse_max_decompressed_bytes,
             parse_memory_enforcement=deps.settings.knowledge_parse_memory_enforcement,
+            # TASK-0015 (§15.3/§15.8): the crawl's dependencies. Passed
+            # unconditionally, exactly like blob_store and the parse
+            # limits above — `run_claimed_job` is the single place that
+            # decides whether a given claimed row's kind needs them, and
+            # a worker that inspected `claimed.job.kind` here to decide
+            # would be the second dispatch site ADR 0038 §2.3 exists to
+            # prevent.
+            #
+            # `Settings` itself, not a pre-built fetcher: constructing one
+            # eagerly in `main()` would make every worker process — the
+            # train worker and the compose `reconciler`, neither of which
+            # ever claims a `source_sync` row — refuse to START without
+            # KNOWLEDGE_CRAWL_CONTACT, because `safe_http_fetcher_for`
+            # demands a contact eagerly and by design (§14.10). The
+            # fetcher is built inside the source_sync branch, so an
+            # unattributed crawler still cannot reach the network and the
+            # misconfiguration surfaces on the first crawl rather than
+            # taking down unrelated workers.
+            crawl_settings=deps.settings,
+            # The crawl stage and the fetcher factory are passed AS
+            # VALUES, and this module is where they are imported, because
+            # the pipeline must not import them: `api/routes/knowledge.py`
+            # reaches `ingestion_pipeline` through `ingestion_runner`, so
+            # an import there — even a function-local one inside the
+            # dispatch branch — makes the fetcher adapter reachable from
+            # `create_app()` and changes INV-PROVIDER-0001's floor
+            # (`tests/invariants/test_provider_adapters_reachable_conform.py`
+            # is what caught exactly that). The worker is never imported
+            # by the API, so here the imports are free. See `CrawlStage`
+            # in `ingestion_pipeline.py` for the full reasoning.
+            #
+            # This is dependency wiring, not stage logic: `run_once`
+            # decides nothing about a crawl, it only supplies what the
+            # ONE dispatch site needs (ADR 0038 §2.3).
+            crawl_stage=run_source_sync,
+            fetcher_factory=lambda: safe_http_fetcher_for(deps.settings),
         )
     )
 
