@@ -1059,3 +1059,125 @@ def test_two_frontier_urls_that_redirect_to_one_page_produce_one_membership_row(
         assert result.fetched == 1
 
     asyncio.run(_run())
+
+
+def test_a_carried_forward_page_still_contributes_chunks_to_the_new_snapshot() -> None:
+    """§15.8: a failed page "KEEPS ITS PREVIOUS PAGE VERSION in the new
+    snapshot" — and the point of keeping it is that the page keeps
+    ANSWERING. A membership row alone does not do that.
+
+    `retrieve()` admits a chunk on `c.source_version_id =
+    s.active_version_id` (repository.py). Chunk rows belong to a
+    snapshot, not to a page version, so a carried-forward page whose
+    chunks were never copied into the new snapshot contributes nothing
+    to any answer — its text silently disappears the moment the new
+    snapshot activates, and comes back only when the page next fetches
+    cleanly. That is the opposite of "keeps serving its last good
+    content", and nothing else in this suite would notice.
+
+    Adopted from the independent reviewer's RED (2026-08-30)."""
+    seed = "https://example.com/"
+    flaky = "https://example.com/flaky"
+
+    async def _run() -> None:
+        repository, job, fetcher = one_source_fixture(
+            {
+                seed: ok_response(seed, html_page("index")),
+                flaky: FetchRefused("transport", "unreachable"),
+            },
+            seed_urls=[seed, flaky],
+            active_version_id=uuid.uuid4(),
+        )
+        previous_page = await repository.upsert_page(
+            repository.workspace_id, repository.agent_id, repository.source.id,
+            canonical_url=flaky, now=START,
+        )
+        previous_version = await repository.insert_page_version(
+            previous_page.id, fetched_at=START, http_status=200,
+            content_sha256="old-sha", content="last good content", byte_size=17,
+        )
+        repository.active_page_versions[flaky] = previous_version.id
+        # The page's chunks as they exist under the CURRENTLY ACTIVE
+        # snapshot — what a copy-by-reference would carry forward.
+        repository.chunks.append(
+            StagedChunk(
+                source_version_id=repository.source.active_version_id,
+                page_version_id=previous_version.id,
+                ordinal=0,
+                text="last good content",
+                embedding=[0.1, 0.2],
+            )
+        )
+
+        result = await crawl(repository, job, fetcher)
+
+        carried = [
+            c
+            for c in repository.chunks
+            if c.source_version_id == result.source_version_id
+            and c.page_version_id == previous_version.id
+        ]
+        assert carried, (
+            "a carried-forward page contributed NO chunk row to the new snapshot, so "
+            "retrieval (chunks.source_version_id = active_version_id) drops its content "
+            "entirely — the membership row alone keeps nothing"
+        )
+
+    asyncio.run(_run())
+
+
+def test_a_redirect_onto_a_failed_page_does_not_put_two_versions_of_it_in_one_snapshot() -> None:
+    """One snapshot may hold at most one version of any given page.
+
+    Migration 0011's composite primary key forbids the same PAGE VERSION
+    twice, which is a weaker claim than it looks: two DIFFERENT versions
+    of one page satisfy it. That is reachable whenever a frontier entry
+    fails and carries its previous version forward while another entry
+    redirects onto the same page and fetches cleanly — a stale version
+    and a fresh one, both members, both feeding retrieval.
+
+    The fresh fetch must win: carrying a stale version forward is a
+    fallback for a page nothing could reach, not a competitor to a page
+    that answered.
+
+    Adopted from the independent reviewer's RED (2026-08-30)."""
+    seed = "https://example.com/"
+    target = "https://example.com/doc"
+    alias = "https://example.com/doc-alias"
+
+    async def _run() -> None:
+        repository, job, fetcher = one_source_fixture(
+            {
+                seed: ok_response(seed, html_page("index")),
+                # `target` fetched directly fails; `alias` redirects onto
+                # it and answers normally.
+                target: FetchRefused("transport", "unreachable"),
+                alias: ok_response(target, html_page("fresh documentation body")),
+            },
+            seed_urls=[seed, target, alias],
+            active_version_id=uuid.uuid4(),
+        )
+        previous_page = await repository.upsert_page(
+            repository.workspace_id, repository.agent_id, repository.source.id,
+            canonical_url=target, now=START,
+        )
+        previous_version = await repository.insert_page_version(
+            previous_page.id, fetched_at=START, http_status=200,
+            content_sha256="old-sha", content="stale documentation body", byte_size=24,
+        )
+        repository.active_page_versions[target] = previous_version.id
+
+        result = await crawl(repository, job, fetcher)
+
+        members = [pv for sv, pv, _ in repository.members if sv == result.source_version_id]
+        pages_of_members = [repository.page_versions[pv].page_id for pv in members]
+        assert len(pages_of_members) == len(set(pages_of_members)), (
+            "one snapshot holds two page versions of the same page: the stale carried-forward "
+            f"version and the fresh one. members={members}"
+        )
+        # And the FRESH one is the one that survived.
+        assert previous_version.id not in members, (
+            "the stale carried-forward version won over a page that fetched cleanly"
+        )
+
+    asyncio.run(_run())
