@@ -130,17 +130,33 @@ def _seed(
     return source_id
 
 
-def _open_job(repo: FakeKnowledgeRepository, source_id: uuid.UUID, *, status: str = "running") -> None:
+def _open_job(
+    repo: FakeKnowledgeRepository,
+    source_id: uuid.UUID,
+    *,
+    status: str = "running",
+    kind: str = "train",
+) -> None:
     """An OPEN job on a source. Seeded as a row directly, because "open" is
     a property of `status`, not of `kind`: `0008`'s partial unique index is
     `(source_id) WHERE status IN ('queued','running')` with no kind
-    predicate, so an open `source_sync` blocks a `train` exactly as another
-    `train` would."""
+    predicate.
+
+    `kind` matters for ONE case, and it is a real nuance of the machinery
+    bulk reuses rather than a fixture convenience. §11.4's
+    supersede-then-insert means an open **queued `train`** row is NOT a
+    conflict — `create_ingestion_job` supersedes it and inserts a fresh
+    one, so the source still ends up with exactly one open train job, which
+    is precisely what the caller asked for. What genuinely conflicts is a
+    `running` job of any kind, and an open job of a DIFFERENT kind
+    (`source_sync`, `rescan`) at any open status. Those are the two cases
+    §16.5's "skipped, not a 409" rule has to cover, and they are the two
+    this fixture is used to build."""
     repo._sources[source_id].jobs.append(
         IngestionJobRow(
             id=uuid.uuid4(), source_id=source_id, source_version_id=None, status=status,
             error=None, started_at=None, finished_at=None, created_at=_NOW,
-            max_attempts=3, queue="default", kind="train", requested_by=USER_IDS["editor"],
+            max_attempts=3, queue="default", kind=kind, requested_by=USER_IDS["editor"],
         )
     )
 
@@ -261,7 +277,12 @@ def test_ids_above_one_hundred_or_empty_are_refused() -> None:
     assert too_many.status_code == 422, too_many.text
 
     for response in (empty, too_many):
-        locations = [tuple(d["loc"]) for d in response.json()["detail"]]
+        # §5's flat envelope: {code, message, details, request_id}. The
+        # per-field locations live under `details.errors`, not under a
+        # top-level FastAPI `detail` key — `api/errors.py`'s
+        # `_handle_validation_error` reshapes them.
+        assert response.json()["code"] == "validation_error", response.text
+        locations = [tuple(d["loc"]) for d in response.json()["details"]["errors"]]
         assert any(loc[:2] == ("body", "ids") for loc in locations), (
             f"the 422 must point at ('body','ids'); got {locations}"
         )
@@ -422,10 +443,17 @@ def test_bulk_train_skips_a_source_with_a_running_job() -> None:
     reason — never a `409` for the whole call.
 
     Collapsing a busy item into a status code discards every other outcome:
-    here the call would report nothing about the two sources it did enqueue.
-    Both open statuses are exercised (`running` and `queued`), because
-    `0008`'s partial unique index treats them identically and an
-    implementation that only checked one would pass a single-status test.
+    here the call would report nothing about the source it did enqueue.
+
+    Two genuinely-busy shapes are exercised, and `_open_job`'s docstring
+    records why they are the right two: a `running` job, and an open job of
+    a different KIND (a queued `source_sync`, i.e. a crawl the operator
+    started or the nightly sweep enqueued). An open queued `train` row is
+    deliberately NOT among them — §11.4's supersede-then-insert makes that
+    one a supersession rather than a conflict, and the source still ends up
+    with exactly one open train job. Reporting `queued` there is correct;
+    "reuses the existing train machinery unchanged" (§16.5) means inheriting
+    that rule, not overriding it inside a bulk loop.
 
     A DISABLED source is checked in the same call. The single-source train
     route `409`s on one (`SourceDisabledError`); in bulk the same fact is
@@ -433,22 +461,22 @@ def test_bulk_train_skips_a_source_with_a_running_job() -> None:
     error channel, and the whole-call error shape is reserved for tenancy."""
     app, repo = _app_and_repo()
     running = _seed(repo, title="Running")
-    queued = _seed(repo, title="Queued")
+    syncing = _seed(repo, title="Syncing")
     disabled = _seed(repo, title="Disabled", disabled=True)
     idle = _seed(repo, title="Idle")
     _open_job(repo, running, status="running")
-    _open_job(repo, queued, status="queued")
+    _open_job(repo, syncing, status="queued", kind="source_sync")
 
     response = _client_for(app, USER_IDS["editor"]).post(
         _BULK,
-        json={"ids": [str(running), str(queued), str(disabled), str(idle)], "action": "train"},
+        json={"ids": [str(running), str(syncing), str(disabled), str(idle)], "action": "train"},
     )
     assert response.status_code == 200, (
         f"a busy source must not 409 the whole call; got {response.status_code}: {response.text}"
     )
 
     rows = {uuid.UUID(row["id"]): row for row in response.json()["results"]}
-    for source_id, label in ((running, "running"), (queued, "queued"), (disabled, "disabled")):
+    for source_id, label in ((running, "running"), (syncing, "syncing"), (disabled, "disabled")):
         assert rows[source_id]["status"] == "skipped", (source_id, label, rows[source_id])
         assert rows[source_id].get("reason"), (
             f"a skipped row must carry a reason saying why ({label}): {rows[source_id]}"
@@ -456,7 +484,7 @@ def test_bulk_train_skips_a_source_with_a_running_job() -> None:
     assert rows[idle]["status"] == "queued", rows[idle]
 
     # The busy sources kept exactly the one open job they started with.
-    for source_id in (running, queued):
+    for source_id in (running, syncing):
         assert len(repo._sources[source_id].jobs) == 1, repo._sources[source_id].jobs
     assert repo._sources[disabled].jobs == []
 
