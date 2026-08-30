@@ -304,13 +304,15 @@ subtasks:
     like an id that does not exist.'
   owned_paths:
   - src/enterprise_support_agent/api/routes/knowledge_bulk.py
-  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/main.py
   - tests/api/test_source_enable_route.py
   - tests/api/test_sources_bulk_route.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
   brief: .harness/briefs/TASK-0016.3.md
-  agent: unassigned
+  agent: t0016-3
   model: opus
-  status: proposed
+  status: running
   commits: []
   proof:
   - tests/api/test_source_enable_route.py::test_enable_requires_editor
@@ -328,7 +330,46 @@ subtasks:
   - tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T19:05:00+00:00'
+  notes:
+  - "STEP 0 RESULT (the brief asks for this, and it settles .2's enable_source docstring
+    question): disable_source does NOT clear active_version_id. api/repository.py:2743 —
+    the UPDATE inside its transaction sets disabled_at = now() and updated_at = now() and
+    nothing else, so a disabled source keeps its old serving pointer sitting in the column.
+    There is therefore nothing for enable to restore, AND the pointer is live in the column
+    when enable runs, which is precisely why §16.4's rule needs proving rather than assuming:
+    the tests seed a source with a NON-null active_version_id before disabling it, so
+    test_enable_clears_disabled_at_and_leaves_active_version_null cannot pass vacuously."
+  - "OBSERVED APIRoute COUNT, for the orchestrator's pre-gate write of
+    .harness/learned/repo-model/index.yaml line 118 (this subtask does NOT edit that file).
+    At base 373b21c, measured through tests/invariants/_discovery.iter_api_routes: 33 total
+    APIRoutes, 26 workspace-scoped. The '# 30 APIRoutes' comment is already stale by three.
+    This subtask's two routes take it to 35 total / 28 workspace-scoped. .2 modifies existing
+    routes and adds none, so 35 is the expected end-of-task number."
+  - "MOUNT-POINT DEVIATION from the brief's file table, deliberate and reported to the
+    orchestrator. The brief lists api/routes/v1.py (modify: mount the router); this subtask
+    mounts in api/main.py instead and leaves v1.py untouched. Reason: knowledge_sync.py — the
+    precedent the brief itself tells this subtask to copy — carries the FULL /api/v1/... prefix
+    and is mounted on the app at main.py:153, and its own test
+    test_sync_is_registered_at_the_adr_0003_rule_4_path records that the earlier v1-router
+    mounting served requests correctly but left the APIRoute objects the invariant suite
+    enumerates carrying a prefix-less path no client calls. Following the brief's table
+    literally would reintroduce that exact defect. owned_paths above is amended to match."
+  - "ROUTE-COUNT PIN EDITS, under the orchestrator's carve-out for this subtask's own routes:
+    tests/invariants/test_route_authz.py (33 -> 35 total, 26 -> 28 workspace-scoped) and
+    tests/invariants/test_route_indistinguishability.py (26 -> 28 workspace-scoped). Nothing
+    else in tests/invariants/ is touched, and in particular NOTHING is added to
+    test_mutating_routes_audited.py's _KNOWN_UNAUDITED_BY_DESIGN."
+  - "OPEN QUESTION RAISED WITH THE ORCHESTRATOR (bulk train's per-source audit). §16.5 asks
+    for one audit event per affected source for EVERY bulk action, but create_ingestion_job
+    deliberately writes none — which is why the single-source train route sits in
+    _KNOWN_UNAUDITED_BY_DESIGN, auditing two hops deep at activation instead. Adding an
+    enqueue-time audit would mean editing api/repository.py, which is .2's file. Until that is
+    resolved, test_every_bulk_action_writes_one_audit_event_per_affected_source asserts the
+    exact per-source rule for disable and enable (one event each, none for skipped or
+    not_found) and, for train, PARITY with the single-source route's enqueue path — the
+    property that holds under either resolution and is what 'reuses the existing train
+    machinery' actually means."
 - id: '0016.4'
   title: 'Frontend: URL source create/edit form, sync-state block, page-failure list, preview-drawer
     reuse, page provenance'
