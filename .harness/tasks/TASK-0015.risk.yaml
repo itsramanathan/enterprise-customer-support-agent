@@ -243,7 +243,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'crawl-job: a page whose content changed gets a NEW page version and NEW chunks,
       so a real edit is actually re-indexed rather than masked by reuse'
     proof: 
@@ -251,7 +251,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "crawl-job: when a page's content is unchanged, no new embeddings are written —
       copied chunk rows carry byte-identical embedding vectors and no embedding provider is
       constructed, which is what makes 'the content did not change' mean 'the retrieval behaviour
@@ -261,7 +261,15 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'crawl-job: page identity is idempotent on (source_id, canonical_url), so crawling
       the same URL a hundred times yields one page row, not a hundred'
     proof: 
@@ -269,30 +277,146 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'crawl-job: activation of the new snapshot uses the EXISTING compare-and-swap on
       active_version_id — no second activation path is introduced by this task'
     proof: 
       tests/api/test_url_crawl.py::test_activation_uses_the_existing_compare_and_swap
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'crawl-job: activation of the new snapshot uses the EXISTING compare-and-swap on
+      active_version_id — no second activation path is introduced by this task (re-proposed
+      2026-08-30 after the TASK-0015 endgame clean-file fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_activation_uses_the_existing_compare_and_swap
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "crawl-job: the snapshot's page set is bounded in time — a crawl that exceeds KNOWLEDGE_CRAWL_WALL_CLOCK_S
       ends and fails the job rather than running unbounded against an origin"
     proof: 
       tests/api/test_url_crawl.py::test_wall_clock_cap_ends_the_crawl_and_fails_the_job
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: "crawl-job: the snapshot's page set is bounded in time — a crawl that exceeds KNOWLEDGE_CRAWL_WALL_CLOCK_S
+      ends and fails the job rather than running unbounded against an origin (re-proposed
+      2026-08-30 after the TASK-0015 endgame clean-file fix: see the accepted-risk row above)"
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_wall_clock_cap_ends_the_crawl_and_fails_the_job
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'crawl-job: per-host concurrency is never exceeded, so a crawl cannot become a
       load generator against a single origin'
     proof: tests/api/test_url_crawl.py::test_per_host_concurrency_is_never_exceeded
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'crawl-job: per-host concurrency is never exceeded, so a crawl cannot become a
+      load generator against a single origin (re-proposed 2026-08-30 after the TASK-0015 endgame
+      clean-file fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_per_host_concurrency_is_never_exceeded
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'state: an active snapshot is never replaced in place by mutating its page versions
       or chunks — every non-status column of a page version is immutable after insert, and
       a new snapshot is a new source_version, so content history cannot be rewritten by any
@@ -302,7 +426,15 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
+        the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
+        0011 in the migration manifest and typing the scratch DSN) and 4154855 (RED, crawl_config
+        must be paired with source_type='url'). Assertions were added at each step and none
+        was removed or relaxed; the later commits pin strictly more of the schema than the
+        first."
+      direction: strengthened
   - claim: 'state: the membership primary key forbids the same page appearing twice in one
       snapshot — the duplicate is refused by the schema, not by caller discipline'
     proof: 
@@ -310,7 +442,15 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
+        the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
+        0011 in the migration manifest and typing the scratch DSN) and 4154855 (RED, crawl_config
+        must be paired with source_type='url'). Assertions were added at each step and none
+        was removed or relaxed; the later commits pin strictly more of the schema than the
+        first."
+      direction: strengthened
   - claim: 'state: knowledge_chunks.page_version_id stays NULLABLE for file and text sources
       — the nullability is load-bearing, and a NOT NULL here would delete every non-URL source
       from the corpus'
@@ -319,7 +459,15 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
+        the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
+        0011 in the migration manifest and typing the scratch DSN) and 4154855 (RED, crawl_config
+        must be paired with source_type='url'). Assertions were added at each step and none
+        was removed or relaxed; the later commits pin strictly more of the schema than the
+        first."
+      direction: strengthened
   - claim: 'state: downgrade() restores the 0010 schema exactly, so migration 0011 is reversible
       and 0001-0010 are provably unedited'
     proof: 
@@ -327,7 +475,15 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Four of the task's commits touched this file, all accretion: 44c6e7f (RED,
+        the §15.1-§15.4 schema proofs), b24285c (GREEN, migration 0011), 5d14cf1 (pinning
+        0011 in the migration manifest and typing the scratch DSN) and 4154855 (RED, crawl_config
+        must be paired with source_type='url'). Assertions were added at each step and none
+        was removed or relaxed; the later commits pin strictly more of the schema than the
+        first."
+      direction: strengthened
   - claim: 'state: every Protocol method this task adds also lands in the fake repository
       — a method that exists only on the asyncpg side breaks the whole offline suite'
     proof: 
@@ -335,13 +491,28 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'admin: POST .../knowledge/sync requires admin+ — an editor or viewer is refused'
     proof: tests/api/test_knowledge_sync_route.py::test_sync_requires_admin
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
+        and completed at 33123fb, which mounted the router from main.py, pinned the real path
+        and landed the route-count changes. The later commit tightens the route's identity
+        — a pinned path and an exact route count are strictly stronger than the route merely
+        existing."
+      direction: strengthened
   - claim: 'admin: an agent_sync is never persisted as a claimable job row — the sync request
       fans out directly to exactly one source_sync row per enabled URL source of the agent,
       so there is no half-finished fan-out for a worker to resume'
@@ -350,7 +521,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
+        and completed at 33123fb, which mounted the router from main.py, pinned the real path
+        and landed the route-count changes. The later commit tightens the route's identity
+        — a pinned path and an exact route count are strictly stronger than the route merely
+        existing."
+      direction: strengthened
   - claim: 'admin: a second source_sync for a source that already has one queued or running
       is never enqueued — it is reported in already_queued instead, so repeated clicking cannot
       pile up duplicate crawls of one source'
@@ -359,7 +537,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
+        and completed at 33123fb, which mounted the router from main.py, pinned the real path
+        and landed the route-count changes. The later commit tightens the route's identity
+        — a pinned path and an exact route count are strictly stronger than the route merely
+        existing."
+      direction: strengthened
   - claim: 'admin: the route is audited and executes no job inline — it enqueues and returns
       202, so a crawl can never run inside a request'
     proof: 
@@ -367,7 +552,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
+        and completed at 33123fb, which mounted the router from main.py, pinned the real path
+        and landed the route-count changes. The later commit tightens the route's identity
+        — a pinned path and an exact route count are strictly stronger than the route merely
+        existing."
+      direction: strengthened
   - claim: "non-member (and any admin of another workspace): a sync on an agent the caller
       cannot see is indistinguishable from an agent that does not exist — the tenancy 404,
       not a 403 that would confirm the agent's existence"
@@ -376,7 +568,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
+        and completed at 33123fb, which mounted the router from main.py, pinned the real path
+        and landed the route-count changes. The later commit tightens the route's identity
+        — a pinned path and an exact route count are strictly stronger than the route merely
+        existing."
+      direction: strengthened
   - claim: 'viewer: a viewer may SEE page provenance on a retrieved URL chunk (canonical_url,
       page_version_id, fetched_at) — the read side is not gated to admin, only the trigger
       is'
@@ -385,7 +584,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: 'The file was added at 1821906 (RED: retrieval-preview page provenance) and
+        extended at cef0ef6 (RED: `page` omitted only when all three fields are set). The
+        second commit narrows when the provenance key may be absent, turning a permissive
+        assertion into an exact one; no assertion was removed.'
+      direction: strengthened
   - claim: "viewer: a text, Q&A or file chunk carries NO page key at all — absent, not null-filled,
       so a consumer can tell 'not a web page' from 'provenance lost'"
     proof: 
@@ -393,49 +598,238 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: 'The file was added at 1821906 (RED: retrieval-preview page provenance) and
+        extended at cef0ef6 (RED: `page` omitted only when all three fields are set). The
+        second commit narrows when the provenance key may be absent, turning a permissive
+        assertion into an exact one; no assertion was removed.'
+      direction: strengthened
   - claim: "hostile-origin (a page that 503s): one page's fetch failure never fails the whole
       snapshot — the rest of the site still syncs, so a single flaky page cannot freeze a
       tenant's entire corpus"
     proof: 
       tests/api/test_url_crawl.py::test_a_single_page_failure_does_not_fail_the_snapshot
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: "hostile-origin (a page that 503s): one page's fetch failure never fails the whole
+      snapshot — the rest of the site still syncs, so a single flaky page cannot freeze a
+      tenant's entire corpus (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file
+      fix: see the accepted-risk row above)"
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_a_single_page_failure_does_not_fail_the_snapshot
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "hostile-origin: a page that fails keeps its PREVIOUS version in the new snapshot,
       and the reference stays valid however old that version is (page version lifetime is
       not tied to any snapshot's activity — §15.2)"
     proof: 
       tests/api/test_url_crawl.py::test_a_failed_page_keeps_its_previous_version_in_the_new_snapshot
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: "hostile-origin: a page that fails keeps its PREVIOUS version in the new snapshot,
+      and the reference stays valid however old that version is (page version lifetime is
+      not tied to any snapshot's activity — §15.2) (re-proposed 2026-08-30 after the TASK-0015
+      endgame clean-file fix: see the accepted-risk row above)"
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_a_failed_page_keeps_its_previous_version_in_the_new_snapshot
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "hostile-origin: a seed from crawl_config.seed_urls that cannot be fetched fails
       the snapshot rather than activating an empty one — an unreachable site must not silently
       replace a tenant's corpus with nothing"
     proof: tests/api/test_url_crawl.py::test_seed_fetch_failure_fails_the_snapshot
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: "hostile-origin: a seed from crawl_config.seed_urls that cannot be fetched fails
+      the snapshot rather than activating an empty one — an unreachable site must not silently
+      replace a tenant's corpus with nothing (re-proposed 2026-08-30 after the TASK-0015 endgame
+      clean-file fix: see the accepted-risk row above)"
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_seed_fetch_failure_fails_the_snapshot
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'hostile-origin: every page failing fails the snapshot, so a wholesale outage is
       reported instead of activating a snapshot of stale carry-forwards'
     proof: tests/api/test_url_crawl.py::test_all_pages_failing_fails_the_snapshot
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'hostile-origin: every page failing fails the snapshot, so a wholesale outage is
+      reported instead of activating a snapshot of stale carry-forwards (re-proposed 2026-08-30
+      after the TASK-0015 endgame clean-file fix: see the accepted-risk row above)'
+    proof: tests/api/test_url_crawl_proofs.py::test_all_pages_failing_fails_the_snapshot
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "hostile-origin: a page is retried at most KNOWLEDGE_CRAWL_PAGE_ATTEMPTS times
       with growing backoff — bounded retry, so a slow origin cannot consume the crawl's whole
       wall clock"
     proof: 
       tests/api/test_url_crawl.py::test_a_page_is_retried_three_times_with_growing_backoff
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: "hostile-origin: a page is retried at most KNOWLEDGE_CRAWL_PAGE_ATTEMPTS times
+      with growing backoff — bounded retry, so a slow origin cannot consume the crawl's whole
+      wall clock (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file fix: see the
+      accepted-risk row above)"
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_a_page_is_retried_three_times_with_growing_backoff
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'hostile-origin: a raw exception string or a resolved IP address is never written
       into progress.page_failures or last_sync_error — a hostile origin cannot use a failure
       report to read back the network information §14.2 exists to withhold; translated closed-vocabulary
@@ -443,9 +837,47 @@ surfaces:
     proof: 
       tests/api/test_url_crawl.py::test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'hostile-origin: a raw exception string or a resolved IP address is never written
+      into progress.page_failures or last_sync_error — a hostile origin cannot use a failure
+      report to read back the network information §14.2 exists to withhold; translated closed-vocabulary
+      codes only (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file fix: see the
+      accepted-risk row above)'
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'hostile-origin: last_sync_error stores a TRANSLATED code from adapters/knowledge/errors.py,
       never str(exc) — the same leak, closed on the source row as well as on the job row'
     proof: 
@@ -453,7 +885,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'hostile-origin: a vanished page never has its rows deleted — a page removed from
       the site is simply absent from the new snapshot and stops being retrievable, because
       removal is membership absence, atomic with the activation CAS'
@@ -462,7 +894,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "stale-reader: retrieval returns ONLY chunks that are members of the source's ACTIVE
       snapshot — the membership EXISTS is evaluated against active_version_id, so a reader
       can never see a half-built snapshot's chunks"
@@ -471,7 +903,15 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'stale-reader: a retrieval issued while a new snapshot is being built and then
       activated sees ONE consistent snapshot — a page dropped from the new snapshot stops
       being retrievable at the activation CAS and by NO row mutation, so the reader observes
@@ -481,7 +921,15 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: "stale-reader: a page version outside the active snapshot never leaks into a retrieval
       preview's provenance, so the citation a reader sees always names a page that is currently
       part of the corpus"
@@ -490,7 +938,13 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: 'The file was added at 1821906 (RED: retrieval-preview page provenance) and
+        extended at cef0ef6 (RED: `page` omitted only when all three fields are set). The
+        second commit narrows when the provenance key may be absent, turning a permissive
+        assertion into an exact one; no assertion was removed.'
+      direction: strengthened
   - claim: "scheduler: the due set excludes file sources by the source_type = 'url' predicate
       — files are NEVER re-synced, and the predicate is the mechanism, not a caller-side convention"
     proof: 
@@ -498,7 +952,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'scheduler: the due set excludes schedule-disabled and disabled sources — a tenant
       that turned a source off is not crawled anyway'
     proof: 
@@ -506,7 +960,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'scheduler: failures back off 1h -> 4h -> 24h, computed in the single record_sync_outcome
       write path, so a persistently failing source is retried more and more slowly rather
       than hammering the origin'
@@ -515,7 +969,15 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'scheduler: a success resets consecutive_sync_failures to 0 and clears last_sync_error,
       so a recovered source returns to its normal cadence'
     proof: 
@@ -523,7 +985,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'compose-env: the embedding adapter posts to the CONFIGURED base URL and model,
       both read off Settings — no host and no model id is a literal in src/'
     proof: 
@@ -531,7 +993,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'compose-env: the adapter batches at the configured size, so a large corpus cannot
       become one unbounded request'
     proof: 
@@ -539,7 +1001,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'compose-env: a short or wrong-width vector from the provider is REFUSED rather
       than stored — a malformed embedding must not silently corrupt the index'
     proof: 
@@ -547,7 +1009,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'compose-env: KNOWLEDGE_EMBEDDING_API_KEY never appears in a log line or an error
       message'
     proof: 
@@ -555,33 +1017,150 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'compose-env: openai_compatible with base URL, model or API key unset is REFUSED
       at Settings construction (fail-closed) — a half-configured provider must not start and
       then fail on the first embed'
     proof: 
       tests/api/test_embedding_provider_selection.py::test_openai_compatible_without_base_url_model_or_key_refuses_at_settings_load
     kind: unit
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_embedding_provider_selection.py is a mutation surface
+        in this task: five of the task's commits touched it, and classify_amendment reads
+        the pair as `weakened` because test_no_model_id_or_base_url_literal_appears_under_src
+        widened its scan from adapters/knowledge/embedding_*.py to every module under src/
+        at 80287ef and, in the same commit, replaced a bare _URL_SCHEME_RE.search(literal)
+        with host extraction against a three-entry per-path allowlist. Coverage went from
+        a handful of files to the whole tree and the predicate became more precise so that
+        widening was possible at all; the classifier sees one predicate removed and reads
+        a removal event. The rewrite is in fact a STRENGTHENING and the independent reviewer
+        opus audit-0015 read the site and agreed, but risk.py verify refuses a `weakened`
+        classification unconditionally, declared or not, and it is right to: a declaration
+        cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml and the TASK-0011
+        group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_embedding_provider_selection_proofs.py. RED at the fork
+        point 921e69c is 7 failed, 1 passed: the two fail-closed validator claims fail with
+        DID NOT RAISE. The src/-literal scan PASSES there and has no RED parent anywhere on
+        the branch — 80287ef's src/ change was the repr=False redaction, not a literal removal,
+        so that widening bought coverage rather than fixing a present defect. Its non-vacuity
+        rests on the negative fixture test_a_base_url_or_model_id_literal_would_be_detected_red,
+        which stays in the original file. Recorded here so the clean row is never misread
+        as proof that a literal was once removed. This row is retained unlaundered as the
+        record of why the re-proposal was needed; the blocking row immediately below it is
+        what is actually proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'compose-env: openai_compatible with base URL, model or API key unset is REFUSED
+      at Settings construction (fail-closed) — a half-configured provider must not start and
+      then fail on the first embed (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file
+      fix: see the accepted-risk row above)'
+    proof: 
+      tests/api/test_embedding_provider_selection_proofs.py::test_openai_compatible_without_base_url_model_or_key_refuses_at_settings_load
+    kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'compose-env: deterministic embeddings outside development/test are REFUSED at
       Settings construction — the DEC-04 production rule, enforced rather than documented'
     proof: 
       tests/api/test_embedding_provider_selection.py::test_deterministic_outside_development_or_test_refuses
     kind: unit
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_embedding_provider_selection.py is a mutation surface
+        in this task: five of the task's commits touched it, and classify_amendment reads
+        the pair as `weakened` because test_no_model_id_or_base_url_literal_appears_under_src
+        widened its scan from adapters/knowledge/embedding_*.py to every module under src/
+        at 80287ef and, in the same commit, replaced a bare _URL_SCHEME_RE.search(literal)
+        with host extraction against a three-entry per-path allowlist. Coverage went from
+        a handful of files to the whole tree and the predicate became more precise so that
+        widening was possible at all; the classifier sees one predicate removed and reads
+        a removal event. The rewrite is in fact a STRENGTHENING and the independent reviewer
+        opus audit-0015 read the site and agreed, but risk.py verify refuses a `weakened`
+        classification unconditionally, declared or not, and it is right to: a declaration
+        cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml and the TASK-0011
+        group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_embedding_provider_selection_proofs.py. RED at the fork
+        point 921e69c is 7 failed, 1 passed: the two fail-closed validator claims fail with
+        DID NOT RAISE. The src/-literal scan PASSES there and has no RED parent anywhere on
+        the branch — 80287ef's src/ change was the repr=False redaction, not a literal removal,
+        so that widening bought coverage rather than fixing a present defect. Its non-vacuity
+        rests on the negative fixture test_a_base_url_or_model_id_literal_would_be_detected_red,
+        which stays in the original file. Recorded here so the clean row is never misread
+        as proof that a literal was once removed. This row is retained unlaundered as the
+        record of why the re-proposal was needed; the blocking row immediately below it is
+        what is actually proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'compose-env: deterministic embeddings outside development/test are REFUSED at
+      Settings construction — the DEC-04 production rule, enforced rather than documented
+      (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file fix: see the accepted-risk
+      row above)'
+    proof: 
+      tests/api/test_embedding_provider_selection_proofs.py::test_deterministic_outside_development_or_test_refuses
+    kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: "compose-env: no model id and no base URL literal appears anywhere under src/ —
       the env-backed-config rule proven statically, and the basis of §14.12's claim that the
       destination is operator-configured only"
     proof: 
       tests/api/test_embedding_provider_selection.py::test_no_model_id_or_base_url_literal_appears_under_src
     kind: unit
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_embedding_provider_selection.py is a mutation surface
+        in this task: five of the task's commits touched it, and classify_amendment reads
+        the pair as `weakened` because test_no_model_id_or_base_url_literal_appears_under_src
+        widened its scan from adapters/knowledge/embedding_*.py to every module under src/
+        at 80287ef and, in the same commit, replaced a bare _URL_SCHEME_RE.search(literal)
+        with host extraction against a three-entry per-path allowlist. Coverage went from
+        a handful of files to the whole tree and the predicate became more precise so that
+        widening was possible at all; the classifier sees one predicate removed and reads
+        a removal event. The rewrite is in fact a STRENGTHENING and the independent reviewer
+        opus audit-0015 read the site and agreed, but risk.py verify refuses a `weakened`
+        classification unconditionally, declared or not, and it is right to: a declaration
+        cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml and the TASK-0011
+        group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_embedding_provider_selection_proofs.py. RED at the fork
+        point 921e69c is 7 failed, 1 passed: the two fail-closed validator claims fail with
+        DID NOT RAISE. The src/-literal scan PASSES there and has no RED parent anywhere on
+        the branch — 80287ef's src/ change was the repr=False redaction, not a literal removal,
+        so that widening bought coverage rather than fixing a present defect. Its non-vacuity
+        rests on the negative fixture test_a_base_url_or_model_id_literal_would_be_detected_red,
+        which stays in the original file. Recorded here so the clean row is never misread
+        as proof that a literal was once removed. This row is retained unlaundered as the
+        record of why the re-proposal was needed; the blocking row immediately below it is
+        what is actually proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: "compose-env: no model id and no base URL literal appears anywhere under src/ —
+      the env-backed-config rule proven statically, and the basis of §14.12's claim that the
+      destination is operator-configured only (re-proposed 2026-08-30 after the TASK-0015
+      endgame clean-file fix: see the accepted-risk row above)"
+    proof: 
+      tests/api/test_embedding_provider_selection_proofs.py::test_no_model_id_or_base_url_literal_appears_under_src
+    kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: momentary connect refusal is absorbed, bounded — a postmaster that 
       momentarily refuses a new connection is retried on connection establishment only, 
       within a bounded budget, and a permanently refusing endpoint still fails
@@ -590,7 +1169,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: 'stale-reader: a UI-set tombstoned_at never causes a change in what retrieval returns
       — membership of the active snapshot is the sole authority and no retrieval query reads
       tombstoned_at, so the two representations of one fact cannot disagree'
@@ -599,7 +1178,15 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'stale-reader: a half-built snapshot is never visible to retrieval — only active_version_id
       makes a snapshot visible, and it is set once, by CAS, at the end of the crawl'
     proof: 
@@ -607,7 +1194,15 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'admin sync fan-out || the scheduled due-set sweep: both try to enqueue a source_sync
       for the same source, the partial unique index admits exactly one, and the loser is reported
       in already_queued rather than raising'
@@ -616,7 +1211,14 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "The file was added at ce86778 (RED: POST .../knowledge/sync does not exist)
+        and completed at 33123fb, which mounted the router from main.py, pinned the real path
+        and landed the route-count changes. The later commit tightens the route's identity
+        — a pinned path and an exact route count are strictly stronger than the route merely
+        existing."
+      direction: strengthened
   - claim: two page fetches within one crawl upserting the same canonical_url collapse 
       to one page row — identity is idempotent on (source_id, canonical_url), so the 
       frontier dedupe is belt-and-braces rather than the only defence
@@ -625,16 +1227,62 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+    proof_amended:
+      reason: "Six of the task's commits touched this file in three RED->GREEN cycles: 44c6e7f
+        and d75428f (RED: the repository surface, then concurrent copy_chunks_by_reference
+        colliding on ordinal), a0c295b (GREEN: crawl_config paired with source_type, tombstone
+        rule pinned), 46331be (RED: sync audit, job progress, page staging), 3901c0c (GREEN)
+        and 0e98930 (RED: the audit action name). Each cycle added proofs for behaviour the
+        previous cycle did not cover; nothing was removed or relaxed."
+      direction: strengthened
   - claim: 'transport-failure injection: a page fetch that fails at the transport layer is
       retried with growing backoff and, if it keeps failing, degrades to a reported page failure
       with the previous version carried forward — the snapshot survives the injected failure'
     proof: 
       tests/api/test_url_crawl.py::test_a_failed_page_keeps_its_previous_version_in_the_new_snapshot
     kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: opus endgame-0015 (TASK-0015 endgame, session 01DMTqPnJn2kAFXHynetMvxm)
+      date: '2026-08-30'
+      reason: "proof file tests/api/test_url_crawl.py is a mutation surface in this task:
+        six of the task's commits touched it, and tools/harness/_assertions.classify_amendment
+        reads the first/last pair as `weakened` because test_page_failures_progress_never_contains_a_raw_exception_or_an_ip
+        replaced `entry[\"error_kind\"] in CRAWL_FAILURE_KINDS` with an explicit {page_fetch_failed,
+        page_parse_failed, page_too_large} at bd6b596. That literal set is a strict SUBSET
+        of CRAWL_FAILURE_KINDS, so the assertion got TIGHTER: the three snapshot-level kinds
+        (seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded) describe the run rather
+        than a page, and admitting them into a per-page failure list is exactly the confusion
+        the narrowing forbids. The classifier sees a symbolic constant replaced by a literal
+        and cannot evaluate the subset relation. The rewrite is in fact a STRENGTHENING and
+        the independent reviewer opus audit-0015 read the site and agreed, but risk.py verify
+        refuses a `weakened` classification unconditionally, declared or not, and it is right
+        to: a declaration cannot make a weakening admissible, only visible. Per RISK-SCHEMA.yaml
+        and the TASK-0011 group (g) / TASK-0012 test_parser_policy.py / TASK-0013 test_knowledge_source_preview_proofs.py
+        precedent the remedy is to re-propose the identical behaviour VERBATIM on a CLEAN
+        proof file with proof_amended absent. RESOLVED 2026-08-30 by the TASK-0015 endgame
+        at 4b976bd, a single commit carrying both clean files so neither has an in-task amendment
+        of its own: tests/api/test_url_crawl_proofs.py. RED at the parent 9a2c2bc is a ModuleNotFoundError
+        at collection (1 error, 0 tests executed) — byte-identical to what the original file
+        produced at that same commit, because .3 landed url_crawl and its behaviour in one
+        step and no commit exists where the module is present but the behaviour absent. Recorded
+        as measured, not rounded up. This row is retained unlaundered as the record of why
+        the re-proposal was needed; the blocking row immediately below it is what is actually
+        proven at HEAD. The original file stays in the tree and keeps running."
+  - claim: 'transport-failure injection: a page fetch that fails at the transport layer is
+      retried with growing backoff and, if it keeps failing, degrades to a reported page failure
+      with the previous version carried forward — the snapshot survives the injected failure
+      (re-proposed 2026-08-30 after the TASK-0015 endgame clean-file fix: see the accepted-risk
+      row above)'
+    proof: 
+      tests/api/test_url_crawl_proofs.py::test_a_failed_page_keeps_its_previous_version_in_the_new_snapshot
+    kind: api
     disposition: blocking
     required_by: production
-    verified_sha: 2b0b5c33bb7c945cbbeb392da9e9d7e142a7ab93
+    verified_sha: 4b976bdfc7e50523ce0ea86011a09679442b3bbf
   - claim: role-variant journey over the URL corpus surface (an admin triggers a sync, a
       viewer cannot, a non-member sees the tenancy 404)
     proof:
@@ -657,4 +1305,4 @@ surfaces:
       Recorded deferred, never counted as proof
 production_impacting: true
 created_at: '2026-08-30T06:12:42.475796+00:00'
-updated_at: '2026-08-30T08:10:43.100185+00:00'
+updated_at: '2026-08-30T09:06:44.256656+00:00'
