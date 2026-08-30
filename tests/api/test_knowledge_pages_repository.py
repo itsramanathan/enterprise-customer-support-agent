@@ -361,6 +361,101 @@ def test_copy_chunks_by_reference_re_embeds_nothing(
     asyncio.run(_run())
 
 
+@pytest.mark.infra
+def test_concurrent_copy_chunks_by_reference_into_one_snapshot_do_not_collide(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """A crawl reuses many pages and runs up to `KNOWLEDGE_CRAWL_CONCURRENCY`
+    of them at a time, so two `copy_chunks_by_reference` calls into the
+    SAME target snapshot overlap by construction.
+
+    `knowledge_chunks` carries `UNIQUE (source_version_id, ordinal)` and
+    the copy numbers its rows from one past the target's current highest
+    ordinal — so two callers that both read that maximum before either
+    commits compute the same base and one dies with a unique violation.
+    That is a read-then-write race, the recorded defect class in this
+    repository, and the frozen signature gives `.3` no way to see the
+    hazard: it must be closed here, not by asking every caller to
+    serialise."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            source_id = await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            old_snapshot = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=1
+            )
+            new_snapshot = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=2
+            )
+            await _set_active(connection, source_id, old_snapshot)
+        finally:
+            await connection.close()
+
+        now = datetime.now(timezone.utc)
+        async with infra_repository(infra_settings) as repo:
+            page_versions: list[uuid.UUID] = []
+            ordinal = 0
+            for index in range(4):
+                page = await repo.upsert_page(
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                    canonical_url=f"https://example.invalid/concurrent-{index}",
+                    now=now,
+                )
+                version = await repo.insert_page_version(
+                    page.id,
+                    fetched_at=now,
+                    http_status=200,
+                    content_sha256=hashlib.sha256(f"body {index}".encode("utf-8")).hexdigest(),
+                    content=f"body {index}",
+                    byte_size=6,
+                )
+                await repo.add_snapshot_member(old_snapshot, version.id, ordinal=index)
+                await repo.add_snapshot_member(new_snapshot, version.id, ordinal=index)
+                page_versions.append(version.id)
+
+                connection = await asyncpg.connect(infra_settings.database_url)
+                try:
+                    for _ in range(2):
+                        await _insert_chunk(
+                            connection,
+                            workspace_id=workspace_id,
+                            agent_id=agent_id,
+                            source_id=source_id,
+                            source_version_id=old_snapshot,
+                            ordinal=ordinal,
+                            text=f"page {index} chunk {ordinal}",
+                            embedding=_vector(0.5),
+                            page_version_id=version.id,
+                        )
+                        ordinal += 1
+                finally:
+                    await connection.close()
+
+            copied = await asyncio.gather(
+                *[repo.copy_chunks_by_reference(new_snapshot, pv) for pv in page_versions]
+            )
+            assert copied == [2, 2, 2, 2]
+
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            ordinals = await connection.fetch(
+                "SELECT ordinal FROM knowledge_chunks WHERE source_version_id = $1 ORDER BY ordinal",
+                new_snapshot,
+            )
+            values = [r["ordinal"] for r in ordinals]
+            assert len(values) == 8
+            assert len(set(values)) == 8, f"copied chunks collided on ordinal: {values}"
+        finally:
+            await connection.close()
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # §15.4 — retrieval and the active snapshot
 # ---------------------------------------------------------------------------
