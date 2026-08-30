@@ -106,9 +106,9 @@ subtasks:
   - tests/api/test_url_source_crud.py
   - tests/api/test_source_list_filters.py
   brief: .harness/briefs/TASK-0016.2.md
-  agent: unassigned
+  agent: opus st-0016-2
   model: opus
-  status: proposed
+  status: running
   commits: []
   proof:
   - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
@@ -135,7 +135,7 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T18:47:51.052034+00:00'
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'

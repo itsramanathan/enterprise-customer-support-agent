@@ -11,7 +11,7 @@ surfaces:
     property_author: opus st-0016-1 (TASK-0016.1 records subtask, orchestrated by 
       fable-5)
     authored_at: '2026-08-30T18:33:17.033394+00:00'
-    implementation_started_at:
+    implementation_started_at: '2026-08-30T18:47:40.579432+00:00'
   actors:
     matrix:
     - role: owner
