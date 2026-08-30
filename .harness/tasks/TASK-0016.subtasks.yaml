@@ -27,6 +27,8 @@ subtasks:
   status: done
   commits:
   - 623c683
+  - 67df97c
+  - PENDING
   proof:
   - docs/specs/phase2-contracts.md §16 (appended after §17; 365 added lines, 0 removed)
   - .harness/tasks/TASK-0016.risk.yaml (surface corpus-management-ui; 49 evidence 
@@ -37,18 +39,19 @@ subtasks:
     sync` from the 45 in-scope sites)
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T18:30:22.479825+00:00'
+  updated_at: '2026-08-30T18:33:42.017637+00:00'
   notes:
   - "EXPECTED-FAILURE LIST, recorded per the brief's acceptance criteria. `risk verify TASK-0016`
-    exits 1 with 45 errors at this commit, and that is the point of .1 landing first: 44 are
-    'proof file does not exist' across the eight files the later subtasks create — tests/api/test_crawl_config_validation.py,
-    test_url_source_crud.py, test_source_list_filters.py, test_source_enable_route.py, test_sources_bulk_route.py,
-    e2e/tests/knowledge-url-journey.spec.ts, knowledge-url-journey-a11y.spec.ts and knowledge-poisoned-render.spec.ts.
-    The 45th is property_framing.implementation_started_at being null, which the schema states
-    is legitimately absent before any code exists and which .2 sets with its first commit.
-    The ONE proof that already resolves is the existing vitest title 'no component under src/
-    uses dangerouslySetInnerHTML' in frontend/src/lib/knowledge-chunk-text-rendering.test.ts,
-    cited because it passes today and must keep passing."
+    exits 1 with 44 errors at 0016.1's final commit, and that is the point of .1 landing first:
+    44 are 'proof file does not exist' across the eight files the later subtasks create —
+    tests/api/test_crawl_config_validation.py, test_url_source_crud.py, test_source_list_filters.py,
+    test_source_enable_route.py, test_sources_bulk_route.py, e2e/tests/knowledge-url-journey.spec.ts,
+    knowledge-url-journey-a11y.spec.ts and knowledge-poisoned-render.spec.ts. The 44th is
+    property_framing.implementation_started_at being null, which the schema states is legitimately
+    absent before any code exists and which .2 sets with its first commit. The ONE proof that
+    already resolves is the existing vitest title 'no component under src/ uses dangerouslySetInnerHTML'
+    in frontend/src/lib/knowledge-chunk-text-rendering.test.ts, cited because it passes today
+    and must keep passing."
   - "HARNESS CHECK at this commit: 86 blocking / 11 warnings, byte-identical to the baseline
     captured at f6f3d82 BEFORE any file in this subtask was written. This subtask adds zero
     new findings. The 86 are stale gate provenance across TASK-0002..TASK-0015 (each gate's
@@ -71,6 +74,17 @@ subtasks:
     api/config.py and .env.example were not touched, .harness/learned/repo-model/index.yaml
     was left to the orchestrator, and nothing under src/, tests/, migrations/, frontend/ or
     e2e/ was written.'
+  - "SELF-REVIEW FINDING, fixed in .1's third commit rather than left for the endgame. A cross-check
+    of the four places the frozen proof ids are restated — overview §5, contracts §16.8, risk.yaml
+    evidence[].proof and this sidecar — found the poisoned-render claim written as TWO risk
+    rows under TWO different test titles, only one of which appeared in §16.8. Left alone
+    it would have bound .7 to write a test nobody had listed, and risk verify would have failed
+    at the endgame for a reason no earlier lint could surface. The rows are merged onto the
+    §16.8 title. The cross-check now reports: all 35 overview §5 ids present verbatim in both
+    §16.8 and risk.yaml; all 8 bound e2e titles present in both; one deliberate extra in risk.yaml
+    only — the existing vitest title 'no component under src/ uses dangerouslySetInnerHTML',
+    which §16.8 names in prose rather than in its code block because it is an EXISTING passing
+    proof, not a new one."
 - id: '0016.2'
   title: 'API: url source create/edit with crawl_config validation and single-insert write
     path, list filters (q, source_type, status), Source.url {crawl_config, sync_state}; no

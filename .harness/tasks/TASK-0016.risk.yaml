@@ -10,7 +10,7 @@ surfaces:
   property_framing:
     property_author: opus st-0016-1 (TASK-0016.1 records subtask, orchestrated by 
       fable-5)
-    authored_at: '2026-08-30T18:26:52.912548+00:00'
+    authored_at: '2026-08-30T18:33:17.033394+00:00'
     implementation_started_at:
   actors:
     matrix:
@@ -678,20 +678,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha: f6f3d82b08f065b012cb18a21d030f768dcd0584
-  - claim: "HEADED: poisoned page content stored in a snapshot renders as TEXT NODES in the
-      browser — no active markup, no script execution, no link navigation. FALSIFIED BY: the
-      poison fixture's markup appearing as elements rather than as visible text, any console
-      error indicating an executed script, or any navigation the test did not initiate. SCOPE:
-      this is plan §8.3 property (2), the UI half ONLY. It does NOT claim that poisoned content
-      cannot influence what the model does — the prompt-boundary and tool-isolation claims
-      are Phase 3's and are not made here"
-    proof: e2e/tests/knowledge-poisoned-render.spec.ts::poisoned page content renders as
-      text nodes and executes nothing
-    kind: e2e
-    disposition: blocking
-    required_by: production
-    verified_sha:
+    verified_sha: 67df97c1f1db42f37df109e382aedef0af536dbc
   - claim: 'M8 TRIO (1/3) ROLE-VARIANT JOURNEY, rendered: an editor completes the corpus-management
       journey, a viewer is refused the destructive controls, and a non-member sees the tenancy
       404. FALSIFIED BY: a viewer reaching a working bulk-disable or enable control on screen
@@ -789,11 +776,16 @@ surfaces:
       any sentence resembling 'poisoned content never changes what the system does' would
       be overreach"
     verified_sha:
-  - claim: 'Crawled page text never reaches the DOM as active markup: what a hostile origin
+  - claim: "Crawled page text never reaches the DOM as active markup: what a hostile origin
       serves is rendered by reaching the browser as a text node and nothing else. FALSIFIED
       BY: any element constructed from page content, any executed script, or any navigation
       the test did not initiate. This is the hostile-origin row of the actors matrix and it
-      is plan §8.3 property (2), the UI half only.'
+      is plan §8.3 property (2), the UI half only. SCOPE, stated once here rather than in
+      a second row: the poison fixture's markup must appear as visible text rather than as
+      elements, with no console error indicating an executed script and no navigation the
+      test did not initiate. This is plan §8.3 property (2), the UI half ONLY — it does NOT
+      claim that poisoned content cannot influence what the model does; the prompt-boundary
+      and tool-isolation claims are Phase 3's and are not made here."
     proof: e2e/tests/knowledge-poisoned-render.spec.ts::crawled page text reaches the 
       DOM as a text node and never as markup
     kind: e2e
@@ -846,5 +838,5 @@ surfaces:
         action that causes the skew is the same action that refreshes the screen. What 
         is NOT accepted, and is proven blocking, is the two using different predicates.
 production_impacting: true
-created_at: '2026-08-30T18:26:52.912548+00:00'
-updated_at: '2026-08-30T18:27:06.004317+00:00'
+created_at: '2026-08-30T18:33:17.033394+00:00'
+updated_at: '2026-08-30T18:33:26.099399+00:00'
