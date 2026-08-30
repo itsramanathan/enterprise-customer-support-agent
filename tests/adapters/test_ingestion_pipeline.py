@@ -273,7 +273,16 @@ def test_inject_failure_flag_on_the_row_fails_with_injected_failure_kind() -> No
 
 
 def test_unsupported_job_kind_fails_immediately_without_touching_the_source() -> None:
-    job = _job_row(kind="source_sync", source_version_id=None)
+    """CHANGED BY TASK-0015.3, for the same reason and in the same way as
+    `tests/api/test_ingestion_worker.py`'s sibling test: `source_sync` is
+    now a SUPPORTED, claimable kind (contracts §15.6) and can no longer
+    stand in for a kind this deployment does not execute. `agent_sync`
+    replaces it — §15.6 makes it "the name of a request, not of a job" and
+    deliberately keeps it out of `SUPPORTED_JOB_KINDS`, while migration
+    0010's `ingestion_jobs_kind_check` still admits the value, so such a
+    row remains writable and must fail closed. Every assertion below is
+    the original one, unweakened."""
+    job = _job_row(kind="agent_sync", source_version_id=None)
     repo = _FakeRepo(
         source=_FakeSource(active_version_id=None),
         version=_FakeVersion(id=uuid.uuid4(), content_sha256="x", content="x"),

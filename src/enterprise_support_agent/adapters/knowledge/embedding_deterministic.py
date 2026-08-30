@@ -18,13 +18,17 @@ import math
 import struct
 from dataclasses import dataclass
 
+from enterprise_support_agent.adapters.knowledge.embedding_openai_compatible import (
+    OpenAiCompatibleEmbeddingProvider,
+)
 from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.ports.knowledge_ingestion import EmbeddingProvider
 
 
 class UnknownEmbeddingProviderError(RuntimeError):
     """Raised by `select_embedding_provider` when
-    `Settings.knowledge_embedding_provider` is `None` or any value other
-    than `"deterministic"` — the only adapter this slice has. Same
+    `Settings.knowledge_embedding_provider` is `None` or any value outside
+    the recognized set (`"deterministic"`, `"openai_compatible"`). Same
     fail-closed discipline as
     `adapters.platform.identity.ProductionIdentityProviderUnavailableError`:
     refusing to start beats silently substituting a provider nobody
@@ -72,14 +76,52 @@ class DeterministicEmbeddingProvider:
         return [v / norm for v in values]
 
 
-def select_embedding_provider(settings: Settings) -> DeterministicEmbeddingProvider:
+def select_embedding_provider(settings: Settings) -> EmbeddingProvider:
     """Resolves the `EmbeddingProvider` for this process. Raises
-    `UnknownEmbeddingProviderError` for `None` or anything other than
-    `"deterministic"` — the only value this slice recognizes (§3)."""
-    if settings.knowledge_embedding_provider != "deterministic":
-        raise UnknownEmbeddingProviderError(
-            "Refusing to start: KNOWLEDGE_EMBEDDING_PROVIDER="
-            f"{settings.knowledge_embedding_provider!r} is not a recognized adapter. "
-            "Only 'deterministic' exists in this slice (phase2-contracts.md §3)."
+    `UnknownEmbeddingProviderError` for `None` or anything outside the
+    recognized set — `"deterministic"` (§3) and `"openai_compatible"`
+    (TASK-0015, DEC-04, §15.11).
+
+    The return type is the `EmbeddingProvider` Protocol, not a concrete
+    class: two adapters now satisfy it, and a caller that reached for a
+    deterministic-only attribute would be a bug `mypy src` catches here
+    rather than at runtime in production.
+
+    This function is the ONE place that reads `Settings` to build a
+    provider — both adapters stay settings-agnostic. The DEC-04
+    completeness and environment rules are enforced earlier still, at
+    `Settings` construction (`api/config.py`'s
+    `_validate_embedding_provider`), so by the time control reaches here
+    the base URL / model / key triple is known to be present."""
+    provider = settings.knowledge_embedding_provider
+    if provider == "deterministic":
+        return DeterministicEmbeddingProvider(dimensions=settings.embedding_dimensions)
+    if provider == "openai_compatible":
+        # `Settings` has already refused this combination if any of the
+        # three were unset, so the asserts document that guarantee rather
+        # than re-deriving it — and narrow `str | None` to `str` for mypy.
+        # Review advisory 3, declined deliberately: NOT narrowed to a
+        # plain cast. config.py's `_validate_url_sync_and_embedding_provider`
+        # is load-bearing here — if a refactor ever moves or drops that
+        # refusal, this assert is what turns "dial an endpoint built from
+        # None" into a loud failure at the seam that assumed it.
+        base_url = settings.knowledge_embedding_base_url
+        model = settings.knowledge_embedding_model
+        api_key = settings.knowledge_embedding_api_key
+        assert base_url and model and api_key, (
+            "Settings._validate_embedding_provider must refuse an incomplete "
+            "openai_compatible configuration before this point"
         )
-    return DeterministicEmbeddingProvider(dimensions=settings.embedding_dimensions)
+        return OpenAiCompatibleEmbeddingProvider(
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            dimensions=settings.embedding_dimensions,
+            timeout_s=settings.knowledge_embedding_timeout_s,
+            batch_size=settings.knowledge_embedding_batch_size,
+        )
+    raise UnknownEmbeddingProviderError(
+        "Refusing to start: KNOWLEDGE_EMBEDDING_PROVIDER="
+        f"{provider!r} is not a recognized adapter. Only 'deterministic' "
+        "(phase2-contracts.md §3) and 'openai_compatible' (§15.11, DEC-04) exist."
+    )

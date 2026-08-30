@@ -13,6 +13,14 @@ configured infra socket and one `gethostname()` call when §14 landed.
 Recording them here, with the reason, is the honest form of that claim;
 widening the rule to "anything under adapters/" would not be.
 
+TASK-0015 adds a THIRD, differently-shaped allowance: `_CONTRACT_EXEMPT`,
+§14.12's narrowly pinned exemption for the `openai_compatible` embedding
+adapter. It is kept separate from `_LEGACY_EXEMPT` on purpose — one set
+means "predates the rule", the other means "the contract was written to
+permit exactly this" — and it carries its own non-vacuity assertion,
+because an exemption naming a module that no longer exists reads as a
+granted allowance while silently covering nothing.
+
 Non-vacuity first (EXP-0006): a scan returning zero results is not a
 passing proof, it is an untested claim. The single test below asserts,
 in order, (1) that the scan discovers the kernel's egress adapters at
@@ -83,6 +91,26 @@ _LEGACY_EXEMPT = {
     # `socket.gethostname()` only, to label a worker's job lease. Pinned
     # narrowly by the third assertion below.
     "knowledge/ingestion_worker.py",
+}
+
+# §14.12 (TASK-0015, DEC-04): the openai_compatible embedding adapter.
+# Deliberately separate from `_LEGACY_EXEMPT` above — this one is not
+# legacy, it is a contract-granted exemption, and collapsing the two
+# would lose the distinction between "predates the rule" and "the rule
+# was written to permit this".
+#
+# What earns it, and what would revoke it: ONE module, ONE destination,
+# and that destination comes from `Settings` alone — no tenant, crawled
+# page, crawl_config, uploaded file or request body can reach it
+# (pinned by tests/api/test_embedding_provider_selection.py::
+# test_the_adapter_is_constructed_only_from_settings, which fails if the
+# adapter is ever constructed outside select_embedding_provider).
+# `follow_redirects=False` and `trust_env=False` are asserted in
+# tests/api/test_embedding_openai_compatible.py — without them an
+# env-configured destination becomes an attacker-chosen one on the first
+# 302, which is exactly the guarantee TASK-0014 makes.
+_CONTRACT_EXEMPT = {
+    "adapters/knowledge/embedding_openai_compatible.py",
 }
 
 
@@ -163,11 +191,23 @@ def test_no_module_under_src_opens_an_outbound_socket_outside_the_connector(
     violations = {
         path: names
         for path, names in sites.items()
-        if path not in _KERNEL_EGRESS and path not in _LEGACY_EXEMPT
+        if path not in _KERNEL_EGRESS
+        and path not in _LEGACY_EXEMPT
+        and path not in _CONTRACT_EXEMPT
     }
     assert not violations, (
         "outbound network primitives used outside the URL kernel's egress adapters "
-        f"{sorted(_KERNEL_EGRESS)} (legacy exemptions: {sorted(_LEGACY_EXEMPT)}): {violations}"
+        f"{sorted(_KERNEL_EGRESS)} (legacy exemptions: {sorted(_LEGACY_EXEMPT)}; "
+        f"§14.12 contract exemptions: {sorted(_CONTRACT_EXEMPT)}): {violations}"
+    )
+
+    # (2b) Non-vacuity for the §14.12 exemption itself (EXP-0006). An
+    # exemption that covers nothing is worse than no exemption: it reads
+    # as a granted allowance while the module it named has been renamed
+    # or deleted, so the next module to take that path inherits silence.
+    assert _CONTRACT_EXEMPT <= set(sites), (
+        "the §14.12 contract exemption names module(s) that are not egress sites under src/ at "
+        f"all: {sorted(_CONTRACT_EXEMPT - set(sites))} — remove the exemption or fix the path"
     )
 
     # (3) The `gethostname()`-only exemption is still only that — an
@@ -220,7 +260,7 @@ def test_no_module_under_src_opens_an_outbound_socket_outside_the_connector(
     assert fixture_sites["adapters/knowledge/rogue_crawler.py"] == {"open_connection"}
     assert "urllib.request" in fixture_sites["adapters/knowledge/rogue_urllib.py"]
     assert "urllib.request" in fixture_sites["adapters/knowledge/rogue_from_import.py"]
-    assert not set(fixture_sites) & (_KERNEL_EGRESS | _LEGACY_EXEMPT)
+    assert not set(fixture_sites) & (_KERNEL_EGRESS | _LEGACY_EXEMPT | _CONTRACT_EXEMPT)
 
 
 def test_urllib_parse_is_not_mistaken_for_an_egress_import(tmp_path: Path) -> None:

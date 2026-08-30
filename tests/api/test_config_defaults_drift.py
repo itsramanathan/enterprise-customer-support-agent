@@ -97,8 +97,24 @@ ENV_EXAMPLE = REPO_ROOT / ".env.example"
 # the Settings default, `.env.example`'s commented line, and config.py's
 # module-docstring "(default: N)" entry. §17.1 forbids a fourth copy at the
 # call site.
+#
+# TASK-0015.6 (§15.10) adds the URL-sync/embedding numerics below. The
+# three string fields KNOWLEDGE_EMBEDDING_BASE_URL / _MODEL / _API_KEY
+# are deliberately NOT pinned here: their default is `None` (DEC-04 —
+# there is no safe literal for any of them), so there is no value to hold
+# identical across three places. They still get a module-docstring entry
+# and a blank `.env.example` line; the "no literal under src/" rule is
+# proved by `test_embedding_provider_selection.py` instead.
 _PINNED_SETTINGS_DEFAULTS = {
     "knowledge_preview_text_max_chars": 2000,
+    # TASK-0015 (phase2-contracts.md §15.10)
+    "knowledge_embedding_timeout_s": 30.0,
+    "knowledge_embedding_batch_size": 32,
+    "knowledge_crawl_concurrency": 4,
+    "knowledge_crawl_per_host": 1,
+    "knowledge_crawl_page_attempts": 3,
+    "knowledge_crawl_wall_clock_s": 1800,
+    "knowledge_crawl_max_pages": 200,
 }
 
 

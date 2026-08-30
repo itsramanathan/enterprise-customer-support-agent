@@ -99,6 +99,31 @@ _Kind = Literal[
     "fetch_refused_url",
     "fetch_timeout",
     "fetch_transport",
+    # TASK-0015 (contracts §15.8/ADR 0042): the crawl's own closed
+    # vocabulary, `CRAWL_FAILURE_KINDS` below. SIX members, in two groups
+    # that are used in two different places and must not be confused:
+    #
+    #   page_fetch_failed / page_parse_failed / page_too_large  — PER-PAGE.
+    #     These never fail a job. They are written into the claimed row's
+    #     `progress.page_failures` entries, whose `error_kind` §15.8 fixes
+    #     to exactly this vocabulary, and never passed to
+    #     `mark_job_failed`.
+    #   seed_fetch_failed / all_pages_failed / crawl_deadline_exceeded —
+    #     SNAPSHOT-LEVEL. These are the three (and only three) conditions
+    #     §15.8 lets fail a whole sync, so each one does reach
+    #     `mark_job_failed`/`translate` and each has its own
+    #     `USER_MESSAGES` sentence below.
+    #
+    # A per-page kind having a user message anyway is deliberate:
+    # `translate` is total over `_Kind` and a partial table would turn a
+    # future call site's mistake into a `KeyError` deep inside a crawl
+    # rather than a harmless sentence.
+    "page_fetch_failed",
+    "page_parse_failed",
+    "page_too_large",
+    "seed_fetch_failed",
+    "all_pages_failed",
+    "crawl_deadline_exceeded",
 ]
 
 
@@ -136,6 +161,38 @@ class IngestionFailureKind:
     FETCH_REFUSED_URL: _Kind = "fetch_refused_url"
     FETCH_TIMEOUT: _Kind = "fetch_timeout"
     FETCH_TRANSPORT: _Kind = "fetch_transport"
+    # TASK-0015 (§15.8) — see the `_Kind` comment above for which of these
+    # six are per-page and which are snapshot-level.
+    PAGE_FETCH_FAILED: _Kind = "page_fetch_failed"
+    PAGE_PARSE_FAILED: _Kind = "page_parse_failed"
+    PAGE_TOO_LARGE: _Kind = "page_too_large"
+    SEED_FETCH_FAILED: _Kind = "seed_fetch_failed"
+    ALL_PAGES_FAILED: _Kind = "all_pages_failed"
+    CRAWL_DEADLINE_EXCEEDED: _Kind = "crawl_deadline_exceeded"
+
+
+# §15.8's closed `error_kind` vocabulary, verbatim: "`error_kind` is a
+# member of the closed vocabulary `CRAWL_FAILURE_KINDS` =
+# `{page_fetch_failed, page_parse_failed, page_too_large,
+# seed_fetch_failed, all_pages_failed, crawl_deadline_exceeded}`".
+#
+# Defined HERE rather than in `knowledge/url_crawl.py` (which re-exports
+# it, and which §15/the subtask brief name as its home for consumers)
+# because the set and the translation table are the same closed set seen
+# from two sides: a kind added to one without the other is exactly the
+# drift `translate`'s totality exists to prevent. `url_crawl.py` is a
+# pure-orchestration module under `knowledge/`; the closed error
+# vocabulary belongs with the other closed error vocabularies.
+CRAWL_FAILURE_KINDS: frozenset[str] = frozenset(
+    {
+        IngestionFailureKind.PAGE_FETCH_FAILED,
+        IngestionFailureKind.PAGE_PARSE_FAILED,
+        IngestionFailureKind.PAGE_TOO_LARGE,
+        IngestionFailureKind.SEED_FETCH_FAILED,
+        IngestionFailureKind.ALL_PAGES_FAILED,
+        IngestionFailureKind.CRAWL_DEADLINE_EXCEEDED,
+    }
+)
 
 
 # `FetchRefused.kind` (ports/url_fetch.py's FETCH_REFUSAL_KINDS) -> the
@@ -184,6 +241,56 @@ class EmbeddingProviderError(RuntimeError):
     `internal` message. Adapters that can genuinely fail against a real
     backend should raise this (or a subclass) rather than a bare
     `RuntimeError`."""
+
+
+class CrawlFailedError(RuntimeError):
+    """Base of the three SNAPSHOT-LEVEL crawl failures §15.8 admits.
+    Raised by `knowledge/url_crawl.py`'s `run_source_sync` and classified
+    here BY TYPE, exactly as `IngestionFailureInjected` above is — the
+    crawl never hands `classify` a string to inspect.
+
+    Defined in this module rather than in `url_crawl.py` for the same
+    reason `IngestionFailureInjected`'s own docstring gives: `classify`
+    must be able to `isinstance`-check these without importing the module
+    that raises them, which would be a cycle (`url_crawl` imports this
+    module for `translate`/`CRAWL_FAILURE_KINDS`).
+
+    There is deliberately NO exception type for the three PER-PAGE kinds.
+    A per-page failure is not an exception in this design — it is a
+    recorded `PageOutcome` that the crawl carries forward, and giving it
+    an exception type would invite a future call site to raise it and
+    fail a whole snapshot on one bad page, which is precisely what §15.8
+    forbids."""
+
+
+class CrawlActivationLostError(CrawlFailedError):
+    """The snapshot was built but the compare-and-swap on
+    `active_version_id` was lost to a recovering claimant. Classified to
+    the EXISTING `activation_lost` kind rather than a new one: it is the
+    same event `train` already reports, reached by the same
+    `activate_version` CAS, and §15.3 is explicit that no second
+    activation path exists. A new kind here would tell a builder that a
+    URL sync losing the race is a different thing from a text source
+    losing it; it is not."""
+
+
+class CrawlSeedFetchFailedError(CrawlFailedError):
+    """§15.8 failure condition 1: the seed fetch failed, so there is
+    nothing to crawl."""
+
+
+class CrawlAllPagesFailedError(CrawlFailedError):
+    """§15.8 failure condition 2: every ATTEMPTED page failed.
+
+    "Every attempted page", not "`max_pages` failures occurred": a
+    three-page site with `max_pages = 200` whose three pages all fail has
+    failed completely, and scheduling it as a success because 3 < 200
+    would be a silent corpus wipe on the next activation."""
+
+
+class CrawlDeadlineExceededError(CrawlFailedError):
+    """§15.8 failure condition 3: the job exceeded
+    `KNOWLEDGE_CRAWL_WALL_CLOCK_S`."""
 
 
 class ContentUnprocessableError(ValueError):
@@ -328,6 +435,35 @@ USER_MESSAGES: dict[_Kind, str] = {
         "This site could not be reached. "
         "Check the address, wait a moment, and try again."
     ),
+    # TASK-0015 (§15.8): crawl failure messages, written for a builder
+    # watching a sync job. Like the §14 messages above, none of them names
+    # an address, a port, a redirect target or an exception — a per-page
+    # message that echoed the address a hostname resolved to would hand
+    # back exactly the network information §14.2 withholds.
+    IngestionFailureKind.PAGE_FETCH_FAILED: (
+        "One of this site's pages could not be fetched, so it was left out of this sync. "
+        "The rest of the site was synced; check that the page is reachable and try again."
+    ),
+    IngestionFailureKind.PAGE_PARSE_FAILED: (
+        "No usable text could be read from one of this site's pages, so it was left out of "
+        "this sync. The rest of the site was synced."
+    ),
+    IngestionFailureKind.PAGE_TOO_LARGE: (
+        "One of this site's pages is larger than the maximum page size allowed, so it was "
+        "left out of this sync. The rest of the site was synced."
+    ),
+    IngestionFailureKind.SEED_FETCH_FAILED: (
+        "The starting page of this site could not be fetched, so there was nothing to sync. "
+        "Check that the address is correct and reachable, then try again."
+    ),
+    IngestionFailureKind.ALL_PAGES_FAILED: (
+        "Every page of this site failed to sync, so the previous version is still being used. "
+        "Check that the site is reachable, then try again."
+    ),
+    IngestionFailureKind.CRAWL_DEADLINE_EXCEEDED: (
+        "This site took too long to sync and the run was stopped, so the previous version is "
+        "still being used. Reduce the number of pages to crawl, then try again."
+    ),
 }
 
 
@@ -341,6 +477,19 @@ def classify(exc: BaseException) -> _Kind:
         return IngestionFailureKind.PROVIDER_UNAVAILABLE
     if isinstance(exc, ContentUnprocessableError):
         return IngestionFailureKind.CONTENT_UNPROCESSABLE
+    # TASK-0015 (§15.8): the three snapshot-level crawl failures, matched
+    # by TYPE like every branch above. Checked before the generic fallback
+    # and each against its own class (not against `CrawlFailedError` plus
+    # an attribute) so adding a fourth condition cannot silently inherit
+    # a third one's message.
+    if isinstance(exc, CrawlActivationLostError):
+        return IngestionFailureKind.ACTIVATION_LOST
+    if isinstance(exc, CrawlSeedFetchFailedError):
+        return IngestionFailureKind.SEED_FETCH_FAILED
+    if isinstance(exc, CrawlAllPagesFailedError):
+        return IngestionFailureKind.ALL_PAGES_FAILED
+    if isinstance(exc, CrawlDeadlineExceededError):
+        return IngestionFailureKind.CRAWL_DEADLINE_EXCEEDED
     return IngestionFailureKind.INTERNAL
 
 

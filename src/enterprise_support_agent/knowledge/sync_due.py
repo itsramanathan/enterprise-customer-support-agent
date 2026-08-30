@@ -11,6 +11,18 @@ imports the code that would run it.
 compose `scheduler` service (`sync_scheduler.py`) use — imported there
 rather than duplicated, so there is exactly one place that decides how a
 scheduler process turns "what's due" into a queued row.
+
+TASK-0015 (§15.7) changed WHICH rows are due, and changed nothing here.
+The due set is `next_sync_at <= now AND schedule_enabled AND source_type
+= 'url' AND disabled_at IS NULL`, and all four predicates live in
+`repository.enqueue_due_source_syncs`' single statement. In particular
+`source_type = 'url'` — the mechanism that makes §15.7's "files are never
+re-synced" true — is deliberately NOT a filter this module applies to the
+repository's answer: a caller-side filter would leave the rows enqueued
+for anything that called the repository directly, and would put the same
+rule in two places. `rescan` (§13.5) remains the only scheduled file job.
+Proof: `tests/api/test_sync_backoff_and_due_set.py::
+test_due_set_excludes_file_sources`.
 """
 from __future__ import annotations
 

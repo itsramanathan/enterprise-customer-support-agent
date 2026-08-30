@@ -1,0 +1,676 @@
+id: TASK-0015
+phase: 2
+title: 'URL snapshot model and synchronisation — a URL SourceVersion is a snapshot, not a
+  body: stable page identity separated from immutable page content, membership over page versions,
+  differential reuse by content_sha256 with chunks copied by reference and nothing re-embedded,
+  tombstoning as membership absence atomic with the existing activation CAS, per-page failure
+  that does not fail the snapshot, 1h/4h/24h backoff in one write path, a due set that never
+  re-syncs files, page provenance in the retrieval preview, and the DEC-04 openai_compatible
+  embedding adapter under the single §14.12 egress exemption'
+status: complete
+user_outcome: 'A tenant names a website, and the service keeps a dated snapshot of it. Answers
+  cite the page they came from, with the URL and the date that page was fetched. When the
+  site changes, only the pages that actually changed are re-read and re-indexed — an unchanged
+  page behaves exactly as it did before the sync, rather than quietly changing what it matches.
+  When a page is removed from the site it stops being cited, immediately and completely, without
+  any history being destroyed: the old text is still there to explain an answer given last
+  month. When one page of a site is temporarily unreachable the rest of the site still syncs,
+  and the failure is reported rather than hidden. An admin can trigger a sync for every URL
+  source of an agent from one request, and a source that keeps failing is retried more and
+  more slowly instead of hammering the site.'
+contracts_touched:
+- docs/specs/phase2-contracts.md §15 (new dated amendment — §15.1 the snapshot model and
+  migration 0011_knowledge_pages; §15.2 page-version immutability under its own guard 
+  trigger and the rule that a page version's lifetime is not tied to any snapshot's 
+  activity; §15.3 differential reuse by content_sha256 with chunks copied by reference 
+  and nothing re-embedded; §15.4 retrieval by membership of the active snapshot, 
+  tombstone = membership absence, tombstoned_at forbidden from gating retrieval; §15.5 
+  page provenance present for URL chunks and absent — not null-filled — otherwise; §15.6
+  job kinds and POST .../knowledge/sync, admin+, audited, enqueue-only, 202; §15.7 the 
+  due set and 'files are never re-synced' as a MUST with its own proof; §15.8 partial 
+  failure, the closed CRAWL_FAILURE_KINDS vocabulary and the no-raw-exception/no-address
+  rule on progress.page_failures; §15.9 the 1h/4h/24h backoff in one write path; §15.10 
+  the complete Settings table, fail-closed and never clamped; §15.11 DEC-04 resolved; 
+  §15.12 proofs)
+- docs/specs/phase2-contracts.md §14.12 (new subsection APPENDED to TASK-0014's §14 — 
+  exactly one egress exemption, adapters/knowledge/embedding_openai_compatible.py, 
+  pinned by path in the invariant allowlist, env-only destination, no redirects, no 
+  tenant-derived influence on the destination. Appended as §14.12 and NOT written into 
+  §14.11, which is TASK-0014's bound proof list)
+- 'ADR 0042 (new — URL snapshot and differential reuse posture). ADR 0040 is NOT reopened
+  by this task: TASK-0015 is its first consumer and adds no address policy and no socket of
+  its own'
+- 'NEW schema (migration 0011_knowledge_pages): knowledge_pages (identity), knowledge_page_versions
+  (immutable content, own guard trigger), knowledge_source_version_pages (snapshot membership,
+  composite PK), knowledge_chunks.page_version_id (nullable), and on knowledge_sources the
+  three sync-state columns that do not yet exist (last_sync_error, consecutive_sync_failures,
+  schedule_hours). next_sync_at and schedule_enabled already exist as of 0008 and are NOT
+  re-added'
+- "SCHEMA DELTA found at proposal time and recorded in §15.1, absent from every subtask brief:
+  (1) knowledge_sources.source_type's CHECK is IN ('text','qa','file') as of 0009 and does
+  not admit 'url' — 0011 must widen it or no URL source can exist and §15.7's predicate can
+  never match; (2) knowledge_sources.crawl_config JSONB NULL must be added (persistence only
+  — validation and CRUD stay TASK-0016, plan §8.1) because a crawl cannot start without its
+  seed_urls"
+- 'NEW route: POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sync (ADR 0003 rule 4),
+  admin+, audited, enqueue-only, 202 with {enqueued, already_queued}. It lives in a NEW module
+  api/routes/knowledge_sync.py so the two wave-3 subtasks never open the same file; the URL
+  path is unchanged'
+- "JOB KINDS: source_sync becomes supported (the worker refuses it today as unsupported_job_kind).
+  agent_sync names a REQUEST, not a job — decided 2026-08-30: the route fans out directly
+  to per-source source_sync rows and NO agent_sync row is ever persisted, so it is not added
+  to the worker's closed supported-kind set"
+- "NEW Settings, all fail-closed and refused rather than clamped: KNOWLEDGE_EMBEDDING_BASE_URL,
+  KNOWLEDGE_EMBEDDING_MODEL, KNOWLEDGE_EMBEDDING_API_KEY, KNOWLEDGE_EMBEDDING_TIMEOUT_S, KNOWLEDGE_EMBEDDING_BATCH_SIZE,
+  KNOWLEDGE_CRAWL_CONCURRENCY, KNOWLEDGE_CRAWL_PER_HOST, KNOWLEDGE_CRAWL_PAGE_ATTEMPTS, KNOWLEDGE_CRAWL_WALL_CLOCK_S,
+  KNOWLEDGE_CRAWL_MAX_PAGES; KNOWLEDGE_EMBEDDING_PROVIDER's recognised set widens to {deterministic,
+  openai_compatible}"
+- 'DEC-04 resolved (plan §9, close plan §2): openai_compatible is the reference deployment
+  default; deterministic stays the development/test default and is refused outside development/test
+  at Settings construction'
+predicted_files:
+- docs/specs/phase2-contracts.md
+- ADR/0042-url-snapshot-and-differential-reuse-posture.md
+- .harness/tasks/TASK-0015.yaml
+- .harness/tasks/TASK-0015.risk.yaml
+- .harness/tasks/TASK-0015.analysis.yaml
+- migrations/versions/0011_knowledge_pages.py
+- src/enterprise_support_agent/api/repository.py
+- tests/api/_knowledge_fake_repository.py
+- tests/api/test_knowledge_pages_migration.py
+- tests/api/test_knowledge_pages_repository.py
+- src/enterprise_support_agent/knowledge/url_crawl.py
+- src/enterprise_support_agent/knowledge/ingestion_worker.py
+- src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
+- tests/api/test_url_crawl.py
+- tests/adapters/test_url_crawl_differential_reuse.py
+- tests/api/test_ingestion_worker.py
+- src/enterprise_support_agent/api/routes/knowledge_sync.py
+- src/enterprise_support_agent/api/routes/v1.py
+- src/enterprise_support_agent/knowledge/sync_due.py
+- src/enterprise_support_agent/knowledge/sync_scheduler.py
+- tests/api/test_knowledge_sync_route.py
+- tests/api/test_sync_backoff_and_due_set.py
+- tests/invariants/test_discovery_matches_declaration.py
+- src/enterprise_support_agent/api/routes/knowledge.py
+- tests/api/test_retrieval_preview_page_provenance.py
+- src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
+- src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+- src/enterprise_support_agent/api/config.py
+- .env.example
+- tests/api/test_embedding_openai_compatible.py
+- tests/api/test_embedding_provider_selection.py
+- tests/api/test_config_defaults_drift.py
+- tests/api/test_knowledge_config_fields.py
+- tests/invariants/test_outbound_fetch_single_egress.py
+- docker/postgres/init.sql
+- tests/api/conftest.py
+- tools/harness/gate.py
+- tests/api/test_transient_connect_refusal.py
+- e2e/tests/knowledge-url-sync.spec.ts
+- e2e/tests/knowledge-url-sync-steps.ts
+risk: TASK-0015.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0012
+  - EXP-0021
+  - EXP-0020
+  - EXP-0010
+  - EXP-0013
+  - EXP-0014
+  - EXP-0017
+  - EXP-0019
+  - EXP-0006
+  - EXP-0011
+  - EXP-0008
+  - EXP-0004
+  - EXP-0007
+  - EXP-0015
+  - EXP-0018
+  invariants:
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DB-0001
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-KNOW-0006
+  - INV-KNOW-0007
+  - INV-NET-0001
+  - INV-SEC-0001
+  skills: []
+worktree: /Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0015
+agent: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents per 
+  TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
+gates:
+  developer_loop:
+    status: pass
+    base_sha: 9c4373fa1253cef4c43208ba1c1cc4f4fbee92fc
+    head_sha: 9c4373fa1253cef4c43208ba1c1cc4f4fbee92fc
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  3%]\n........................................................................ [ \
+      \ 7%]\n........................................................................ [ 10%]\n\
+      ........................................................................ [ 14%]\n........................................................................
+      [ 17%]\n........................................................................ [ 21%]\n\
+      ........................................................................ [ 24%]\n........................................................................
+      [ 28%]\n........................................................................ [ 32%]\n\
+      ........................................................................ [ 35%]\n............................s...........................................
+      [ 39%]\n........................................................................ [ 42%]\n\
+      ........................................................................ [ 46%]\n........................................................................
+      [ 49%]\n........................................................................ [ 53%]\n\
+      ........................................................................ [ 57%]\n........................................................................
+      [ 60%]\n........................................................................ [ 64%]\n\
+      ........................................................................ [ 67%]\n........................................................................
+      [ 71%]\n........................................................................ [ 74%]\n\
+      ........................................................................ [ 78%]\n........................................................................
+      [ 82%]\n........................................................................ [ 85%]\n\
+      ........................................................................ [ 89%]\n........................................................................
+      [ 92%]\n........................................................................ [ 96%]\n\
+      ........................................................................ [ 99%]\n...\
+      \                                                                      [100%]\n===============================
+      warnings summary ===============================\n../../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 8 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      2018 passed, 1 skipped, 41 warnings in 199.66s (0:03:19)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 341 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n\e[1m\e[30m\e
+      [46m RUN \e[49m\e[39m\e[22m \e[36mv4.1.11 \e[39m\e[90m/Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0015/frontend\e\
+      [39m\n\n \e[32m✓\e[39m src/lib/knowledge-chunk-text-rendering.test.ts \e[2m(\e[22m\e
+      [2m4 tests\e[22m\e[2m)\e[22m\e[32m 6\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/agent-config-diff.test.ts
+      \e[2m(\e[22m\e[2m4 tests\e[22m\e[2m)\e[22m\e[32m 2\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m
+      src/lib/knowledge-upload.test.ts \e[2m(\e[22m\e[2m18 tests\e[22m\e[2m)\e[22m\e[32m 4\e\
+      [2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/storage-display.test.ts \e[2m(\e[22m\e[2m18
+      tests\e[22m\e[2m)\e[22m\e[32m 4\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/knowledge-file-filters.test.ts
+      \e[2m(\e[22m\e[2m10 tests\e[22m\e[2m)\e[22m\e[32m 4\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m
+      src/lib/knowledge-form.test.ts \e[2m(\e[22m\e[2m21 tests\e[22m\e[2m)\e[22m\e[32m 6\e\
+      [2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/knowledge-source-display.test.ts \e[2m(\e\
+      [22m\e[2m39 tests\e[22m\e[2m)\e[22m\e[32m 8\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/workspace.test.ts
+      \e[2m(\e[22m\e[2m2 tests\e[22m\e[2m)\e[22m\e[32m 17\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m
+      src/lib/api-client.test.ts \e[2m(\e[22m\e[2m21 tests\e[22m\e[2m)\e[22m\e[32m 51\e[2mms\e\
+      [22m\e[39m\n \e[32m✓\e[39m src/app/api/knowledge/download/route.test.ts \e[2m(\e[22m\e
+      [2m6 tests\e[22m\e[2m)\e[22m\e[32m 7\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m src/app/api/knowledge/upload/route.test.ts
+      \e[2m(\e[22m\e[2m9 tests\e[22m\e[2m)\e[22m\e[32m 9\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m
+      src/lib/agent-status-display.test.ts \e[2m(\e[22m\e[2m5 tests\e[22m\e[2m)\e[22m\e[32m
+      2\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/draft-config.test.ts \e[2m(\e[22m\e[2m2
+      tests\e[22m\e[2m)\e[22m\e[32m 2\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m src/lib/auth/safe-redirect.test.ts
+      \e[2m(\e[22m\e[2m5 tests\e[22m\e[2m)\e[22m\e[32m 2\e[2mms\e[22m\e[39m\n \e[32m✓\e[39m
+      src/lib/auth/forward-set-cookie.test.ts \e[2m(\e[22m\e[2m3 tests\e[22m\e[2m)\e[22m\e
+      [32m 2\e[2mms\e[22m\e[39m\n\n\e[2m Test Files \e[22m \e[1m\e[32m15 passed\e[39m\e[22m\e
+      [90m (15)\e[39m\n\e[2m      Tests \e[22m \e[1m\e[32m167 passed\e[39m\e[22m\e[90m (167)\e\
+      [39m\n\e[2m   Start at \e[22m 02:29:12\n\e[2m   Duration \e[22m 242ms\e[2m (transform
+      481ms, setup 0ms, import 708ms, tests 125ms, environment 1ms)\e[22m\n\n\n\ninterpreter:
+      /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 47a031761350e1d632fe9cbdacfc798e170fef08f16abbaf8ebe5f8a1f4f742f
+    conditions:
+    reviewer:
+    implementer: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents
+      per TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
+    ran_at: '2026-08-30T09:31:01.362584+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: 921e69c291edf588ffe08783d80accc825d4bbc8
+    head_sha: ae5272810efd1d250f721571d9bcdf862edc1799
+    tree_clean: true
+    command: review.py TASK-0015 --verdict pass --range 921e69c..HEAD --reviewer opus 
+      audit-0015
+    evidence: "Independent agentic review; reviewer distinct from every implementer (st-0015-1..8)
+      and from the endgame agent. Re-recorded at this head after the non-attestation ledger
+      writes staled the identical verdict first written at 421e84e; the review itself was
+      performed once, over this same branch content. First verdict at 2a6c39e was FAIL on
+      the ledger, not the code: risk verify was rc=1 with 35 mutation-surface hard errors,
+      latent until commits[] was filled. Everything re-run at re-verdict rather than inherited:
+      risk verify rc=0 with 47 blocking claims passing and the hard-errors section empty;
+      mypy src clean (118 files); full pytest 2015 passed, 1 skipped. The 12 re-proposed tests
+      were AST-dumped and compared against the originals — zero differ, zero absent, genuinely
+      verbatim rather than reshaped. Ledger checked directly: 13 accepted-risk rows carry
+      owner, date and reason with verified_sha blank and their original node ids intact; 13
+      new blocking rows bind to the clean node ids; 22 proof_amended declarations sit on the
+      merely-modified files. Nothing laundered. RED-at-parent evidence independently reproduced
+      in throwaway worktrees and judged neither overstated nor understated, including the
+      recording that one re-proposed test has no RED parent anywhere. Code clean on all seven
+      hunt items: exactly one UPDATE of active_version_id reached by one CAS call site; differential
+      reuse proven by an embedding provider double that raises if constructed, plus byte-identical
+      vector comparison on real Postgres; the failure-report leak test injects 10.0.0.5 and
+      secret-token markers; all 11 new Protocol methods present on Protocol, asyncpg and fake
+      with matching signatures; all 10 Settings fields read outside config.py; no new enum.Enum;
+      the egress allowlist adds exactly one path with a non-vacuity assertion; route counts
+      bumped rather than exempted. One residual, non-blocking and now recorded on the parked
+      rows: test_url_crawl_proofs.py imports its doubles from test_url_crawl.py, and the mutation-surface
+      check reads only a proof file's own history, so a future weakening of those doubles
+      would weaken the clean file's proofs silently. Two out-of-scope items confirmed untouched:
+      81 attestation findings tracing to base commit 921e69c, and a postgres_port_resolution_parity
+      flake in a file this branch never modified."
+    evidence_digest: c0cfa4ced0b2c288a6abda5014f5a1af76a76bda5fc4852e71135d07b4572c3f
+    diff_sha256: a802c6731d2d5602a0dd71238a404061f7d13d6752ead71e2d0363c73ca7c4f0
+    reviewer: opus audit-0015
+    implementer: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents
+      per TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
+    ran_at: '2026-08-30T09:31:29.304671+00:00'
+  browser_qa:
+    status: pass
+    base_sha: 9c4373fa1253cef4c43208ba1c1cc4f4fbee92fc
+    head_sha: 9c4373fa1253cef4c43208ba1c1cc4f4fbee92fc
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0015/e2e, 
+      E2E_RUN_ID=dcb3dd42)
+    evidence: "◇ injected env (6) from ../.env // tip: ⌘ override existing { override: true
+      }\ne2e preflight: connected to localhost:55832/support_agent#13080e31 (DSN resolved
+      via E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-dcb3dd42-*\ne2e preflight:
+      4 agent(s) from other run(s) already present (a concurrent run, or a past interrupted
+      run — set E2E_SWEEP_STALE_HOURS=<n> to let this run's own teardown sweep ones older
+      than n hours): e2e-4d1a5367-QA pagination seed 1788072138414-333067 (Sat Aug 29 2026
+      23:42:18 GMT-0700 (Pacific Daylight Time)), e2e-b1dcc79b-QA a11y keyboard upload 1788072150549-175568
+      (Sat Aug 29 2026 23:42:31 GMT-0700 (Pacific Daylight Time)), e2e-36c483b9-QA a11y accessible
+      names 1788073154517-563150 (Sat Aug 29 2026 23:59:14 GMT-0700 (Pacific Daylight Time)),
+      e2e-d085c1bd-QA latest active preview 1788074047170-962017 (Sun Aug 30 2026 00:14:07
+      GMT-0700 (Pacific Daylight Time))\ne2e preflight: database identity fa73545ba883b7f4
+      matches the API's (resolved via E2E_DATABASE_URL)\n\nRunning 60 tests using 1 worker\n\
+      \n◇ injected env (0) from ../.env // tip: ⌘ override existing { override: true }\n \
+      \ ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7 › adversarial: publish surface
+      › publishing with an unsaved edit in the form publishes the last-saved draft, not the
+      dirty value (2.0s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7 › adversarial:
+      publish surface › navigating away mid-edit and back never lies about the active published
+      version (1.8s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7 › adversarial:
+      publish surface › archiving a published agent: the agents-list card and Playground Overview
+      agree nothing is live (930ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5 ›
+      a freshly created agent card renders with correct text and non-collapsed layout (625ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (10.2s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (10.5s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (8.4s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (666ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (877ms)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (294ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (20ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (655ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (251ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (492ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (3.6s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (291ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (330ms)\n[TASK-0010 f] job ecce8d10-cbb7-43fd-abdf-39841580ab1c: status immediately
+      after health ret\n... [truncated, 4534 more chars — keeping the first 4000 and last
+      4000] ...\ne the body is read (276ms)\n  ✓  42 [chromium] › tests/knowledge-files-proofs.spec.ts:56:5
+      › a viewer cannot upload (403) and probing another workspace's agent on download gets
+      the identical 404 a nonexistent agent returns (541ms)\n  ✓  43 [chromium] › tests/knowledge-files-proofs.spec.ts:62:5
+      › the agent storage summary counts finalized bytes and the workspace summary lists the
+      agent for an admin (593ms)\n  ✓  44 [chromium] › tests/knowledge-files.spec.ts:79:5
+      › editor uploads a file, the source lists with its file block, and the download returns
+      the identical bytes (249ms)\n  ✓  45 [chromium] › tests/knowledge-files.spec.ts:162:5
+      › an upload declaring more than KNOWLEDGE_UPLOAD_MAX_BYTES is refused 413 before the
+      body is read (294ms)\n  ✓  46 [chromium] › tests/knowledge-files.spec.ts:203:5 › a viewer
+      cannot upload (403) and probing another workspace's agent on download gets the identical
+      404 a nonexistent agent returns (481ms)\n  ✓  47 [chromium] › tests/knowledge-files.spec.ts:279:5
+      › the agent storage summary counts finalized bytes and the workspace summary lists the
+      agent for an admin (535ms)\n  ✓  48 [chromium] › tests/knowledge-sources-visual.spec.ts:32:5
+      › builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (2.7s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.5s)\n  ✓  50 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (5.4s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:88:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.7s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:143:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.6s)\n  ✓  53 [chromium] › tests/knowledge-url-sync.spec.ts:29:5 › POST .../knowledge/sync
+      enqueues a queued job, dedupes a concurrent re-POST, and a policy-refused run never
+      clobbers the pre-existing active snapshot (1.1s)\n  ✓  54 [chromium] › tests/knowledge-url-sync.spec.ts:36:5
+      › the retrieval-preview API carries page provenance for a URL chunk; the existing preview
+      UI shows the chunk text and source, and does not yet render the canonical URL (1.6s)\n\
+      \  ✓  55 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated /agents redirects
+      to /login, and signing in reaches /agents (594ms)\n  ✓  56 [chromium] › tests/playground-empty-state.spec.ts:13:5
+      › Playground Overview shows the no-published-configuration empty state (705ms)\n  ✓\
+      \  57 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent the fixture creates
+      is named within this run's namespace (379ms)\n  ✓  58 [chromium] › tests/seed-dependence.spec.ts:47:5
+      › a declared requiresSeed mismatch throws, naming the seed and the mismatch, before
+      any test body could run (692ms)\n  ✓  59 [chromium] › tests/seed-dependence.spec.ts:66:5
+      › a declared requiresSeed for a nonexistent id throws, naming the seed (9ms)\n  ✓  60
+      [chromium] › tests/seed-dependence.spec.ts:72:5 › an interrupted run's leaked agent
+      is recovered by the sweep (279ms)\ne2e teardown: run dcb3dd42 left nothing behind (0
+      leaked)\ne2e teardown: 4 agent(s) from other run(s) still present (a concurrent run,
+      or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n> to sweep ones older than n
+      hours): e2e-4d1a5367-QA pagination seed 1788072138414-333067 (Sat Aug 29 2026 23:42:18
+      GMT-0700 (Pacific Daylight Time)), e2e-b1dcc79b-QA a11y keyboard upload 1788072150549-175568
+      (Sat Aug 29 2026 23:42:31 GMT-0700 (Pacific Daylight Time)), e2e-36c483b9-QA a11y accessible
+      names 1788073154517-563150 (Sat Aug 29 2026 23:59:14 GMT-0700 (Pacific Daylight Time)),
+      e2e-d085c1bd-QA latest active preview 1788074047170-962017 (Sun Aug 30 2026 00:14:07
+      GMT-0700 (Pacific Daylight Time))\n\n  60 passed (1.8m)\n\n\n[conditions] row counts
+      before -> after\n  tables observed: 16\n  CHANGED BY THIS RUN (a suite that owns its
+      fixtures leaves these equal):\n    audit_events: 10614 -> 10801\n    knowledge_blobs:
+      136 -> 140\n    knowledge_source_versions: 136 -> 140\n    knowledge_sources: 136 ->
+      140"
+    evidence_digest: 25b65198354fbabcccd48b814c365d7a18e70a41587b9f579a1a5fbe05b06083
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55832/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 6
+          alembic_version: 1
+          audit_events: 10614
+          ingestion_jobs: 669
+          knowledge_blobs: 136
+          knowledge_chunks: 0
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 136
+          knowledge_sources: 136
+          users: 3
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 2
+        fingerprint: localhost:55832/support_agent#13080e31
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55832/support_agent
+        row_counts:
+          agent_config_versions: 0
+          agents: 6
+          alembic_version: 1
+          audit_events: 10801
+          ingestion_jobs: 669
+          knowledge_blobs: 140
+          knowledge_chunks: 0
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 140
+          knowledge_sources: 140
+          users: 3
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 2
+        fingerprint: localhost:55832/support_agent#13080e31
+      run_id: dcb3dd42
+      api_base_url: http://localhost:8400
+      database_identity: fa73545ba883b7f4
+    reviewer:
+    implementer: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents
+      per TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
+    ran_at: '2026-08-30T09:31:01.362584+00:00'
+commits:
+- 9805504abe16833e3c95df8be44458bf8d810f88
+- 44c6e7fdfcd2735d08219439c73ae019aae34da8
+- 65c077c9b33eea0b5424d3a768477a32a30f2d1f
+- 467a47de97f638cfa866f40f27af944268264d2a
+- b24285c3b5b693f89623555ab5c2fe1d1ab80af4
+- 4b47967003c5c7f71024b01ed2135d5f63026612
+- 5d14cf13e617e1621a00ad53fedb4d28ca575169
+- 8698f1459a8b89e024a475ee92c00fa5977ad2bf
+- d75428f16968736de34e11e9fa45a1d7b8b60b49
+- da5ccb507feef87cbaa3775db861a0e23a2eaa5f
+- 34cda9fb243ed77524954a6c11e2259afbbcd7fa
+- 4154855023c5240dfcbf37ec3ad1c90d947c621a
+- 182190640f2eb20b834facf3a56ed1cd8b7e5975
+- 3f83fe9f72f9f600a3d6df13753113a84b1ec9a3
+- a0c295b0f27ceb531307033599cf66990bcab06d
+- ce8677809a56a22b4e6512f9ad4f7946b7767e88
+- 83573088ef590d299584c9a26064e99ea7a0f31a
+- 46331bef3101085c9d6ca649d409370ee407e427
+- 9a2c2bc50896280dfda2d1bd7a251bf0b8694ce5
+- acdc9d226a95cbfbfe0c7b74e0154ab3a9d16af6
+- e6ead619776b65f90bb83dcbb27e3239c77810d0
+- 80287eff0461d680c7da5370072786b2df6708cf
+- 3901c0c02677aaef17cd7e9f58c011c8aeb9b429
+- c1f06957055e1b34461b3959294320f0b0142fe1
+- 0e989301ed90dab574bc7011d86c0670154ada97
+- 0ff79932f96bf8b5a87a1c3c34e47ce283318960
+- 33123fb17061df024e07d18f53b7031c5bc1b378
+- 9c0488b07d304c858dba99e3a99b095be75f43d8
+- c520eee991c32e30238435f2b0a0a3bbaebb0c15
+- cef0ef6942ab7bf07a1aae91c889b1c34dae71d8
+- 24bec1915f4c493946283ea840099aa45f5510ba
+- 9a2cca380700111e27d81a27ad19582d68957633
+- 0a8d33edee6d9b3e2f65f8761876acfe748962c2
+- 19be81b2e64f557dfa4843a09327db222757aa58
+- ba68f18de7a91928d3a466c659c57bf117aa3c9a
+- bd6b596647f59d02bed845327c597814c552c948
+- 6d08ca284c37227b60133537b386c647ed4279c9
+- c55f73f59437e2e87f1f18ff8e0c5dcdee0c1249
+- 4b976bdfc7e50523ce0ea86011a09679442b3bbf
+pr:
+learned: []
+created_at: '2026-08-30T06:08:56.102005+00:00'
+updated_at: '2026-08-30T09:31:29.304671+00:00'
+reconciliation:
+  predicted_files:
+  - docs/specs/phase2-contracts.md
+  - ADR/0042-url-snapshot-and-differential-reuse-posture.md
+  - .harness/tasks/TASK-0015.yaml
+  - .harness/tasks/TASK-0015.risk.yaml
+  - .harness/tasks/TASK-0015.analysis.yaml
+  - migrations/versions/0011_knowledge_pages.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_knowledge_pages_migration.py
+  - tests/api/test_knowledge_pages_repository.py
+  - src/enterprise_support_agent/knowledge/url_crawl.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - tests/api/test_url_crawl.py
+  - tests/adapters/test_url_crawl_differential_reuse.py
+  - tests/api/test_ingestion_worker.py
+  - src/enterprise_support_agent/api/routes/knowledge_sync.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/knowledge/sync_due.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - tests/api/test_knowledge_sync_route.py
+  - tests/api/test_sync_backoff_and_due_set.py
+  - tests/invariants/test_discovery_matches_declaration.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - tests/api/test_retrieval_preview_page_provenance.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+  - src/enterprise_support_agent/api/config.py
+  - .env.example
+  - tests/api/test_embedding_openai_compatible.py
+  - tests/api/test_embedding_provider_selection.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  - docker/postgres/init.sql
+  - tests/api/conftest.py
+  - tools/harness/gate.py
+  - tests/api/test_transient_connect_refusal.py
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - e2e/tests/knowledge-url-sync-steps.ts
+  actual_files:
+  - .env.example
+  - .harness/briefs/TASK-0015.1.md
+  - .harness/briefs/TASK-0015.2.md
+  - .harness/briefs/TASK-0015.3.md
+  - .harness/briefs/TASK-0015.4.md
+  - .harness/briefs/TASK-0015.5.md
+  - .harness/briefs/TASK-0015.6.md
+  - .harness/briefs/TASK-0015.7.md
+  - .harness/briefs/TASK-0015.8.md
+  - .harness/briefs/TASK-0015.overview.md
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0015.analysis.yaml
+  - .harness/tasks/TASK-0015.risk.yaml
+  - .harness/tasks/TASK-0015.subtasks.yaml
+  - .harness/tasks/TASK-0015.yaml
+  - ADR/0042-url-snapshot-and-differential-reuse-posture.md
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-url-sync-steps.ts
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - migrations/versions/0011_knowledge_pages.py
+  - pyproject.toml
+  - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/knowledge_sync.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/knowledge/sync_due.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - src/enterprise_support_agent/knowledge/url_crawl.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/adapters/test_url_crawl_differential_reuse.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/conftest.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_embedding_openai_compatible.py
+  - tests/api/test_embedding_provider_selection.py
+  - tests/api/test_embedding_provider_selection_proofs.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_ingestion_jobs_durable.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_failure_injection_config.py
+  - tests/api/test_knowledge_pages_migration.py
+  - tests/api/test_knowledge_pages_repository.py
+  - tests/api/test_knowledge_sync_route.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_retrieval_preview_page_provenance.py
+  - tests/api/test_seed.py
+  - tests/api/test_sync_backoff_and_due_set.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_transient_connect_refusal.py
+  - tests/api/test_url_crawl.py
+  - tests/api/test_url_crawl_proofs.py
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/test_base_dependencies_cover_src_imports.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_path_offline.py
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/briefs/TASK-0015.1.md
+  - .harness/briefs/TASK-0015.2.md
+  - .harness/briefs/TASK-0015.3.md
+  - .harness/briefs/TASK-0015.4.md
+  - .harness/briefs/TASK-0015.5.md
+  - .harness/briefs/TASK-0015.6.md
+  - .harness/briefs/TASK-0015.7.md
+  - .harness/briefs/TASK-0015.8.md
+  - .harness/briefs/TASK-0015.overview.md
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0015.subtasks.yaml
+  - pyproject.toml
+  - src/enterprise_support_agent/api/main.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/api/test_embedding_provider_selection_proofs.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_ingestion_jobs_durable.py
+  - tests/api/test_knowledge_failure_injection_config.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_seed.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_url_crawl_proofs.py
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/test_base_dependencies_cover_src_imports.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_path_offline.py
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §15 (new dated amendment — §15.1 the snapshot model 
+    and migration 0011_knowledge_pages; §15.2 page-version immutability under its own 
+    guard trigger and the rule that a page version's lifetime is not tied to any 
+    snapshot's activity; §15.3 differential reuse by content_sha256 with chunks copied 
+    by reference and nothing re-embedded; §15.4 retrieval by membership of the active 
+    snapshot, tombstone = membership absence, tombstoned_at forbidden from gating 
+    retrieval; §15.5 page provenance present for URL chunks and absent — not null-filled
+    — otherwise; §15.6 job kinds and POST .../knowledge/sync, admin+, audited, 
+    enqueue-only, 202; §15.7 the due set and 'files are never re-synced' as a MUST with 
+    its own proof; §15.8 partial failure, the closed CRAWL_FAILURE_KINDS vocabulary and 
+    the no-raw-exception/no-address rule on progress.page_failures; §15.9 the 1h/4h/24h 
+    backoff in one write path; §15.10 the complete Settings table, fail-closed and never
+    clamped; §15.11 DEC-04 resolved; §15.12 proofs)
+  - docs/specs/phase2-contracts.md §14.12 (new subsection APPENDED to TASK-0014's §14 — 
+    exactly one egress exemption, adapters/knowledge/embedding_openai_compatible.py, 
+    pinned by path in the invariant allowlist, env-only destination, no redirects, no 
+    tenant-derived influence on the destination. Appended as §14.12 and NOT written into
+    §14.11, which is TASK-0014's bound proof list)
+  - 'ADR 0042 (new — URL snapshot and differential reuse posture). ADR 0040 is NOT reopened
+    by this task: TASK-0015 is its first consumer and adds no address policy and no socket
+    of its own'
+  - 'NEW schema (migration 0011_knowledge_pages): knowledge_pages (identity), knowledge_page_versions
+    (immutable content, own guard trigger), knowledge_source_version_pages (snapshot membership,
+    composite PK), knowledge_chunks.page_version_id (nullable), and on knowledge_sources the
+    three sync-state columns that do not yet exist (last_sync_error, consecutive_sync_failures,
+    schedule_hours). next_sync_at and schedule_enabled already exist as of 0008 and are NOT
+    re-added'
+  - "SCHEMA DELTA found at proposal time and recorded in §15.1, absent from every subtask
+    brief: (1) knowledge_sources.source_type's CHECK is IN ('text','qa','file') as of 0009
+    and does not admit 'url' — 0011 must widen it or no URL source can exist and §15.7's predicate
+    can never match; (2) knowledge_sources.crawl_config JSONB NULL must be added (persistence
+    only — validation and CRUD stay TASK-0016, plan §8.1) because a crawl cannot start without
+    its seed_urls"
+  - 'NEW route: POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sync (ADR 0003 rule 4),
+    admin+, audited, enqueue-only, 202 with {enqueued, already_queued}. It lives in a NEW
+    module api/routes/knowledge_sync.py so the two wave-3 subtasks never open the same file;
+    the URL path is unchanged'
+  - "JOB KINDS: source_sync becomes supported (the worker refuses it today as unsupported_job_kind).
+    agent_sync names a REQUEST, not a job — decided 2026-08-30: the route fans out directly
+    to per-source source_sync rows and NO agent_sync row is ever persisted, so it is not added
+    to the worker's closed supported-kind set"
+  - "NEW Settings, all fail-closed and refused rather than clamped: KNOWLEDGE_EMBEDDING_BASE_URL,
+    KNOWLEDGE_EMBEDDING_MODEL, KNOWLEDGE_EMBEDDING_API_KEY, KNOWLEDGE_EMBEDDING_TIMEOUT_S,
+    KNOWLEDGE_EMBEDDING_BATCH_SIZE, KNOWLEDGE_CRAWL_CONCURRENCY, KNOWLEDGE_CRAWL_PER_HOST,
+    KNOWLEDGE_CRAWL_PAGE_ATTEMPTS, KNOWLEDGE_CRAWL_WALL_CLOCK_S, KNOWLEDGE_CRAWL_MAX_PAGES;
+    KNOWLEDGE_EMBEDDING_PROVIDER's recognised set widens to {deterministic, openai_compatible}"
+  - 'DEC-04 resolved (plan §9, close plan §2): openai_compatible is the reference deployment
+    default; deterministic stays the development/test default and is refused outside development/test
+    at Settings construction'
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-30T09:16:03.057832+00:00'

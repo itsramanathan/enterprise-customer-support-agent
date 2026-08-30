@@ -1,0 +1,81 @@
+id: EXP-0025
+scope:
+  repo: enterprise-customer-support-agent
+  area: a-recorded-flake-root-cause-is-a-hypothesis-until-it-is-measured
+  files:
+  - tests/api/conftest.py
+  - tests/api/test_transient_connect_refusal.py
+  - .harness/sanctioned-exceptions.yaml
+trigger:
+  when:
+  - a limitation, exception or ticket records a root cause for an intermittent failure 
+    and scopes a fix to it
+  - a fix is about to be built against a cause nobody measured, only inferred from the 
+    failure's shape
+  - several failures are grouped as "the same class" because they are all flaky
+  - the proposed fix is architectural (a second database, more connections, a new 
+    isolation layer) and expensive
+  - a stack trace names a resource and the reflex is to conclude that resource is 
+    exhausted
+mistake: >
+  LIM-live-stack-test-races recorded the cause of four gate flakes as "backend infra
+  tests share the compose database with the live reconciler/worker containers, so a
+  test's fixture teardown races those containers against the same rows", and scoped
+  TASK-0015.7 to fix it by giving infra tests their own database. Measurement contradicted
+  every part of that. The three backend failures are ONE shape, not three: in each case
+  `ConnectionError: ... rejected SSL upgrade` is raised inside the failing test's own
+  traceback — no row was released by a live container, a connection was refused. Postgres
+  was holding 3 client backends against max_connections=100, and forcing genuine
+  saturation (250 concurrent connects) produces `TooManyConnectionsError`, a different
+  error entirely. Per asyncpg's TLSUpgradeProto.data_received the recorded string means
+  the reply to the SSLRequest was neither 'S' nor 'N' — an ErrorResponse from a postmaster
+  momentarily refusing new connections. A second database sits on that same postmaster
+  behind that same socket, so the planned fix would have prevented NONE of the four
+  failures, at the cost of a schema-wide change.
+root_cause: >
+  A plausible cause written into a durable record stops reading as a hypothesis and starts
+  reading as a finding. Everything downstream — the limitation's owner field, the
+  subtask's brief, the deliverable's name — inherits it without re-derivation, so the
+  first person positioned to test it is the one being told to fix it. "Intermittent and
+  database-adjacent" is a shape, not a diagnosis, and grouping failures by shape hides
+  that they may have different causes or, as here, one cause nobody named.
+correct_rule: >
+  Before building against a recorded root cause, measure it: read each failure's actual
+  traceback and ask whose frame raised, instrument the resource the cause names
+  (connection counts, not intuitions), and try to REPRODUCE the stated cause deliberately
+  — if forcing it produces a different error than the one recorded, the record is wrong.
+  A record that survives that is worth building on; one that does not gets corrected in
+  place, with the evidence, before any code is written. State residuals plainly: bounding
+  an exposure is not eliminating it, and a hazard that survives the fix stays open rather
+  than being quietly closed with the ticket.
+required_check: >
+  tests/api/test_transient_connect_refusal.py — three tests: the recorded refusal shape is
+  reproduced exactly, a momentarily refused connection is absorbed, and a PERMANENTLY
+  refusing endpoint still fails. The third is what stops the retry from becoming a blanket
+  swallow of real connection errors.
+example_fix: "tests/api/conftest.py — a bounded, loudly-logged retry on connection ESTABLISHMENT
+  only, landed at 34cda9f, replacing the planned separate-database isolation which was dropped
+  on this evidence. Two residuals left open deliberately: the host-level forcing function
+  (most likely Docker Desktop resource pressure) is unidentified and outside this repo's control,
+  and a genuine shared-table row race distinct from the four recorded shapes was observed
+  once and remains real — TASK-0015.7, 2026-08-30"
+confidence: high
+times_prevented: 0
+preconditions:
+- an intermittent failure was recorded with a cause before anyone instrumented it
+- the live stack is available to measure against
+not_applicable_when:
+- the recorded cause was itself established by measurement, with the evidence attached
+- the failure is deterministic, where the traceback already names the cause
+expires_when:
+- limitation records require an evidence pointer before a fix may be scoped to them
+last_verified_sha: 34cda9f
+risk_tags:
+- evidence
+- flakes
+- harness
+- infra
+created_at: 2026-08-30
+last_verified: 2026-08-30
+superseded_by:
+state: ACTIVE

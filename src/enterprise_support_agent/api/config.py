@@ -314,10 +314,59 @@ Env vars:
                            KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES above rather than declaring a
                            second cap for the same class of defect (§14.8).
 
-No other model identifiers live here: Phase 0 makes no model calls, so there
-is nothing else to route through config yet. When a phase adds one, it
-resolves the model id through this module — never a string literal at the
-call site.
+  KNOWLEDGE_EMBEDDING_BASE_URL  TASK-0015 (§15.10/§15.11, DEC-04): the OpenAI-compatible
+                           embeddings endpoint the `openai_compatible` adapter dials — either a
+                           hosted API or a local model server on the same network, which is why
+                           the provider name is capability-shaped rather than vendor-shaped. NO
+                           DEFAULT, and no literal for it exists anywhere under `src/` (home
+                           CLAUDE.md's "no hardcoded model IDs" rule, extended by DEC-04 to the
+                           base URL and key;
+                           `tests/api/test_embedding_provider_selection.py` proves it by scanning
+                           the adapter modules' own string constants). REQUIRED when
+                           KNOWLEDGE_EMBEDDING_PROVIDER="openai_compatible" — refused at
+                           `Settings` construction if unset, not at the first embed, because a
+                           deployment that only discovers its embedding backend is unconfigured
+                           when the first document is ingested has already accepted the document.
+  KNOWLEDGE_EMBEDDING_MODEL  TASK-0015 (§15.10/§15.11, DEC-04): the model identifier sent as the
+                           request's `model` field. No default, same rules and same refusal as
+                           KNOWLEDGE_EMBEDDING_BASE_URL. NOTE the width constraint: the vector
+                           this model returns must be exactly EMBEDDING_DIMENSIONS wide (64,
+                           pinned to migration 0007's `vector(64)`), and a wider one — 1536 is a
+                           common default — is refused by the adapter rather than truncated.
+  KNOWLEDGE_EMBEDDING_API_KEY  TASK-0015 (§15.10/§15.11, DEC-04): the bearer token for that
+                           endpoint. No default, same refusal. Never logged, never echoed in an
+                           exception message, and redacted in the adapter's `__repr__` — nothing
+                           in this codebase logs a `Settings` instance, and the adapter holds the
+                           key in a private attribute rather than a dataclass field for that
+                           reason.
+  KNOWLEDGE_EMBEDDING_TIMEOUT_S  TASK-0015 (§15.10): the timeout the embeddings client is
+                           constructed with (default: 30.0). Must be positive — an unbounded wait
+                           on a third-party endpoint stalls the ingestion worker's lease.
+  KNOWLEDGE_EMBEDDING_BATCH_SIZE  TASK-0015 (§15.10): how many chunk texts go in one embeddings
+                           request (default: 32). Must be 1..256 — refused outside that range,
+                           never clamped.
+  KNOWLEDGE_CRAWL_CONCURRENCY     TASK-0015 (§15.10): how many pages a single URL-source sync
+                           fetches at once (default: 4). Must be 1..16 — refused outside that
+                           range, never clamped to the nearest legal value: a clamped 500 would
+                           run a 16-way crawl while its operator believed otherwise, and a crawl
+                           budget nobody can read off the config is not a budget.
+  KNOWLEDGE_CRAWL_PER_HOST        TASK-0015 (§15.10): the per-origin slice of that concurrency
+                           (default: 1). Must be 1..4 AND <= KNOWLEDGE_CRAWL_CONCURRENCY (fail
+                           closed) — a per-host cap above the global cap could never bind, so
+                           accepting it would promise a politeness limit the scheduler cannot
+                           honour.
+  KNOWLEDGE_CRAWL_PAGE_ATTEMPTS   TASK-0015 (§15.10): how many times one page is retried before
+                           the sync records it failed (default: 3). Must be 1..5.
+  KNOWLEDGE_CRAWL_WALL_CLOCK_S    TASK-0015 (§15.10): the wall-clock ceiling on a single URL-source
+                           sync (default: 1800), i.e. 30 minutes. Must be positive — a crawl with
+                           no deadline holds its job lease indefinitely.
+  KNOWLEDGE_CRAWL_MAX_PAGES       TASK-0015 (§15.10): the page ceiling for a single sync
+                           (default: 200). Must be 1..2000.
+
+The ONLY model identifiers that live here are DEFAULT_AGENT_MODEL_ID and
+KNOWLEDGE_EMBEDDING_MODEL above, both env-resolved and both unset by default.
+Any model id a later phase needs resolves through this module the same way —
+never a string literal at the call site.
 """
 from __future__ import annotations
 
@@ -373,7 +422,20 @@ class Environment(str, Enum):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(ENV_FILE), extra="ignore")
+    # `hide_input_in_errors=True` (TASK-0015.6, DEC-04): without it,
+    # pydantic appends `input_value={...the entire raw input dict...}` to
+    # EVERY validation error this class raises. That dict carries
+    # SESSION_SECRET and (since TASK-0015) KNOWLEDGE_EMBEDDING_API_KEY, so
+    # any misconfiguration — a bad crawl budget, a bad queue name — printed
+    # both secrets to stderr and into whatever captured the startup crash.
+    # A pre-existing leak, found by
+    # `tests/api/test_embedding_provider_selection.py`'s
+    # "the key never reaches an exception message" assertion and fixed at
+    # the class rather than per-field: `SecretStr` does NOT close it
+    # (verified — pydantic echoes the pre-coercion input either way), and a
+    # per-message discipline in each validator cannot, because the leak is
+    # in the envelope pydantic wraps around them.
+    model_config = SettingsConfigDict(env_file=str(ENV_FILE), extra="ignore", hide_input_in_errors=True)
 
     environment: Environment = Environment.development
     # Host port docker-compose.yml publishes postgres on. Only consulted by
@@ -390,7 +452,17 @@ class Settings(BaseSettings):
         default="http://localhost:3000,http://localhost:5173",
         validation_alias="CORS_ALLOWED_ORIGINS",
     )
-    session_secret: str | None = None
+    # repr=False (TASK-0015.6 review advisory 1): keeps the value out of
+    # repr(Settings)/str(Settings), which pydantic otherwise renders field
+    # by field in the clear. Nothing logs a Settings instance today — this
+    # is here so that the day someone adds a debug
+    # `logger.info(f"settings={settings}")`, the signing secret does not go
+    # to stdout and onward to wherever logs ship. Distinct from
+    # `hide_input_in_errors` above, which closes the OTHER leak (the
+    # ValidationError envelope); a secret needs both, and neither implies
+    # the other. Proven by
+    # tests/api/test_embedding_provider_selection.py::test_no_secret_appears_in_the_settings_repr.
+    session_secret: str | None = Field(default=None, repr=False)
     # No explicit alias needed: pydantic-settings already derives the env
     # var name DEFAULT_AGENT_MODEL_ID by uppercasing the field name, same
     # as session_secret/SESSION_SECRET. An explicit validation_alias here
@@ -457,6 +529,26 @@ class Settings(BaseSettings):
     knowledge_crawl_connect_timeout_s: int = 10
     knowledge_crawl_read_timeout_s: int = 20
     knowledge_crawl_sitemap_max_depth: int = 2
+    # TASK-0015 (phase2-contracts.md §15.10) — see module docstring above.
+    # The embedding triple has NO defaults by design (DEC-04): there is no
+    # safe literal for a base URL, a model id or a key, and
+    # _validate_embedding_provider below refuses an incomplete triple at
+    # construction rather than at the first embed.
+    knowledge_embedding_base_url: str | None = None
+    knowledge_embedding_model: str | None = None
+    # repr=False for the same reason as session_secret above (DEC-04:
+    # "never logged, never echoed").
+    knowledge_embedding_api_key: str | None = Field(default=None, repr=False)
+    knowledge_embedding_timeout_s: float = 30.0
+    knowledge_embedding_batch_size: int = 32
+    # TASK-0015 (phase2-contracts.md §15.10) — the URL-sync crawl budget.
+    # Declared here by subtask .6 (one owner per task for this file,
+    # EXP-0004) and read by the crawl driver; neither declares its own.
+    knowledge_crawl_concurrency: int = 4
+    knowledge_crawl_per_host: int = 1
+    knowledge_crawl_page_attempts: int = 3
+    knowledge_crawl_wall_clock_s: int = 1800
+    knowledge_crawl_max_pages: int = 200
 
     @model_validator(mode="after")
     def _fill_database_url(self) -> "Settings":
@@ -781,6 +873,114 @@ class Settings(BaseSettings):
             raise ValueError(
                 "knowledge_crawl_sitemap_max_depth must be 1 or 2, got "
                 f"{self.knowledge_crawl_sitemap_max_depth!r}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_url_sync_and_embedding_provider(self) -> "Settings":
+        """Fail closed at construction (TASK-0015, phase2-contracts.md
+        §15.10/§15.11, DEC-04), same discipline as
+        `_validate_file_processing_and_scanner` and `_validate_crawl_fetch`:
+        **a value outside its stated range is refused, never clamped to
+        the nearest legal one.** There is no safe fallback because a
+        clamped budget is a budget nobody can read: a clamped
+        KNOWLEDGE_CRAWL_CONCURRENCY=500 would run a 16-way crawl while
+        its operator believed a 500-way one was configured, and the
+        difference only ever surfaces as somebody else's rate limit.
+
+        DEC-04's two refusals:
+
+        1. `openai_compatible` with any of base URL / model / API key
+           unset is refused, naming WHICH of the three is missing and
+           never echoing the key. Discovering an unconfigured embedding
+           backend at the first embed means the document was already
+           accepted and the job already leased.
+
+        2. `deterministic` (or unset) outside development|test is
+           refused. This is the decision DEC-04 was open to make: a
+           production deployment that silently embeds with a hash
+           function returns plausible-looking nonsense, retrieval
+           degrades to noise, and nothing anywhere fails.
+
+        Note the asymmetry with `knowledge_crawl_contact` and with
+        `knowledge_embedding_provider`'s own history — this file's
+        docstring and `tests/api/test_knowledge_config_fields.py` record
+        that some fields cannot be made mandatory, because every
+        `Settings()` call site in the suite would raise. The ENVIRONMENT
+        gate is exactly what makes this one safe: the suite runs as
+        `test` and development runs as `development`, so both are
+        unaffected, while staging and production are not. Existing
+        production-environment `Settings(...)` constructions in the suite
+        license themselves explicitly by naming a provider, the same way
+        TASK-0012's `knowledge_malware_scanner="clamd"` gate required."""
+        if self.knowledge_embedding_timeout_s <= 0:
+            raise ValueError(
+                "knowledge_embedding_timeout_s must be positive, got "
+                f"{self.knowledge_embedding_timeout_s!r}"
+            )
+        if not 1 <= self.knowledge_embedding_batch_size <= 256:
+            raise ValueError(
+                "knowledge_embedding_batch_size must be between 1 and 256, got "
+                f"{self.knowledge_embedding_batch_size!r}"
+            )
+        if not 1 <= self.knowledge_crawl_concurrency <= 16:
+            raise ValueError(
+                "knowledge_crawl_concurrency must be between 1 and 16, got "
+                f"{self.knowledge_crawl_concurrency!r}"
+            )
+        if not 1 <= self.knowledge_crawl_per_host <= 4:
+            raise ValueError(
+                f"knowledge_crawl_per_host must be between 1 and 4, got {self.knowledge_crawl_per_host!r}"
+            )
+        if self.knowledge_crawl_per_host > self.knowledge_crawl_concurrency:
+            raise ValueError(
+                f"knowledge_crawl_per_host ({self.knowledge_crawl_per_host!r}) must be <= "
+                f"knowledge_crawl_concurrency ({self.knowledge_crawl_concurrency!r})"
+            )
+        if not 1 <= self.knowledge_crawl_page_attempts <= 5:
+            raise ValueError(
+                "knowledge_crawl_page_attempts must be between 1 and 5, got "
+                f"{self.knowledge_crawl_page_attempts!r}"
+            )
+        if self.knowledge_crawl_wall_clock_s <= 0:
+            raise ValueError(
+                "knowledge_crawl_wall_clock_s must be positive, got "
+                f"{self.knowledge_crawl_wall_clock_s!r}"
+            )
+        if not 1 <= self.knowledge_crawl_max_pages <= 2000:
+            raise ValueError(
+                f"knowledge_crawl_max_pages must be between 1 and 2000, got {self.knowledge_crawl_max_pages!r}"
+            )
+        if self.knowledge_embedding_provider == "openai_compatible":
+            # Names the missing variables, never their values — the key's
+            # value must not reach an exception message (DEC-04).
+            missing = [
+                name
+                for name, value in (
+                    ("KNOWLEDGE_EMBEDDING_BASE_URL", self.knowledge_embedding_base_url),
+                    ("KNOWLEDGE_EMBEDDING_MODEL", self.knowledge_embedding_model),
+                    ("KNOWLEDGE_EMBEDDING_API_KEY", self.knowledge_embedding_api_key),
+                )
+                if value is None or not value.strip()
+            ]
+            if missing:
+                raise ValueError(
+                    "KNOWLEDGE_EMBEDDING_PROVIDER='openai_compatible' requires "
+                    f"{', '.join(missing)} to be set (phase2-contracts.md §15.11, DEC-04) — "
+                    "refused at Settings construction rather than at the first embed, so a "
+                    "misconfigured deployment never accepts a document it cannot embed."
+                )
+        elif self.knowledge_embedding_provider in (None, "deterministic") and self.environment not in (
+            Environment.development,
+            Environment.test,
+        ):
+            raise ValueError(
+                f"KNOWLEDGE_EMBEDDING_PROVIDER={self.knowledge_embedding_provider!r} is refused "
+                f"outside ENVIRONMENT=development|test (got {self.environment!r}) — a production "
+                "deployment must not embed with the deterministic development provider "
+                "(phase2-contracts.md §15.11, DEC-04): it returns plausible-looking nonsense and "
+                "nothing downstream catches it. Set KNOWLEDGE_EMBEDDING_PROVIDER=openai_compatible "
+                "with its base URL, model and API key."
             )
         return self
 

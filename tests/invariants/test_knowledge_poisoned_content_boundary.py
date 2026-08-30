@@ -62,6 +62,32 @@ SRC_ROOT = REPO_ROOT / "src" / "enterprise_support_agent"
 TESTS_ROOT = REPO_ROOT / "tests"
 
 FILE_PROCESSING_PATH = SRC_ROOT / "adapters" / "knowledge" / "file_processing.py"
+# TASK-0015 (§15.3): the crawl stage is the SECOND legitimate caller of
+# `parse_in_child(`. Widened deliberately, with the claim restated rather
+# than weakened.
+#
+# What this invariant actually protects is property 1's own wording: the
+# parser is called "only from the pipeline stage, NEVER A ROUTE".
+# `knowledge/url_crawl.py` is a pipeline stage — it runs only on a worker
+# that has claimed a `source_sync` row, it is reached through
+# `ingestion_pipeline.py`'s single dispatch site, and no route module can
+# reach it (the worker injects it into the pipeline precisely so the API
+# process never imports it; see `CrawlStage` in `ingestion_pipeline.py`).
+#
+# It cannot route its bytes through `file_processing.py` instead: that
+# module reads a BLOB from a `BlobStore` by key and scans it for malware
+# on the way past, which a crawled page — bytes in hand, no blob, no
+# blob key — has nothing to do with. Forcing the crawl through it would
+# mean either inventing a fake blob or adding a second entry point to
+# that module, both of which weaken the boundary rather than preserve it.
+#
+# What is NOT widened: `process_file_bytes_for_version(` still has
+# exactly one caller, and no route module appears in either set. A third
+# entry here should be treated as a design question, not a list edit.
+PARSER_CALLER_PATHS = (
+    FILE_PROCESSING_PATH,
+    SRC_ROOT / "knowledge" / "url_crawl.py",
+)
 INGESTION_PIPELINE_PATH = SRC_ROOT / "adapters" / "knowledge" / "ingestion_pipeline.py"
 PARSER_SANDBOX_PATH = SRC_ROOT / "adapters" / "knowledge" / "parser_sandbox.py"
 KNOWLEDGE_ROUTES_PATH = SRC_ROOT / "api" / "routes" / "knowledge.py"
@@ -137,17 +163,22 @@ def test_parser_is_called_only_from_the_pipeline_stage_never_from_a_route() -> N
     parse_sites = _call_sites(SRC_ROOT, "parse_in_child")
     process_sites = _call_sites(SRC_ROOT, "process_file_bytes_for_version")
 
-    parse_rel = str(FILE_PROCESSING_PATH.relative_to(SRC_ROOT))
+    parse_rels = {str(path.relative_to(SRC_ROOT)) for path in PARSER_CALLER_PATHS}
     process_rel = str(INGESTION_PIPELINE_PATH.relative_to(SRC_ROOT))
 
-    parse_violations = {p: n for p, n in parse_sites.items() if p != parse_rel}
+    parse_violations = {p: n for p, n in parse_sites.items() if p not in parse_rels}
     process_violations = {p: n for p, n in process_sites.items() if p != process_rel}
 
-    assert not parse_violations, f"parse_in_child( called outside {parse_rel}: {parse_violations}"
+    assert not parse_violations, (
+        f"parse_in_child( called outside {sorted(parse_rels)}: {parse_violations}"
+    )
     assert not process_violations, (
         f"process_file_bytes_for_version( called outside {process_rel}: {process_violations}"
     )
-    assert parse_rel in parse_sites, f"{parse_rel} must itself call parse_in_child( at least once"
+    # Every allowed caller must actually call it: an allowlist entry that
+    # has gone stale is an allowlist entry nobody notices growing.
+    for parse_rel in sorted(parse_rels):
+        assert parse_rel in parse_sites, f"{parse_rel} must itself call parse_in_child( at least once"
     assert process_rel in process_sites, (
         f"{process_rel} must itself call process_file_bytes_for_version( at least once"
     )

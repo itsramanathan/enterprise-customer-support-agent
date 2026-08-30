@@ -143,7 +143,7 @@ discovery_categories:
   # `FOR UPDATE SKIP LOCKED`, not just a broker import).
   scheduled_work: {present: true}                # knowledge/sync_scheduler.py (`*_scheduler.py`), TASK-0010 group (c); unchanged by TASK-0011 — knowledge/blob_reconcile.py is deliberately NOT `*_scheduler.py`-shaped (it is an enqueue-only CLI module, invisible to this rule by design; sync_scheduler.py itself now also fires enqueue_blob_reconcile on an interval, but that call site lives in the already-discovered module); covers: INV-KNOW-0004
   queue_consumers: {present: true}               # api/repository.py::claim_next_job's `FOR UPDATE SKIP LOCKED` (fix 10d rule extension), TASK-0010 groups (a)/(d); covers: INV-KNOW-0003
-  cross_service_calls: {present: false}
+  cross_service_calls: {present: true}                 # adapters/knowledge/embedding_openai_compatible.py's httpx.AsyncClient to the OpenAI-compatible /v1/embeddings endpoint, TASK-0015 (§14.12/§15.11, DEC-04) — the ONLY cross-service call under src/, and the only one §14.12 exempts from INV-NET-0001's single-egress rule; covers: INV-NET-0002
   idempotency_boundaries: {present: false}         # identifier-seeded; flips when TASK-0004's 2PC idempotency work lands
   provenance_flows: {present: true}                # ChunkProvenance (domain/knowledge.py), TASK-0004 group (b); covers: INV-KNOW-0001
 

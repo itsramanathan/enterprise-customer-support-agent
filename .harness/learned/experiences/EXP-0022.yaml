@@ -1,0 +1,76 @@
+id: EXP-0022
+scope:
+  repo: enterprise-customer-support-agent
+  area: a-pydantic-secret-leaks-through-two-independent-channels
+  files:
+  - src/enterprise_support_agent/api/config.py
+  - tests/api/test_embedding_provider_selection.py
+trigger:
+  when:
+  - a new secret-shaped setting is added to Settings (an API key, a signing secret, a 
+    password, a token)
+  - a reviewer asks "is this key ever logged?" and the answer is "nothing logs Settings 
+    today"
+  - reaching for pydantic's SecretStr and treating the choice as settled
+  - a ValidationError from Settings construction is allowed to propagate to a log, a 
+    response body or a crash report
+  - anything f-strings or formats a Settings instance, or a debug line prints a whole 
+    config object
+mistake: >
+  KNOWLEDGE_EMBEDDING_API_KEY was added as a plain `str | None = None` on the assumption
+  that a secret needs one protection. It has two independent escape routes and they are
+  closed by two unrelated mechanisms. The ValidationError envelope: when Settings fails
+  to construct, pydantic echoes the offending INPUT back in the error, so a malformed or
+  half-configured secret ends up in the exception text — closed only by
+  `hide_input_in_errors=True`, which is set on `model_config` for the whole class. The
+  repr: `repr(Settings)`/`str(Settings)` renders every field in the clear, so the day
+  someone adds `logger.info(f"settings={settings}")` the key ships to wherever logs go —
+  closed only by `Field(..., repr=False)`, per field. Neither implies the other, and
+  SecretStr closes NEITHER: it changes how the value prints when you hold the SecretStr
+  itself, not what the settings class's own error envelope or repr do.
+root_cause: >
+  "Is this secret protected?" is not one question. Leakage channels are per-mechanism,
+  and the mental model of a single `secret=True` switch does not match pydantic, where
+  error-envelope suppression is class-level configuration and repr suppression is
+  per-field metadata. A test that proves one channel closed reads as proof the secret is
+  safe, which is exactly how the second channel survives review.
+correct_rule: >
+  Every secret-shaped field needs BOTH: `hide_input_in_errors=True` on the class's
+  `SettingsConfigDict`, and `Field(default=..., repr=False)` on the field itself. Prove
+  both separately — one test that constructs Settings invalidly and asserts the secret
+  is absent from the ValidationError text, one that asserts it is absent from
+  `repr(settings)`. Do not substitute SecretStr for either; if you use SecretStr, you
+  still need both. "Nothing logs it today" is not a defence — the protection exists for
+  the line someone adds next year.
+required_check: >
+  tests/api/test_embedding_provider_selection.py::test_no_secret_appears_in_the_settings_repr
+  and ::test_no_settings_validation_error_ever_echoes_the_api_key_or_session_secret — two
+  tests, because they close two channels. Adding a secret field without extending both is
+  the regression this record exists to catch.
+example_fix: src/enterprise_support_agent/api/config.py — hide_input_in_errors=True on 
+  model_config (line ~438) plus repr=False on session_secret and 
+  knowledge_embedding_api_key (lines ~465, ~541). Landed at 80287ef after acdc9d2 proved
+  the repr leak red; hide_input_in_errors alone had been in place and was not enough — 
+  TASK-0015.6, 2026-08-30
+confidence: high
+times_prevented: 0
+preconditions:
+- Settings is a pydantic BaseSettings whose fields include secret material
+- errors from Settings construction can reach an operator-visible surface
+not_applicable_when:
+- the field is not secret and its value is genuinely useful in a repr or an error (a 
+  port, an environment name, a feature flag)
+expires_when:
+- a single mechanism closes both channels for a field (a pydantic release where one 
+  declaration covers error envelope and repr together)
+- secrets stop living on Settings and move behind a resolver that never returns them as 
+  attributes
+last_verified_sha: 80287ef
+risk_tags:
+- secrets
+- config-resolution
+- logging
+created_at: 2026-08-30
+last_verified: 2026-08-30
+superseded_by:
+state: ACTIVE

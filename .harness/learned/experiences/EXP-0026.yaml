@@ -1,0 +1,72 @@
+id: EXP-0026
+scope:
+  repo: enterprise-customer-support-agent
+  area: 
+    filling-the-commit-list-arms-the-mutation-surface-check-so-an-earlier-verify-pass-is-not-a-pass
+  files:
+  - .harness/tasks/TASK-0015.yaml
+  - .harness/tasks/TASK-0015.risk.yaml
+  - tools/harness/risk.py
+trigger:
+  when:
+  - "`risk verify` is run before the task record's `commits` list has been populated"
+  - a green verify result is treated as durable and not re-run before the gates
+  - an endgame fills retrieval/commits/agent blocks after having already stamped proofs
+  - a verifier reads one ledger field to decide whether another check applies
+  - a gate records a pass over a verifier nobody re-ran afterwards
+mistake: >
+  The TASK-0015 endgame ran `risk verify` and recorded a clean pass — 47 blocking claims
+  collected and green — and committed the stamps. It then filled the task record's empty
+  `commits`, `retrieval` and `agent` blocks as a separate ledger step. That fill armed
+  risk.py's mutation-surface check, which reads the task's commit list to decide which
+  proof files were touched in-task: with `commits: []` the check had nothing to iterate
+  and was silently inert. Re-running verify after the fill produced 35 hard errors that
+  had been latent the whole time. The developer_loop gate had already been recorded as a
+  pass over a verifier that no longer passed, and only an independent review caught it.
+root_cause: >
+  A check whose applicability is derived from ledger DATA is only as armed as that data is
+  complete, and an empty field reads as "nothing to check" rather than "not yet known".
+  The verifier gives the same green output in both cases, so a pass measured against an
+  incomplete record is indistinguishable from a pass measured against a complete one. The
+  endgame's step ordering — verify, then finish populating the record — put the cheap
+  step after the expensive one and inverted the dependency.
+correct_rule: >
+  Populate the task record COMPLETELY — commits, retrieval, agent, property_framing —
+  BEFORE running `risk verify`, and treat any later write to a field a verifier reads as
+  invalidating the previous verify. Concretely: fill the record, verify, gate, in that
+  order; if a record field changes after a verify, re-run verify before trusting any gate
+  that depends on it. A verify result is bound to the record content it was measured
+  against, exactly as a gate verdict is bound to a head_sha.
+required_check: >
+  `PYTHONPATH=src python3 -m tools.harness.risk verify TASK-XXXX` re-run as the LAST step
+  before the final gate, after every ledger write. rc=0 with no hard errors, measured
+  against the fully-populated record — not an earlier rc=0 measured against an empty
+  commits list.
+example_fix: 'no code change to risk.py. The TASK-0015 endgame re-ran verify after the commits
+  fill (7fb280a), got 35 hard errors, and resolved them properly: 22 amendment declarations
+  and a 13-claim clean-file re-proposal at 4b976bd/ae6ed39, then re-ran both gates because
+  the code commit staled them. The durable fix would be for risk.py to refuse to verify a
+  task whose commits list is empty while its git range is not — not implemented, so this record
+  is the mitigation — TASK-0015 endgame, 2026-08-30'
+confidence: high
+times_prevented: 0
+preconditions:
+- risk.py's mutation-surface check derives the in-task commit set from the task record's
+  `commits` field rather than from the git range directly
+- the endgame is free to write ledger fields in any order
+not_applicable_when:
+- the commits list is populated by the same step that creates the task record, so it is 
+  never empty at verify time
+expires_when:
+- risk.py refuses (rather than silently skips) a mutation-surface check when `commits` 
+  is empty on a task with a non-empty git range
+- the commit set is derived from the branch range instead of a hand-maintained field
+last_verified_sha: ae6ed39
+risk_tags:
+- harness
+- evidence
+- ordering
+created_at: 2026-08-30
+last_verified: 2026-08-30
+superseded_by:
+state: ACTIVE
