@@ -1,8 +1,22 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Client } from "pg";
 import { Page, APIRequestContext, expect } from "@playwright/test";
 import { databaseUrl } from "../fixtures";
 import { DEMO_USER_EMAIL, signIn } from "./helpers";
 import { apiContextFor, waitForJob, JobBody } from "./knowledge-files-steps";
+
+// Screenshots default OUTSIDE the repository — same convention as
+// `knowledge-file-journey-steps.ts` and `knowledge-sources-visual.spec.ts`,
+// enforced by `tests/invariants/test_e2e_screenshot_dir_outside_repo.py`.
+const SCREENSHOT_DIR =
+  process.env.E2E_SCREENSHOT_DIR ?? path.join(os.tmpdir(), "esa-0015-url-sync-shots");
+fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+
+function shot(name: string): string {
+  return path.join(SCREENSHOT_DIR, name);
+}
 
 // TASK-0015.8 — headed browser proof of the URL sync journey (overview §1, brief
 // `.harness/briefs/TASK-0015.8.md`). Split steps from spec the way
@@ -316,6 +330,7 @@ export async function previewApiCarriesPageProvenanceNotYetRenderedInUi(
     await expect(result).toContainText(`e2e url source`);
     // Documents the gap directly: the canonical URL is NOT on the page.
     await expect(page.getByText(seed.canonicalUrl)).toHaveCount(0);
+    await page.screenshot({ path: shot("01-retrieval-preview-url-chunk-no-page-url-rendered.png") });
   } finally {
     await api.dispose();
   }
