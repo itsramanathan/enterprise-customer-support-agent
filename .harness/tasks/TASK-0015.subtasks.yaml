@@ -138,14 +138,15 @@ subtasks:
   - tests/adapters/test_url_crawl_differential_reuse.py
   - tests/api/test_ingestion_worker.py
   brief: .harness/briefs/TASK-0015.3.md
-  agent: unassigned
+  agent: opus st-0015-3
   model: opus
-  status: proposed
-  commits: []
+  status: running
+  commits:
+  - 9a2c2bc
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T00:00:00+00:00'
+  updated_at: '2026-08-30T07:04:13+00:00'
 - id: '0015.4'
   title: 'Sync semantics: POST /knowledge/sync (admin, enqueue-only, 202 with already_queued,
     409 supersession), agent_sync fan-out, sync_due predicate (url sources only, files never
