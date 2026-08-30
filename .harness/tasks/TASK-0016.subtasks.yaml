@@ -28,7 +28,7 @@ subtasks:
   commits:
   - 623c683
   - 67df97c
-  - PENDING
+  - 71093aa
   proof:
   - docs/specs/phase2-contracts.md §16 (appended after §17; 365 added lines, 0 removed)
   - .harness/tasks/TASK-0016.risk.yaml (surface corpus-management-ui; 49 evidence 
