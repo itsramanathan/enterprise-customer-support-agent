@@ -285,27 +285,52 @@ subtasks:
   brief: .harness/briefs/TASK-0016.4.md
   agent: sonnet t0016-4
   model: sonnet
-  status: running
+  status: done
   commits:
   - 353210f
   - b8c6aae
   - 9f1b9d3
   - 6183ad1
   - 7f6db61
+  - 19d6a55
   proof:
   - frontend/src/lib/knowledge-crawl-form.test.ts
   - frontend/src/lib/knowledge-sync-display.test.ts
   - frontend/src/lib/api-client.test.ts
-  blocking_reason: waiting_on_orchestrator_ruling
-  blocking_reason_plain: 'Waiting on the team lead for three cross-file rulings before the
-    screens themselves can be finished: (1) two files nobody on this task owns need one line
-    each added once a website source is a recognised type, (2) the card that shows a source''s
-    details has no place yet to show a website''s sync history, and (3) the sync history the
-    screen is supposed to show is written to the database today but the server never actually
-    sends it to the screen. Everything that does not depend on those answers is done and passing:
-    the client-side form rules, the display formatting, and the full wire connection to the
+  blocking_reason:
+  blocking_reason_plain: 'RESOLVED by the team lead. Two files nobody on this task owns each
+    got the one line they needed once a website source became a recognised type — a carve-out,
+    nothing else in either file touched. The card that shows a source''s details now also
+    shows a website''s sync history and any pages that failed, mirroring how it already shows
+    an uploaded file''s details — another carve-out, additive only. The sync history the screen
+    is supposed to show is still written to the database but not yet sent to the screen by
+    the server; that part was handed off to the team that owns the server code, and this screen
+    was already built ready to receive it either way. Everything else is done and passing:
+    the form itself, the panel, the failed-page list, and the full wire connection to the
     server.'
-  updated_at: 2026-08-30T12:45:00Z
+  updated_at: 2026-08-30T12:55:00Z
+  notes:
+  - 'CARVE-OUTS executed per orchestrator ruling (commit 19d6a55): knowledge-source-display.ts:38
+    and knowledge-file-filters.ts:28 each gained exactly one Record entry (`url: "Website"`)
+    once KnowledgeSourceType widened; nothing else in either file was touched. SourceCard.tsx
+    (TASK-0011/0013''s, not otherwise this subtask''s) gained one additive branch mirroring
+    its existing `source.file ? <FileSourceRow/> : null` shape, plus two new optional props
+    threaded into its SourceForm mount for url-source edit wiring. SourcesBoard.tsx was not
+    touched — that stays .5''s per the ruling.'
+  - 'FINDING #3 ROUTED TO .2: `_serialize_job` (api/routes/knowledge.py:448) does not emit
+    `progress` on any job-returning route today, so PageFailuresList renders nothing against
+    live data until that lands. Built against the agreed optional shape (`progress?: {page_failures?:
+    PageFailure[]}`) either way — no rework needed once .2''s commit merges.'
+  - 'KNOWN GAP, out of ruled scope: editing an existing url source''s TITLE is not wired.
+    UrlSourceForm''s edit path sends only `crawl_config` (matching contracts §16.2''s crawl_config-only
+    edit — creates no version, touches no active_version_id), never `title`. A title-only
+    edit for a url source would need a small follow-up.'
+  - 'ENABLE SEMANTICS HEADS-UP (informational, no code here): team lead flagged that re-enable
+    now clears active_version_id on a REAL transition out of disabled (comes back not serving,
+    must train again), while an already-enabled enable stays a pure no-op — this landed after
+    this subtask''s base (7694c71) and is not yet in this worktree. No UI in this subtask''s
+    owned_paths shows enable copy (that''s .5''s bulk/re-enable surface); passed along for
+    whoever builds it.'
 - id: '0016.5'
   title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
     disable, re-enable with must-train-again notice'
