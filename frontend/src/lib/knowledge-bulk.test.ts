@@ -195,4 +195,32 @@ describe("needsRetrainAfterReenable", () => {
       expect(needsRetrainAfterReenable(source)).toBe(false);
     }
   });
+
+  it("is true when latest_version.status is 'active' or 'superseded' even with no job history at all", () => {
+    // A version that was genuinely activated (by activate_version) keeps that status verbatim
+    // after a later disable+enable clears the pointer — enable_source never touches
+    // knowledge_source_versions. This is the signal a directly-seeded fixture (one that points
+    // active_version_id at a version without going through the real activation write) would
+    // need to set for this predicate to recognise it, and is checked independently of
+    // latest_job so a source activated by a path that predates job tracking is still caught.
+    for (const status of ["active", "superseded"] as const) {
+      const source = makeSource({
+        disabled_at: null,
+        active_version: null,
+        latest_version: { id: "v1", version: 1, content_sha256: "abc", status, created_at: "2026-01-01T00:00:00Z" },
+        latest_job: null,
+      });
+      expect(needsRetrainAfterReenable(source)).toBe(true);
+    }
+  });
+
+  it("is false when neither signal indicates a prior activation (the seed-fixture gap this predicate cannot see through)", () => {
+    const source = makeSource({
+      disabled_at: null,
+      active_version: null,
+      latest_version: { id: "v1", version: 1, content_sha256: "abc", status: "staged", created_at: "2026-01-01T00:00:00Z" },
+      latest_job: null,
+    });
+    expect(needsRetrainAfterReenable(source)).toBe(false);
+  });
 });

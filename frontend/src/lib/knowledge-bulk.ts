@@ -125,33 +125,52 @@ export function isTypedBulkDisableCountConfirmed(input: string, expectedCount: n
  * run), so every new url source showed a "re-enabled, must train again" notice it had no
  * business showing.
  *
- * The wire carries no dedicated "was just re-enabled" flag, so `disabled_at`, `active_version`
- * and `latest_version` alone cannot tell a brand-new staged source apart from a re-enabled one —
- * both have `active_version: null` and a non-null `latest_version`. `latest_job` closes the gap.
- * `active_version_id` has exactly two writers (INV-KNOW-0002, TASK-0016 endgame carryforward
- * item 1a): `activate_version`, guarded by `disabled_at IS NULL`, which only ever SETS it to a
- * non-null id; and `enable_source`, guarded by `disabled_at IS NOT NULL`, the only writer that
- * ever CLEARS it back to null. A currently-non-disabled source can therefore reach
- * `active_version: null` in exactly two ways: it has never been activated at all (no version has
- * ever succeeded training), or it WAS activated, then disabled, then re-enabled (its `latest_job`
- * still reports the "succeeded" run from before it was disabled — enabling never touches
- * `latest_job`). Requiring `latest_job?.status === "succeeded"` alongside "no active version, not
- * disabled" selects only the second case.
+ * The wire carries no dedicated "was just re-enabled" flag, so `disabled_at` and `active_version`
+ * alone cannot tell a brand-new staged source apart from a re-enabled one — both have
+ * `active_version: null`. This predicate looks for EITHER of two stale-but-truthful traces a
+ * genuine prior activation leaves behind, neither of which a brand-new source can have:
  *
- * Known residual imprecision, accepted rather than hidden: if a source's LAST job before being
- * disabled was a FAILED retrain (rather than its original successful one), `latest_job.status`
- * reads "failed" even though the source did serve earlier under an older version — this
- * predicate then misses that case (a false negative: no notice shown) rather than mislabelling
- * it. That is a strictly smaller defect than the one being fixed here (a false positive on every
- * untouched new source), and the core EXP-0010 guarantee — never badge a source with no active
- * version as "active" — does not depend on this predicate; it is enforced by the
+ * 1. `latest_version.status` is `"active"` or `"superseded"`. `activate_version` is the only
+ *    writer that ever sets a version's own `status` to `"active"` (repository.py, the
+ *    `UPDATE knowledge_source_versions SET status = 'active' ...` beside the CAS pointer flip),
+ *    and demotes a previous one to `"superseded"` when superseding it. `enable_source` NEVER
+ *    touches `knowledge_source_versions` — it only clears `knowledge_sources.disabled_at` and
+ *    `active_version_id` — so a version that was once activated keeps carrying that status
+ *    verbatim after a later disable+enable clears the pointer. A brand-new source's first
+ *    version is inserted as `"staged"` and stays `"staged"` until something actually activates
+ *    it, so this can never be true for one.
+ * 2. `latest_job?.status === "succeeded"`. `active_version_id` has exactly two writers
+ *    (INV-KNOW-0002, TASK-0016 endgame carryforward item 1a): `activate_version`, guarded by
+ *    `disabled_at IS NULL`, which only ever SETS it to a non-null id (and always follows a
+ *    `succeeded` job — same transaction); and `enable_source`, guarded by
+ *    `disabled_at IS NOT NULL`, the only writer that ever CLEARS it back to null, and which never
+ *    touches `latest_job`. A currently-non-disabled source with `active_version: null` and a
+ *    `latest_job` reporting `"succeeded"` was therefore activated at some point and has since
+ *    been disabled and re-enabled.
+ *
+ * Both checks exist because either one alone can be blind to a real re-enable depending on HOW
+ * the source reached "active" in the first place — the ordinary product path (train -> activate)
+ * sets both fields, but a source seeded directly at the database layer (a fixture that points
+ * `active_version_id` at a version without the normal bookkeeping activate_version performs) may
+ * set only one, or — if it also skips writing `knowledge_source_versions.status` — neither, which
+ * this predicate cannot see through no matter which combination of wire fields it inspects; that
+ * is a property of how the row was seeded, not something a purely frontend, wire-level predicate
+ * can recover.
+ *
+ * Known residual imprecision, accepted rather than hidden: a source whose LAST job before being
+ * disabled was a FAILED retrain (rather than its original successful one) reads `latest_job` as
+ * `"failed"`, but its `latest_version.status` still correctly reads `"active"`/`"superseded"` from
+ * the earlier successful activation, so check 1 still catches it — the residual gap is narrower
+ * than either check alone. The core EXP-0010 guarantee — never badge a source with no active
+ * version as "active" — does not depend on this predicate at all; it is enforced by the
  * backend-derived `source.status` alone. This notice is a supplementary courtesy on top of that
  * guarantee, not a substitute for it.
  */
 export function needsRetrainAfterReenable(source: KnowledgeSource): boolean {
-  return (
-    source.disabled_at === null &&
-    source.active_version === null &&
-    source.latest_job?.status === "succeeded"
-  );
+  if (source.disabled_at !== null || source.active_version !== null) {
+    return false;
+  }
+  const versionWasEverActive =
+    source.latest_version?.status === "active" || source.latest_version?.status === "superseded";
+  return versionWasEverActive || source.latest_job?.status === "succeeded";
 }
