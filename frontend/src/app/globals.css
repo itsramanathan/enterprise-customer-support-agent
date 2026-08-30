@@ -1292,6 +1292,105 @@ a.agent-card:focus-visible {
   outline-offset: 2px;
 }
 
+/* TASK-0016.4: url source create/edit form — same visual language as .source-form. */
+
+.url-source-form {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.url-source-form__error {
+  color: var(--danger-500);
+  font-size: 0.9rem;
+}
+
+.url-source-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.url-source-form__field input,
+.url-source-form__field textarea {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.url-source-form__field input:focus-visible,
+.url-source-form__field textarea:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.url-source-form__allowed-domains {
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.url-source-form__hint {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  margin: 0;
+}
+
+.url-source-form__schedule-hours {
+  display: flex;
+  gap: 16px;
+  border: none;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.url-source-form__schedule-hours legend {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+
+.url-source-form__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.url-source-form__actions button {
+  font-family: inherit;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.url-source-form__actions button:first-child {
+  background: var(--accent-600);
+  border-color: var(--accent-600);
+  color: var(--paper-0);
+}
+
+.url-source-form__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.url-source-form__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
 /* --- Retrieval preview --- */
 
 .retrieval-preview {
@@ -1389,6 +1488,62 @@ a.agent-card:focus-visible {
 .retrieval-preview__result-meta {
   margin-top: 6px;
   font-size: 0.8rem;
+  color: var(--ink-500);
+}
+
+/* TASK-0016.4: retrieval provenance row — the page a chunk was crawled from. */
+.retrieval-preview__result-provenance {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  word-break: break-word;
+}
+
+/* TASK-0016.4: url source sync-state block (not yet mounted — see UrlSyncStatePanel.tsx). */
+.url-sync-state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--ink-700);
+}
+
+.url-sync-state__last-synced,
+.url-sync-state__next-sync,
+.url-sync-state__counts {
+  margin: 0;
+}
+
+.url-sync-state__error {
+  margin: 0;
+  color: var(--danger-500);
+}
+
+/* TASK-0016.4: crawl job page-failure list (not yet mounted — see PageFailuresList.tsx). */
+.page-failures-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.page-failures-list__item {
+  word-break: break-word;
+}
+
+.page-failures-list__url {
+  color: var(--ink-900);
+}
+
+.page-failures-list__kind {
+  color: var(--ink-500);
+}
+
+.page-failures-list__status {
   color: var(--ink-500);
 }
 

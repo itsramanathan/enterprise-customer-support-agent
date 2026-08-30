@@ -39,6 +39,10 @@ const SOURCE_TYPE_WORD: Record<KnowledgeSourceType, string> = {
   text: "Text",
   qa: "Q&A",
   file: "File",
+  // TASK-0016.4 carve-out (orchestrator ruling, finding #1): the single line this exhaustive
+  // Record needs now that KnowledgeSourceType includes "url" — this file otherwise belongs to
+  // TASK-0013, not TASK-0016.4.
+  url: "Website",
 };
 
 export function describeSourceType(sourceType: KnowledgeSourceType): string {

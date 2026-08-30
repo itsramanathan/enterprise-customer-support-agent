@@ -25,7 +25,9 @@ import {
   updateSourceAction,
 } from "./actions";
 import { FileActionsSlotContext, FileSourceRow } from "./FileSourceRow";
+import { PageFailuresList } from "./PageFailuresList";
 import { SourceForm, SourceFormSubmitValue } from "./SourceForm";
+import { UrlSyncStatePanel } from "./UrlSyncStatePanel";
 import { VersionPreview } from "./VersionPreview";
 
 interface SourceCardProps {
@@ -192,6 +194,20 @@ export function SourceCard({ agentId, source, canMutate, fileActionsSlot }: Sour
         </>
       ) : null}
 
+      {/* TASK-0016.4 (orchestrator ruling #2): mirrors the `source.file` branch above —
+          additive only, no restructuring of this component. `job` here is this card's own
+          poll/train state (a full `IngestionJob`, the only shape that carries `progress`);
+          `source.latest_job` (`LatestJobSummary`) never does, so a page-failures list from a
+          PRIOR session's job is not yet shown — same limitation `PageFailuresList`'s own
+          docstring names (backend doesn't emit `progress` on the wire yet either, finding #3,
+          routed to .2). */}
+      {source.url ? (
+        <>
+          <UrlSyncStatePanel crawlConfig={source.url.crawl_config} syncState={source.url.sync_state} />
+          <PageFailuresList failures={job?.progress?.page_failures} />
+        </>
+      ) : null}
+
       {errorText ? (
         <p className="source-card__error" data-testid="source-error">
           {errorText}
@@ -243,6 +259,11 @@ export function SourceCard({ agentId, source, canMutate, fileActionsSlot }: Sour
           mode="edit"
           initialTitle={source.title}
           initialSourceType={source.source_type}
+          // TASK-0016.4 (orchestrator ruling #2): minimal prop pass-through so a url source's
+          // edit reaches UrlSourceForm with something to edit. Both stay `undefined` for
+          // every text/qa source (source.url is null there).
+          sourceId={source.id}
+          initialCrawlConfig={source.url?.crawl_config}
           submitLabel="Save new version"
           busy={isPending}
           onSubmit={handleEditSubmit}

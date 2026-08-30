@@ -8,6 +8,9 @@ import {
   AgentConfigVersionSummary,
   AgentStorageSummary,
   AuthMeResponse,
+  BulkAction,
+  BulkResultRow,
+  CrawlConfig,
   DraftConfigDefaults,
   IngestionJob,
   KnowledgeSource,
@@ -16,6 +19,7 @@ import {
   PaginatedSources,
   QAPair,
   RetrievalChunk,
+  SourceListFilters,
   SourceVersionPreview,
   WorkspaceStorageSummary,
 } from "./types";
@@ -148,20 +152,31 @@ export interface DraftConfigInput {
 
 // --- Knowledge (docs/specs/phase2-contracts.md §6) input shapes ----------------------------
 // Mirror CreateSourceBody/UpdateSourceBody in src/enterprise_support_agent/api/routes/
-// knowledge.py exactly: a text source carries `content`, a qa source carries `qa`, never both.
+// knowledge.py exactly: a text source carries `content`, a qa source carries `qa`, a url
+// source carries `crawl_config` — never more than one of the three on the same request.
+// TASK-0016 §16.1/§0 item 4: a url source's crawl_config MUST ride in the same create request
+// as its source_type — the pairing constraint (`ck_knowledge_sources_crawl_config_pairs_with_url`)
+// makes a create-then-update sequence fail at the database, not at review time.
 
 export interface CreateSourceInput {
-  source_type: "text" | "qa";
+  source_type: "text" | "qa" | "url";
   title: string;
   content?: string;
   qa?: QAPair[];
+  crawl_config?: CrawlConfig;
   reason?: string;
 }
 
+// TASK-0016 §16.2: `crawl_config` here is the crawl_config-ONLY edit path
+// (`update_crawl_config`) — it creates NO version and touches NO active_version_id (plan
+// §8.1: affects the NEXT sync only, current knowledge stays live). The backend 422s a body
+// that combines `crawl_config` with `content`/`qa`; this client does not pre-guard that
+// combination (same rule `knowledge-form.ts`'s own docstring states for content/qa).
 export interface UpdateSourceInput {
   title?: string;
   content?: string;
   qa?: QAPair[];
+  crawl_config?: CrawlConfig;
   reason?: string;
 }
 
@@ -251,11 +266,32 @@ export const apiClient = {
 
   // --- Knowledge sources (phase2-contracts.md §6) ---
   // Paging amendment (§6.1) mirrors listAgents verbatim: no params -> every row, no `total`;
-  // `limit`/`offset` -> a bounded window plus `total`.
-  listSources: (workspaceId: string, agentId: string, page?: { limit: number; offset: number }) => {
-    const query = page ? `?limit=${page.limit}&offset=${page.offset}` : "";
+  // `limit`/`offset` -> a bounded window plus `total`. TASK-0016 §16.3 adds three additive
+  // keyword-only filters on top — `q` (bounded at 200 chars server-side, never truncated here),
+  // `source_type`, `status` — passed through verbatim; this client applies no filtering itself.
+  listSources: (
+    workspaceId: string,
+    agentId: string,
+    page?: { limit: number; offset: number },
+    filters?: SourceListFilters,
+  ) => {
+    const params = new URLSearchParams();
+    if (page) {
+      params.set("limit", String(page.limit));
+      params.set("offset", String(page.offset));
+    }
+    if (filters?.q) {
+      params.set("q", filters.q);
+    }
+    if (filters?.source_type) {
+      params.set("source_type", filters.source_type);
+    }
+    if (filters?.status) {
+      params.set("status", filters.status);
+    }
+    const query = params.toString();
     return request<PaginatedSources>(
-      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources${query}`,
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources${query ? `?${query}` : ""}`,
     );
   },
   createSource: (workspaceId: string, agentId: string, input: CreateSourceInput) =>
@@ -281,6 +317,31 @@ export const apiClient = {
     request<{ source: KnowledgeSource }>(
       `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}`,
       { method: "DELETE", ...json(reason ? { reason } : {}) },
+    ),
+  // TASK-0016 §4d: clears disabled_at, leaves active_version_id ALONE — a re-enabled source
+  // comes back with NO active version and must be trained again (plan §8.2, EXP-0010's
+  // serving-pointer class). Idempotent: enabling an already-enabled source is a no-op that
+  // still returns the row and still audits.
+  enableSource: (workspaceId: string, agentId: string, sourceId: string, reason?: string) =>
+    request<{ source: KnowledgeSource }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources/${sourceId}/enable`,
+      { method: "POST", ...json(reason ? { reason } : {}) },
+    ),
+  // TASK-0016 §4d: `ids` (1..100, deduplicated, order preserved by the backend) each get one
+  // result row IN REQUEST ORDER — an id outside this agent is `"not_found"`, never a whole-call
+  // failure; only a non-member workspace 404s the whole call (I2). `train` never runs inline
+  // (INV-KNOW-0004) — a source already queued/running is `"skipped"` with a `reason`, not a
+  // 409; the per-id result IS the error channel for bulk.
+  bulkSourceAction: (
+    workspaceId: string,
+    agentId: string,
+    ids: string[],
+    action: BulkAction,
+    reason?: string,
+  ) =>
+    request<{ results: BulkResultRow[] }>(
+      `/api/v1/workspaces/${workspaceId}/agents/${agentId}/knowledge/sources:bulk`,
+      { method: "POST", ...json({ ids, action, ...(reason ? { reason } : {}) }) },
     ),
   // §2: slice 1's inline runner executes synchronously inside this request — the response
   // already carries the job's terminal status (succeeded/failed) even though the route
