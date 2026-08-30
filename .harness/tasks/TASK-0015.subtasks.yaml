@@ -167,15 +167,37 @@ subtasks:
   brief: .harness/briefs/TASK-0015.4.md
   agent: opus st-0015-4
   model: opus
-  status: running
+  status: blocked
   commits:
   - ce86778
+  - 155fe98
+  - '8357308'
   proof:
-  - 'pytest tests/api/test_knowledge_sync_route.py tests/api/test_sync_backoff_and_due_set.py
-    -> 5 failed, 5 passed (RED: the route does not exist)'
-  blocking_reason:
-  blocking_reason_plain:
-  updated_at: '2026-08-30T07:00:49.395104+00:00'
+  - pytest tests/api/test_knowledge_sync_route.py 
+    tests/api/test_sync_backoff_and_due_set.py tests/api/test_sync_due.py 
+    tests/api/test_sync_due_cli.py -> 17 passed, 1 failed (the audit assertion, blocked 
+    below)
+  - mypy src -> Success, 117 files
+  - 'pytest tests/invariants -> 212 passed, 3 failed: the two route-count pins and the audit
+    invariant, all outside owned_paths'
+  blocking_reason: repository.enqueue_agent_syncs writes no audit event, so 
+    test_mutating_routes_audited and this subtask's own audit test fail; the write must 
+    happen inside that method's own transaction (repository.py and 
+    _knowledge_fake_repository.py are 0015.2's). Separately, the route-count pins are at
+    test_route_authz.py:69-70 (32->33, 25->26) and 
+    test_route_indistinguishability.py:135 (25->26), not at 
+    test_discovery_matches_declaration.py as this row's owned_paths says; both files are
+    unowned and a grant was requested.
+  blocking_reason_plain: The new refresh button works, but two small things owned by 
+    other people on the team are still outstanding. First, the service does not yet 
+    write a line in its own history book saying who asked for the refresh and when — 
+    that line has to be written by the storage layer, in the same breath as the work is 
+    queued, so that the two can never disagree, and the storage layer belongs to someone
+    else. Second, three places in the test suite count how many web addresses the 
+    service answers on, as a way of noticing when one is added by accident; adding this 
+    one legitimately means those three counts each need to go up by one, and those files
+    belong to nobody, so permission was asked for rather than taken.
+  updated_at: '2026-08-30T07:03:42.329350+00:00'
 - id: '0015.5'
   title: 'Retrieval preview provenance: page {canonical_url, page_version_id, fetched_at}
     for URL chunks, key absent for text/Q&A/file chunks'
