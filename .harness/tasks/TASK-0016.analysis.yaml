@@ -61,7 +61,7 @@ why:
     ck_knowledge_sources_crawl_config_pairs_with_url CHECK ((source_type = 'url') = 
     (crawl_config IS NOT NULL))`, with the downgrade dropping the pairing constraint 
     FIRST at `:285`. TASK-0015's migration 0011 landed both halves
-  - V3 CONFIRMED — `grep -n disabled_at migrations/versions/0006_*.py` returns `:67            
+  - V3 CONFIRMED — `grep -n disabled_at migrations/versions/0006_*.py` returns `:67 
     disabled_at TIMESTAMPTZ NULL,`. Re-enable is a state flip on a column that has 
     existed since 0006; it needs no schema change
   - "V4 CONFIRMED — `grep -n 'def get_source_sync_state|class SourceSyncStateRow' src/enterprise_support_agent/api/repository.py`
