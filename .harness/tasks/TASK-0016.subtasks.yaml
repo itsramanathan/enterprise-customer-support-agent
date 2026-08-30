@@ -143,7 +143,7 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T20:06:59.350131+00:00'
+  updated_at: '2026-08-30T20:18:06.243793+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real signature
     is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the shipped one
@@ -294,6 +294,18 @@ subtasks:
     knowingly-red invariant must not enter history, and the behavioural RED already 
     exists as .3's two frozen pointer tests plus the probe recorded above. The 
     amendment's own non-vacuity is proven by the two guard-removal probes instead.
+  - "THIRD-WRITER REJECTION, a property of the amendment I did NOT test and TASK-0016.3 did.
+    My own non-vacuity proof removed each of the two guards; it never checked the way 'two
+    named writers' actually rots, which is degrading into 'any writer' — and .3's enqueue_bulk_train
+    sits one plausible feature away from being the third. .3 mutated an unguarded `UPDATE
+    knowledge_sources SET active_version_id = NULL` into that method and the invariant rejected
+    it. I replicated it independently on this branch rather than accepting the report, injecting
+    the same unguarded write into disable_source: test_active_version_id_is_written_only_by_a_guarded_permitted_writer
+    FAILS, 1 failed / 5 passed; reverted, 6 passed, tree clean. So the amendment is a CLOSED
+    allowlist, not an open door: a future third write path fails loudly instead of tempting
+    someone to widen the rule. Between that and the two guard-removal probes, the amended
+    invariant is better covered than the single-writer rule it replaced. Finding credited
+    to TASK-0016.3."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
