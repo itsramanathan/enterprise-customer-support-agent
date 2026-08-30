@@ -289,6 +289,9 @@ subtasks:
   commits:
   - 353210f
   - b8c6aae
+  - 9f1b9d3
+  - 6183ad1
+  - 7f6db61
   proof:
   - frontend/src/lib/knowledge-crawl-form.test.ts
   - frontend/src/lib/knowledge-sync-display.test.ts
