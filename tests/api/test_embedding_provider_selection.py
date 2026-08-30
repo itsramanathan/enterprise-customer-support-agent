@@ -1,0 +1,268 @@
+"""TASK-0015.6 (DEC-04, docs/specs/phase2-contracts.md §15.10/§15.11):
+the `KNOWLEDGE_EMBEDDING_PROVIDER` selection surface and its two
+fail-closed refusals at `Settings` construction.
+
+DEC-04's whole point: a production deployment that silently embeds with
+a hash function returns plausible-looking nonsense and nothing catches
+it. So `deterministic` — which stays the DEFAULT, because every
+`Settings()` call site in this suite depends on it — is refused the
+moment `ENVIRONMENT` is not development|test. The environment gate is
+what makes a mandatory-in-production field safe here: the suite runs as
+`test`, so it is unaffected, while production is not. That asymmetry is
+the same one `test_knowledge_config_fields.py`'s docstring records for
+`knowledge_crawl_contact`.
+
+`test_no_model_id_or_base_url_literal_appears_under_src` is a STRUCTURAL
+test (it proves its guarantee by reading stored source). Its behavioural
+sibling in this same module — required by
+`tests/harness/test_structural_tests_are_paired.py` — is
+`test_openai_compatible_without_base_url_model_or_key_refuses_at_settings_load`,
+which exercises the same rule at runtime: the three values have nowhere
+to come from EXCEPT env, because `Settings` refuses to construct without
+them.
+"""
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+from enterprise_support_agent.adapters.knowledge.embedding_deterministic import (
+    DeterministicEmbeddingProvider,
+    UnknownEmbeddingProviderError,
+    select_embedding_provider,
+)
+from enterprise_support_agent.adapters.knowledge.embedding_openai_compatible import (
+    OpenAiCompatibleEmbeddingProvider,
+)
+from enterprise_support_agent.api.config import Environment, Settings
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+EMBEDDING_MODULES_DIR = REPO_ROOT / "src" / "enterprise_support_agent" / "adapters" / "knowledge"
+
+SECRET = "a" * 32
+# Test-only fixtures; the scan below proves no equivalent lives under `src/`.
+FIXTURE_BASE_URL = "https://embeddings.invalid/v1"
+FIXTURE_MODEL = "fixture-embed-model"
+FIXTURE_KEY = "sk-fixture-key"
+
+
+def _openai_settings(**overrides: object) -> Settings:
+    kwargs: dict[str, object] = {
+        "session_secret": SECRET,
+        "knowledge_embedding_provider": "openai_compatible",
+        "knowledge_embedding_base_url": FIXTURE_BASE_URL,
+        "knowledge_embedding_model": FIXTURE_MODEL,
+        "knowledge_embedding_api_key": FIXTURE_KEY,
+    }
+    kwargs.update(overrides)
+    return Settings(**kwargs)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Selection
+# ---------------------------------------------------------------------------
+
+
+def test_deterministic_is_still_the_default_and_still_selectable() -> None:
+    settings = Settings(session_secret=SECRET)
+    assert settings.knowledge_embedding_provider == "deterministic"
+    provider = select_embedding_provider(settings)
+    assert isinstance(provider, DeterministicEmbeddingProvider)
+    assert provider.dimensions == settings.embedding_dimensions
+
+
+def test_openai_compatible_selects_the_http_adapter() -> None:
+    settings = _openai_settings()
+    provider = select_embedding_provider(settings)
+    assert isinstance(provider, OpenAiCompatibleEmbeddingProvider)
+    assert provider.dimensions == settings.embedding_dimensions
+
+
+def test_an_unrecognized_provider_is_still_refused() -> None:
+    with pytest.raises(UnknownEmbeddingProviderError, match="KNOWLEDGE_EMBEDDING_PROVIDER"):
+        select_embedding_provider(Settings(session_secret=SECRET, knowledge_embedding_provider="bogus"))
+
+
+def test_select_embedding_provider_never_echoes_the_api_key() -> None:
+    settings = _openai_settings()
+    provider = select_embedding_provider(settings)
+    assert FIXTURE_KEY not in repr(provider)
+
+
+# ---------------------------------------------------------------------------
+# DEC-04 refusal 1: openai_compatible with an incomplete triple
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected"),
+    [
+        ("knowledge_embedding_base_url", "KNOWLEDGE_EMBEDDING_BASE_URL"),
+        ("knowledge_embedding_model", "KNOWLEDGE_EMBEDDING_MODEL"),
+        ("knowledge_embedding_api_key", "KNOWLEDGE_EMBEDDING_API_KEY"),
+    ],
+)
+def test_openai_compatible_without_base_url_model_or_key_refuses_at_settings_load(
+    missing: str, expected: str
+) -> None:
+    """Behavioural sibling of the structural literal scan below: the
+    three values have nowhere to come from except env, because `Settings`
+    will not construct without them. The message names WHICH of the three
+    is missing and never echoes the key."""
+    with pytest.raises(ValueError) as excinfo:
+        _openai_settings(**{missing: None})
+    message = str(excinfo.value)
+    assert expected in message
+    assert FIXTURE_KEY not in message
+
+
+def test_openai_compatible_refusal_names_every_missing_field() -> None:
+    with pytest.raises(ValueError) as excinfo:
+        Settings(session_secret=SECRET, knowledge_embedding_provider="openai_compatible")
+    message = str(excinfo.value)
+    for expected in (
+        "KNOWLEDGE_EMBEDDING_BASE_URL",
+        "KNOWLEDGE_EMBEDDING_MODEL",
+        "KNOWLEDGE_EMBEDDING_API_KEY",
+    ):
+        assert expected in message
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_base_url_counts_as_missing(blank: str) -> None:
+    with pytest.raises(ValueError, match="KNOWLEDGE_EMBEDDING_BASE_URL"):
+        _openai_settings(knowledge_embedding_base_url=blank)
+
+
+# ---------------------------------------------------------------------------
+# DEC-04 refusal 2: deterministic outside development|test
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("environment", [Environment.staging, Environment.production])
+@pytest.mark.parametrize("provider", ["deterministic", None])
+def test_deterministic_outside_development_or_test_refuses(
+    environment: Environment, provider: str | None
+) -> None:
+    with pytest.raises(ValueError, match="KNOWLEDGE_EMBEDDING_PROVIDER"):
+        Settings(
+            session_secret=SECRET,
+            environment=environment,
+            knowledge_embedding_provider=provider,
+            knowledge_job_execution="worker",
+            knowledge_malware_scanner="clamd",
+        )
+
+
+@pytest.mark.parametrize("environment", [Environment.development, Environment.test])
+def test_deterministic_is_accepted_in_development_and_test(environment: Environment) -> None:
+    settings = Settings(session_secret=SECRET, environment=environment)
+    assert settings.knowledge_embedding_provider == "deterministic"
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [Environment.development, Environment.test, Environment.staging, Environment.production],
+)
+def test_openai_compatible_is_accepted_in_every_environment(environment: Environment) -> None:
+    settings = _openai_settings(
+        environment=environment,
+        knowledge_job_execution="worker",
+        knowledge_malware_scanner="clamd",
+    )
+    assert settings.knowledge_embedding_provider == "openai_compatible"
+
+
+# ---------------------------------------------------------------------------
+# Structural: no base-URL or model-id literal under `src/`
+# ---------------------------------------------------------------------------
+
+# Home CLAUDE.md: "No hardcoded model IDs — any LLM allowed. Model
+# identifiers must resolve through environment variables or a config
+# layer that reads env — never a string literal in source." DEC-04 adds
+# the base URL and API key to that rule.
+#
+# Scope: the `adapters/knowledge/embedding_*.py` modules. Scoping to all
+# of `src/` would collide with legitimate, unrelated URL literals that
+# are NOT model routing — `Settings.cors_allowed_origins_raw`'s
+# localhost default and `render_compose_database_url`'s compose DSN —
+# which the brief says to exclude by PATH rather than by regex
+# hand-waving. Excluding them by path leaves exactly the embedding
+# modules, which is where a provider literal would actually be written.
+_MODEL_ID_TOKENS = (
+    "text-embedding",
+    "ada-002",
+    "bge-",
+    "gte-",
+    "e5-large",
+    "e5-base",
+    "all-minilm",
+    "nomic-embed",
+    "voyage-",
+    "embed-english",
+    "embed-multilingual",
+)
+_URL_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
+
+
+def _string_literals(tree: ast.AST) -> list[str]:
+    """Every `str` constant in the module — which includes docstrings, so
+    a copy-pasteable "example" base URL in a docstring is caught too
+    (DEC-04 names that case explicitly)."""
+    return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+
+
+def _literal_violations(source: str) -> list[str]:
+    violations: list[str] = []
+    for literal in _string_literals(ast.parse(source)):
+        if _URL_SCHEME_RE.search(literal):
+            violations.append(literal)
+            continue
+        lowered = literal.lower()
+        if any(token in lowered for token in _MODEL_ID_TOKENS):
+            violations.append(literal)
+    return violations
+
+
+def _embedding_modules() -> dict[str, str]:
+    return {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted(EMBEDDING_MODULES_DIR.glob("embedding_*.py"))
+    }
+
+
+def test_the_embedding_modules_are_discovered_and_non_empty() -> None:
+    """EXP-0006: a guard must fail on the ABSENCE of coverage, not only
+    on a detected violation. A rename that moved the adapter out of this
+    glob would otherwise make the scan below vacuously green."""
+    modules = _embedding_modules()
+    assert "embedding_openai_compatible.py" in modules
+    assert "embedding_deterministic.py" in modules
+    assert all(source.strip() for source in modules.values())
+
+
+def test_no_model_id_or_base_url_literal_appears_under_src() -> None:
+    offenders = {
+        name: violations for name, source in _embedding_modules().items() if (violations := _literal_violations(source))
+    }
+    assert not offenders, (
+        "base URL / model-id literals found in embedding adapter source — DEC-04 requires all "
+        f"three of base URL, model id and API key to resolve through Settings: {offenders}"
+    )
+
+
+def test_a_base_url_or_model_id_literal_would_be_detected_red() -> None:
+    """Negative fixture: the scanner must actually catch the thing it
+    claims to catch, or the green above means nothing."""
+    rogue = (
+        '"""An adapter whose docstring shows https://api.example.invalid/v1."""\n'
+        'DEFAULT_MODEL = "text-embedding-3-small"\n'
+        'DEFAULT_BASE_URL = "https://api.example.invalid/v1"\n'
+    )
+    violations = _literal_violations(rogue)
+    assert len(violations) == 3, violations
+    assert any("text-embedding" in v for v in violations)
+    assert any("api.example.invalid" in v for v in violations)

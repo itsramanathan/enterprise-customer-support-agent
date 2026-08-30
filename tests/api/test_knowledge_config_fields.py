@@ -484,3 +484,124 @@ def test_blob_orphan_age_seconds_below_job_lease_is_refused() -> None:
 def test_blob_orphan_age_seconds_strictly_greater_than_job_lease_is_accepted() -> None:
     settings = Settings(session_secret="a" * 32, knowledge_job_lease_seconds=60, knowledge_blob_orphan_age_seconds=61)
     assert settings.knowledge_blob_orphan_age_seconds == 61
+
+
+# ---------------------------------------------------------------------------
+# TASK-0015 (phase2-contracts.md §15.10) — URL-sync crawl budget and the
+# DEC-04 embedding-provider fields. Declared by subtask .6, which owns
+# `api/config.py` for this task (EXP-0004: concurrent edits to a shared
+# config file are the recorded failure mode); read by .3 (crawl) and .4
+# (sync), neither of which declares one.
+#
+# Same fail-closed discipline as `_validate_file_processing_and_scanner`:
+# a value outside its stated range is REFUSED, never clamped to the
+# nearest legal one — a clamped KNOWLEDGE_CRAWL_CONCURRENCY=500 would
+# silently run a 16-way crawl while its operator believed otherwise.
+#
+# The DEC-04 refusals themselves (openai_compatible with an incomplete
+# base-URL/model/key triple; deterministic outside development|test) live
+# in `tests/api/test_embedding_provider_selection.py` alongside the
+# adapter selection they gate.
+# ---------------------------------------------------------------------------
+
+_TASK_0015_DEFAULTS = {
+    "knowledge_embedding_base_url": None,
+    "knowledge_embedding_model": None,
+    "knowledge_embedding_api_key": None,
+    "knowledge_embedding_timeout_s": 30.0,
+    "knowledge_embedding_batch_size": 32,
+    "knowledge_crawl_concurrency": 4,
+    "knowledge_crawl_per_host": 1,
+    "knowledge_crawl_page_attempts": 3,
+    "knowledge_crawl_wall_clock_s": 1800,
+    "knowledge_crawl_max_pages": 200,
+}
+
+
+def test_task_0015_settings_defaults_match_the_contract() -> None:
+    settings = Settings(session_secret="a" * 32)
+    for field, expected in _TASK_0015_DEFAULTS.items():
+        assert getattr(settings, field) == expected, field
+
+
+def test_task_0015_env_var_names_are_the_contract_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KNOWLEDGE_EMBEDDING_TIMEOUT_S", "7.5")
+    monkeypatch.setenv("KNOWLEDGE_EMBEDDING_BATCH_SIZE", "8")
+    monkeypatch.setenv("KNOWLEDGE_CRAWL_CONCURRENCY", "9")
+    monkeypatch.setenv("KNOWLEDGE_CRAWL_PER_HOST", "3")
+    monkeypatch.setenv("KNOWLEDGE_CRAWL_PAGE_ATTEMPTS", "2")
+    monkeypatch.setenv("KNOWLEDGE_CRAWL_WALL_CLOCK_S", "60")
+    monkeypatch.setenv("KNOWLEDGE_CRAWL_MAX_PAGES", "11")
+    settings = Settings(session_secret="a" * 32)
+    assert settings.knowledge_embedding_timeout_s == 7.5
+    assert settings.knowledge_embedding_batch_size == 8
+    assert settings.knowledge_crawl_concurrency == 9
+    assert settings.knowledge_crawl_per_host == 3
+    assert settings.knowledge_crawl_page_attempts == 2
+    assert settings.knowledge_crawl_wall_clock_s == 60
+    assert settings.knowledge_crawl_max_pages == 11
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0])
+def test_non_positive_embedding_timeout_is_refused(value: float) -> None:
+    with pytest.raises(ValueError, match="knowledge_embedding_timeout_s"):
+        Settings(session_secret="a" * 32, knowledge_embedding_timeout_s=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, 257])
+def test_embedding_batch_size_outside_1_to_256_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_embedding_batch_size"):
+        Settings(session_secret="a" * 32, knowledge_embedding_batch_size=value)
+
+
+@pytest.mark.parametrize("value", [1, 256])
+def test_embedding_batch_size_at_the_boundaries_is_accepted(value: int) -> None:
+    assert Settings(session_secret="a" * 32, knowledge_embedding_batch_size=value).knowledge_embedding_batch_size == value
+
+
+@pytest.mark.parametrize("value", [0, -1, 17])
+def test_crawl_concurrency_outside_1_to_16_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_crawl_concurrency"):
+        Settings(session_secret="a" * 32, knowledge_crawl_concurrency=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, 5])
+def test_crawl_per_host_outside_1_to_4_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_crawl_per_host"):
+        Settings(session_secret="a" * 32, knowledge_crawl_per_host=value)
+
+
+def test_crawl_per_host_above_concurrency_is_refused() -> None:
+    """§3d's cross-field rule: a per-host cap above the global cap could
+    never bind, so accepting it would promise a per-host limit the crawl
+    scheduler can never honour."""
+    with pytest.raises(ValueError, match="knowledge_crawl_per_host"):
+        Settings(session_secret="a" * 32, knowledge_crawl_concurrency=2, knowledge_crawl_per_host=3)
+
+
+def test_crawl_per_host_equal_to_concurrency_is_accepted() -> None:
+    settings = Settings(session_secret="a" * 32, knowledge_crawl_concurrency=2, knowledge_crawl_per_host=2)
+    assert settings.knowledge_crawl_per_host == 2
+
+
+@pytest.mark.parametrize("value", [0, -1, 6])
+def test_crawl_page_attempts_outside_1_to_5_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_crawl_page_attempts"):
+        Settings(session_secret="a" * 32, knowledge_crawl_page_attempts=value)
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_non_positive_crawl_wall_clock_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_crawl_wall_clock_s"):
+        Settings(session_secret="a" * 32, knowledge_crawl_wall_clock_s=value)
+
+
+@pytest.mark.parametrize("value", [0, -1, 2001])
+def test_crawl_max_pages_outside_1_to_2000_is_refused(value: int) -> None:
+    with pytest.raises(ValueError, match="knowledge_crawl_max_pages"):
+        Settings(session_secret="a" * 32, knowledge_crawl_max_pages=value)
+
+
+@pytest.mark.parametrize("value", [1, 2000])
+def test_crawl_max_pages_at_the_boundaries_is_accepted(value: int) -> None:
+    assert Settings(session_secret="a" * 32, knowledge_crawl_max_pages=value).knowledge_crawl_max_pages == value
