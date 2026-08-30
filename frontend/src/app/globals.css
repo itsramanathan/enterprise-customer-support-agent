@@ -780,6 +780,45 @@ a.agent-card:focus-visible {
   gap: 16px;
 }
 
+/* --- Bulk selection (TASK-0016 §16.5) --- */
+
+.sources-board__select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+  margin-bottom: 8px;
+}
+
+.sources-board__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sources-board__row-select {
+  margin-top: 24px;
+}
+
+.sources-board__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-board__retrain-notice {
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--danger-500);
+  background: var(--danger-100);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+}
+
 /* --- Source card --- */
 
 .source-card {
@@ -996,6 +1035,42 @@ a.agent-card:focus-visible {
 .source-filters__field select:focus-visible {
   outline: 2px solid var(--accent-600);
   outline-offset: 2px;
+}
+
+.source-filters__field input {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  background: var(--paper-0);
+}
+
+.source-filters__field input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* TASK-0016 §16.3: the search field. It is a <form> (own submit-on-Enter behaviour), not a
+   <label>, so its layout has to be spelled out rather than inheriting `.source-filters__field`'s
+   flex-column rule from a shared selector — same visual result (label text stacked over the
+   control), same class family. */
+.source-filters__search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-500);
+}
+
+.source-filters__search button {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 0.8rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  padding: 4px 10px;
+  cursor: pointer;
 }
 
 /* --- Version preview (TASK-0013 §17.1/§17.2) --- */
@@ -1547,6 +1622,123 @@ a.agent-card:focus-visible {
   color: var(--ink-500);
 }
 
+/* --- Bulk action bar (TASK-0016 §16.5/§16.6) --- */
+
+.bulk-action-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--paper-0);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  margin-top: 16px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.9rem;
+}
+
+.bulk-action-bar__count {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.bulk-action-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bulk-action-bar__actions button {
+  font: inherit;
+  border-radius: var(--radius);
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.bulk-action-bar__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.bulk-action-bar__actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bulk-action-bar__error {
+  color: var(--danger-500);
+}
+
+.bulk-action-bar__summary {
+  color: var(--ink-500);
+  font-size: 0.85rem;
+}
+
+.bulk-action-bar__summary-rows {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* --- Typed bulk-disable confirmation (risk.yaml M8 trio 3/3) --- */
+
+.bulk-disable-confirm__backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(20 23 31 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+}
+
+.bulk-disable-confirm {
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  max-width: 360px;
+  width: 90%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: system-ui, sans-serif;
+}
+
+.bulk-disable-confirm__title {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.bulk-disable-confirm__input {
+  font: inherit;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+.bulk-disable-confirm__input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.bulk-disable-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bulk-disable-confirm__actions button {
+  font: inherit;
+  border-radius: var(--radius);
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
 /* --- Data sources: narrow-viewport stacking --- */
 
 @media (max-width: 720px) {
@@ -1586,5 +1778,18 @@ a.agent-card:focus-visible {
   .retrieval-preview__form {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .sources-board__row {
+    flex-wrap: wrap;
+  }
+
+  .bulk-action-bar__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bulk-action-bar__actions button {
+    width: 100%;
   }
 }

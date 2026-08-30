@@ -544,10 +544,13 @@ subtasks:
   title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
     disable, re-enable with must-train-again notice'
   summary_plain: 'Makes a library of hundreds of sources manageable: search by name or web
-    address, filter by kind and by state, tick the rows on the page you are looking at, and
-    act on all of them at once. Switching many off asks you to type the number first. Switching
-    one back on says plainly, and keeps saying, that it has to be retrained before the assistant
-    can use it again.'
+    address, filter by kind and by state (serving, switched off, never trained), tick the
+    rows on the page you are looking at, and act on all of them at once. Switching many off
+    asks you to type the exact number first, and refuses if you type the wrong one. Switching
+    one back on says plainly, right on its row and again after you reload the page, that it
+    has to be retrained before the assistant can use it again — it is never shown as live
+    until that happens. Changing a search or filter clears whatever you had ticked, so a selection
+    never carries over to rows you can no longer see.'
   owned_paths:
   - frontend/src/lib/knowledge-source-filters.ts
   - frontend/src/lib/knowledge-source-filters.test.ts
@@ -560,16 +563,19 @@ subtasks:
   - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
   - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
   brief: .harness/briefs/TASK-0016.5.md
-  agent: unassigned
+  agent: sonnet st-0016-5
   model: sonnet
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - f4ba0aa
+  - 354a763
+  - ac7c60b
   proof:
   - frontend/src/lib/knowledge-source-filters.test.ts
   - frontend/src/lib/knowledge-bulk.test.ts
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T20:48:00.894702+00:00'
 - id: '0016.7'
   title: Headed browser proofs 1280/390 + axe a11y + poisoned-content text-node proof; 
     route-coverage invariant
