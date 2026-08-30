@@ -384,18 +384,19 @@ class FakeKnowledgeRepository:
         return self._row(state)
 
     async def enable_source(
-        self, workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id, now
-    ) -> KnowledgeSourceRow:
+        self, workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id
+    ) -> KnowledgeSourceRow | None:
         state = self._get(workspace_id, agent_id, source_id)
         if state is None:
-            # Raised, not returned: the route's 404 for an absent and a
-            # foreign source is then byte-identical (§16.4, I2).
-            raise SourceNotFoundError(f"source {source_id} was not found")
+            # `None`, not a raise — mirroring disable_source above, which is
+            # what every other source method here does (orchestrator ruling
+            # 2026-08-30, superseding overview §4a).
+            return None
         # `active_version_id` is untouched — a re-enabled source comes back
         # with whatever pointer it had and must be trained again; a restore
         # here is the EXP-0010 defect.
         state.disabled_at = None
-        state.updated_at = now
+        state.updated_at = _now()
         # Audited on the idempotent path too (§16.4).
         self._audit(
             action="knowledge_source.enable", resource_type="knowledge_source",

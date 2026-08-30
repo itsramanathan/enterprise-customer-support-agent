@@ -722,8 +722,7 @@ class WorkspaceAgentRepository(Protocol):
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-        now: datetime,
-    ) -> KnowledgeSourceRow:
+    ) -> KnowledgeSourceRow | None:
         """TASK-0016 (§16.4). Clears `disabled_at` and **leaves
         `active_version_id` alone**.
 
@@ -734,13 +733,10 @@ class WorkspaceAgentRepository(Protocol):
         active version and must be trained again**, and EXP-0002/EXP-0010
         name the class — a source nobody re-approved starting to answer
         again. Those two statements only agree if enable neither restores
-        nor clears the pointer and the *route* is what reports the state,
-        which is what §16.4's "`active_version_id` is null" describes for
-        the sources this rule was written about (disable-then-enable of a
-        source whose training was itself withdrawn). Deliberately recorded
-        rather than silently resolved: a future disable that DOES clear
-        the pointer needs no change here, and one that restores it is the
-        defect.
+        nor clears the pointer and the *route* is what reports the state.
+        Deliberately recorded rather than silently resolved: a future
+        disable that DOES clear the pointer needs no change here, and one
+        that restores it is the defect.
 
         **Idempotent**: enabling an already-enabled source is a no-op that
         still returns the row and still writes `knowledge_source.enable`.
@@ -748,10 +744,15 @@ class WorkspaceAgentRepository(Protocol):
         would read as a failure — and must not succeed without auditing,
         which would lose the record that somebody acted.
 
-        Raises `SourceNotFoundError` for an absent or foreign source
-        rather than returning `None` (the `create_ingestion_job`
-        precedent), so the route's 404 for the two cases is byte-identical
-        (I2). `now` is explicit (EXP-0013)."""
+        Returns `None` for an absent or foreign source (404), and takes no
+        `now` — `updated_at` comes from SQL `now()`. This mirrors
+        `disable_source` exactly, which is the orchestrator's ruling of
+        2026-08-30 and supersedes subtask-overview §4a's non-optional
+        return and `now: datetime` parameter. The pairing matters more
+        than either alternative on its own merits: enable and disable are
+        one two-way state transition, and a reader who has understood one
+        should not have to re-derive the other's error channel or its
+        clock."""
         ...
 
     async def update_crawl_config(
@@ -3045,8 +3046,7 @@ class AsyncpgWorkspaceAgentRepository:
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
-        now: datetime,
-    ) -> KnowledgeSourceRow:
+    ) -> KnowledgeSourceRow | None:
         connection = await self.pool.acquire()
         try:
             async with connection.transaction():
@@ -3058,7 +3058,7 @@ class AsyncpgWorkspaceAgentRepository:
                     source_id,
                 )
                 if source is None:
-                    raise SourceNotFoundError(str(source_id))
+                    return None
 
                 was_disabled = source["disabled_at"] is not None
                 # `active_version_id` is NOT in this SET list, deliberately
@@ -3066,12 +3066,11 @@ class AsyncpgWorkspaceAgentRepository:
                 # makes a source nobody re-approved start answering again —
                 # the class EXP-0002 shipped once and EXP-0010 names.
                 await connection.execute(
-                    "UPDATE knowledge_sources SET disabled_at = NULL, updated_at = $4 "
+                    "UPDATE knowledge_sources SET disabled_at = NULL, updated_at = now() "
                     "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3",
                     workspace_id,
                     agent_id,
                     source_id,
-                    now,
                 )
                 row = await connection.fetchrow(
                     _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id

@@ -112,6 +112,7 @@ subtasks:
   commits:
   - 021bf8a
   - e75fb51
+  - 4e_enable_sig
   proof:
   - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
   - tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
@@ -137,7 +138,7 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T19:11:51.304293+00:00'
+  updated_at: '2026-08-30T19:16:19.184909+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real
     signature is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the
@@ -202,6 +203,29 @@ subtasks:
     (macOS/arm64 refuses any finite RLIMIT_AS/RLIMIT_DATA; real enforcement is verified on
     the Linux compose worker) — pre-existing, unrelated to this subtask. git status clean,
     with .env and e2e/node_modules both gitignored so neither can enter a commit."
+  - "ORCHESTRATOR RULING 2026-08-30, APPLIED — enable_source now mirrors disable_source
+    exactly: `(workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id)
+    -> KnowledgeSourceRow | None`, None on a miss, updated_at from SQL now(), and NO `now`
+    parameter. This supersedes overview §4a's non-optional return and `now: datetime`, and
+    supersedes the raise-SourceNotFoundError decision this sidecar recorded earlier. The
+    pairing is the point: enable and disable are one two-way state transition, so a reader
+    who has understood one should not have to re-derive the other's error channel or clock.
+    Landed in the Protocol, the asyncpg implementation and the fake together. The four §16.4
+    behaviours are unchanged — clears disabled_at, leaves active_version_id ALONE, idempotent,
+    always writes knowledge_source.enable via write_audit_event in the same transaction."
+  - "BREAKING FOR .3, REPORTED THE MOMENT IT LANDED. .3's two call sites in
+    api/routes/knowledge_bulk.py (committed at b28b0c9) pass `now=now` unconditionally. The
+    ruling removes that parameter, so those calls now raise TypeError: unexpected keyword
+    argument 'now'. .3 must drop `now=now` from both call sites on rebase; its own _clock()
+    helper may become unused. .3 had stated it handles both RETURN conventions defensively
+    but said nothing about the parameter, so this is not covered by that defensiveness. Both
+    the orchestrator and .3 were messaged."
+  - "NO RED COMMIT FOR THIS CHANGE, and why. enable_source's five proofs are §16.8-frozen in
+    tests/api/test_source_enable_route.py, which is .3's owned_path — writing a local RED
+    would duplicate node ids .3 owns. The failing state exists and is measured on .3's branch
+    (7 tests failing on AttributeError, 2 mypy attr-defined errors at its call sites), so the
+    RED for this method is real and recorded, just not in this branch's history. .3 verifies
+    on rebase. Flagged rather than left for the reviewer to notice."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
