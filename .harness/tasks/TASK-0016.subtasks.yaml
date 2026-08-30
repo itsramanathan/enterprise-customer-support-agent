@@ -108,7 +108,7 @@ subtasks:
   brief: .harness/briefs/TASK-0016.2.md
   agent: opus st-0016-2
   model: opus
-  status: running
+  status: done
   commits:
   - 021bf8a
   - e75fb51
@@ -137,7 +137,7 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T19:04:35.039858+00:00'
+  updated_at: '2026-08-30T19:07:59.792922+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real
     signature is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the
@@ -186,6 +186,17 @@ subtasks:
     running. The one infra test here creates and deletes its own throwaway
     workspace/user/agent with fresh UUIDs and mutates no shared row, so it is safe against
     that database, but a dedicated stack is preferable before the browser_qa gate."
+  - "VERIFICATION AT ead5718. PYTHONPATH=src pytest -q tests/: 2043 passed, 1 failed,
+    1 skipped, 0 SKIPPED-BLOCKING — the single failure is the pre-existing analysis.yaml
+    round-trip reported above, which fails at base 373b21c and was not touched here. Zero
+    skips were ADDED: the same command before the worktree's .env and e2e/node_modules were
+    installed reported 135 skipped, so the count went down by 134, not up. PYTHONPATH=src
+    mypy src: clean, 119 files. risk verify TASK-0016: all 23 evidence rows for this
+    subtask report [pass proof_passed] and are stamped verified_sha e75fb51; the 21 that
+    still fail all name proof files .3 and .7 have not written yet (test_source_enable_route
+    .py, test_sources_bulk_route.py, and the three e2e specs), down from .1's recorded 44.
+    tools.harness.check: 86 blocking / 11 warnings, byte-identical to the baseline — zero
+    new findings. git status clean."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
