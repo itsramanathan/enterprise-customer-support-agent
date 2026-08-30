@@ -2,26 +2,75 @@ task: TASK-0016
 subtasks:
 - id: '0016.1'
   title: Contracts §16 + risk (surface corpus-management-ui) + analysis
-  summary_plain: 'Writes the paperwork before any code: the rule book for managing a library
-    of websites and files as a corpus — how a website source is created and edited, how a
-    switched-off source is switched back on, how several sources are changed at once — plus
-    the list of safety claims and the exact test that will have to prove each one. Also settles
-    seven questions the parallel URL-engine task left open. No program code is written in
-    this step.'
+  summary_plain: 'Wrote the paperwork before any code: the rule book for managing a library
+    of websites as a corpus, the list of safety claims, and the exact test that will have
+    to prove each one. Also re-checked, against the merged code rather than a note written
+    before the merge, seven questions the parallel website-engine task had left open — and
+    all seven answers held. The most consequential of them: that earlier task already made
+    every database change this one needs, so this task adds none. The rule book records one
+    contradiction it found and settles it: an older section of the same document still says
+    this task owns a database change that has in fact already been made elsewhere. Rather
+    than rewrite the old section — the document only ever grows, it is never edited backwards
+    — the new section says plainly that the old sentence is out of date. The safety claims
+    are written as things that could be proved WRONG, not as descriptions of what will be
+    built: each one names what somebody would have to observe for the claim to be false. That
+    only works because they were written before the code existed, which is why this step runs
+    first and alone. No program code was written.'
   owned_paths:
   - docs/specs/phase2-contracts.md
   - .harness/tasks/TASK-0016.yaml
   - .harness/tasks/TASK-0016.risk.yaml
   - .harness/tasks/TASK-0016.analysis.yaml
   brief: .harness/briefs/TASK-0016.1.md
-  agent: unassigned
+  agent: opus st-0016-1
   model: opus
-  status: proposed
-  commits: []
-  proof: []
+  status: done
+  commits:
+  - 623c683
+  proof:
+  - docs/specs/phase2-contracts.md §16 (appended after §17; 365 added lines, 0 removed)
+  - .harness/tasks/TASK-0016.risk.yaml (surface corpus-management-ui; 49 evidence 
+    claims; risk lint clean)
+  - .harness/tasks/TASK-0016.analysis.yaml (tier full, kind feature; analysis lint 
+    clean)
+  - .harness/tasks/TASK-0016.yaml (status proposed; predicted_files derived by `analysis
+    sync` from the 45 in-scope sites)
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T18:30:22.479825+00:00'
+  notes:
+  - "EXPECTED-FAILURE LIST, recorded per the brief's acceptance criteria. `risk verify TASK-0016`
+    exits 1 with 45 errors at this commit, and that is the point of .1 landing first: 44 are
+    'proof file does not exist' across the eight files the later subtasks create — tests/api/test_crawl_config_validation.py,
+    test_url_source_crud.py, test_source_list_filters.py, test_source_enable_route.py, test_sources_bulk_route.py,
+    e2e/tests/knowledge-url-journey.spec.ts, knowledge-url-journey-a11y.spec.ts and knowledge-poisoned-render.spec.ts.
+    The 45th is property_framing.implementation_started_at being null, which the schema states
+    is legitimately absent before any code exists and which .2 sets with its first commit.
+    The ONE proof that already resolves is the existing vitest title 'no component under src/
+    uses dangerouslySetInnerHTML' in frontend/src/lib/knowledge-chunk-text-rendering.test.ts,
+    cited because it passes today and must keep passing."
+  - "HARNESS CHECK at this commit: 86 blocking / 11 warnings, byte-identical to the baseline
+    captured at f6f3d82 BEFORE any file in this subtask was written. This subtask adds zero
+    new findings. The 86 are stale gate provenance across TASK-0002..TASK-0015 (each gate's
+    recorded head_sha predates commits touching .harness/attestation-paths.yaml and .harness/factory.yaml,
+    neither attestation-only), awaiting the orchestrator's single re-gate pass per overview
+    §7. They are not this subtask's to clear and .1 did not attempt to."
+  - FOR THE ORCHESTRATOR TO RELAY TO .7 — eight e2e titles are now BOUND, in contracts 
+    §16.8 and in risk.yaml's evidence[].proof. Overview §5 said .7's Playwright specs 
+    would be proved by the browser_qa gate's evidence record rather than by a node id, 
+    and left no titles frozen. But this task is production_impacting and TASK-0015's 
+    risk record DEFERRED two legs of the M8 adversarial trio (the rendered role-variant 
+    journey, and the keyboard path on a production-impacting confirmation) to TASK-0016 
+    BY NAME; deferring them again inside the task that owns them would leave the trio 
+    unproven everywhere. TASK-0013 — the nearest precedent, and the file journey whose 
+    a11y spec .7's scope was trimmed to match — froze 13 such e2e node ids in its own 
+    risk.yaml at .1 time, so this follows an established pattern rather than inventing 
+    one. .7 must use these titles verbatim or report a rename to the orchestrator; a 
+    silent rename breaks risk verify at the endgame.
+  - 'NO DEVIATION on scope: §16 was not renumbered, no migration was added, no ADR was created,
+    api/config.py and .env.example were not touched, .harness/learned/repo-model/index.yaml
+    was left to the orchestrator, and nothing under src/, tests/, migrations/, frontend/ or
+    e2e/ was written.'
 - id: '0016.2'
   title: 'API: url source create/edit with crawl_config validation and single-insert write
     path, list filters (q, source_type, status), Source.url {crawl_config, sync_state}; no
