@@ -3,7 +3,7 @@ subtasks:
 - id: '0015.1'
   title: Contracts amendment §15 + §14.12 egress exemption + ADR 0042 + risk.yaml 
     (surface url-sync, production_impacting) + analysis.yaml (feature/full)
-  summary_plain: 'Wrote the rule book before anyone writes code. It settles what the service
+  summary_plain: "Wrote the rule book before anyone writes code. It settles what the service
     keeps when it re-reads a website: a dated, unchangeable copy of each page, plus a list
     of which copies belong to which visit. A page that has not changed is not re-read into
     the index at all — which saves work, but more importantly means an unchanged page keeps
@@ -15,14 +15,14 @@ subtasks:
     failing is retried more and more slowly. It also records the one narrow permission for
     the service to call an outside embedding service, and why that permission cannot be stretched
     to cover anything else. Two things were found missing that would have stopped the work
-    later: the database currently refuses to accept ''website'' as a kind of source at all,
+    later: the database currently refuses to accept 'website' as a kind of source at all,
     and there is nowhere to store which web addresses to visit. Both are now written into
     the plan for the storage step. No program code was written. Review fix applied afterwards:
-    the claim that a page marked ''gone'' in the interface must not change what gets quoted
+    the claim that a page marked 'gone' in the interface must not change what gets quoted
     now has its own dedicated test rather than sharing one with a different claim — sharing
-    it meant the thing being promised was never actually checked. The task''s own record is
+    it meant the thing being promised was never actually checked. The task's own record is
     also now listed among the files it expects to change, which the two previous tasks only
-    discovered at the very end.'
+    discovered at the very end."
   owned_paths:
   - docs/specs/phase2-contracts.md
   - ADR/0042-url-snapshot-and-differential-reuse-posture.md
@@ -172,23 +172,36 @@ subtasks:
   - tests/api/test_config_defaults_drift.py
   - tests/api/test_knowledge_config_fields.py
   brief: .harness/briefs/TASK-0015.6.md
-  agent: unassigned
+  agent: opus st-0015-6
   model: opus
-  status: proposed
-  commits: []
+  status: in_progress
+  commits:
+  - '9805504'
+  - 65c077c
   proof: []
-  blocking_reason:
-  blocking_reason_plain:
+  blocking_reason: Four invariant/harness tests outside owned_paths must gain an entry 
+    for the new module (test_outbound_fetch_single_egress, test_knowledge_path_offline, 
+    test_provider_adapters_reachable_conform, test_discovery_matches_declaration), and 
+    six test files outside owned_paths construct 
+    Settings(environment=production|staging), which the DEC-04 refusal now rejects. 
+    Reported to the orchestrator; awaiting an owned_paths grant or a lockstep commit by 
+    another agent.
+  blocking_reason_plain: 'The new embedding step is written, tested and committed. Landing
+    it changes two things that live in files other people own: a short allow-list recording
+    which parts of the code are permitted to talk to the internet, and a handful of older
+    tests that set the service up as if it were live and must now name a real embedding backend.
+    Waiting for the go-ahead to edit those files, or for whoever owns them to make the same
+    small change at the same time.'
   updated_at: '2026-08-30T00:00:00+00:00'
 - id: '0015.7'
   title: 'Test isolation class fix for LIM-live-stack-test-races: backend infra tests resolve
     their own database; RED reproduces the recorded flake shapes'
-  summary_plain: 'Found out why four automated checks failed at random, and it was not the
+  summary_plain: "Found out why four automated checks failed at random, and it was not the
     reason everyone assumed. The team believed the checks and the always-running background
     services were fighting over the same database. Measurement showed something else: the
     database briefly turned away a single connection, the way a shop does when it is a moment
     from opening. It was not busy at all - it was using 3 of its 100 available connections
-    - and the background services were never touching the checks'' data. This matters because
+    - and the background services were never touching the checks' data. This matters because
     the planned fix, giving the checks their own separate database, would not have prevented
     any of the four failures: the separate database would sit behind the very same briefly-closed
     door. The fix built instead is the obvious one: when the database turns a check away,
@@ -196,7 +209,7 @@ subtasks:
     from the logs, it does nothing at all when the database is healthy, and it deliberately
     still gives up if the database is genuinely down, so a real outage can never be mistaken
     for everything working. Waiting on the coordinator to confirm the new file name before
-    saving the work.'
+    saving the work."
   owned_paths:
   - docker/postgres/init.sql
   - tests/api/conftest.py
