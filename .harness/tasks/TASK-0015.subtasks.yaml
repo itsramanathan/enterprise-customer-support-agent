@@ -221,24 +221,42 @@ subtasks:
   agent: opus st-0015-7
   model: opus
   status: blocked
-  commits: []
+  commits:
+  - cdf2997
   proof: []
-  blocking_reason: "Prep complete, nothing committed. Fix applied to tests/api/conftest.py
-    (owned): bounded retry on connection establishment, patched at asyncpg.connect_utils._connect
-    (the one choke point both asyncpg.connect and create_pool reach). Verified: RED with retries
-    disabled reproduces ConnectionError 'rejected SSL upgrade' at connect_utils.py:977, the
-    exact recorded line; GREEN with the retry; negative leg (permanent refusal) still raises
-    so SKIPPED-BLOCKING is preserved; tests/api -m infra 112 passed with ZERO retry markers
-    on a healthy stack; mypy clean over 325 files; autouse-patch-survives-sibling-teardown
-    proven empirically (gate-0014's shape). BLOCKER: the retry guard needs tests/api/conftest.py's
-    infra_settings fixture, so it cannot live in the owned tests/invariants/ slot, and that
-    slot's name (test_infra_tests_do_not_share_the_app_database.py) describes a fix the evidence
-    contradicts. Proposed tests/api/test_transient_connect_refusal.py; awaiting the orchestrator's
-    ruling plus A(fix-only, recommended)/B(isolation-only)/C(both)."
+  blocking_reason: "Prep complete and verified; code uncommitted pending an orchestrator ruling.
+    FINDING: LIM-live-stack-test-races' recorded cause is contradicted by measurement. All
+    three backend failures in .harness/evidence/regate-2026-08-30 are ONE shape - asyncpg.connect()
+    raising ConnectionError 'rejected SSL upgrade' at connect_utils.py:977, which per asyncpg
+    source means the postmaster answered SSLRequest with an ErrorResponse (momentary refusal
+    of new connections). Measured max_connections=100 with 3 live client backends; forced
+    saturation raises TooManyConnectionsError, a different string - so saturation was never
+    the cause and no docker-compose.yml change is warranted. A separate database shares the
+    same postmaster and socket, so option (a) covers 0 of the 4 recorded shapes. FIX BUILT
+    (uncommitted, tests/api/conftest.py): bounded 4-attempt retry on connection establishment
+    only, patched at asyncpg.connect_utils._connect (the one choke point both asyncpg.connect
+    and create_pool reach). Transient family only; TooManyConnectionsError and other PostgresError
+    are never retried. EVIDENCE: RED (retries disabled) reproduces the exact recorded string
+    and line; GREEN with the retry; negative leg (permanent refusal) still raises so SKIPPED-BLOCKING
+    is preserved; guard file passes 5/5 consecutive runs; tests/api -m infra 130 passed x2
+    with ZERO retries fired on a healthy stack; the brief's named non-regression set (gate_browser_env_handoff,
+    e2e_environment_identity, e2e_fixture_disposal, database_resolver_parity, postgres_port_resolution_parity,
+    database_identity_parity, fixture_disposal_concurrency, blob_reconciler) 45 passed; mypy
+    clean over 325 files; e2e browser suite 58 passed, 0 leaked. NEW EVIDENCE FOR ISOLATION:
+    infra run 3 hit test_ingestion_worker::test_run_once_returns_false_on_an_empty_queue (assert
+    True is False) - a genuine shared-database row race, distinct from the 4 recorded shapes.
+    This supports isolation having independent value (option C) even though it does not fix
+    the recorded flakes. Not chased: that file is .3's, not mine. CAVEAT: full-suite runs
+    are contaminated by .2/.6 committing concurrently into this shared worktree (34 -> 26
+    -> 17 failures, all in their files, none in mine). BLOCKER unchanged: the guard needs
+    tests/api/conftest.py's infra_settings fixture so it cannot live in the owned tests/invariants/
+    slot, whose name describes a fix the evidence contradicts. Proposed tests/api/test_transient_connect_refusal.py
+    (currently untracked in the worktree). Awaiting A(fix-only, recommended)/B/C plus the
+    filename ruling."
   blocking_reason_plain: Waiting for the coordinator to confirm where the new test file 
     should live. The work itself is finished and checked; only the filename decision is 
     outstanding, and that is the coordinator's to make, not mine.
-  updated_at: '2026-08-30T06:21:41+00:00'
+  updated_at: '2026-08-30T06:43:45+00:00'
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
