@@ -178,6 +178,8 @@ subtasks:
   commits:
   - '9805504'
   - 65c077c
+  - 467a47d
+  - 4b47967
   proof: []
   blocking_reason: Four invariant/harness tests outside owned_paths must gain an entry 
     for the new module (test_outbound_fetch_single_egress, test_knowledge_path_offline, 
