@@ -335,3 +335,58 @@ def test_the_adapter_is_constructed_only_from_settings() -> None:
         "destination may no longer come from Settings alone — the §14.12 egress exemption rests "
         f"entirely on that: {construction_sites}"
     )
+
+
+def test_no_secret_appears_in_the_settings_repr() -> None:
+    """Review advisory (1). `hide_input_in_errors=True` closed the
+    ValidationError envelope, but that is only one of the two ways a
+    `Settings` instance spills its secrets — the other is anybody who
+    logs, prints, or interpolates the object itself, which pydantic
+    renders field by field with every value in the clear.
+
+    Nothing in this codebase logs a `Settings` today (checked:
+    `api/logging_config.py`, `api/main.py`). That is the reason to fix it
+    now rather than a reason not to: the day someone adds a startup
+    `logger.info(f"settings={settings}")` for debugging, the session
+    signing secret and the embedding API key go to stdout and into
+    whatever ships logs onward, and nothing fails.
+
+    Covers `session_secret` as well as the new key — same class of leak,
+    and `session_secret` predates TASK-0015."""
+    sentinel_key = "sk-repr-sentinel-must-not-appear"
+    sentinel_secret = "session-secret-sentinel-must-not-appear"
+    settings = _openai_settings(
+        session_secret=sentinel_secret,
+        knowledge_embedding_api_key=sentinel_key,
+    )
+    # Sanity: the values really are set, so absence below means redaction
+    # rather than the fields never having been populated (EXP-0006).
+    assert settings.knowledge_embedding_api_key == sentinel_key
+    assert settings.session_secret == sentinel_secret
+
+    for rendering in (repr(settings), str(settings), f"{settings}"):
+        assert sentinel_key not in rendering
+        assert sentinel_secret not in rendering
+
+
+def test_the_literal_scan_covers_every_module_under_src() -> None:
+    """Review advisory (2). Scoping the literal scan to
+    `adapters/knowledge/embedding_*.py` guarded the place a provider
+    literal was most likely to be written, not the place it is forbidden.
+    The rule (home CLAUDE.md: "never a string literal in source") is about
+    all of `src/` — a base URL hardcoded into a route handler, a worker,
+    or a settings default is exactly as wrong and was entirely invisible
+    to the narrower scan.
+
+    Non-empty and EXHAUSTIVE: the scanned set must equal every module
+    under `src/`, so a new package cannot quietly fall outside the guard."""
+    scanned = set(_scanned_modules())
+    every_module = {
+        str(path.relative_to(REPO_ROOT / "src"))
+        for path in (REPO_ROOT / "src").rglob("*.py")
+    }
+    assert every_module, "no modules found under src/ — discovery is broken"
+    assert scanned == every_module, (
+        "the literal scan does not cover every module under src/; unscanned: "
+        f"{sorted(every_module - scanned)}"
+    )
