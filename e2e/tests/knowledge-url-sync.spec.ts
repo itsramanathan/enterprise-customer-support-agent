@@ -33,7 +33,7 @@ test("POST .../knowledge/sync enqueues a queued job, dedupes a concurrent re-POS
   await syncEnqueuesClaimsAndNeverClobbersTheActiveSnapshot(page, agents);
 });
 
-test("the retrieval-preview API carries page provenance for a URL chunk; the existing preview UI shows the chunk text and source, and does not yet render the canonical URL", async ({
+test("the retrieval-preview API carries page provenance for a URL chunk; the preview UI shows the chunk text, source, and now the canonical URL as text", async ({
   page,
   agents,
 }) => {
