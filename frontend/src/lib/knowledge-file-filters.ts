@@ -29,6 +29,10 @@ const SOURCE_TYPE_FILTER_LABEL: Record<KnowledgeSourceType, string> = {
   text: "Text",
   qa: "Q&A",
   file: "File",
+  // TASK-0016.4 carve-out (orchestrator ruling, finding #1): the single line this exhaustive
+  // Record needs now that KnowledgeSourceType includes "url" — this file otherwise belongs to
+  // TASK-0013, not TASK-0016.4.
+  url: "Website",
 };
 
 export const SOURCE_TYPE_FILTER_OPTIONS: ReadonlyArray<{ value: SourceTypeFilterValue; label: string }> = [

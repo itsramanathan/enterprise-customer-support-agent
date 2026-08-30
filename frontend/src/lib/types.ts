@@ -116,8 +116,13 @@ export interface AgentConfigVersionSummary {
 // routes/knowledge.py's `_serialize_*` functions) — do not rename or restructure.
 
 // TASK-0011 §12.1: source_type CHECK widened to include "file" — a source backed by an
-// uploaded blob (contracts §12.3). URL is a later amendment, not this one.
-export type KnowledgeSourceType = "text" | "qa" | "file";
+// uploaded blob (contracts §12.3). TASK-0016 §16 widens it again to "url" — a source crawled
+// from a website (0011's CHECK constraint already carries this value at the database level,
+// per TASK-0015's migration; this union catching up is TASK-0016.4's own commit). Widening
+// this exhaustive union is a typecheck break in two Record<KnowledgeSourceType, ...> lookups
+// outside this subtask's owned_paths (knowledge-source-display.ts, knowledge-file-filters.ts)
+// — carved out by orchestrator ruling (TASK-0016.4 finding #1); see those files' own comments.
+export type KnowledgeSourceType = "text" | "qa" | "file" | "url";
 
 // TASK-0011 §12.1/§12.3: the ledger row's blob lifecycle. Upload's own path only ever reaches
 // "finalized" or never persists a version at all (a refusal releases before any version row
