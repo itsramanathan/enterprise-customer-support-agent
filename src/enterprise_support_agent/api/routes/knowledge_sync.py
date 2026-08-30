@@ -55,6 +55,7 @@ from pydantic import BaseModel
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
 from enterprise_support_agent.api.repository import MembershipRow, WorkspaceAgentRepository
+from enterprise_support_agent.api.request_context import get_request_id
 from enterprise_support_agent.api.tenancy import get_repository_for_tenancy as get_repository
 from enterprise_support_agent.api.tenancy import require_membership
 
@@ -115,6 +116,11 @@ async def sync_agent_sources(
         max_attempts=settings.knowledge_job_max_attempts,
         queue=settings.knowledge_job_queue,
         requested_by=membership.user_id,
+        # TASK-0015.2: the repository writes this route's single
+        # knowledge.sync_requested audit row inside the same transaction
+        # as the fan-out, so it needs this request's id — the same
+        # get_request_id() every other mutating knowledge route passes.
+        request_id=get_request_id(),
     )
     return {
         "enqueued": [str(job_id) for job_id in result.enqueued],
