@@ -1,6 +1,6 @@
 # Enterprise Customer Support Agent — progress overview
 
-*Written 2026-08-29, last updated 2026-08-29 (evening), in plain language, for anyone who needs to explain or follow the project. The
+*Written 2026-08-29, last updated 2026-08-30, in plain language, for anyone who needs to explain or follow the project. The
 technical record is `docs/releases/phase2-slice1-release-notes.md`; the mechanical truth is
 `python3 -m tools.harness.check` on the `phase-2` branch.*
 
@@ -146,27 +146,53 @@ actually *verified* and at which commit — and anything it cannot establish is 
 "unavailable" with a reason rather than guessed. It also notices when a piece of work has gone
 quiet with an unsaved result, which is how a four-hour silent stall was caught this session.
 
+## Update — 2026-08-30: websites can now be kept in sync
+
+**Learning from websites (shipped 2026-08-30, TASK-0015).** The safe way to fetch a web address
+(built last session) is now actually used. A tenant names a website and the service keeps a dated,
+unchangeable snapshot of it: each visit records which page copies belong to it, and only that
+membership decides what an answer can quote. A page that has not changed since the last visit
+costs nothing to re-check — its old copy is simply reused rather than re-read and re-indexed —
+which is also what keeps an unchanged page answering exactly as it did before, instead of quietly
+drifting after every nightly check. A page removed from the site stops being quoted the moment the
+next visit lands, without deleting anything: the exact words behind an answer given last month are
+still there to show. One page failing to load does not spoil the rest of the site, and a source
+that keeps failing is backed off automatically — retried in an hour, then four hours, then once a
+day, capped there. An admin can ask for every website of an agent to be re-checked from one
+button; asking twice never queues the work twice. The retrieval preview now carries which page and
+fetch date an answer came from behind the scenes, though the screen does not print it yet — that
+is next. Along the way, the long-open question of which service turns text into searchable numbers
+in production was finally settled and built, guarded so a misconfigured deployment refuses to
+start rather than quietly returning meaningless answers; and two unrelated defects were found and
+closed for good — a settings-crash screen was quietly printing a secret key, and a production
+container that had passed every automated check turned out unable to start at all.
+
+**Numbers at this checkpoint (2026-08-30, TASK-0015 complete):** 2,018 automated backend tests, 167
+frontend unit tests across 15 files, 60 browser end-to-end tests all run headed against the live
+stack, 15 of 16 tracked Phase 2 tasks gated and complete (three gates each), 0 blocking findings in
+the project's own mechanical checker. **One task remains** — TASK-0016, the screen for managing all
+of this — before Phase 2 closes; a single final re-gate of all 16 tasks is deferred to after it
+merges rather than repeated after every intermediate step. Still true: **none of this has been
+pushed**, and the project's continuous-integration system has never run on this branch.
+
 ## Pending
 
-### Rest of Phase 2 (two steps, in order)
+### Rest of Phase 2 (one step)
 
 | Step | What it delivers | Why it matters |
 |---|---|---|
-| **TASK-0015 Web page snapshots and sync** *(next)* | Crawl a site into page versions, re-sync manually or nightly, only re-process what changed. | Keeps website knowledge current at low cost. |
-| TASK-0016 Corpus management UI | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures; storing and validating the crawl settings whose shape TASK-0014 already fixed. | Day-to-day management of a large knowledge base. |
+| **TASK-0016 Corpus management UI** *(next, last of Phase 2)* | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures; storing and validating the crawl settings whose shape TASK-0014 already fixed; render the page provenance TASK-0015 now returns. | Day-to-day management of a large knowledge base. |
 
-Phase 2 is finished when both are complete, verified and gated. TASK-0015 also carries the
-long-open decision about which embedding provider to use in production (resolved in principle as
-"OpenAI-compatible", still to be built), which Phase 3 cannot start without. The remaining
-"analysis before change" harness steps are still owed as a separate batch.
+Phase 2 is finished when this is complete, verified and gated. The remaining "analysis before
+change" harness steps are still owed as a separate batch.
 
 ### Recently completed Phase 2 steps
 
 | Step | Status |
 |---|---|
-| TASK-0012 Secure file processing | done 2026-08-29 |
 | TASK-0013 File journey in the UI | done 2026-08-29 |
 | TASK-0014 URL security kernel | done 2026-08-29 |
+| TASK-0015 URL snapshots and sync | done 2026-08-30 |
 
 ### Later phases (not started)
 - **Phase 3 — Playground and conversation runtime.** Actually answer questions in the browser

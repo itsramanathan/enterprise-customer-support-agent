@@ -110,6 +110,61 @@ batch, and can be (and was) misled about which side of a discrepancy was true. T
 step up is unchanged and is not more automation of implementation; it is moving the evaluator
 outside the loop.
 
+**What TASK-0015 (2026-08-30) caught, and what it missed, on the same machinery.** This task
+touched no new observation-layer code — the value came from the existing checks firing on new
+surfaces, plus one gap the ledger itself created:
+
+- **The mutation-surface check's applicability is data-derived, and that data can lag the code
+  it governs.** `risk verify` reads the task record's own `commits` field to decide which proof
+  files were touched in-task; the endgame ran verify *before* that field was filled, got a clean
+  pass, then filled it as a separate step and silently armed a check that had been vacuously
+  satisfied the whole time. Re-running found 35 hard errors that had been latent, not new — the
+  checker never lied, but a pass measured against an incomplete record and a pass measured against
+  a complete one look identical (`EXP-0026`). This is the same shape as §5.3's "vacuity is
+  failure," one layer up: this time the vacuity was in the record the checker trusted, not in the
+  checker itself, and nothing before this session had exercised commits-list-empty-at-verify-time.
+- **The behavioural-pairing rule (fix 12b, `EXP-0020`) held on a second structural invariant.**
+  §14.12's new egress exemption (`INV-NET-0002`, one adapter, one construction site, no
+  redirects, no ambient proxy trust) needed both halves proven — a structural scan
+  (`test_outbound_fetch_single_egress`, `test_knowledge_path_offline`) and a behavioural
+  counterpart that actually constructs the adapter and asserts its client's real settings
+  (`test_the_adapter_is_constructed_only_from_settings`,
+  `test_the_client_does_not_follow_redirects_or_trust_the_ambient_env`) — and both were written
+  in the same commit rather than one arriving after a gate objection, which is exactly the
+  discipline `EXP-0020` was written to install.
+- **A genuine read-then-write atomicity gap surfaced in new code, not old.** `copy_chunks_by_reference`
+  — the differential-reuse fast path — read the previous snapshot's chunk ordinals and wrote new
+  rows without serialising the two, so two concurrent syncs of the same source could collide on
+  ordinal. RED at `d75428f`, fixed by serialising per target snapshot at `da5ccb5`; the same class
+  §5.14 already names as an *unclosed* limit of `test_read_then_write_atomicity` (one call-graph
+  hop) — this instance was caught by a subtask-level concurrency test the harness does not (yet)
+  derive automatically, not by the atomicity invariant itself.
+- **A route registered under the wrong name defeated the safeguard meant to catch exactly that.**
+  `POST .../knowledge/sync` worked for every caller, but the service's own route inventory —
+  the source `test_route_authz`/`test_discovery_matches_declaration` read to know a new route
+  exists at all — recorded it under a shortened path that no caller ever used. Every test that
+  called the real address passed the whole time; only a check that walks the *declared* inventory
+  itself, rather than calling the route, could see the mismatch, and nothing in that subtask had
+  been checking the inventory instead of the endpoint. Registering the route in exactly one place
+  and adding that check closed it — the same "declaration text, not resolvability" lesson `EXP-0023`
+  drew about dependencies, reappearing on routes.
+- **A dev-extra dependency gap that no non-browser check could ever see.** `httpx`, `pydantic` and
+  `starlette` were imported on the application's entry-point path but declared only in the `dev`
+  extra (or arrived transitively). pytest, mypy and the invariants all run inside an environment
+  where the dev extra is installed, so every one of them passed; only the headed browser proof
+  against a freshly rebuilt, production-shaped image could observe the boot failure (`EXP-0023`).
+  This is a coverage class the harness had no check for at all before this session — declaration
+  text now beats resolvability by design, but it took a browser test finding a boot crash to
+  motivate writing that check.
+- **Coordination friction between parallel subagents cost provenance, not correctness.** Two
+  subtasks (`.6`, `.7`) shared one worktree with overlapping uncommitted work; a bulk `git add -A`
+  in `.7` absorbed eleven of `.6`'s files into `.7`'s commit. The code was right and the tests
+  passed — nothing the developer_loop or agentic_loop gates check was wrong — but the ledger's
+  answer to "which review covered this file" became wrong until the sidecar recorded the true
+  ownership by hand (`EXP-0024`). No mechanical guard caught this; the discipline (stage by path,
+  never by time, in a shared worktree) is still a manners rule, not a check, which is exactly
+  §5.14's honest-limits list one entry longer.
+
 ## 4. The road to a self-learning, self-improving factory
 
 Ordered so each step is useful on its own and makes the next one possible. Each names the

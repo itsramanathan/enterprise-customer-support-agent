@@ -7,6 +7,8 @@ statement: "The §14.12 exemption from INV-NET-0001's single-egress rule covers 
   so neither a 302 nor an ambient proxy variable can move that destination after the fact.
   TASK-0015 §14.12/§15.11 (DEC-04).\n"
 severity: critical
+covers:
+- cross_service_calls
 derived_from:
 - INV-NET-0001
 origin: "TASK-0015 (docs/specs/phase2-contracts.md §14.12/§15.11, ADR 0042, DEC-04): resolving

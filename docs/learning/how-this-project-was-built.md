@@ -245,6 +245,71 @@ never a suite defect: the running frontend image was 27 hours old and predated t
 test. Rebuild the stack before believing a browser proof.) Merged at `f27f7dc` and `44be292`;
 `EXP-0015..0021`, `INV-NET-0001`, `LIM-url-kernel-reviewer-advisories`; 213 commits.
 
+### Act 9 — Websites that change underneath us (08-30, session `01DMTqPnJn2kAFXHynetMvxm`, TASK-0015)
+
+The first act built on a component the previous one only proved, never used: `SafeHttpFetcher`
+finally had a caller. Same shape as Act 8 — eight subtasks, each its own worktree, each with a
+written brief, model chosen by difficulty (Opus for the schema/repository, the crawl orchestrator,
+the embedding adapter and the endgame; Sonnet for the sync route, the retrieval provenance and the
+headed proof) — and again, four independent Opus reviews found real problems before merge, one of
+them severe enough to fail the whole task's verdict on its first pass.
+
+The interface gaps were the interesting negotiation. The frozen subtask overview specified the
+crawl entry point's signature; the persistence subtask (.2) and the crawl subtask (.3) built
+against it in parallel worktrees and each discovered, independently, that the frozen shape could
+not be built as written. The crawl driver needed the *claimed* job row rather than the bare job (the
+row alone carries no workspace or agent, which every page write needs), the lease owner (without it
+none of its writes can be guarded against a worker that has since lost the lease), and an injectable
+sleep so the backoff test could check the waits without waiting for them. `record_job_progress` and
+`stage_page_chunks` were built as their own dedicated write paths rather than folded into the
+existing job success/failure calls, because a successful crawl never reaches the job-success call at
+all — activating the new snapshot *is* what finishes the job, same as training. Each deviation was
+recorded in the subtask's own summary rather than silently absorbed, so the next reader sees what was
+actually built against, not what was planned.
+
+The severe review finding was about the ledger, not the code (`EXP-0026`). The endgame ran `risk
+verify` clean — 47 blocking claims, all green — then, as a separate step, filled in the task
+record's `commits`, `retrieval` and `agent` blocks. That fill silently *armed* a check that had been
+inert: the mutation-surface detector reads the task's own `commits` list to know which proof files
+were touched in-task, and with the list empty it had nothing to iterate and nothing to object to.
+Re-running verify after the fill surfaced 35 hard errors that had been sitting there the whole time.
+The lesson is exactly the shape of `EXP-0006` one level up the stack — a check whose applicability is
+derived from ledger data is only as armed as that data is complete, and "nothing to check" is not the
+same fact as "not yet known." The fix was procedural: populate the record completely, *then* verify,
+*then* gate — and the resolution itself became a small lesson in restraint. Of the 35 flagged
+proofs, 22 were simply tests that had grown across review rounds and were declared as amendments; the
+other 13 were flagged as *weakened*, and they were not — one had been made stricter, one widened to
+cover more of the codebase — but the classifier does not make that judgement call, so rather than
+argue with it the affected claims were re-stated word for word in brand-new files and AST-diffed
+against the originals to prove nothing had actually changed. The independent reviewer (opus
+`audit-0015`) failed the task once on exactly this, at `2a6c39e`, and passed it once resolved, at
+`697a13a`.
+
+Two more `EXP` records came out of this act, both about honesty under time pressure. `EXP-0025`:
+`LIM-live-stack-test-races`, a limitation recorded the previous session, blamed four flaky gate
+failures on infra tests contending with the live worker/scheduler/reconciler containers for the same
+database rows, and scoped a fix (a second, isolated test database) to that cause. Subtask .7 measured
+before building: every recorded failure's own traceback showed a refused connection, not a raced row
+— Postgres held 3 of 100 connections at the time, and forcing genuine saturation raised a visibly
+different error. A second database sitting behind the same postmaster socket would have fixed none of
+it. The planned architectural fix was dropped on that evidence and replaced with a bounded,
+loudly-logged connection retry, proven against the exact recorded failure shape and proven to still
+fail loud against a database that is genuinely down — with the residual (an unidentified host-level
+forcing function, and one distinct real row race seen once) left open rather than quietly closed with
+the ticket. `EXP-0023`: the headed browser proof (subtask .8) was the only check in the whole suite
+that caught `httpx`, `pydantic` and `starlette` living only in the dev dependency extra while being
+imported on the application's entry-point path — every other check passed because the dev extra is
+installed everywhere those checks run, and only a rebuilt, production-shaped image could not import
+`api/main.py` at all. `EXP-0022` closed a second, unrelated secret leak the same subtask went looking
+for: a pydantic settings class that refuses to construct echoes the offending input into its own
+error text, a channel `SecretStr` does not close and that nothing had closed for the pre-existing
+session secret either. `EXP-0024` recorded a smaller provenance defect: a bulk `git add -A` in a
+worktree shared by two subtasks absorbed eleven of one subtask's files into the other's commit —
+correct code, wrong attribution — fixed not by rewriting history but by recording the true ownership
+in the sidecar, because the ledger telling the truth matters more than the commit subject doing so.
+
+Merged at `b7044de`; `EXP-0022..0026`; 60 files touched. Not pushed.
+
 ---
 
 ## 3. The setup — what the harness is and why it matters

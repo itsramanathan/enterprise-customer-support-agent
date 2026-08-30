@@ -346,3 +346,38 @@ State at the end of the control-plane + TASK-0013/0014 session (branch `phase-2`
 - Owed next: batch re-gate of TASK-0001..0014 at HEAD (all stale from non-attestation commits), then TASK-0015 (incl. DEC-04 `openai_compatible` subtask), TASK-0016.
 - Process lessons: silent subagents are not progress (poll worktrees after ~30 min; endgame-0014 stalled ~4 h with an uncommitted gate record); worktrees need `PYTHONPATH=src`, `.env`, npm install, shifted compose ports + distinct project name, `--profile clamd down`; gates run from a clean shell (gate.py spreads os.environ).
   Applies when: resuming Phase 2 work, or orchestrating subtasks across worktrees.
+
+## Checkpoint 004 — 2026-08-30
+
+State at the end of the TASK-0015 session (branch `phase-2`, local only, not pushed). 15 of
+16 Phase 2 tasks now `complete`; gates for all tasks are stale by design, pending ONE final
+batch re-gate after TASK-0016 merges.
+
+- TASK-0015 (URL snapshot model and synchronisation, contracts §15 + §14.12, ADR 0042,
+  migration `0011_knowledge_pages`) `complete`, merged to `phase-2` at `b7044de`. Gates pass
+  at `9c4373f`, agentic pass `697a13a`. Ran as eight subtasks (`.1`–`.8`) in worktree
+  `../wt/TASK-0015` (branch `task/0015-url-sync`, ports frontend 3400 / api 8400 / postgres
+  55832 / redis 6779 / e2e 3710), each independently reviewed before acceptance; review
+  found and forced a fix for the mutation-surface check being silently inert with an empty
+  `commits` list, and the recorded flake root cause (`LIM-live-stack-test-races`) was
+  overturned by measurement mid-task and its scoped architectural fix dropped by orchestrator
+  ruling.
+- Learned: `EXP-0022..0026` (secret's two escape routes, dev-only dependency invisible to
+  every dev check, bulk `git add` misattributing another subtask's files in a shared
+  worktree, a recorded flake cause overturned by measurement, filling `commits` arming a
+  mutation-surface check an earlier verify pass didn't see).
+- TASK-0016 prepared, not started: worktree `../wt/TASK-0016` (branch `task/0016-url-ui`,
+  ports frontend 3500 / api 8500 / postgres 55932, clamd port 3410, redis 6879) exists with
+  `.env`/npm installed; briefs `.harness/briefs/TASK-0016.*` and sidecar
+  `.harness/tasks/TASK-0016.subtasks.yaml` installed; kickoff/factory point at 0016. Planned
+  wave order: `.1` alone first, then `(.2, .3)`, then `(.4, .5, .6)`, then `.7`, then `.8`
+  endgame.
+- Open items: 80 stale-gate findings recorded at `921e69c` still unresolved, folded into the
+  final batch re-gate; the retrieval-preview panel never renders `page:` provenance — first
+  job of TASK-0016.4; a port-parity flake and the parked accepted-risk rows' doubles on a
+  mutation surface remain open against the final re-gate; push to GitHub remains an owner
+  decision, unmade.
+- Next-session trigger, verbatim from `docs/phase2-close-plan.md` §0:
+  > Resume Phase 2: execute docs/phase2-close-plan.md step 3. Start TASK-0016 in
+  > ../wt/TASK-0016 — briefs are installed; dispatch .1 (opus).
+  Applies when: resuming Phase 2 work after TASK-0015, or orchestrating TASK-0016's subtasks.
