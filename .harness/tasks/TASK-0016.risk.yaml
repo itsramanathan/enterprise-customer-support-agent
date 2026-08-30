@@ -300,7 +300,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'More than 5 sitemap_urls is REFUSED. FALSIFIED BY: a 6-entry sitemap list that
       is accepted, or accepted-and-trimmed to 5'
     proof: 
@@ -308,7 +308,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'allowed_domains, when the caller supplies none, defaults to exactly the HOSTS
       OF THE SEED URLS — so an unspecified domain list can never be wider than the seeds.
       FALSIFIED BY: a config with no allowed_domains whose parsed value is empty, wildcard,
@@ -319,7 +319,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'In the path rules, DENY WINS OVER ALLOW. FALSIFIED BY: a path matching both an
       allow pattern and a deny pattern that is admitted — precedence resolved the permissive
       way is how an excluded section of a site gets crawled anyway'
@@ -328,7 +328,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'A max_pages above settings.knowledge_crawl_max_pages is REFUSED, NOT CLAMPED.
       FALSIFIED BY: a request naming a max_pages above the configured cap that returns 2xx
       — whatever value is stored. A clamp is the specific defect: it returns success while
@@ -341,7 +341,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'A max_depth above 5 is REFUSED, not clamped. FALSIFIED BY: max_depth 6 accepted,
       or accepted with 5 stored'
     proof: 
@@ -349,7 +349,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'schedule_hours is EXACTLY 24 or 168 and nothing else. FALSIFIED BY: any third
       value (1, 0, 72, -24) that is accepted, or coerced to the nearest legal value The trust
       input crawl_config.schedule_hours is required; an unrecognised value is refused rather
@@ -359,7 +359,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'respect_robots is NOT A FIELD: a body carrying it is REFUSED, not silently ignored.
       FALSIFIED BY: a request whose body contains respect_robots (true OR false) that returns
       2xx. Silent ignoring is worse than acceptance here — the operator who sent respect_robots:
@@ -371,7 +371,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "A seed URL refused by TASK-0014's address policy is a 422 AT ITS INDEX in the
       body (loc ('body','crawl_config','seed_urls',N)) — crawl_config.py imports the existing
       canonicaliser and admission and adds no second opinion. FALSIFIED BY: a loopback, private
@@ -386,7 +386,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "Creating a URL source persists the CANONICAL form of its crawl_config — the URLs
       TASK-0014's canonicaliser produced, not the raw strings the caller typed. FALSIFIED
       BY: a stored seed_urls that differs from the canonical form of the submitted input"
@@ -395,7 +395,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "A URL source's row and its crawl_config are written in ONE INSERT. FALSIFIED BY:
       an implementation that inserts the source row and then UPDATEs crawl_config — which
       does not merely offend style, it fails at the database, because ck_knowledge_sources_crawl_config_pairs_with_url
@@ -409,7 +409,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "A URL source with no crawl_config cannot be created. FALSIFIED BY: a source_type
       'url' request with no crawl_config that returns 2xx, or that reaches the database and
       raises a raw constraint-violation 500 instead of a typed 422 — the constraint is the
@@ -419,7 +419,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "A crawl_config edit CREATES NO VERSION and leaves the active version live and
       serving. FALSIFIED BY: a PUT that inserts a knowledge_source_versions row, or changes
       active_version_id, or makes any retrieval over that agent return different chunks than
@@ -435,7 +435,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'A crawl_config edit records the knowledge_source.crawl_config_update audit event.
       FALSIFIED BY: a successful PUT after which no such event exists for that source, or
       an event recorded under a different verb — a change to what a crawler will fetch must
@@ -445,7 +445,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "GET /sources/{sid} returns a url block carrying BOTH crawl_config and sync_state,
       the latter sourced from 0015's EXISTING get_source_sync_state. FALSIFIED BY: a URL source
       whose response has no url block; or a sync_state assembled by a second, newly-written
@@ -457,7 +457,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'A text, Q&A or file source carries a NULL url block. FALSIFIED BY: a non-url source
       presenting a url object — an empty or default-filled crawl_config on a text source would
       suggest crawl settings that can never take effect DECLARED SHAPE COVERED: a non-url
@@ -468,7 +468,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "page_count is membership in the ACTIVE SNAPSHOT and tombstoned_count is knowledge_pages
       rows with tombstoned_at IS NOT NULL — two independent numbers over different tables,
       reported as 0015 defined them. FALSIFIED BY: a page_count derived from anything but
@@ -482,7 +482,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: '?q= matches the title OR any seed URL of a url source, case-insensitively, as
       a substring. FALSIFIED BY: a source findable by its title but not by a substring of
       its seed URL, or a match that is case-sensitive — either makes a corpus of hundreds
@@ -492,7 +492,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: "A ?q= longer than 200 characters is REFUSED at ('query','q'), never truncated.
       FALSIFIED BY: a 201-character query that returns 200 — a silently truncated search returns
       results for a query the operator did not type DECLARED SHAPE COVERED: an over-length
@@ -502,7 +502,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: '?source_type= selects only that type. FALSIFIED BY: any row of another type in
       a filtered response'
     proof: 
@@ -510,7 +510,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: '?status= distinguishes active, disabled and never_trained as three DIFFERENT sets.
       FALSIFIED BY: a never-trained source appearing under active — the case that matters,
       because a source with no active version is not serving and must not be listed among
@@ -522,7 +522,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: '`total` is computed under the SAME predicate as the returned page. FALSIFIED BY:
       a filtered response whose total equals the unfiltered count — count_sources ignoring
       a filter list_sources applied is a lying paginator, and it lies in the direction that
@@ -533,7 +533,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
-    verified_sha:
+    verified_sha: e75fb51d6a7b4dc4db530a9698dabcb75d723171
   - claim: 'The enable route requires editor or above. FALSIFIED BY: a viewer receiving anything
       but 403 within a workspace they belong to'
     proof: tests/api/test_source_enable_route.py::test_enable_requires_editor
@@ -839,4 +839,4 @@ surfaces:
         is NOT accepted, and is proven blocking, is the two using different predicates.
 production_impacting: true
 created_at: '2026-08-30T18:33:17.033394+00:00'
-updated_at: '2026-08-30T18:33:26.099399+00:00'
+updated_at: '2026-08-30T19:01:44.187037+00:00'
