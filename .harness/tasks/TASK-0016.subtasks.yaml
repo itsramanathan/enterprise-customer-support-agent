@@ -544,13 +544,16 @@ subtasks:
   title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
     disable, re-enable with must-train-again notice'
   summary_plain: 'Makes a library of hundreds of sources manageable: search by name or web
-    address, filter by kind and by state (serving, switched off, never trained), tick the
+    address, filter by kind and by status (serving, switched off, never trained), tick the
     rows on the page you are looking at, and act on all of them at once. Switching many off
-    asks you to type the exact number first, and refuses if you type the wrong one. Switching
-    one back on says plainly, right on its row and again after you reload the page, that it
-    has to be retrained before the assistant can use it again — it is never shown as live
-    until that happens. Changing a search or filter clears whatever you had ticked, so a selection
-    never carries over to rows you can no longer see.'
+    asks you to type the exact number first, and refuses if you type the wrong one; the result
+    summary now actually stays on screen afterward, which it did not before this fix round.
+    Switching one back on says plainly, right on its row and again after you reload the page,
+    that it has to be retrained before the assistant can use it again -- it is never shown
+    as live until that happens, and that notice no longer wrongly appears on a source that
+    was never switched off in the first place, which was a bug caught by the browser walkthrough.
+    Changing a search or filter clears whatever you had ticked, so a selection never carries
+    over to rows you can no longer see.'
   owned_paths:
   - frontend/src/lib/knowledge-source-filters.ts
   - frontend/src/lib/knowledge-source-filters.test.ts
@@ -570,12 +573,15 @@ subtasks:
   - f4ba0aa
   - 354a763
   - ac7c60b
+  - 9a1b353
+  - 35a7d96
+  - 90ce476
   proof:
   - frontend/src/lib/knowledge-source-filters.test.ts
   - frontend/src/lib/knowledge-bulk.test.ts
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T20:48:00.894702+00:00'
+  updated_at: '2026-08-30T21:54:07.843218+00:00'
 - id: '0016.7'
   title: Headed browser proofs 1280/390 + axe a11y + poisoned-content text-node proof; 
     route-coverage invariant
