@@ -10,7 +10,10 @@ surfaces:
     property_author: opus st-0015-1 (TASK-0015.1 proposal, orchestrated by fable-5)
     authored_at: '2026-08-30T06:12:42.475796+00:00'
     independent_approver:
-    implementation_started_at:
+      name: opus rev-0015-1 (independent review of TASK-0015.1, verdict accept with one 
+        fix)
+      approved_at: '2026-08-29T23:33:04-07:00'
+    implementation_started_at: '2026-08-29T23:28:15-07:00'
   actors:
     matrix:
     - role: crawl-job
@@ -240,6 +243,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'crawl-job: a page whose content changed gets a NEW page version and NEW chunks,
       so a real edit is actually re-indexed rather than masked by reuse'
     proof: 
@@ -247,6 +251,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "crawl-job: when a page's content is unchanged, no new embeddings are written —
       copied chunk rows carry byte-identical embedding vectors and no embedding provider is
       constructed, which is what makes 'the content did not change' mean 'the retrieval behaviour
@@ -256,6 +261,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'crawl-job: page identity is idempotent on (source_id, canonical_url), so crawling
       the same URL a hundred times yields one page row, not a hundred'
     proof: 
@@ -263,6 +269,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'crawl-job: activation of the new snapshot uses the EXISTING compare-and-swap on
       active_version_id — no second activation path is introduced by this task'
     proof: 
@@ -270,6 +277,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "crawl-job: the snapshot's page set is bounded in time — a crawl that exceeds KNOWLEDGE_CRAWL_WALL_CLOCK_S
       ends and fails the job rather than running unbounded against an origin"
     proof: 
@@ -277,12 +285,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'crawl-job: per-host concurrency is never exceeded, so a crawl cannot become a
       load generator against a single origin'
     proof: tests/api/test_url_crawl.py::test_per_host_concurrency_is_never_exceeded
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'state: an active snapshot is never replaced in place by mutating its page versions
       or chunks — every non-status column of a page version is immutable after insert, and
       a new snapshot is a new source_version, so content history cannot be rewritten by any
@@ -292,6 +302,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'state: the membership primary key forbids the same page appearing twice in one
       snapshot — the duplicate is refused by the schema, not by caller discipline'
     proof: 
@@ -299,6 +310,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'state: knowledge_chunks.page_version_id stays NULLABLE for file and text sources
       — the nullability is load-bearing, and a NOT NULL here would delete every non-URL source
       from the corpus'
@@ -307,6 +319,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'state: downgrade() restores the 0010 schema exactly, so migration 0011 is reversible
       and 0001-0010 are provably unedited'
     proof: 
@@ -314,6 +327,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'state: every Protocol method this task adds also lands in the fake repository
       — a method that exists only on the asyncpg side breaks the whole offline suite'
     proof: 
@@ -321,11 +335,13 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'admin: POST .../knowledge/sync requires admin+ — an editor or viewer is refused'
     proof: tests/api/test_knowledge_sync_route.py::test_sync_requires_admin
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'admin: an agent_sync is never persisted as a claimable job row — the sync request
       fans out directly to exactly one source_sync row per enabled URL source of the agent,
       so there is no half-finished fan-out for a worker to resume'
@@ -334,6 +350,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'admin: a second source_sync for a source that already has one queued or running
       is never enqueued — it is reported in already_queued instead, so repeated clicking cannot
       pile up duplicate crawls of one source'
@@ -342,6 +359,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'admin: the route is audited and executes no job inline — it enqueues and returns
       202, so a crawl can never run inside a request'
     proof: 
@@ -349,6 +367,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "non-member (and any admin of another workspace): a sync on an agent the caller
       cannot see is indistinguishable from an agent that does not exist — the tenancy 404,
       not a 403 that would confirm the agent's existence"
@@ -357,6 +376,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'viewer: a viewer may SEE page provenance on a retrieved URL chunk (canonical_url,
       page_version_id, fetched_at) — the read side is not gated to admin, only the trigger
       is'
@@ -365,6 +385,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "viewer: a text, Q&A or file chunk carries NO page key at all — absent, not null-filled,
       so a consumer can tell 'not a web page' from 'provenance lost'"
     proof: 
@@ -372,6 +393,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "hostile-origin (a page that 503s): one page's fetch failure never fails the whole
       snapshot — the rest of the site still syncs, so a single flaky page cannot freeze a
       tenant's entire corpus"
@@ -380,6 +402,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "hostile-origin: a page that fails keeps its PREVIOUS version in the new snapshot,
       and the reference stays valid however old that version is (page version lifetime is
       not tied to any snapshot's activity — §15.2)"
@@ -388,6 +411,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "hostile-origin: a seed from crawl_config.seed_urls that cannot be fetched fails
       the snapshot rather than activating an empty one — an unreachable site must not silently
       replace a tenant's corpus with nothing"
@@ -395,12 +419,14 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'hostile-origin: every page failing fails the snapshot, so a wholesale outage is
       reported instead of activating a snapshot of stale carry-forwards'
     proof: tests/api/test_url_crawl.py::test_all_pages_failing_fails_the_snapshot
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "hostile-origin: a page is retried at most KNOWLEDGE_CRAWL_PAGE_ATTEMPTS times
       with growing backoff — bounded retry, so a slow origin cannot consume the crawl's whole
       wall clock"
@@ -409,6 +435,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'hostile-origin: a raw exception string or a resolved IP address is never written
       into progress.page_failures or last_sync_error — a hostile origin cannot use a failure
       report to read back the network information §14.2 exists to withhold; translated closed-vocabulary
@@ -418,6 +445,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'hostile-origin: last_sync_error stores a TRANSLATED code from adapters/knowledge/errors.py,
       never str(exc) — the same leak, closed on the source row as well as on the job row'
     proof: 
@@ -425,6 +453,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'hostile-origin: a vanished page never has its rows deleted — a page removed from
       the site is simply absent from the new snapshot and stops being retrievable, because
       removal is membership absence, atomic with the activation CAS'
@@ -433,6 +462,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "stale-reader: retrieval returns ONLY chunks that are members of the source's ACTIVE
       snapshot — the membership EXISTS is evaluated against active_version_id, so a reader
       can never see a half-built snapshot's chunks"
@@ -441,6 +471,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'stale-reader: a retrieval issued while a new snapshot is being built and then
       activated sees ONE consistent snapshot — a page dropped from the new snapshot stops
       being retrievable at the activation CAS and by NO row mutation, so the reader observes
@@ -450,6 +481,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "stale-reader: a page version outside the active snapshot never leaks into a retrieval
       preview's provenance, so the citation a reader sees always names a page that is currently
       part of the corpus"
@@ -458,6 +490,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "scheduler: the due set excludes file sources by the source_type = 'url' predicate
       — files are NEVER re-synced, and the predicate is the mechanism, not a caller-side convention"
     proof: 
@@ -465,6 +498,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'scheduler: the due set excludes schedule-disabled and disabled sources — a tenant
       that turned a source off is not crawled anyway'
     proof: 
@@ -472,6 +506,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'scheduler: failures back off 1h -> 4h -> 24h, computed in the single record_sync_outcome
       write path, so a persistently failing source is retried more and more slowly rather
       than hammering the origin'
@@ -480,6 +515,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'scheduler: a success resets consecutive_sync_failures to 0 and clears last_sync_error,
       so a recovered source returns to its normal cadence'
     proof: 
@@ -487,6 +523,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'compose-env: the embedding adapter posts to the CONFIGURED base URL and model,
       both read off Settings — no host and no model id is a literal in src/'
     proof: 
@@ -494,6 +531,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'compose-env: the adapter batches at the configured size, so a large corpus cannot
       become one unbounded request'
     proof: 
@@ -501,6 +539,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'compose-env: a short or wrong-width vector from the provider is REFUSED rather
       than stored — a malformed embedding must not silently corrupt the index'
     proof: 
@@ -508,6 +547,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'compose-env: KNOWLEDGE_EMBEDDING_API_KEY never appears in a log line or an error
       message'
     proof: 
@@ -515,6 +555,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'compose-env: openai_compatible with base URL, model or API key unset is REFUSED
       at Settings construction (fail-closed) — a half-configured provider must not start and
       then fail on the first embed'
@@ -523,6 +564,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'compose-env: deterministic embeddings outside development/test are REFUSED at
       Settings construction — the DEC-04 production rule, enforced rather than documented'
     proof: 
@@ -530,6 +572,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: "compose-env: no model id and no base URL literal appears anywhere under src/ —
       the env-backed-config rule proven statically, and the basis of §14.12's claim that the
       destination is operator-configured only"
@@ -538,6 +581,7 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: momentary connect refusal is absorbed, bounded — a postmaster that 
       momentarily refuses a new connection is retried on connection establishment only, 
       within a bounded budget, and a permanently refusing endpoint still fails
@@ -546,6 +590,7 @@ surfaces:
     kind: infra
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'stale-reader: a UI-set tombstoned_at never causes a change in what retrieval returns
       — membership of the active snapshot is the sole authority and no retrieval query reads
       tombstoned_at, so the two representations of one fact cannot disagree'
@@ -554,6 +599,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'stale-reader: a half-built snapshot is never visible to retrieval — only active_version_id
       makes a snapshot visible, and it is set once, by CAS, at the end of the crawl'
     proof: 
@@ -561,6 +607,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'admin sync fan-out || the scheduled due-set sweep: both try to enqueue a source_sync
       for the same source, the partial unique index admits exactly one, and the loser is reported
       in already_queued rather than raising'
@@ -569,6 +616,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: two page fetches within one crawl upserting the same canonical_url collapse 
       to one page row — identity is idempotent on (source_id, canonical_url), so the 
       frontier dedupe is belt-and-braces rather than the only defence
@@ -577,6 +625,7 @@ surfaces:
     kind: interleaving
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: 'transport-failure injection: a page fetch that fails at the transport layer is
       retried with growing backoff and, if it keeps failing, degrades to a reported page failure
       with the previous version carried forward — the snapshot survives the injected failure'
@@ -585,6 +634,7 @@ surfaces:
     kind: api
     disposition: blocking
     required_by: production
+    verified_sha: 86684c7b50ce47c5b49503879089fa471d3dcd11
   - claim: role-variant journey over the URL corpus surface (an admin triggers a sync, a
       viewer cannot, a non-member sees the tenancy 404)
     proof:
@@ -607,4 +657,4 @@ surfaces:
       Recorded deferred, never counted as proof
 production_impacting: true
 created_at: '2026-08-30T06:12:42.475796+00:00'
-updated_at: '2026-08-30T06:30:31.864918+00:00'
+updated_at: '2026-08-30T08:08:49.783037+00:00'
