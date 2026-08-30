@@ -159,10 +159,12 @@ subtasks:
   commits:
   - 9a2c2bc
   - c1f0695
+  - 9c0488b
+  - c520eee
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T07:16:54+00:00'
+  updated_at: '2026-08-30T07:33:25+00:00'
 - id: '0015.4'
   title: 'Sync semantics: POST /knowledge/sync (admin, enqueue-only, 202 with already_queued,
     409 supersession), agent_sync fan-out, sync_due predicate (url sources only, files never
