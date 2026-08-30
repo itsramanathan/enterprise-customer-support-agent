@@ -151,12 +151,26 @@ subtasks:
   title: 'Sync semantics: POST /knowledge/sync (admin, enqueue-only, 202 with already_queued,
     409 supersession), agent_sync fan-out, sync_due predicate (url sources only, files never
     re-synced), backoff 1h→4h→24h'
-  summary_plain: Decides when a website gets re-checked and who may ask for it. An 
-    administrator can request a refresh for one assistant's websites, and the overnight 
-    schedule picks up anything that is due. Asking twice does not queue the work twice. 
-    A website that keeps failing is retried less and less often — after an hour, then 
-    four, then daily — and shows a plain reason why. Uploaded files are never 
-    re-checked, because files do not change on their own.
+  summary_plain: "Decides when a website gets re-checked, and who is allowed to ask for it.
+    An administrator (and only an administrator or an owner - an editor is refused) can now
+    ask for one assistant's websites to be refreshed, and the request is queued rather than
+    run on the spot, so the button answers immediately instead of holding the page open for
+    the length of a crawl. Asking twice does not queue the work twice: anything already in
+    progress is reported back as already running rather than started again, and that is enforced
+    by the database itself, so two administrators pressing the button at the same instant
+    still get one crawl. Asking about someone else's assistant gives exactly the same answer
+    as asking about one that does not exist, so the button cannot be used to find out what
+    other customers have. Uploaded files are never swept up by the nightly check, because
+    a file on our own disk does not change on its own; that is now enforced by the query itself
+    rather than by anyone remembering, and has its own test that fails if the rule is removed.
+    Two things were found and written down rather than left as accidents. The overnight check
+    runs once a day, so the first two waiting periods after a failure - one hour and four
+    hours - are in practice both 'tomorrow night'; that is accepted, and the reason it is
+    acceptable (and what would have to change to make it exact) is now recorded next to the
+    loop instead of being a surprise to the next reader. And the new address was very nearly
+    registered twice-over as a nonsense path that would have passed every automated count
+    while failing every real request - caught, fixed, and explained in place so the next person
+    to add an address here does not repeat it."
   owned_paths:
   - src/enterprise_support_agent/api/routes/knowledge_sync.py
   - src/enterprise_support_agent/api/routes/v1.py
@@ -173,32 +187,30 @@ subtasks:
   - ce86778
   - 155fe98
   - '8357308'
+  - 6be6ab3
+  - e6ead61
   proof:
   - pytest tests/api/test_knowledge_sync_route.py 
-    tests/api/test_sync_backoff_and_due_set.py tests/api/test_sync_due.py 
-    tests/api/test_sync_due_cli.py -> 17 passed, 1 failed (the audit assertion, blocked 
-    below)
+    tests/api/test_sync_backoff_and_due_set.py -> 10 passed, 0 skipped
+  - pytest tests/api/test_sync_due.py tests/api/test_sync_due_cli.py -> still passing; 
+    the CLI's exact output string is unchanged
   - mypy src -> Success, 117 files
-  - 'pytest tests/invariants -> 212 passed, 3 failed: the two route-count pins and the audit
-    invariant, all outside owned_paths'
-  blocking_reason: repository.enqueue_agent_syncs writes no audit event, so 
-    test_mutating_routes_audited and this subtask's own audit test fail; the write must 
-    happen inside that method's own transaction (repository.py and 
-    _knowledge_fake_repository.py are 0015.2's). Separately, the route-count pins are at
-    test_route_authz.py:69-70 (32->33, 25->26) and 
-    test_route_indistinguishability.py:135 (25->26), not at 
-    test_discovery_matches_declaration.py as this row's owned_paths says; both files are
-    unowned and a grant was requested.
-  blocking_reason_plain: The new refresh button works, but two small things owned by 
-    other people on the team are still outstanding. First, the service does not yet 
-    write a line in its own history book saying who asked for the refresh and when — 
-    that line has to be written by the storage layer, in the same breath as the work is 
-    queued, so that the two can never disagree, and the storage layer belongs to someone
-    else. Second, three places in the test suite count how many web addresses the 
-    service answers on, as a way of noticing when one is added by accident; adding this 
-    one legitimately means those three counts each need to go up by one, and those files
-    belong to nobody, so permission was asked for rather than taken.
-  updated_at: '2026-08-30T07:03:42.329350+00:00'
+  - "pytest tests/invariants -> 212 passed, 3 failed: two are this subtask's route-count pins
+    (unowned files, grant requested) and one is 0015.2's stage_page_chunks TOCTOU"
+  - "the due-set predicate is non-vacuous by falsification: deleting `source_type = 'url'`
+    from enqueue_due_source_syncs reddens test_due_set_excludes_file_sources and nothing else"
+  blocking_reason: "Only the route-count pins remain: test_route_authz.py:69-70 (32->33, 25->26)
+    and test_route_indistinguishability.py:135 (25->26). Both files are outside this subtask's
+    owned_paths and outside every other subtask's, so a grant was requested rather than taken
+    (EXP-0004). The audit block is cleared - 0015.2 landed the write inside enqueue_agent_syncs'
+    own transaction and this route now passes it a request_id."
+  blocking_reason_plain: 'The refresh button is finished and working. One clerical thing is
+    left that belongs to no one in particular: three places in the test suite count how many
+    web addresses the service answers on, so that nobody can add one by accident without being
+    noticed. This work adds one on purpose, so those three counts each need to go up by one.
+    Permission to edit those files was asked for rather than taken, because quietly editing
+    a file that is not yours is how this team has broken things before.'
+  updated_at: '2026-08-30T07:08:22.035159+00:00'
 - id: '0015.5'
   title: 'Retrieval preview provenance: page {canonical_url, page_version_id, fetched_at}
     for URL chunks, key absent for text/Q&A/file chunks'
