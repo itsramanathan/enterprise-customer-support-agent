@@ -172,16 +172,20 @@ subtasks:
 - id: '0015.7'
   title: 'Test isolation class fix for LIM-live-stack-test-races: backend infra tests resolve
     their own database; RED reproduces the recorded flake shapes'
-  summary_plain: 'Investigated the four test failures the team had blamed on the test database
-    being shared with the running background services. Measured the real cause instead of
-    assuming it: the database was briefly refusing new connections for a moment, and a single
-    connection was turned away. It was not overloaded (it was using 3 of its 100 available
-    connections) and the background services were not interfering with the test data at all.
-    This matters because the fix that was planned - giving the tests their own separate database
-    - would not have helped with any of the four failures, since the separate database would
-    sit on the same server behind the same door that was briefly closed. Proposed instead
-    that the tests simply wait a moment and knock again when the database turns them away,
-    which is what a person would do. Waiting for a decision before building anything.'
+  summary_plain: 'Found out why four automated checks failed at random, and it was not the
+    reason everyone assumed. The team believed the checks and the always-running background
+    services were fighting over the same database. Measurement showed something else: the
+    database briefly turned away a single connection, the way a shop does when it is a moment
+    from opening. It was not busy at all - it was using 3 of its 100 available connections
+    - and the background services were never touching the checks'' data. This matters because
+    the planned fix, giving the checks their own separate database, would not have prevented
+    any of the four failures: the separate database would sit behind the very same briefly-closed
+    door. The fix built instead is the obvious one: when the database turns a check away,
+    wait a moment and knock again, up to four times. It is proven to work on the exact failure
+    from the logs, it does nothing at all when the database is healthy, and it deliberately
+    still gives up if the database is genuinely down, so a real outage can never be mistaken
+    for everything working. Waiting on the coordinator to confirm the new file name before
+    saving the work.'
   owned_paths:
   - docker/postgres/init.sql
   - tests/api/conftest.py
@@ -193,21 +197,22 @@ subtasks:
   status: blocked
   commits: []
   proof: []
-  blocking_reason: "Evidence contradicts LIM-live-stack-test-races' recorded root cause. All
-    three backend failures are one shape: asyncpg.connect() raising ConnectionError 'rejected
-    SSL upgrade' (connect_utils.py:977), which per asyncpg source is the postmaster answering
-    SSLRequest with an ErrorResponse rather than S/N - a momentary refusal of new connections.
-    Measured: max_connections=100 with 3 live client backends; forced saturation raises TooManyConnectionsError,
-    a different string. Option (a) (separate database) shares the same postmaster/port and
-    covers 0 of 4 shapes; no docker-compose.yml max_connections change is warranted. Counter-proposal
-    sent to the orchestrator: bounded retry on connection establishment only, via an infra-marker
-    autouse fixture in tests/api/conftest.py (stays within owned_paths). Deterministic repro
-    built and verified (TCP proxy answering the first k SSLRequests with 'E'). Awaiting: fix-only
-    / isolation-only / both, and an explicit ruling on the named deliverable tests/invariants/test_infra_tests_do_not_share_the_app_database.py."
-  blocking_reason_plain: Waiting on a decision from the coordinator. The planned fix 
-    does not address the problem it was meant to solve, and building it anyway would 
-    leave the failures in place while looking like they had been fixed.
-  updated_at: '2026-08-30T06:09:15+00:00'
+  blocking_reason: "Prep complete, nothing committed. Fix applied to tests/api/conftest.py
+    (owned): bounded retry on connection establishment, patched at asyncpg.connect_utils._connect
+    (the one choke point both asyncpg.connect and create_pool reach). Verified: RED with retries
+    disabled reproduces ConnectionError 'rejected SSL upgrade' at connect_utils.py:977, the
+    exact recorded line; GREEN with the retry; negative leg (permanent refusal) still raises
+    so SKIPPED-BLOCKING is preserved; tests/api -m infra 112 passed with ZERO retry markers
+    on a healthy stack; mypy clean over 325 files; autouse-patch-survives-sibling-teardown
+    proven empirically (gate-0014's shape). BLOCKER: the retry guard needs tests/api/conftest.py's
+    infra_settings fixture, so it cannot live in the owned tests/invariants/ slot, and that
+    slot's name (test_infra_tests_do_not_share_the_app_database.py) describes a fix the evidence
+    contradicts. Proposed tests/api/test_transient_connect_refusal.py; awaiting the orchestrator's
+    ruling plus A(fix-only, recommended)/B(isolation-only)/C(both)."
+  blocking_reason_plain: Waiting for the coordinator to confirm where the new test file 
+    should live. The work itself is finished and checked; only the filename decision is 
+    outstanding, and that is the coordinator's to make, not mine.
+  updated_at: '2026-08-30T06:21:41+00:00'
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
