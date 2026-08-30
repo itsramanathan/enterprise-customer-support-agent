@@ -499,21 +499,21 @@ def test_every_bulk_action_writes_one_audit_event_per_affected_source() -> None:
     disabled this source" unanswerable per source; an event for a source that
     was skipped records an action that never happened.
 
-    `train` is asserted as PARITY WITH THE SINGLE-SOURCE TRAIN ROUTE rather
-    than as an absolute count, and that is deliberate. Enqueueing is not
-    itself one of §6's declared audit actions — `create_ingestion_job` writes
-    no event, which is exactly why `POST .../sources/{sid}/train` sits in
-    `tests/invariants/test_mutating_routes_audited.py`'s
-    `_KNOWN_UNAUDITED_BY_DESIGN` with the note that it audits two hops deep,
-    at activation. Bulk train reuses that machinery unchanged (§16.5), so it
-    must audit *neither more nor less* than the single route does for the
-    same source. Asserting a fixed number here would either hard-code today's
-    "zero at enqueue" (and silently pass a bulk train that stopped auditing
-    if the enqueue path later gained an event) or demand an event the shared
-    machinery does not write. Parity is the property that holds under both,
-    and it is what "reuses the existing train machinery" actually means."""
-    app, repo = _app_and_repo()
+    `train` gets the same treatment, through `knowledge_source.train_requested`
+    (orchestrator ruling, 2026-08-30). That event is written by
+    `repository.enqueue_bulk_train` — a method added for THIS route, in the
+    same transaction as the enqueue — and NOT by `create_ingestion_job`,
+    which stays exactly as it is so the single-source train route's
+    activation-time audit behaviour is untouched. `enqueue_agent_syncs` and
+    its `knowledge_source.sync_requested` are the precedent for an
+    enqueue-time audit written inside the repository transaction.
 
+    The falsifier that shapes the assertions: an event written for a source
+    whose result was `skipped` or `not_found` records an action that never
+    happened. So every action is exercised with a skipped id AND an absent id
+    in the same call, and the event count is asserted exactly, never as a
+    lower bound.
+    """
     # --- disable: three affected, one skipped, one absent ---------------
     x, y, z = (_seed(repo, title=t) for t in ("X", "Y", "Z"))
     already_off = _seed(repo, title="Already off", disabled=True)
@@ -561,38 +561,56 @@ def test_every_bulk_action_writes_one_audit_event_per_affected_source() -> None:
         f"no event may be written for the not_found row: {repo.audit_events}"
     )
 
-    # --- train: parity with the single-source route, enqueue for enqueue -
-    # Both sides run under WORKER-mode settings, which is the only
-    # arrangement in which the two are comparable: bulk is enqueue-only
-    # unconditionally, while the single route additionally hosts the
-    # pipeline in-request under the `inline` default (and would therefore
-    # carry the activation-time `knowledge.train` events the worker writes
-    # later in worker mode). Worker mode isolates the ENQUEUE half of both,
-    # which is the half bulk reuses.
-    worker_settings = Settings(session_secret="a" * 32, knowledge_job_execution="worker")
-    bulk_app, bulk_repo = _app_and_repo(worker_settings)
-    single_app, single_repo = _app_and_repo(worker_settings)
-    bulk_source = _seed(bulk_repo, title="Trainable")
-    single_source = _seed(single_repo, title="Trainable")
-    busy = _seed(bulk_repo, title="Busy")
-    _open_job(bulk_repo, busy, status="running")
+    # --- train: one knowledge_source.train_requested per QUEUED source --
+    # Three affected, one busy (skipped), one absent (not_found), in a
+    # single call — so "no event for a skipped or not_found row" is proved
+    # in the same breath as "one event for each source that really was
+    # enqueued", rather than in a separate call where a batch-level event
+    # would still look right.
+    repo.audit_events.clear()
+    p, q, r = (_seed(repo, title=t) for t in ("P", "Q", "R"))
+    busy = _seed(repo, title="Busy")
+    _open_job(repo, busy, status="running")
 
-    bulk_response = _client_for(bulk_app, USER_IDS["editor"]).post(
-        _BULK, json={"ids": [str(bulk_source), str(busy), str(absent)], "action": "train"}
+    response = _client_for(app, USER_IDS["editor"]).post(
+        _BULK,
+        json={
+            "ids": [str(p), str(busy), str(q), str(absent), str(r)],
+            "action": "train",
+            "reason": "quarterly refresh",
+        },
     )
-    assert bulk_response.status_code == 200, bulk_response.text
-    assert _statuses(bulk_response.json())[busy] == "skipped"
+    assert response.status_code == 200, response.text
+    statuses = _statuses(response.json())
+    assert [statuses[i] for i in (p, q, r)] == ["queued", "queued", "queued"], statuses
+    assert statuses[busy] == "skipped", statuses
+    assert statuses[absent] == "not_found", statuses
+
+    train_events = [e for e in repo.audit_events if e["action"] == "knowledge_source.train_requested"]
+    assert [e["resource_id"] for e in train_events] == [p, q, r], (
+        "exactly one knowledge_source.train_requested per QUEUED source, in order, and none for "
+        f"the busy or absent ids: {repo.audit_events}"
+    )
+    assert all(e["actor_user_id"] == USER_IDS["editor"] for e in train_events)
+    assert len(repo.audit_events) == 3, (
+        f"no event may be written for a skipped or not_found row: {repo.audit_events}"
+    )
+
+    # The single-source train route is UNCHANGED by this: it still writes
+    # nothing at enqueue and audits at activation (its entry in
+    # test_mutating_routes_audited's _KNOWN_UNAUDITED_BY_DESIGN says so).
+    # Asserted here because the tempting way to give bulk its event —
+    # adding one to create_ingestion_job — would silently change that
+    # route too, and no test of THIS file would notice.
+    single_app, single_repo = _app_and_repo(
+        Settings(session_secret="a" * 32, knowledge_job_execution="worker")
+    )
+    single_source = _seed(single_repo, title="Trainable")
     single_response = _client_for(single_app, USER_IDS["editor"]).post(
         f"{_BASE}/sources/{single_source}/train", json={}
     )
     assert single_response.status_code == 202, single_response.text
-
-    assert [e["action"] for e in bulk_repo.audit_events] == [
-        e["action"] for e in single_repo.audit_events
-    ], (
-        "bulk train must audit exactly as the single-source train route does when it enqueues the "
-        f"same source — bulk wrote {bulk_repo.audit_events}, single wrote {single_repo.audit_events}"
+    assert single_repo.audit_events == [], (
+        "the single-source train route must keep auditing at activation, not at enqueue: "
+        f"{single_repo.audit_events}"
     )
-    # Whatever that count is, every event names the ONE affected source:
-    # never the batch, and never the skipped or absent id.
-    assert all(e["resource_id"] == bulk_source for e in bulk_repo.audit_events), bulk_repo.audit_events
