@@ -165,14 +165,17 @@ subtasks:
   - tests/api/test_sync_backoff_and_due_set.py
   - tests/invariants/test_discovery_matches_declaration.py
   brief: .harness/briefs/TASK-0015.4.md
-  agent: unassigned
+  agent: opus st-0015-4
   model: opus
-  status: proposed
-  commits: []
-  proof: []
+  status: running
+  commits:
+  - ce86778
+  proof:
+  - 'pytest tests/api/test_knowledge_sync_route.py tests/api/test_sync_backoff_and_due_set.py
+    -> 5 failed, 5 passed (RED: the route does not exist)'
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T00:00:00+00:00'
+  updated_at: '2026-08-30T07:00:49.395104+00:00'
 - id: '0015.5'
   title: 'Retrieval preview provenance: page {canonical_url, page_version_id, fetched_at}
     for URL chunks, key absent for text/Q&A/file chunks'
