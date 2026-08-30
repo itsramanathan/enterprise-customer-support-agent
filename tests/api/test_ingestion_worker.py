@@ -360,19 +360,39 @@ def test_a_job_crashed_mid_stage_is_recovered_to_the_identical_chunk_set(
     asyncio.run(_run())
 
 
-def test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_system_actor(
+def test_run_once_fails_an_agent_sync_row_with_unsupported_job_kind_as_the_system_actor(
     infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
 ) -> None:
     """TASK-0010 group (b3) risk claim: "scheduler: every job it enqueues
-    carries requested_by = the seeded system user ...; a source_sync row
-    the worker claims before TASK-0015 is failed with
-    unsupported_job_kind and audited as that system actor — never left to
-    burn max_attempts into lease_expired." `enqueue_due_source_syncs`
-    inserts the row with a real `requested_by` (§11.1's system actor);
+    carries requested_by = the seeded system user ...; a [scheduler-
+    enqueued] row the worker claims for a kind this deployment does not
+    execute is failed with unsupported_job_kind and audited as that
+    system actor — never left to burn max_attempts into lease_expired."
     `run_claimed_job`'s kind guard (`adapters/knowledge/
-    ingestion_pipeline.py`) then fails it immediately via
+    ingestion_pipeline.py`) fails such a row immediately via
     `mark_job_failed`, never falling through to the attempts-exhaustion/
-    `lease_expired` path `_finalize_claim` would otherwise take."""
+    `lease_expired` path `_finalize_claim` would otherwise take.
+
+    CHANGED BY TASK-0015.3 (deliberate behaviour change, not a hollowing
+    out — made explicitly in this task's RED commit). This test used to
+    drive the guard with a `source_sync` row. `source_sync` is now a
+    SUPPORTED, claimable kind (contracts §15.6: "TASK-0015 flips that:
+    `source_sync` becomes a supported, claimable job kind and is what
+    actually runs a crawl"), so it can no longer stand in for "a kind
+    this deployment does not execute".
+
+    `agent_sync` is the replacement, and it is a STRONGER subject than
+    `source_sync` ever was. §15.6 decides that `agent_sync` "is the name
+    of a request, not of a job": the sync route fans out directly to one
+    `source_sync` row per eligible URL source and **no `agent_sync` row is
+    ever persisted**, so `agent_sync` is deliberately absent from
+    `SUPPORTED_JOB_KINDS`. The schema's `ingestion_jobs_kind_check`
+    (migration 0010) nonetheless still admits the value, so a row CAN be
+    written — by an older deployment, by hand, or by a future caller that
+    misreads §15.6. This test inserts exactly such a row and pins that a
+    worker claiming one fails it closed, audited, on the first attempt,
+    activating nothing. Every assertion below is the original one,
+    unweakened; only the kind under test changed."""
     workspace_id = infra_workspace["workspace_id"]
     user_id = infra_workspace["user_id"]
 
@@ -391,30 +411,25 @@ def test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_syste
                 actor_user_id=user_id, reason=None, request_id="r-create",
             )
 
-            due_conn = await asyncpg.connect(infra_settings.database_url)
-            try:
-                await due_conn.execute(
-                    # TASK-0015 (§15.7): the due set is now url-only —
-                    # "Files are never re-synced" — so a source this test
-                    # wants enqueued has to actually be a url source.
-                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', "
-                    "crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), "
-                    "next_sync_at = now() - interval '1 hour' WHERE id = $1",
-                    source.id,
-                )
-            finally:
-                await due_conn.close()
-
-            inserted = await repo.enqueue_due_source_syncs(
-                now=datetime.now(timezone.utc), max_attempts=3, queue=queue, requested_by=SYSTEM_USER_ID
-            )
-            assert inserted == 1
-
             sync_job_row = await asyncpg.connect(infra_settings.database_url)
             try:
+                # §15.6: no supported code path in this codebase writes an
+                # `agent_sync` row — the sync route fans out to
+                # `source_sync` rows instead — so this test writes one
+                # directly, which is exactly the point: the kind guard
+                # must hold for a row nothing legitimate produces. The
+                # schema's `ingestion_jobs_kind_check` (migration 0010)
+                # still admits the value, so such a row remains writable
+                # by an older deployment or by hand. `requested_by` is the
+                # seeded system actor, as a scheduler-enqueued row carries.
                 row = await sync_job_row.fetchrow(
-                    "SELECT id, requested_by FROM ingestion_jobs WHERE source_id = $1 AND kind = 'source_sync'",
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, attempt, max_attempts, queue, requested_by) "
+                    "VALUES (gen_random_uuid(), $1, NULL, 'queued', 'agent_sync', 1, 3, $2, $3) "
+                    "RETURNING id, requested_by",
                     source.id,
+                    queue,
+                    SYSTEM_USER_ID,
                 )
             finally:
                 await sync_job_row.close()
