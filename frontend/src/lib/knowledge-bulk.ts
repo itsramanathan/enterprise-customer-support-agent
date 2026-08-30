@@ -1,4 +1,4 @@
-import { BulkResultRow } from "./types";
+import { BulkResultRow, KnowledgeSource } from "./types";
 
 /**
  * Pure logic for the `POST .../sources:bulk` result (docs/specs/phase2-contracts.md §16.5,
@@ -111,4 +111,47 @@ export function isTypedBulkDisableCountConfirmed(input: string, expectedCount: n
     return false;
   }
   return Number(trimmed) === expectedCount;
+}
+
+/**
+ * True only for a source that has GENUINELY been re-enabled after having served before — the
+ * "must be trained AGAIN" case (§16.4, EXP-0010's serving-pointer class). Drives the durable,
+ * row-associated notice `SourcesBoard.tsx` renders next to a source with no active version.
+ *
+ * Bug fix (found by .7's headed run, task/0016-5fix): the first version of this predicate
+ * (`disabled_at === null && needsTraining(source)`, private to `SourcesBoard.tsx`) also fired on
+ * a brand-new source that has never been disabled — a freshly created source's first version is
+ * staged/inactive by design (`needsTraining` is true from creation, before any training has ever
+ * run), so every new url source showed a "re-enabled, must train again" notice it had no
+ * business showing.
+ *
+ * The wire carries no dedicated "was just re-enabled" flag, so `disabled_at`, `active_version`
+ * and `latest_version` alone cannot tell a brand-new staged source apart from a re-enabled one —
+ * both have `active_version: null` and a non-null `latest_version`. `latest_job` closes the gap.
+ * `active_version_id` has exactly two writers (INV-KNOW-0002, TASK-0016 endgame carryforward
+ * item 1a): `activate_version`, guarded by `disabled_at IS NULL`, which only ever SETS it to a
+ * non-null id; and `enable_source`, guarded by `disabled_at IS NOT NULL`, the only writer that
+ * ever CLEARS it back to null. A currently-non-disabled source can therefore reach
+ * `active_version: null` in exactly two ways: it has never been activated at all (no version has
+ * ever succeeded training), or it WAS activated, then disabled, then re-enabled (its `latest_job`
+ * still reports the "succeeded" run from before it was disabled — enabling never touches
+ * `latest_job`). Requiring `latest_job?.status === "succeeded"` alongside "no active version, not
+ * disabled" selects only the second case.
+ *
+ * Known residual imprecision, accepted rather than hidden: if a source's LAST job before being
+ * disabled was a FAILED retrain (rather than its original successful one), `latest_job.status`
+ * reads "failed" even though the source did serve earlier under an older version — this
+ * predicate then misses that case (a false negative: no notice shown) rather than mislabelling
+ * it. That is a strictly smaller defect than the one being fixed here (a false positive on every
+ * untouched new source), and the core EXP-0010 guarantee — never badge a source with no active
+ * version as "active" — does not depend on this predicate; it is enforced by the
+ * backend-derived `source.status` alone. This notice is a supplementary courtesy on top of that
+ * guarantee, not a substitute for it.
+ */
+export function needsRetrainAfterReenable(source: KnowledgeSource): boolean {
+  return (
+    source.disabled_at === null &&
+    source.active_version === null &&
+    source.latest_job?.status === "succeeded"
+  );
 }

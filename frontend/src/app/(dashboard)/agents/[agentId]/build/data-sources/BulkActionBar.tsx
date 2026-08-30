@@ -80,52 +80,65 @@ export function BulkActionBar({ agentId, selectedIds, onActionComplete, onClearS
     runAction("disable");
   }
 
-  if (count === 0) {
-    return null;
-  }
-
   const summary = lastResults ? summarizeBulkResults(lastResults) : null;
   const noteworthyRows = summary?.rows.filter((row) => row.status === "skipped" || row.status === "not_found") ?? [];
 
+  // Bug fix (found by .7's headed run): `onActionComplete` (below, via SourcesBoard) clears the
+  // parent's selection in the SAME update as this component's own `setLastResults` — both are
+  // React state updates queued from the same async callback, so they land in the same
+  // re-render. An early `if (count === 0) return null` BEFORE the summary was computed made the
+  // "N disabled"/"N enabled" summary structurally unreachable: the instant a bulk action
+  // completed, `count` became 0 and the whole bar (summary included) vanished before anyone
+  // could read it. The bar now stays mounted whenever there is something to show — a live
+  // selection, a summary from the last action, or an error — and only the count/actions portion
+  // (which needs an actual selection to mean anything) is gated on `count > 0`.
+  if (count === 0 && !summary && !error) {
+    return null;
+  }
+
   return (
     <div className="bulk-action-bar" data-testid="bulk-action-bar">
-      <p className="bulk-action-bar__count" data-testid="bulk-selected-count">
-        {count} selected
-      </p>
-      <div className="bulk-action-bar__actions">
-        <button
-          type="button"
-          onClick={() => runAction("train")}
-          disabled={isPending}
-          data-testid="bulk-train-button"
-        >
-          Train
-        </button>
-        <button
-          type="button"
-          onClick={openDisableConfirm}
-          disabled={isPending}
-          data-testid="bulk-disable-button"
-        >
-          Disable
-        </button>
-        <button
-          type="button"
-          onClick={() => runAction("enable")}
-          disabled={isPending}
-          data-testid="bulk-enable-button"
-        >
-          Enable
-        </button>
-        <button
-          type="button"
-          onClick={onClearSelection}
-          disabled={isPending}
-          data-testid="bulk-clear-selection"
-        >
-          Clear selection
-        </button>
-      </div>
+      {count > 0 ? (
+        <>
+          <p className="bulk-action-bar__count" data-testid="bulk-selected-count">
+            {count} selected
+          </p>
+          <div className="bulk-action-bar__actions">
+            <button
+              type="button"
+              onClick={() => runAction("train")}
+              disabled={isPending}
+              data-testid="bulk-train-button"
+            >
+              Train
+            </button>
+            <button
+              type="button"
+              onClick={openDisableConfirm}
+              disabled={isPending}
+              data-testid="bulk-disable-button"
+            >
+              Disable
+            </button>
+            <button
+              type="button"
+              onClick={() => runAction("enable")}
+              disabled={isPending}
+              data-testid="bulk-enable-button"
+            >
+              Enable
+            </button>
+            <button
+              type="button"
+              onClick={onClearSelection}
+              disabled={isPending}
+              data-testid="bulk-clear-selection"
+            >
+              Clear selection
+            </button>
+          </div>
+        </>
+      ) : null}
 
       {error ? (
         <p className="bulk-action-bar__error" role="alert" data-testid="bulk-action-error">

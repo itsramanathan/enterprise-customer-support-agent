@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { EmptyState } from "@/components/states/EmptyState";
 import { buildCreateQaSourcePayload, buildCreateTextSourcePayload } from "@/lib/knowledge-form";
 import { filterSources, ScanStatusFilterValue } from "@/lib/knowledge-file-filters";
-import { needsTraining } from "@/lib/knowledge-source-display";
+import { needsRetrainAfterReenable } from "@/lib/knowledge-bulk";
 import {
   hasActiveSourceListFilters,
   sourceListFiltersToSearchParams,
@@ -41,21 +41,6 @@ interface SourcesBoardProps {
   // SourceCard -> FileSourceRow; this board never calls it itself. Default (undefined) renders
   // nothing.
   fileActionsSlot?: (ctx: FileActionsSlotContext) => ReactNode;
-}
-
-/**
- * True for a source that has SOME version history but no active one, and is not disabled — the
- * "must be trained again" case (§16.4, EXP-0010's serving-pointer class). The wire carries no
- * dedicated "was just re-enabled" flag, so this is deliberately the SAME predicate SourceCard
- * itself already renders staged-state text for (`needsTraining`, imported rather than
- * re-derived — SourceCard.tsx is reuse-only for this subtask, so its own "version staged, train
- * to activate" line and this board's durable notice below both read off the identical
- * source-of-truth fields and can never disagree). A source with NO version at all
- * (`needsTraining` false) is a brand-new, never-trained source — SourceCard's own "No active
- * version yet" text already covers that case honestly; it does not get the "again" wording here.
- */
-function needsRetrainAfterReenable(source: KnowledgeSource): boolean {
-  return source.disabled_at === null && needsTraining(source);
 }
 
 /**

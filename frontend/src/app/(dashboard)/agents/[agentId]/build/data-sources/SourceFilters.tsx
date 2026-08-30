@@ -23,7 +23,7 @@ interface SourceFiltersProps {
 }
 
 const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: "" | NonNullable<SourceListFilters["status"]>; label: string }> = [
-  { value: "", label: "All availability" },
+  { value: "", label: "All statuses" },
   { value: "active", label: "Active (serving)" },
   { value: "disabled", label: "Disabled" },
   { value: "never_trained", label: "Never trained / not serving" },
@@ -31,7 +31,7 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: "" | NonNullable<SourceListF
 
 /**
  * Search and filter bar above the sources list (docs/specs/phase2-contracts.md §16.3, TASK-0016
- * brief §2). `q` and the new "Availability" filter are server-side (page.tsx re-fetches through
+ * brief §2). `q` and the new "Status" filter are server-side (page.tsx re-fetches through
  * `apiClient.listSources`'s filters — the server does the filtering, never this component). The
  * "Type" select is the SAME control TASK-0013 shipped (`source-filter-type`, unchanged test id
  * and options — `e2e/tests/knowledge-file-journey-steps.ts` selects "file" on it and then
@@ -114,7 +114,7 @@ export function SourceFilters({ filters, onFiltersChange, scanStatus, onScanStat
       </label>
 
       <label className="source-filters__field">
-        Availability
+        Status
         <select
           value={statusValue}
           data-testid="source-filter-status"
