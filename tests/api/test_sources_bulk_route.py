@@ -514,6 +514,8 @@ def test_every_bulk_action_writes_one_audit_event_per_affected_source() -> None:
     in the same call, and the event count is asserted exactly, never as a
     lower bound.
     """
+    app, repo = _app_and_repo()
+
     # --- disable: three affected, one skipped, one absent ---------------
     x, y, z = (_seed(repo, title=t) for t in ("X", "Y", "Z"))
     already_off = _seed(repo, title="Already off", disabled=True)

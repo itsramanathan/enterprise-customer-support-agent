@@ -1816,6 +1816,62 @@ class WorkspaceAgentRepository(Protocol):
         matches nothing and this returns `False`."""
         ...
 
+    # ------------------------------------------------------------------
+    # TASK-0016.3 (§16.5, orchestrator ruling 2026-08-30). APPENDED, not
+    # interleaved: this method is added by the bulk subtask under a
+    # widened owned-paths carve-out while another subtask edits the rest
+    # of this file, so it sits at the very end of the Protocol and at the
+    # very end of the asyncpg class rather than beside its relatives.
+    # ------------------------------------------------------------------
+
+    async def enqueue_bulk_train(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        """One source's share of `POST .../knowledge/sources:bulk` with
+        `action: "train"` — the SAME enqueue `create_ingestion_job`
+        performs, plus ONE `knowledge_source.train_requested` audit event
+        in the SAME transaction.
+
+        **Why this is not a flag on `create_ingestion_job`.** §16.5 wants
+        one audit event per affected source for every bulk action, and
+        `create_ingestion_job` deliberately writes none — job creation is
+        internal ingestion state, not one of §6's declared audit actions,
+        and `POST .../sources/{sid}/train` accordingly audits two hops
+        deep at activation (`tests/invariants/
+        test_mutating_routes_audited.py`'s `_KNOWN_UNAUDITED_BY_DESIGN`
+        records exactly that). Adding an enqueue-time event there would
+        silently change the single-source route's audit behaviour to buy
+        bulk its own, so bulk gets its own method and that route is left
+        untouched. `enqueue_agent_syncs` +
+        `knowledge_source.sync_requested` is the standing precedent for
+        an enqueue-time audit written inside the repository transaction.
+
+        **The event is written for a QUEUED source only.** Every refusal
+        below raises before the audit write, so a source reported
+        `skipped` or `not_found` leaves no event behind — an audit row
+        for an action that never happened is worse than no row at all,
+        because nothing downstream can tell the two apart.
+
+        Refusals are `create_ingestion_job`'s own three, unchanged, so the
+        caller needs no new vocabulary: `SourceNotFoundError` (absent, or
+        in another agent — indistinguishable), `SourceDisabledError`, and
+        `IngestionJobConflictError` for a `running` job of any kind or an
+        open job of a kind other than `train`. §11.4's
+        supersede-then-insert is likewise inherited: an open QUEUED
+        `train` row is superseded rather than refused, so the source ends
+        with exactly one open train job — which is what the caller asked
+        for."""
+        ...
+
 
 _AGENT_SELECT_SQL = """
     SELECT a.id, a.workspace_id, a.name, a.status, a.created_at, a.updated_at,
@@ -5108,5 +5164,122 @@ class AsyncpgWorkspaceAgentRepository:
                 "UPDATE knowledge_blobs SET state = 'orphaned' WHERE id = $1 AND state = 'finalized'", blob_id
             )
             return result != "UPDATE 0"
+        finally:
+            await self.pool.release(connection)
+
+    # ------------------------------------------------------------------
+    # TASK-0016.3 (§16.5). Appended — see the Protocol declaration above
+    # for why this lives at the end of the class rather than beside
+    # `create_ingestion_job`, whose body it deliberately mirrors rather
+    # than modifies.
+    # ------------------------------------------------------------------
+
+    async def enqueue_bulk_train(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT active_version_id, disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    raise SourceNotFoundError(str(source_id))
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                existing_job = await connection.fetchrow(
+                    "SELECT id, status, kind FROM ingestion_jobs WHERE source_id = $1 "
+                    "AND status IN ('queued', 'running') FOR UPDATE",
+                    source_id,
+                )
+                # Identical to `create_ingestion_job`'s two refusals, and
+                # identical for the same reasons: the open-job index is
+                # kind-blind (migration 0010), so a `running` row of any
+                # kind and an open `rescan`/`source_sync` row both block,
+                # while a queued `train` row is superseded below (§13.5:
+                # "Neither kind ever supersedes the other").
+                if existing_job is not None and existing_job["status"] == "running":
+                    raise IngestionJobConflictError(str(source_id))
+                if existing_job is not None and existing_job["kind"] != "train":
+                    raise IngestionJobConflictError(str(source_id))
+
+                latest_version_id = await connection.fetchval(
+                    "SELECT id FROM knowledge_source_versions WHERE source_id = $1 "
+                    "ORDER BY version DESC LIMIT 1",
+                    source_id,
+                )
+                assert latest_version_id is not None, (
+                    "a source always has at least one version once created (§1)"
+                )
+
+                job_id = uuid.uuid4()
+                # §11.4: supersede-then-insert, not insert-then-supersede
+                # — the partial unique index allows only ONE open row per
+                # source at any instant, so the old `queued` row is marked
+                # terminal (status flip only) BEFORE the new row exists,
+                # and `superseded_by` is set in a third statement once
+                # there is a committed row for its FK to point at.
+                if existing_job is not None:
+                    await connection.execute(
+                        "UPDATE ingestion_jobs SET status = 'superseded', finished_at = now() "
+                        "WHERE id = $1 AND status = 'queued'",
+                        existing_job["id"],
+                    )
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, requested_by, request_id, "
+                    "attempt, max_attempts, inject_failure, queue) "
+                    "VALUES ($1, $2, $3, 'queued', 'train', $4, $5, 1, $6, false, $7)",
+                    job_id,
+                    source_id,
+                    latest_version_id,
+                    actor_user_id,
+                    request_id,
+                    max_attempts,
+                    queue,
+                )
+                if existing_job is not None:
+                    await connection.execute(
+                        "UPDATE ingestion_jobs SET superseded_by = $1 WHERE id = $2",
+                        job_id,
+                        existing_job["id"],
+                    )
+                # Inside the transaction, deliberately, and only now that
+                # the row is certain: the audit row and the enqueue
+                # succeed or fail as one unit. `resource_id` is the
+                # SOURCE, not the job — "who asked for this source to be
+                # retrained" is the question the trail has to answer, and
+                # `after` carries the job id for anyone following the
+                # other direction.
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.train_requested",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"job_id": str(job_id)},
+                )
+                row = await connection.fetchrow(
+                    f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id
+                )
+            assert row is not None
+            return _job_row(row)
         finally:
             await self.pool.release(connection)

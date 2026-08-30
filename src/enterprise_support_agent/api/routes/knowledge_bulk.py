@@ -46,14 +46,27 @@ either. Any difference — a distinct status, a `reason` present on one and
 absent on the other — would let a caller enumerate another tenant's source
 ids by diffing responses, however carefully the body were worded (I2).
 
-**Enqueue-only.** The `train` action inserts `queued` rows through the same
-`create_ingestion_job` the single-source train route calls, and returns. It
-constructs no runner and imports no stage code — deliberately NOT reusing
-that route's handler body, which under the `inline` execution mode hosts the
+**Enqueue-only.** The `train` action inserts `queued` rows through
+`repository.enqueue_bulk_train` and returns. It constructs no runner and
+imports no stage code — deliberately NOT reusing the single-source train
+route's handler body, which under the `inline` execution mode hosts the
 whole pipeline in-request. A hundred-source bulk train executed inline is a
 request that never returns. `tests/invariants/
 test_knowledge_api_never_executes_jobs.py` (INV-KNOW-0004) is the static
 enforcer.
+
+**Why `enqueue_bulk_train` and not `create_ingestion_job`** (orchestrator
+ruling, 2026-08-30). §16.5 wants one audit event per affected source for
+every bulk action, and `create_ingestion_job` deliberately writes none —
+which is precisely why `POST .../sources/{sid}/train` sits in
+`test_mutating_routes_audited.py`'s `_KNOWN_UNAUDITED_BY_DESIGN`, auditing
+two hops deep at activation. Adding an enqueue-time event *there* would
+silently change that route's behaviour to buy this one its event, so bulk
+got its own repository method instead and the single-source route is
+untouched. `enqueue_bulk_train` performs the identical enqueue — same
+`0008` partial-unique path, same §11.4 supersede-then-insert, same three
+refusals — plus one `knowledge_source.train_requested` row in the same
+transaction, written only once the enqueue is certain.
 
 **Idempotency is structural, not checked here.** `0008`'s partial unique
 index `ux_ingestion_jobs_one_open_per_source` is what makes bulk train, single
@@ -65,10 +78,9 @@ check-then-insert of its own.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from enterprise_support_agent.api.config import Settings, get_request_settings
@@ -114,20 +126,6 @@ _BULK_MAX_IDS = 100
 _SKIPPED_ALREADY_DISABLED = "This source is already disabled."
 _SKIPPED_DISABLED = "A disabled source cannot be trained."
 _SKIPPED_BUSY = "A training job is already queued or running for this source."
-
-
-def _clock(request: Request) -> datetime:
-    """This app's ONE clock, read defensively.
-
-    `create_app(..., now=None)` is the production default and stores `None`
-    on `app.state.now` (`api/main.py`) — "real wall clock", resolved by each
-    consumer. `api/tenancy.py` passes the `None` straight through to
-    `auth.verify_session`, which handles it. Nothing here can pass `None`
-    onward, so this resolves it: calling `app.state.now()` unconditionally
-    would be a `TypeError` in every real deployment and in no test, since
-    every test in `tests/api/` pins the clock."""
-    now = request.app.state.now
-    return datetime.now(timezone.utc) if now is None else now()
 
 
 class EnableSourceBody(BaseModel):
@@ -185,7 +183,6 @@ async def enable_source(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
     source_id: uuid.UUID,
-    request: Request,
     body: EnableSourceBody = EnableSourceBody(),
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
@@ -210,21 +207,14 @@ async def enable_source(
     **What this route does NOT do:** touch `active_version_id`. See the
     module docstring."""
     await _require_agent(repository, workspace_id, agent_id)
-    try:
-        row = await repository.enable_source(
-            workspace_id,
-            agent_id,
-            source_id,
-            actor_user_id=membership.user_id,
-            reason=body.reason,
-            request_id=get_request_id(),
-            # `app.state.now` is this app's ONE clock (api/main.py) — the
-            # same callable session verification reads, so the two can never
-            # drift apart. See `_clock` for why it is not called directly.
-            now=_clock(request),
-        )
-    except SourceNotFoundError as exc:
-        raise NotFoundError(f"Knowledge source {source_id} was not found.") from exc
+    row = await repository.enable_source(
+        workspace_id,
+        agent_id,
+        source_id,
+        actor_user_id=membership.user_id,
+        reason=body.reason,
+        request_id=get_request_id(),
+    )
     if row is None:
         raise NotFoundError(f"Knowledge source {source_id} was not found.")
     return {"source": _serialize_source(row)}
@@ -234,7 +224,6 @@ async def enable_source(
 async def bulk_sources(
     workspace_id: uuid.UUID,
     agent_id: uuid.UUID,
-    request: Request,
     body: BulkSourcesBody,
     membership: MembershipRow = Depends(require_membership("editor")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
@@ -282,27 +271,29 @@ async def bulk_sources(
     await _require_agent(repository, workspace_id, agent_id)
 
     request_id = get_request_id()
-    now = _clock(request)
     results: list[dict[str, object]] = []
 
     for source_id in dict.fromkeys(body.ids):
         if body.action == "train":
-            # The three exceptions `create_ingestion_job` raises are the
-            # single-source route's three status codes, re-expressed as
-            # per-id rows. A `409` for a busy or disabled source is right
-            # when the caller named ONE source and wrong when they named
-            # forty — the code would be the only thing they got back.
+            # The three exceptions are `create_ingestion_job`'s own,
+            # inherited unchanged so this route needs no new vocabulary:
+            # they are the single-source route's three status codes,
+            # re-expressed here as per-id rows. A `409` for a busy or
+            # disabled source is right when the caller named ONE source
+            # and wrong when they named forty — the code would be the
+            # only thing they got back.
             #
             # Nothing here constructs a runner. The single-source route
             # does, under the `inline` execution mode; this one does not,
             # in any mode (INV-KNOW-0004).
             try:
-                job = await repository.create_ingestion_job(
+                job = await repository.enqueue_bulk_train(
                     workspace_id,
                     agent_id,
                     source_id,
-                    request_id=request_id,
                     actor_user_id=membership.user_id,
+                    reason=body.reason,
+                    request_id=request_id,
                     max_attempts=settings.knowledge_job_max_attempts,
                     queue=settings.knowledge_job_queue,
                 )
@@ -347,22 +338,17 @@ async def bulk_sources(
             # and still audits, so the source really was affected and really
             # does get its event. Reporting it as `skipped` would tell the
             # operator nothing was recorded when something was.
-            try:
-                enabled = await repository.enable_source(
-                    workspace_id,
-                    agent_id,
-                    source_id,
-                    actor_user_id=membership.user_id,
-                    reason=body.reason,
-                    request_id=request_id,
-                    now=now,
-                )
-            except SourceNotFoundError:
-                results.append(_result(source_id, "not_found"))
-            else:
-                results.append(
-                    _result(source_id, "not_found") if enabled is None
-                    else _result(source_id, "enabled")
-                )
+            enabled = await repository.enable_source(
+                workspace_id,
+                agent_id,
+                source_id,
+                actor_user_id=membership.user_id,
+                reason=body.reason,
+                request_id=request_id,
+            )
+            results.append(
+                _result(source_id, "not_found") if enabled is None
+                else _result(source_id, "enabled")
+            )
 
     return {"results": results}
