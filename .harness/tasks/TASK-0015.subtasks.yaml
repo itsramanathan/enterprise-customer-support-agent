@@ -292,7 +292,13 @@ subtasks:
     ANY misconfiguration, the settings library printed every value it had been given, including
     the session signing secret, into the crash output. Checked directly that the library's
     own secret-wrapping type does not stop this, and that turning off input echoing in errors
-    does. It is off now."
+    does. It is off now. A packaging fault was also found and fixed here: the new HTTP client
+    was listed only as a development tool, so a freshly built production image could not start
+    at all, even though every automated check passed. The fix is not just that one entry —
+    there is now a check that compares every outside library the code imports against the
+    list the production build installs, which caught two more entries that happened to work
+    only because another package pulled them in. Verified by building and booting the real
+    container stack, not by reasoning about it."
   owned_paths:
   - src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
   - src/enterprise_support_agent/adapters/knowledge/embedding_deterministic.py
@@ -315,6 +321,8 @@ subtasks:
   - tests/api/test_seed.py
   - tests/api/test_knowledge_failure_injection_config.py
   - tests/api/test_knowledge_train_failure_injection.py
+  - pyproject.toml
+  - tests/invariants/test_base_dependencies_cover_src_imports.py
   brief: .harness/briefs/TASK-0015.6.md
   agent: opus st-0015-6
   model: opus
@@ -328,6 +336,9 @@ subtasks:
   - a4dec2d
   - acdc9d2
   - 80287ef
+  - 19be81b
+  - ba68f18
+  - 6d08ca2
   proof: []
   blocking_reason:
   blocking_reason_plain:
