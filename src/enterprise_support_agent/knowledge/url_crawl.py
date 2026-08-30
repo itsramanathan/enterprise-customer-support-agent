@@ -149,6 +149,24 @@ _RETRYABLE_REFUSAL_KINDS: frozenset[str] = frozenset(
 # (`KNOWLEDGE_CRAWL_PAGE_ATTEMPTS`).
 _BACKOFF_BASE_SECONDS = 1.0
 
+# The three of `CRAWL_FAILURE_KINDS` that describe ONE PAGE. Only these
+# appear in `progress.page_failures`.
+#
+# The other three (`seed_fetch_failed`, `all_pages_failed`,
+# `crawl_deadline_exceeded`) describe the SNAPSHOT and are reported on
+# the job row's own `error`, by `translate`. `crawl_deadline_exceeded` is
+# the one that can reach a `PageOutcome` at all — pages not started
+# before the cap carry it — and listing those under `page_failures` would
+# tell a builder that forty individual pages failed when what actually
+# happened is that the run ran out of time once.
+_PAGE_FAILURE_KINDS: frozenset[str] = frozenset(
+    {
+        IngestionFailureKind.PAGE_FETCH_FAILED,
+        IngestionFailureKind.PAGE_PARSE_FAILED,
+        IngestionFailureKind.PAGE_TOO_LARGE,
+    }
+)
+
 # EVERY crawled page is handed to the parser as HTML. This is a
 # deliberate simplification, not a place the origin's `Content-Type` got
 # lost: §15 and the subtask brief both define the crawl's parse step as
@@ -523,6 +541,21 @@ async def run_source_sync(
     `except Exception`) turns that into the claimed row's translated
     terminal state.
 
+    The lease is checked ONCE, after the crawl loop, at the
+    `record_job_progress` write — not before each page. That is a
+    deliberate accepted limitation, not an oversight: a worker whose
+    lease expired mid-crawl keeps fetching and keeps writing page
+    versions and membership rows until the gather finishes. Those writes
+    are harmless by construction — a page version is immutable and
+    `knowledge_page_versions` rows are never deleted (§15.2), and
+    membership rows belong to a `SourceVersion` that will never activate
+    because the CAS is guarded — so the worst case is orphaned rows no
+    query can reach, which §15.2 already commits this schema to holding.
+    What must NOT happen is the unguarded `record_sync_outcome` write,
+    and that is exactly what the single check gates. Per-page lease
+    checks would add a round trip per page to prevent writes that cost
+    nothing.
+
     Returns `None` — writing nothing further and raising nothing — when
     the LEASE IS LOST, which `record_job_progress` reports by returning
     `False`. That is not a failure to report: a job whose lease expired
@@ -666,33 +699,34 @@ async def run_source_sync(
 
     deadline_hit = False
 
-    # Final urls already claimed by a completed page in THIS snapshot.
-    # The frontier is deduped by REQUEST url (`dedupe_by_canonical`), but
-    # a snapshot is keyed by the FINAL url the fetcher answers with
-    # (§14.6) — and those differ the moment a redirect is involved.
-    # Sitemaps routinely list both `/a` and `/a/`, or a `www.` and a bare
-    # host, that resolve to one page. Without this set both entries reach
-    # `add_snapshot_member` for the same page version and migration
-    # 0011's composite primary key raises, which escapes the gather and
-    # fails the whole sync as an internal error.
+    # Page IDENTITIES already placed in this snapshot by a page that
+    # fetched cleanly. Keyed by page id rather than by url because one
+    # page has many urls: the frontier is deduped by REQUEST url
+    # (`dedupe_by_canonical`), a snapshot is keyed by the FINAL url the
+    # fetcher answers with (§14.6), and a carried-forward page is known
+    # only by the url that failed. Sitemaps routinely list `/a` and `/a/`,
+    # or a `www.` and a bare host, that resolve to one page.
+    #
+    # Migration 0011's composite primary key forbids the same PAGE
+    # VERSION twice in one snapshot, which is weaker than what §15.1
+    # means: two DIFFERENT versions of one page satisfy that key and
+    # would both feed retrieval. This set is what actually enforces "one
+    # version of a page per snapshot".
     #
     # Guarded by its own lock rather than relying on the semaphores:
-    # `KNOWLEDGE_CRAWL_PER_HOST` can be greater than 1, so two requests
-    # to the same host really can be in flight together, and the
-    # check-then-add would be a race exactly when it matters.
-    claimed_final_urls: set[str] = set()
+    # `KNOWLEDGE_CRAWL_PER_HOST` may exceed 1, so two requests that
+    # resolve to one page really can be in flight together, and the
+    # check-then-add would race exactly when it matters.
+    claimed_page_ids: set[uuid.UUID] = set()
     claimed_lock = asyncio.Lock()
 
-    async def _carry_forward_or_absent(url: str, ordinal: int, kind: str) -> PageOutcome:
-        """§15.8: "A page whose fetch fails keeps its PREVIOUS page
-        version in the new snapshot, if it has one, by the same
-        membership-row mechanism §15.3 uses for reuse." §15.2's "a page
-        version is never deleted" is what makes that reference valid
-        however old the version is. A page with no previous version is
-        simply absent — there is nothing to carry."""
-        previous = await repository.get_active_page_version(source.id, canonical_url=url)
-        if previous is not None:
-            await repository.add_snapshot_member(version.id, previous.id, ordinal=ordinal)
+    def _failed(url: str, kind: str) -> PageOutcome:
+        """A per-page failure, recorded and nothing more.
+
+        Carrying the page's previous version forward is deliberately NOT
+        done here — see the phase-2 pass after the gather for why it
+        cannot be done while the crawl is still running.
+        """
         return PageOutcome(
             canonical_url=url, status=PageStatus.FAILED, http_status=None, content_sha256=None, error_kind=kind
         )
@@ -725,30 +759,36 @@ async def run_source_sync(
                 # not a field). A disallowed page is a page this crawler
                 # may not fetch, which from the snapshot's point of view
                 # is the same event as a page it could not fetch.
-                return await _carry_forward_or_absent(url, ordinal, IngestionFailureKind.PAGE_FETCH_FAILED)
+                return _failed(url, IngestionFailureKind.PAGE_FETCH_FAILED)
 
             fetched = await _fetch_with_retries(
                 fetcher, url, policy=policy, settings=settings, sleep=sleep
             )
             if isinstance(fetched, str):
-                return await _carry_forward_or_absent(url, ordinal, fetched)
+                return _failed(url, fetched)
 
             text = await _extract_text(fetched.body, _DEFAULT_PAGE_MIME, settings)
             if text is None:
-                return await _carry_forward_or_absent(url, ordinal, IngestionFailureKind.PAGE_PARSE_FAILED)
+                return _failed(url, IngestionFailureKind.PAGE_PARSE_FAILED)
 
             # THE hash (module docstring): over the sanitized extracted
             # text, never `fetched.body`.
             content_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
             canonical_url = fetched.final_url
 
+            # Resolve the page IDENTITY first — `upsert_page` is
+            # idempotent on (source_id, canonical_url) and writes nothing
+            # but identity — so the claim below can be keyed on the page
+            # rather than on any one of its urls.
+            page = await repository.upsert_page(
+                workspace_id, agent_id, source.id, canonical_url=canonical_url, now=now()
+            )
             async with claimed_lock:
-                if canonical_url in claimed_final_urls:
-                    # Another frontier entry already redirected here and
-                    # is in the snapshot. Reported as REUSED with no
+                if page.id in claimed_page_ids:
+                    # Another frontier entry already redirected onto this
+                    # page and placed it. Reported as REUSED with no
                     # further write: the page is in the snapshot exactly
-                    # once, which is what §15.1's composite primary key
-                    # means, and counting it as a second fetch would
+                    # once, and counting it as a second fetch would
                     # overstate what actually changed.
                     return PageOutcome(
                         canonical_url=canonical_url,
@@ -757,7 +797,7 @@ async def run_source_sync(
                         content_sha256=content_sha256,
                         error_kind=None,
                     )
-                claimed_final_urls.add(canonical_url)
+                claimed_page_ids.add(page.id)
 
             existing = await repository.get_active_page_version(source.id, canonical_url=canonical_url)
             if existing is not None and existing.content_sha256 == content_sha256:
@@ -775,9 +815,6 @@ async def run_source_sync(
                     error_kind=None,
                 )
 
-            page = await repository.upsert_page(
-                workspace_id, agent_id, source.id, canonical_url=canonical_url, now=now()
-            )
             page_version = await repository.insert_page_version(
                 page.id,
                 fetched_at=now(),
@@ -810,6 +847,49 @@ async def run_source_sync(
     outcomes: list[PageOutcome] = list(
         await asyncio.gather(*(_process(url, ordinal) for ordinal, url in enumerate(frontier)))
     )
+
+    # PHASE 2 — carry failed pages forward (§15.8: "A page whose fetch
+    # fails keeps its PREVIOUS page version in the new snapshot, if it has
+    # one"). §15.2's "a page version is never deleted" is what makes a
+    # reference to an arbitrarily old version valid.
+    #
+    # Sequential, and AFTER every fetch has finished, for one reason: a
+    # fresh fetch must beat a stale carry-forward. Done inline during the
+    # crawl, a page that failed under one url would claim its identity
+    # before another url redirecting onto the SAME page had finished
+    # fetching it cleanly, and the snapshot would serve last week's copy
+    # of a page that answered perfectly well this morning. Ordering the
+    # two phases removes that race rather than trying to win it, and
+    # there is nothing to gain by running this concurrently: it is two
+    # writes per failed page and most crawls have none.
+    #
+    # BOTH writes matter. The membership row puts the page in the
+    # snapshot; `copy_chunks_by_reference` is what makes it ANSWER.
+    # `retrieve()` admits a chunk on `c.source_version_id =
+    # s.active_version_id`, and chunk rows belong to a snapshot rather
+    # than to a page version, so a membership row on its own carries the
+    # page's identity into the new snapshot and none of its content —
+    # the page would go silently unanswerable until it next fetched
+    # cleanly, which is the exact opposite of what §15.8 promises.
+    carry_forward_ordinal = len(frontier)
+    for outcome in outcomes:
+        if outcome.status != PageStatus.FAILED:
+            continue
+        previous = await repository.get_active_page_version(
+            source.id, canonical_url=outcome.canonical_url
+        )
+        if previous is None:
+            # Nothing to carry: a page that has never been in an active
+            # snapshot is simply absent from this one.
+            continue
+        if previous.page_id in claimed_page_ids:
+            # A sibling url already placed this page, with fresher
+            # content. Leave it alone.
+            continue
+        claimed_page_ids.add(previous.page_id)
+        await repository.add_snapshot_member(version.id, previous.id, ordinal=carry_forward_ordinal)
+        await repository.copy_chunks_by_reference(version.id, previous.id)
+        carry_forward_ordinal += 1
 
     seed_set = set(seeds)
     seed_outcomes = [o for o in outcomes if o.canonical_url in seed_set]
@@ -934,7 +1014,11 @@ def _progress_payload(outcomes: Sequence[PageOutcome]) -> dict[str, Any]:
     `error_kind` assertion below is not defensive noise: it is the one
     place a future per-page kind could leak into a builder-visible
     payload without passing through §15.8's closed vocabulary."""
-    failures = [o for o in outcomes if o.status == PageStatus.FAILED]
+    failures = [
+        o
+        for o in outcomes
+        if o.status == PageStatus.FAILED and o.error_kind in _PAGE_FAILURE_KINDS
+    ]
     for outcome in failures:
         assert outcome.error_kind in CRAWL_FAILURE_KINDS, (
             f"page failure kind {outcome.error_kind!r} is outside CRAWL_FAILURE_KINDS (§15.8)"

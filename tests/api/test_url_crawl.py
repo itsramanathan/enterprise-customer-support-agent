@@ -51,6 +51,7 @@ from enterprise_support_agent.domain.knowledge import ChunkingOptions
 from enterprise_support_agent.knowledge.url_crawl import (
     CRAWL_FAILURE_KINDS,
     CrawlAllPagesFailedError,
+    CrawlResult,
     CrawlDeadlineExceededError,
     CrawlSeedFetchFailedError,
     PageStatus,
@@ -535,7 +536,7 @@ def sync_job(source: KnowledgeSourceRow, *, requested_by: uuid.UUID) -> ClaimedJ
     )
 
 
-def crawl(
+async def crawl_optional(
     repository: CrawlRepositoryDouble,
     job: ClaimedJob,
     fetcher: FakeFetcher,
@@ -544,12 +545,17 @@ def crawl(
     embedding_provider: SpyEmbeddingProvider | None = None,
     clock: FakeClock | None = None,
     sleep: RecordingSleep | None = None,
-) -> Awaitable[object]:
-    """`run_source_sync` with this file's doubles wired in."""
+) -> CrawlResult | None:
+    """`run_source_sync` with this file's doubles wired in, returning what
+    it actually returns — including `None` when the lease was lost. Only
+    the lost-lease test wants this; everything else wants `crawl` below,
+    whose non-optional return keeps every caller free of `is not None`
+    noise (and keeps the whole-tree mypy target clean, which an
+    `Awaitable[object]` helper did not)."""
     resolved_clock = clock or FakeClock()
-    return run_source_sync(
+    return await run_source_sync(
         job,
-        repository=repository,
+        repository=repository,  # type: ignore[arg-type]
         settings=settings or crawl_settings(),
         fetcher=fetcher,
         embedding_provider=embedding_provider or SpyEmbeddingProvider(),
@@ -559,6 +565,33 @@ def crawl(
         now=resolved_clock,
         sleep=sleep or RecordingSleep(),
     )
+
+
+async def crawl(
+    repository: CrawlRepositoryDouble,
+    job: ClaimedJob,
+    fetcher: FakeFetcher,
+    *,
+    settings: Settings | None = None,
+    embedding_provider: SpyEmbeddingProvider | None = None,
+    clock: FakeClock | None = None,
+    sleep: RecordingSleep | None = None,
+) -> CrawlResult:
+    """`crawl_optional`, asserting the crawl actually produced a result.
+    A `None` here means the lease was lost, which no test but the
+    lost-lease one intends — surfacing it as an assertion beats every
+    other test failing later with an unhelpful `NoneType` error."""
+    result = await crawl_optional(
+        repository,
+        job,
+        fetcher,
+        settings=settings,
+        embedding_provider=embedding_provider,
+        clock=clock,
+        sleep=sleep,
+    )
+    assert result is not None, "the crawl returned None — it lost its lease, which this test did not intend"
+    return result
 
 
 def one_source_fixture(
@@ -899,7 +932,15 @@ def test_page_failures_progress_never_contains_a_raw_exception_or_an_ip() -> Non
         assert "secret-token" not in serialised, serialised
         assert "FetchRefused" not in serialised, serialised
         failures = repository.progress_writes[-1]["progress"]["page_failures"]  # type: ignore[index]
-        assert failures and all(entry["error_kind"] in CRAWL_FAILURE_KINDS for entry in failures)
+        # PER-PAGE kinds only. `seed_fetch_failed`, `all_pages_failed` and
+        # `crawl_deadline_exceeded` describe the snapshot, not a page, and
+        # are reported on the job row's own `error` — listing them here
+        # would tell a builder that N pages failed when the run actually
+        # ran out of time once.
+        assert failures and all(
+            entry["error_kind"] in {"page_fetch_failed", "page_parse_failed", "page_too_large"}
+            for entry in failures
+        )
         assert all(set(entry) == {"canonical_url", "error_kind", "http_status"} for entry in failures)
 
     asyncio.run(_run())
@@ -1006,7 +1047,7 @@ def test_a_lost_lease_at_the_progress_write_stops_the_sync_writing_anything_furt
         )
         repository.progress_write_succeeds = False
 
-        result = await crawl(repository, job, fetcher)
+        result = await crawl_optional(repository, job, fetcher)
 
         assert result is None, "a crawl that lost its lease returns nothing to act on"
         assert repository.activations == [], "a lost lease must not activate a snapshot"
@@ -1099,9 +1140,11 @@ def test_a_carried_forward_page_still_contributes_chunks_to_the_new_snapshot() -
         repository.active_page_versions[flaky] = previous_version.id
         # The page's chunks as they exist under the CURRENTLY ACTIVE
         # snapshot — what a copy-by-reference would carry forward.
+        active_version_id = repository.source.active_version_id
+        assert active_version_id is not None, "this fixture seeds an active snapshot"
         repository.chunks.append(
             StagedChunk(
-                source_version_id=repository.source.active_version_id,
+                source_version_id=active_version_id,
                 page_version_id=previous_version.id,
                 ordinal=0,
                 text="last good content",
