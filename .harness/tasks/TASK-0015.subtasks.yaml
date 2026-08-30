@@ -54,35 +54,36 @@ subtasks:
   title: Migration 0011_knowledge_pages (pages, immutable page versions, snapshot 
     membership, chunks.page_version_id, sync-state columns) + all repository methods + 
     fake repository + migration drift/parity tests
-  summary_plain: "Built the storage for keeping a website's pages. Each web address now has
-    a permanent identity that survives every re-visit, and every time its wording actually
-    differs the service saves a new, unchangeable copy stamped with the date it was fetched
-    — old copies are never edited or thrown away, so the exact words behind an answer given
-    months ago can still be shown. A visit to the site is recorded as a list of which copies
-    belong to it. That list is the only thing that decides what the assistant can quote: a
-    page that vanishes from the site simply is not on the newest list, so it stops being quoted
-    the instant the new visit goes live, and nothing has to be deleted to make that happen.
-    A page whose wording has not changed is not re-read into the index at all — its existing
-    entry is pointed at again, which saves the cost of re-reading and, more importantly, means
-    an unchanged page keeps answering exactly as it did instead of drifting every night. Pasted
-    notes, question-and-answer pairs and uploaded files have no web page behind them and go
-    on working untouched. Also built the record of when each site is next due to be checked:
-    after a failed check the service waits an hour, then four hours, then a day, and no longer
-    than a day however many times it keeps failing; a successful check clears the error and
-    returns to the normal schedule. Three things were found broken or missing along the way
-    and fixed: the database was refusing to accept 'website' as a kind of source at all, there
-    was nowhere to store which addresses to visit, and the nightly job was queueing uploaded
-    files for a website re-visit they can never have. One more fault was found and fixed before
-    handing over: when the service re-visits several unchanged pages at the same time — which
-    it does by default — two of them could try to file their entries under the same slot and
-    one would fail outright. The pages now take turns automatically, so whoever builds the
-    crawling step does not have to know about the hazard or work around it. Two late additions
-    from the owner. The database now refuses to hold a website source that does not say which
-    addresses to visit, and equally refuses to let a pasted note or an uploaded file carry
-    visiting instructions it could never use — so the two can never drift apart or be half-filled
-    in. And a page that someone marks as gone in the interface, but which the latest visit
-    still found, keeps being quoted: what the newest visit saw is the only thing that decides
-    what the assistant may say, and a label in the interface cannot overrule it."
+  summary_plain: "Built the storage for keeping a website's pages, and every database operation
+    the later steps need. Each web address gets a permanent identity that survives every re-visit,
+    and each time its wording actually differs a new, unchangeable copy is saved with the
+    date it was fetched — old copies are never edited or thrown away, so the exact words behind
+    an answer given months ago can still be shown. A visit is recorded as a list of which
+    copies belong to it, and that list is the only thing deciding what the assistant may quote:
+    a page that vanishes from the site simply is not on the newest list, so it stops being
+    quoted the moment the new visit goes live, and nothing is deleted to make that happen.
+    A page marked gone by hand, but which the latest visit still found, keeps being quoted
+    — what the visit saw always wins over a label. A page that comes back loses its 'gone'
+    mark, so the count of missing pages can go down as well as up. A page whose wording has
+    not changed is not re-read into the index at all; its existing entry is pointed at again,
+    which saves work and, more importantly, means an unchanged page keeps answering exactly
+    as it did rather than drifting after every nightly check. Pasted notes, question-and-answer
+    pairs and uploaded files have no web page behind them and go on working untouched. The
+    schedule is here too: after a failed check the service waits an hour, then four hours,
+    then a day, and never longer than a day however many times it keeps failing; a success
+    clears the error and returns to the normal rhythm. Asking for a sync by hand queues one
+    job per website of that assistant, skips any already queued and says which those were,
+    and writes a single record of who asked and what happened — written together with the
+    queueing itself, so there can never be a record of a request that never actually queued
+    anything. A running crawl can report how far it has got, but only while it still holds
+    the job; a worker whose turn has passed cannot overwrite the current one's progress. Six
+    faults were found and fixed along the way rather than left for later: the database refused
+    to accept 'website' as a kind of source at all; there was nowhere to store which addresses
+    to visit, and nothing stopping a website source from having none; the nightly job was
+    queueing uploaded files for a website re-visit they can never have; and two separate cases
+    where several pages being handled at once could file their entries under the same slot,
+    so one would silently vanish or fail. Pages now take turns automatically, so whoever builds
+    the crawling step does not have to know about the hazard or work around it."
   owned_paths:
   - migrations/versions/0011_knowledge_pages.py
   - src/enterprise_support_agent/api/repository.py
@@ -101,23 +102,28 @@ subtasks:
   - da5ccb5
   - '4154855'
   - a0c295b
+  - 46331be
+  - 3901c0c
   proof:
   - pytest tests/api/test_knowledge_pages_migration.py 
-    tests/api/test_knowledge_pages_repository.py -> 19 passed (0 skipped)
+    tests/api/test_knowledge_pages_repository.py -> 24 passed (0 skipped)
   - the 0010->0011->0010 round trip is proven in a throwaway database against a full 
-    catalog snapshot, so the in-task revision to 0011 is proven from scratch, not only 
-    as an applied delta
-  - 'the tombstone pin is non-vacuous by falsification: adding "AND p.tombstoned_at IS NULL"
-    to retrieve() reddens exactly that one test and leaves the other ten green (mutation reverted)'
-  - pytest tests/api tests/adapters tests/domain tests/invariants tests/harness -> 1739 
-    passed, 2 skipped, 0 failed
-  - mypy src tools/harness tools/controlplane tests (the gate target) -> Success, 332 
-    files
+    catalog snapshot, so the in-task revisions to 0011 are proven from scratch, not only
+    as applied deltas
+  - 'the tombstone-retrieval pin is non-vacuous by falsification: adding "AND p.tombstoned_at
+    IS NULL" to retrieve() reddens exactly that one test and leaves the rest green (mutation
+    reverted)'
+  - audit atomicity is proven by forcing the enqueue to fail (unknown actor violates 
+    ingestion_jobs FK to users) and asserting no audit row survives
+  - tests/invariants/test_read_then_write_atomicity.py flagged stage_page_chunks first 
+    draft; fixed at the root by collapsing the read into a CTE of the same INSERT, not 
+    by exempting it
+  - mypy src -> Success, 117 files
   - python3 -m tools.harness.check -> 79 blocking, 11 warnings — the count 0015.1 
     recorded as pre-existing; no TASK-0015.2 finding
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T06:58:25.391145+00:00'
+  updated_at: '2026-08-30T07:09:23.487778+00:00'
 - id: '0015.3'
   title: 'Crawl orchestration in the worker: seed/sitemap → SafeHttpFetcher → parser sandbox
     → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
