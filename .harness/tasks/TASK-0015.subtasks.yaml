@@ -138,12 +138,27 @@ subtasks:
     → sanitize → per-page version with content_sha256; differential reuse by reference; per-page
     failure tolerance; 3 retries with backoff; concurrency caps; wall-clock cap; activation
     via the existing CAS'
-  summary_plain: 'Does the actual crawling. Visits the pages of a website one polite batch
+  summary_plain: "Does the actual crawling. Visits the pages of a website one polite batch
     at a time, and for each page compares what it just read against what it read last time:
     if the wording is identical the old copy is simply re-used, so the site costs nothing
     to re-check and answers do not drift. A page that fails to load does not ruin the whole
     run — it keeps serving its last good copy and is reported — but a run is abandoned if
-    the starting page fails, if every page fails, or if it takes too long.'
+    the starting page fails, if every page fails, or if it takes too long.\n\nInterface notes
+    recorded at the orchestrator's request (2026-08-30). The crawl entry point differs from
+    the shape frozen in the subtask overview, in four ways, each because the frozen shape
+    could not be built as written. It takes the CLAIMED job rather than the job row (the row
+    alone carries no workspace or agent, which every page write needs); it takes the lease
+    owner (without it none of its writes can be guarded against a worker that lost its lease);
+    it takes the chunker and the embedding provider (the host chooses those, exactly as it
+    already does for training); and it takes an injectable sleep so the retry test can check
+    the waits without waiting. It also returns nothing at all when the lease is lost mid-crawl,
+    which is how it stays silent instead of overwriting whatever the recovering worker has
+    since written.\n\nOne further difference from a written ruling, flagged rather than absorbed:
+    page-failure progress is saved through its own dedicated write (record_job_progress) and
+    not as an extra argument on the job's success and failure writes. A successful crawl never
+    calls the job-success write at all — activating the new snapshot is what finishes the
+    job, the same as for training — so an argument there would never have been reached. This
+    is what the persistence subtask actually built and what the passing tests exercise."
   owned_paths:
   - src/enterprise_support_agent/knowledge/url_crawl.py
   - src/enterprise_support_agent/knowledge/ingestion_worker.py
@@ -164,7 +179,7 @@ subtasks:
   proof: []
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T07:33:25+00:00'
+  updated_at: '2026-08-30T07:34:25+00:00'
 - id: '0015.4'
   title: 'Sync semantics: POST /knowledge/sync (admin, enqueue-only, 202 with already_queued,
     409 supersession), agent_sync fan-out, sync_due predicate (url sources only, files never
