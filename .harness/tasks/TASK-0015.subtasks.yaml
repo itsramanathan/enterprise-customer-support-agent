@@ -3,11 +3,21 @@ subtasks:
 - id: '0015.1'
   title: Contracts amendment §15 + §14.12 egress exemption + ADR 0042 + risk.yaml 
     (surface url-sync, production_impacting) + analysis.yaml (feature/full)
-  summary_plain: 'Writes the rule book before anyone writes code: how the service keeps a
-    dated snapshot of a website, how it notices a page changed, what happens when one page
-    fails to load, and the two ledger files listing every safety claim and the test that will
-    have to prove it. Also records the single narrow permission for the system to call an
-    outside embedding service. No program code is written in this step.'
+  summary_plain: 'Wrote the rule book before anyone writes code. It settles what the service
+    keeps when it re-reads a website: a dated, unchangeable copy of each page, plus a list
+    of which copies belong to which visit. A page that has not changed is not re-read into
+    the index at all — which saves work, but more importantly means an unchanged page keeps
+    behaving exactly as it did, instead of quietly answering differently after every nightly
+    check. A page that disappears from the site simply stops being on the list, so it stops
+    being quoted immediately and nothing is deleted: the old text is still there to explain
+    an answer given last month. One page failing to load does not throw away the whole visit
+    — the rest of the site still updates and the failure is reported, and a site that keeps
+    failing is retried more and more slowly. It also records the one narrow permission for
+    the service to call an outside embedding service, and why that permission cannot be stretched
+    to cover anything else. Two things were found missing that would have stopped the work
+    later: the database currently refuses to accept ''website'' as a kind of source at all,
+    and there is nowhere to store which web addresses to visit. Both are now written into
+    the plan for the storage step. No program code was written.'
   owned_paths:
   - docs/specs/phase2-contracts.md
   - ADR/0042-url-snapshot-and-differential-reuse-posture.md
@@ -15,14 +25,20 @@ subtasks:
   - .harness/tasks/TASK-0015.risk.yaml
   - .harness/tasks/TASK-0015.analysis.yaml
   brief: .harness/briefs/TASK-0015.1.md
-  agent: unassigned
+  agent: opus st-0015-1
   model: opus
-  status: proposed
-  commits: []
-  proof: []
+  status: done
+  commits:
+  - bc92782
+  proof:
+  - python3 -m tools.harness.risk lint TASK-0015 -> clean
+  - python3 -m tools.harness.analysis lint TASK-0015 -> clean
+  - python3 -m pytest tests/harness -q -> 673 passed, 1 deselected
+  - python3 -m tools.harness.check -> no TASK-0015 finding (79 pre-existing blocking, 80
+    at the branch point)
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T00:00:00+00:00'
+  updated_at: '2026-08-30T06:16:22.249748+00:00'
 - id: '0015.2'
   title: Migration 0011_knowledge_pages (pages, immutable page versions, snapshot 
     membership, chunks.page_version_id, sync-state columns) + all repository methods + 
@@ -156,25 +172,42 @@ subtasks:
 - id: '0015.7'
   title: 'Test isolation class fix for LIM-live-stack-test-races: backend infra tests resolve
     their own database; RED reproduces the recorded flake shapes'
-  summary_plain: Fixes a recorded source of random test failures. The automated checks 
-    and the always-running background services were sharing one database, so they kept 
-    tripping over each other — four failures across twenty-seven checking runs. The 
-    checks now get a database of their own, and a new guard makes sure they can never 
-    quietly go back to sharing.
+  summary_plain: 'Investigated the four test failures the team had blamed on the test database
+    being shared with the running background services. Measured the real cause instead of
+    assuming it: the database was briefly refusing new connections for a moment, and a single
+    connection was turned away. It was not overloaded (it was using 3 of its 100 available
+    connections) and the background services were not interfering with the test data at all.
+    This matters because the fix that was planned - giving the tests their own separate database
+    - would not have helped with any of the four failures, since the separate database would
+    sit on the same server behind the same door that was briefly closed. Proposed instead
+    that the tests simply wait a moment and knock again when the database turns them away,
+    which is what a person would do. Waiting for a decision before building anything.'
   owned_paths:
   - docker/postgres/init.sql
   - tests/api/conftest.py
   - tools/harness/gate.py
   - tests/invariants/test_infra_tests_do_not_share_the_app_database.py
   brief: .harness/briefs/TASK-0015.7.md
-  agent: unassigned
+  agent: opus st-0015-7
   model: opus
-  status: proposed
+  status: blocked
   commits: []
   proof: []
-  blocking_reason:
-  blocking_reason_plain:
-  updated_at: '2026-08-30T00:00:00+00:00'
+  blocking_reason: "Evidence contradicts LIM-live-stack-test-races' recorded root cause. All
+    three backend failures are one shape: asyncpg.connect() raising ConnectionError 'rejected
+    SSL upgrade' (connect_utils.py:977), which per asyncpg source is the postmaster answering
+    SSLRequest with an ErrorResponse rather than S/N - a momentary refusal of new connections.
+    Measured: max_connections=100 with 3 live client backends; forced saturation raises TooManyConnectionsError,
+    a different string. Option (a) (separate database) shares the same postmaster/port and
+    covers 0 of 4 shapes; no docker-compose.yml max_connections change is warranted. Counter-proposal
+    sent to the orchestrator: bounded retry on connection establishment only, via an infra-marker
+    autouse fixture in tests/api/conftest.py (stays within owned_paths). Deterministic repro
+    built and verified (TCP proxy answering the first k SSLRequests with 'E'). Awaiting: fix-only
+    / isolation-only / both, and an explicit ruling on the named deliverable tests/invariants/test_infra_tests_do_not_share_the_app_database.py."
+  blocking_reason_plain: Waiting on a decision from the coordinator. The planned fix 
+    does not address the problem it was meant to solve, and building it anyway would 
+    leave the failures in place while looking like they had been fixed.
+  updated_at: '2026-08-30T06:09:15+00:00'
 - id: '0015.8'
   title: 'Headed browser proof: full existing e2e suite + API sync smoke + page provenance
     visible in the existing retrieval-preview UI (no new pages until TASK-0016)'
