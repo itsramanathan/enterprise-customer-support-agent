@@ -248,3 +248,27 @@ limitations:
       not counted in max_fetches
     review_by: "2026-09-30"
   recorded_at: "2026-08-29"
+- id: LIM-live-stack-test-races
+  title: >-
+    4 infra flakes out of 27 gate runs in the 2026-08-30 re-gate batch:
+    a Postgres SSL-upgrade refusal, a blob reconciler row race, a
+    fixture-disposal concurrency failure, and one Playwright 30s
+    timeout. Root cause: backend infra tests share the compose database
+    with the live `reconciler`/`worker` containers, so a test's own
+    fixture teardown races those containers' real background activity
+    against the same rows.
+  owner: >-
+    repo-owner — candidate fix is TASK-0015 subtask .7 (test isolation:
+    either backend infra tests get their own database via the existing
+    `E2E_DATABASE_URL`-style resolver, or the compose test profile stops
+    `reconciler`/`worker` during gates) — a class fix with its own
+    RED/GREEN against the recorded flake shapes, not a per-instance
+    patch.
+  disposition:
+    kind: accepted
+    reason: >-
+      infra-only flakes from live-stack test races; logs preserved at
+      .harness/evidence/regate-2026-08-30/ (gitignored); candidate fix
+      scoped as TASK-0015 subtask .7.
+    review_by: "2026-09-30"
+  recorded_at: "2026-08-30"
