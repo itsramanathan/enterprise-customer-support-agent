@@ -425,9 +425,9 @@ subtasks:
   owned_paths:
   - .harness/tasks/TASK-0015.yaml
   brief:
-  agent: unassigned
+  agent: opus endgame-0015
   model: fable
-  status: proposed
+  status: running
   commits: []
   proof: []
   blocking_reason:

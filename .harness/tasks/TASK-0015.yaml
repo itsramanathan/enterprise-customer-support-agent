@@ -107,7 +107,7 @@ predicted_files:
 - docker/postgres/init.sql
 - tests/api/conftest.py
 - tools/harness/gate.py
-- tests/invariants/test_infra_tests_do_not_share_the_app_database.py
+- tests/api/test_transient_connect_refusal.py
 - e2e/tests/knowledge-url-sync.spec.ts
 - e2e/tests/knowledge-url-sync-steps.ts
 risk: TASK-0015.risk.yaml

@@ -202,7 +202,7 @@ impact:
   - path: tools/harness/gate.py
     role: primary
     in_scope: true
-  - path: tests/invariants/test_infra_tests_do_not_share_the_app_database.py
+  - path: tests/api/test_transient_connect_refusal.py
     role: primary
     in_scope: true
   - path: e2e/tests/knowledge-url-sync.spec.ts
@@ -264,8 +264,9 @@ impact:
     by one for POST .../knowledge/sync (.4's edit only)
   - status_enums — CRAWL_FAILURE_KINDS is a frozenset of string constants, never an 
     enum.Enum under src/
-  - 'NEW: infra tests must not share the compose app database (tests/invariants/test_infra_tests_do_not_share_the_app_database.py,
-    closing LIM-live-stack-test-races)'
+  - 'NEW: a momentary connection refusal against the test database is absorbed by a bounded,
+    loudly-logged retry on connection establishment only, and a permanently refusing endpoint
+    still fails (tests/api/test_transient_connect_refusal.py)'
   adrs:
   - ADR 0042 (new — URL snapshot and differential reuse posture; the decision this 
     task's analysis argues for)

@@ -1926,9 +1926,10 @@ base URL literal appears under `src/`:
 - `tests/api/test_embedding_provider_selection.py::test_deterministic_outside_development_or_test_refuses`
 - `tests/api/test_embedding_provider_selection.py::test_no_model_id_or_base_url_literal_appears_under_src`
 
-And the infra-test isolation this task's live-stack proofs depend on:
+And the transient-connect-refusal absorption this task's live-stack proofs
+depend on:
 
-- `tests/invariants/test_infra_tests_do_not_share_the_app_database.py::test_infra_settings_resolve_a_database_the_compose_app_containers_do_not_use`
+- `tests/api/test_transient_connect_refusal.py::test_a_momentarily_refused_connection_is_absorbed`
 
 The headed browser proof (`e2e/tests/knowledge-url-sync.spec.ts`) is bound by
 the `browser_qa` gate's own evidence record, not by a pytest node id.

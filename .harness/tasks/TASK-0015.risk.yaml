@@ -538,11 +538,11 @@ surfaces:
     kind: unit
     disposition: blocking
     required_by: production
-  - claim: infra tests resolve a database the compose app containers do not use, so a 
-      live-stack proof of this task cannot race the running application 
-      (LIM-live-stack-test-races)
+  - claim: momentary connect refusal is absorbed, bounded — a postmaster that 
+      momentarily refuses a new connection is retried on connection establishment only, 
+      within a bounded budget, and a permanently refusing endpoint still fails
     proof: 
-      tests/invariants/test_infra_tests_do_not_share_the_app_database.py::test_infra_settings_resolve_a_database_the_compose_app_containers_do_not_use
+      tests/api/test_transient_connect_refusal.py::test_a_momentarily_refused_connection_is_absorbed
     kind: infra
     disposition: blocking
     required_by: production
