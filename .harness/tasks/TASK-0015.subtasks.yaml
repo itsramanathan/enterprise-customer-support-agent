@@ -398,20 +398,22 @@ subtasks:
   brief: .harness/briefs/TASK-0015.8.md
   agent: sonnet st-0015-8
   model: sonnet
-  status: blocked
-  commits: []
-  proof: []
-  blocking_reason: "A clean rebuild of the task-0015 app image (needed because the running
-    image predated .3/.4/.5, causing POST .../knowledge/sync to 404) fails to boot at all:
-    api/main.py -> embedding_deterministic.py -> embedding_openai_compatible.py (0015.6) does
-    `import httpx` at module scope, but httpx is declared only in pyproject.toml's dev optional-dependencies,
-    not the base dependencies the production image installs. Not in 0015.8's owned_paths;
-    reported to orchestrator."
-  blocking_reason_plain: Rebuilding the app from the latest code (needed because the 
-    running one was out of date) makes it crash immediately on startup -- one of the 
-    earlier steps added code that needs an outside library the production build never 
-    installs. This is not something this step is allowed to fix (it lives in someone 
-    else's files), so it has been reported and this step is paused until it's fixed.
+  status: done
+  commits:
+  - 0a8d33e
+  - 55d1e97
+  - c55f73f
+  proof:
+  - npx playwright test knowledge-url-sync.spec.ts --project=chromium --headed -> 2 
+    passed, twice in a row
+  - npx playwright test --project=chromium --headed (full suite) -> 60 passed (58 
+    existing + 2 new), 0 skipped, 0 leaked, run twice
+  - PYTHONPATH=src python3 -m tools.harness.check -> zero TASK-0015 findings (80 
+    blocking findings present are pre-existing repo-wide gate staleness from commit 
+    921e69c, predating this branch; .9's re-gate territory)
+  - screenshots under E2E_SCREENSHOT_DIR (outside repo); git status clean of them
+  blocking_reason:
+  blocking_reason_plain:
   updated_at: '2026-08-30T00:00:00+00:00'
 - id: '0015.9'
   title: 'Endgame (orchestrator): retrieve, risk verify, gates, independent agentic review,
