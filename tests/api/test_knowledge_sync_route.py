@@ -98,6 +98,32 @@ def _open_jobs(repo: FakeKnowledgeRepository, source_id: uuid.UUID) -> list[obje
     return [j for j in repo._sources[source_id].jobs if j.status in ("queued", "running")]
 
 
+def test_sync_is_registered_at_the_adr_0003_rule_4_path() -> None:
+    """The path is pinned as a LITERAL against the generated OpenAPI
+    document, not merely exercised through a client.
+
+    Both halves matter, and the second is the one that was actually
+    needed. This router was first mounted into `routes/v1.py`'s router
+    with only the tail as its prefix; requests to the real URL worked,
+    because the parent applied `/api/v1` on the way through — but the
+    `APIRoute` object the repo's invariant suite enumerates carried the
+    prefix-less path, so the route inventory named a path no client ever
+    calls. Every client-driven test in this file passed throughout. Only
+    a check against the registered path could see it."""
+    app, _repo = _app_and_repo()
+    paths = app.openapi()["paths"]
+
+    expected = "/api/v1/workspaces/{workspace_id}/agents/{agent_id}/knowledge/sync"
+    assert expected in paths, f"{expected} is not registered; knowledge paths: " + str(
+        sorted(p for p in paths if "knowledge" in p)
+    )
+    assert "post" in paths[expected]
+    assert not [p for p in paths if p.endswith("/knowledge/sync") and p != expected], (
+        "the sync endpoint is registered at more than one path: "
+        + str([p for p in paths if p.endswith("/knowledge/sync")])
+    )
+
+
 def test_sync_requires_admin() -> None:
     """Every role in `ROLE_LEVELS`, not one of them. `admin` and `owner`
     are both admitted (`require_membership("admin")` is a floor, and
@@ -168,6 +194,16 @@ def test_sync_enqueues_one_source_sync_per_enabled_url_source() -> None:
 
     for source_id in (text, file_source, disabled):
         assert repo._sources[source_id].jobs == [], f"{source_id} must not be enqueued for a crawl"
+
+    # §15.6: `agent_sync` names a REQUEST, not a job. The fan-out is
+    # direct, so NO `agent_sync` row is ever persisted — which is why the
+    # worker's closed supported-kind set (.3's) contains `source_sync` and
+    # not `agent_sync`. A row of that kind would be unclaimable by
+    # construction and would sit `queued` forever, so its absence is the
+    # assertion, not an implementation detail.
+    every_kind = {j.kind for state in repo._sources.values() for j in state.jobs}
+    assert "agent_sync" not in every_kind, f"an agent_sync row was persisted: kinds={every_kind}"
+    assert every_kind == {"source_sync"}, every_kind
 
 
 def test_sync_skips_a_source_that_already_has_a_queued_job() -> None:

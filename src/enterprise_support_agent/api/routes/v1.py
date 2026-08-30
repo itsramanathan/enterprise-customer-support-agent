@@ -556,16 +556,3 @@ async def duplicate_agent(
         request_id=get_request_id(),
     )
     return {"agent": _serialize_agent(agent)}
-
-
-# TASK-0015 (contracts §15.6): `POST .../knowledge/sync` lives in its own
-# module (`routes/knowledge_sync.py`) and is mounted here rather than in
-# `api/main.py`, per that module's docstring. The include is at the BOTTOM
-# of this file on purpose: `knowledge_sync` imports `_require_agent` from
-# here, so importing it any earlier would reach into a half-initialised
-# `routes.v1` and fail. `routes/knowledge.py` dodges the same cycle by
-# being mounted from `api/main.py` instead; either placement works, and
-# this one keeps the mount next to the router it extends.
-from enterprise_support_agent.api.routes import knowledge_sync as _knowledge_sync  # noqa: E402
-
-router.include_router(_knowledge_sync.router)

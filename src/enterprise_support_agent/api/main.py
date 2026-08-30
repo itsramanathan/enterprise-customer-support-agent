@@ -48,7 +48,7 @@ from enterprise_support_agent.api.errors import install_error_handlers
 from enterprise_support_agent.api.logging_config import configure_logging
 from enterprise_support_agent.api.request_context import RequestIdMiddleware
 from enterprise_support_agent.api.routes import auth as auth_routes
-from enterprise_support_agent.api.routes import health, knowledge, v1
+from enterprise_support_agent.api.routes import health, knowledge, knowledge_sync, v1
 
 # P2-037 follow-up (TASK-0008): configured once, at import time — not
 # inside create_app() itself, which the test suite calls per-test (see
@@ -144,6 +144,13 @@ def create_app(settings: Settings | None = None, *, now: Callable[[], object] | 
     app.include_router(auth_routes.router)
     app.include_router(v1.router)
     app.include_router(knowledge.router)
+    # TASK-0015 (§15.6): `POST .../knowledge/sync`. Mounted HERE, on the
+    # app, exactly like `knowledge.router` and for the same two reasons:
+    # both modules import helpers out of `routes/v1.py`, so including
+    # them from inside v1 would close an import cycle, and a router
+    # mounted into another router does not end up carrying the parent's
+    # `/api/v1` prefix on the route object the invariants enumerate.
+    app.include_router(knowledge_sync.router)
 
     return app
 
