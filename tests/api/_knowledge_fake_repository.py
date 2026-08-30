@@ -307,7 +307,8 @@ class FakeKnowledgeRepository:
     # --- source CRUD (c2 surface 1) -------------------------------------
 
     async def create_source(
-        self, workspace_id, agent_id, *, source_type, title, content, qa, actor_user_id, reason, request_id
+        self, workspace_id, agent_id, *, source_type, title, content, qa, actor_user_id, reason,
+        request_id, crawl_config=None
     ) -> KnowledgeSourceRow:
         source_id = uuid.uuid4()
         content_sha256 = f"sha-{hash(content)}"
@@ -315,9 +316,24 @@ class FakeKnowledgeRepository:
             id=uuid.uuid4(), source_id=source_id, version=1, content_sha256=content_sha256,
             content=content, qa=qa, status="staged", created_by=actor_user_id, created_at=_now(),
         )
+        # Mirrors migration 0011's pairing CHECK rather than trusting the
+        # caller: a url source without a config, or a non-url source with
+        # one, is refused HERE too, so an offline test cannot pass against
+        # a shape the real database would reject (§16.1).
+        if (source_type == "url") != (crawl_config is not None):
+            raise ValueError(
+                f"crawl_config pairs with source_type='url' (got source_type={source_type!r}, "
+                f"crawl_config={'set' if crawl_config is not None else 'None'})"
+            )
         state = _SourceState(
             id=source_id, workspace_id=workspace_id, agent_id=agent_id,
             source_type=source_type, title=title, versions=[version],
+            crawl_config=crawl_config,
+            # The schedule COLUMNS are written from the same parsed config
+            # the jsonb carries — see `api/repository.py::create_source` for
+            # why the two must not be allowed to disagree.
+            schedule_enabled=bool(crawl_config.get("schedule_enabled")) if crawl_config else False,
+            schedule_hours=int(crawl_config.get("schedule_hours", 24)) if crawl_config else 24,
         )
         self._sources[source_id] = state
         self._audit(action="knowledge_source.create", resource_type="knowledge_source", resource_id=source_id, actor_user_id=actor_user_id)
@@ -367,6 +383,45 @@ class FakeKnowledgeRepository:
         self._audit(action="knowledge_source.disable", resource_type="knowledge_source", resource_id=source_id, actor_user_id=actor_user_id)
         return self._row(state)
 
+    async def enable_source(
+        self, workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id, now
+    ) -> KnowledgeSourceRow:
+        state = self._get(workspace_id, agent_id, source_id)
+        if state is None:
+            # Raised, not returned: the route's 404 for an absent and a
+            # foreign source is then byte-identical (§16.4, I2).
+            raise SourceNotFoundError(f"source {source_id} was not found")
+        # `active_version_id` is untouched — a re-enabled source comes back
+        # with whatever pointer it had and must be trained again; a restore
+        # here is the EXP-0010 defect.
+        state.disabled_at = None
+        state.updated_at = now
+        # Audited on the idempotent path too (§16.4).
+        self._audit(
+            action="knowledge_source.enable", resource_type="knowledge_source",
+            resource_id=source_id, actor_user_id=actor_user_id,
+        )
+        return self._row(state)
+
+    async def update_crawl_config(
+        self, workspace_id, agent_id, source_id, *, crawl_config, actor_user_id, reason, request_id
+    ) -> KnowledgeSourceRow | None:
+        state = self._get(workspace_id, agent_id, source_id)
+        if state is None:
+            return None
+        if state.disabled_at is not None:
+            raise SourceDisabledError(f"source {source_id} is disabled")
+        # No version appended, `active_version_id` untouched (§16.2).
+        state.crawl_config = crawl_config
+        state.schedule_enabled = bool(crawl_config.get("schedule_enabled"))
+        state.schedule_hours = int(crawl_config.get("schedule_hours", 24))
+        state.updated_at = _now()
+        self._audit(
+            action="knowledge_source.crawl_config_update", resource_type="knowledge_source",
+            resource_id=source_id, actor_user_id=actor_user_id,
+        )
+        return self._row(state)
+
     async def get_source(self, workspace_id, agent_id, source_id) -> KnowledgeSourceRow | None:
         state = self._get(workspace_id, agent_id, source_id)
         return self._row(state) if state is not None else None
@@ -381,11 +436,46 @@ class FakeKnowledgeRepository:
             return None
         return next((v for v in state.versions if v.id == version_id), None)
 
-    async def list_sources(self, workspace_id, agent_id, *, limit=None, offset=None) -> list[KnowledgeSourceRow]:
+    def _matches_filters(
+        self, state: "_SourceState", *, q: str | None, source_type: str | None, status: str | None
+    ) -> bool:
+        """The fake's half of §16.3's ONE predicate — the offline twin of
+        `api/repository.py::_source_filter_sql`. Kept as a single method
+        used by both `list_sources` and `count_sources` for the same
+        reason the SQL is built once: a page and a total under different
+        predicates is the lying-paginator defect, and a fake that drifted
+        from its own count would hide it offline."""
+        if source_type is not None and state.source_type != source_type:
+            return False
+        if status == "active" and not (state.disabled_at is None and state.active_version_id is not None):
+            return False
+        if status == "disabled" and state.disabled_at is None:
+            return False
+        if status == "never_trained" and not (
+            state.disabled_at is None and state.active_version_id is None
+        ):
+            return False
+        if q is not None:
+            needle = q.casefold()
+            if needle in state.title.casefold():
+                return True
+            if state.source_type != "url":
+                return False
+            seeds = (state.crawl_config or {}).get("seed_urls")
+            if not isinstance(seeds, list):
+                return False
+            return any(needle in str(seed).casefold() for seed in seeds)
+        return True
+
+    async def list_sources(
+        self, workspace_id, agent_id, *, limit=None, offset=None, q=None, source_type=None, status=None
+    ) -> list[KnowledgeSourceRow]:
         rows = [
             self._row(s)
             for s in self._sources.values()
-            if s.workspace_id == workspace_id and s.agent_id == agent_id
+            if s.workspace_id == workspace_id
+            and s.agent_id == agent_id
+            and self._matches_filters(s, q=q, source_type=source_type, status=status)
         ]
         rows.sort(key=lambda r: (r.created_at, r.id))
         if limit is None and offset is None:
@@ -393,9 +483,15 @@ class FakeKnowledgeRepository:
         start = offset or 0
         return rows[start : start + limit] if limit is not None else rows[start:]
 
-    async def count_sources(self, workspace_id, agent_id) -> int:
+    async def count_sources(self, workspace_id, agent_id, *, q=None, source_type=None, status=None) -> int:
         return len(
-            [s for s in self._sources.values() if s.workspace_id == workspace_id and s.agent_id == agent_id]
+            [
+                s
+                for s in self._sources.values()
+                if s.workspace_id == workspace_id
+                and s.agent_id == agent_id
+                and self._matches_filters(s, q=q, source_type=source_type, status=status)
+            ]
         )
 
     # --- ingestion / activation (c2 surface 2) --------------------------

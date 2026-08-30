@@ -69,7 +69,11 @@ def _app_and_repo() -> tuple[FastAPI, FakeKnowledgeRepository]:
 
 def _editor(app: FastAPI) -> TestClient:
     client = TestClient(app)
-    client.cookies.set(auth.SESSION_COOKIE_NAME, auth.issue_session(SETTINGS, EDITOR_USER_ID))
+    cookie = auth.issue_session(
+        user_id=EDITOR_USER_ID, email=f"{EDITOR_USER_ID}@acme.com",
+        settings=SETTINGS, now=lambda: _NOW,
+    )
+    client.cookies.set(auth.SESSION_COOKIE, cookie)
     return client
 
 
