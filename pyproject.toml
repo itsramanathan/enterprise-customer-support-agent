@@ -31,6 +31,23 @@ dependencies = [
                                 # (TASK-0012 §13.3); used in both parser_policy.py (parent-side
                                 # inertness check) and the parser child (actual extraction)
     "beautifulsoup4>=4.12",   # HTML text extraction (TASK-0012 §13.3/§13.7); child entry point only
+    "httpx>=0.27",            # the openai_compatible EmbeddingProvider's HTTP client (TASK-0015
+                                # §14.12/§15.11, DEC-04). BASE, not dev: the import is eager and
+                                # sits on api/main.py's own import path (main ->
+                                # select_embedding_provider -> embedding_openai_compatible), so a
+                                # production image without it cannot import the app at all. The
+                                # import is deliberately kept eager rather than deferred into the
+                                # function -- a lazy import would hide the dependency again and
+                                # turn a boot failure into a first-embed failure, which is worse.
+                                # httpx is ALSO in the dev extra, where it is required by
+                                # fastapi.testclient.TestClient; the two are independent reasons.
+    "pydantic>=2.7",          # imported directly by api/config.py and four route modules. Declared
+                                # explicitly rather than relied on transitively through fastapi /
+                                # pydantic-settings: a package this codebase imports by name is one
+                                # it depends on, and a transitive arrival breaks silently on the
+                                # release that stops re-exporting it.
+    "starlette>=0.37",        # imported directly by api/errors.py and api/request_context.py; same
+                                # reasoning as pydantic above (arrives via fastapi today).
 ]
 
 [project.optional-dependencies]
