@@ -1400,6 +1400,54 @@ a.agent-card:focus-visible {
   word-break: break-word;
 }
 
+/* TASK-0016.4: url source sync-state block (not yet mounted — see UrlSyncStatePanel.tsx). */
+.url-sync-state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--ink-700);
+}
+
+.url-sync-state__last-synced,
+.url-sync-state__next-sync,
+.url-sync-state__counts {
+  margin: 0;
+}
+
+.url-sync-state__error {
+  margin: 0;
+  color: var(--danger-500);
+}
+
+/* TASK-0016.4: crawl job page-failure list (not yet mounted — see PageFailuresList.tsx). */
+.page-failures-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.page-failures-list__item {
+  word-break: break-word;
+}
+
+.page-failures-list__url {
+  color: var(--ink-900);
+}
+
+.page-failures-list__kind {
+  color: var(--ink-500);
+}
+
+.page-failures-list__status {
+  color: var(--ink-500);
+}
+
 /* --- Data sources: narrow-viewport stacking --- */
 
 @media (max-width: 720px) {
