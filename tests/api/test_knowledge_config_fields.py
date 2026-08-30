@@ -353,11 +353,21 @@ def test_knowledge_job_execution_worker_is_accepted_in_every_environment(environ
     # unavailable policy is 'skip' — explicit "clamd" here keeps this
     # environment-parametrized construction valid in staging/production
     # too, same precedent as knowledge_job_execution='worker' itself.
+    # TASK-0015 (§15.11, DEC-04): and again for the embedding provider —
+    # 'deterministic' (the default) is refused outside development|test,
+    # so an explicit 'openai_compatible' with its complete triple is what
+    # licenses this construction in staging/production. Same shape, third
+    # time: an environment-gated refusal makes every environment-
+    # parametrized Settings(...) name the production-safe value.
     settings = Settings(
         session_secret="a" * 32,
         environment=environment,
         knowledge_job_execution="worker",
         knowledge_malware_scanner="clamd",
+        knowledge_embedding_provider="openai_compatible",
+        knowledge_embedding_base_url="https://embeddings.invalid/v1",
+        knowledge_embedding_model="fixture-embed-model",
+        knowledge_embedding_api_key="sk-fixture-key",
     )
     assert settings.knowledge_job_execution == "worker"
 

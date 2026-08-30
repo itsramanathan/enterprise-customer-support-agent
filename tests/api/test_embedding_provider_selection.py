@@ -131,6 +131,22 @@ def test_openai_compatible_refusal_names_every_missing_field() -> None:
         assert expected in message
 
 
+def test_no_settings_validation_error_ever_echoes_the_api_key_or_session_secret() -> None:
+    """Root-cause guard for the leak this file's own key assertions
+    found: pydantic appends `input_value={...the entire raw input
+    dict...}` to every ValidationError, so ANY misconfiguration used to
+    print SESSION_SECRET and KNOWLEDGE_EMBEDDING_API_KEY to stderr —
+    including failures that have nothing to do with either. Closed at the
+    class with `hide_input_in_errors=True` (api/config.py), which is why
+    an unrelated refusal is the right trigger here."""
+    with pytest.raises(ValueError) as excinfo:
+        _openai_settings(knowledge_crawl_concurrency=500)
+    message = str(excinfo.value)
+    assert "knowledge_crawl_concurrency" in message
+    assert FIXTURE_KEY not in message
+    assert SECRET not in message
+
+
 @pytest.mark.parametrize("blank", ["", "   "])
 def test_a_blank_base_url_counts_as_missing(blank: str) -> None:
     with pytest.raises(ValueError, match="KNOWLEDGE_EMBEDDING_BASE_URL"):
