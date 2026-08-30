@@ -313,17 +313,30 @@ subtasks:
     on — it comes back needing to be retrained, and never pretends otherwise — and doing one
     thing to up to a hundred sources at once, where each source gets its own result line so
     one bad entry never spoils the rest, and an id belonging to someone else looks exactly
-    like an id that does not exist.'
+    like an id that does not exist. Every source that is actually acted on gets its own entry
+    in the audit trail, so ''who did this to this source'' stays answerable one source at
+    a time; a source that was skipped or not found gets no entry, because nothing happened
+    to it.'
   owned_paths:
   - src/enterprise_support_agent/api/routes/knowledge_bulk.py
-  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
   - tests/api/test_source_enable_route.py
   - tests/api/test_sources_bulk_route.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
   brief: .harness/briefs/TASK-0016.3.md
-  agent: unassigned
+  agent: t0016-3
   model: opus
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - 301fcf4
+  - f2e7aa0
+  - af0a08e
+  - 899d4b5
+  - 4f549e3
+  - 3ac1112
   proof:
   - tests/api/test_source_enable_route.py::test_enable_requires_editor
   - tests/api/test_source_enable_route.py::test_enable_clears_disabled_at_and_leaves_active_version_null
@@ -340,7 +353,121 @@ subtasks:
   - tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T23:10:00+00:00'
+  notes:
+  - "WHAT THIS SUBTASK BUILT. Two routes in a NEW module, api/routes/knowledge_bulk.py, mounted
+    on the app in api/main.py beside knowledge_sync.router: POST .../sources/{sid}/enable
+    and POST .../sources:bulk, both editor+, both audited. Plus one appended repository method,
+    enqueue_bulk_train, under a carve-out. api/routes/knowledge.py was never opened — that
+    was the whole reason for the separate module, and it is why this branch and .2's rebased
+    and merged with zero conflicts in any source file."
+  - "MOUNT-POINT DEVIATION from the brief's file table, ratified. The brief listed api/routes/v1.py
+    (modify: mount the router); this subtask mounts in api/main.py and leaves v1.py untouched,
+    because knowledge_sync.py — the precedent the brief tells this subtask to copy — carries
+    the full /api/v1 prefix and mounts on the app there. Its own test records that the earlier
+    v1-router mounting served requests correctly while leaving the APIRoute objects the invariant
+    suite enumerates carrying a prefix-less path no client calls. Following the table literally
+    would have reintroduced that defect."
+  - CARVE-OUT, granted 2026-08-30. api/repository.py widened into owned_paths for ONE 
+    appended method, enqueue_bulk_train (Protocol + asyncpg); 
+    tests/api/_knowledge_fake_repository.py was not named in that ruling but the offline
+    tests cannot exercise the method without it, so the same method was appended there 
+    too and flagged back. All three additions sit at the very END of their class, never 
+    interleaved — which is what made two separate integrations onto .2's work apply with
+    zero conflicts in both files.
+  - WHY BULK TRAIN HAS ITS OWN REPOSITORY METHOD. create_ingestion_job deliberately 
+    writes no audit event, which is exactly why the single-source train route sits in 
+    _KNOWN_UNAUDITED_BY_DESIGN and audits two hops deep at activation. Adding an 
+    enqueue-time event there would have bought bulk its per-source audit by silently 
+    changing that route. So enqueue_bulk_train performs the identical enqueue — same 
+    0008 partial-unique path, same supersede-then-insert, same three refusals — plus one
+    knowledge_source.train_requested row in the same transaction, written only once the 
+    enqueue is certain, so a skipped or not_found source leaves no event behind. A test 
+    asserts the single-source route still writes NOTHING at enqueue, because that is the
+    regression the tempting fix would have caused and no other test would have caught 
+    it.
+  - DESIGN FINDING, fixed rather than worked around. The bulk handler first dispatched 
+    to three per-action helper functions. test_mutating_routes_audited AST-walks the 
+    ENDPOINT one hop for repository.<method>(...) calls, by design, so that 'provably 
+    audited' never blurs into 'presumed audited' — and a helper dispatch is invisible to
+    it. The route failed the invariant with 'none of its repository calls (none) write 
+    an audit event' while auditing perfectly well. The three calls moved into the 
+    handler body where the proof can see them. Nothing was added to 
+    _KNOWN_UNAUDITED_BY_DESIGN and the invariant was not edited.
+  - 'PER-ID EXCEPTION HANDLING, proven rather than asserted. Structural: an AST walk of the
+    bulk handler finds one for-loop, two try blocks, BOTH inside it and ZERO outside. Empirical,
+    because structure alone does not show the TESTS would notice: mutating the route so every
+    handler re-raises — one bad id fails the whole call — fails test_bulk_train_skips_a_source_with_a_running_job
+    and test_every_bulk_action_writes_one_audit_event_per_affected_source, and passes without
+    the mutation. The ordering does it: the audit test sends [p, busy, q, absent, r] and asserts
+    r is queued, so a busy id and an absent id both precede ids that must still succeed. Honest
+    limit: test_an_out_of_agent_id_is_not_found_and_does_not_fail_the_call does NOT fail under
+    that mutation, because it uses `disable`, where a miss is a None return rather than an
+    exception — covered, by a different mechanism.'
+  - CONTRACT NUANCE inherited from 11.4, ratified. 16.5 says a source with a 'queued or 
+    running' job is skipped. But create_ingestion_job — the machinery 16.5 says to reuse
+    unchanged — supersedes an open QUEUED train row and inserts a fresh one, so such a 
+    source reports 'queued', still ends with exactly one open train job, and therefore 
+    DOES get its train_requested audit. Forcing 'skipped' would be a check-then-act 
+    TOCTOU. What genuinely conflicts is a running job of any kind, or an open job of a 
+    different kind.
+  - "THE ACTIVE_VERSION_ID FINDING, and the counter-finding that corrected it — the most consequential
+    exchange in this subtask, and neither half was right alone. 16.4 says BOTH 'enable leaves
+    active_version_id ALONE' and 'the source comes back with NO active version and must be
+    trained again'. Those cannot both hold: disable never clears the pointer, _SOURCE_SELECT_SQL
+    joins the active version with no disabled_at predicate, and derive_source_status returns
+    'active' the moment disabled_at goes null while the pointer is set — so a literal reading
+    returns a re-enabled source presented as SERVING from a snapshot nobody re-approved, which
+    is EXP-0010 exactly. This subtask escalated an UNCONDITIONAL clear. .2 reproduced the
+    finding independently and then falsified that fix: an unconditional clear takes a source
+    that was never disabled and is currently serving OFFLINE — an availability failure that
+    is the mirror image of the stale-serving one. This subtask's idempotency test could not
+    see it, because it only ever enabled the same source twice and the pointer is already
+    null by the second call. The missing fixture landed at 4f549e3 (a never-disabled SERVING
+    source; the pointer must be byte-identical afterwards) and the derived-status half at
+    3ac1112 — status is derived and its precedence chain reads disabled_at BEFORE active_version_id,
+    so it can be wrong even when the pointer is right. Ruled: conditional clear, implemented
+    in .2's enable_source with the guard in the SQL."
+  - "THREE-WAY PROBE that settled the shape, run on a throwaway merge worktree. Same tree,
+    same 15 tests, only enable_source's body varied: (1) no clear — 13/15, the two pointer
+    tests fail; (2) UNCONDITIONAL clear — 14/15, test_enable_is_idempotent fails, confirming
+    .2's counter-finding by test rather than by argument and confirming the new fixture really
+    discriminates; (3) CONDITIONAL clear — 15/15. Only shape (3) satisfies all three frozen
+    enable claims at once."
+  - "PROBE BLIND SPOT, recorded because the lesson generalises and the record should not credit
+    the probe with more than it checked. .2 pointed out the probe never ran tests/invariants.
+    Re-running it with tests/invariants and tests/harness gives 897 passed / 5 pre-existing
+    environment failures, and test_knowledge_activation_atomicity PASSES there. That is not
+    a contradiction of .2's finding; it is the blind spot restated, and deeper than a forgotten
+    test path. The probe only ever patched the test FAKE, while that invariant AST-walks string
+    literals under src/, so it structurally CANNOT see the constraint whichever enable shape
+    it tries — running the invariants would not have saved it. So the 15/15 is evidence for
+    the observable BEHAVIOUR of the conditional shape and nothing more, and .2's finding stands
+    independent of it. Both true at once; .2 corrected their own inference-as-measurement
+    in the same exchange (7917c5f). The general rule for the EXP record: a subtask that does
+    not own api/repository.py can only patch the fake, every AST-walking invariant in this
+    repo reads src/ exclusively, and fake-versus-real divergence is therefore invisible to
+    the whole suite."
+  - "THIRD-WRITER CHECK on .2's invariant amendment, run by this subtask because nobody else
+    had. .2 proved both guards load-bearing by removing each; the untested risk of relaxing
+    'one writer' to 'two named writers' is that it degrades into 'any writer', which no existing
+    test would catch and which enqueue_bulk_train sits one plausible feature away from becoming.
+    Mutating a third write path in — UPDATE knowledge_sources SET active_version_id = NULL
+    inside enqueue_bulk_train — FAILS test_active_version_id_is_written_only_by_a_guarded_permitted_writer
+    (1 failed / 5 passed). The amendment is a closed allowlist, not an open door. The two
+    guards are also disjoint by construction rather than by luck: activate_version's CAS requires
+    disabled_at IS NULL and enable's clear requires disabled_at IS NOT NULL, so the writers
+    cannot race at all."
+  - "INTEGRATION NOTE. The orchestrator named 195dd96 as the integration point; task/0016-url-ui
+    had already advanced to 55ce072, which is 195dd96 plus TWO DOC-ONLY commits (carry-forward
+    notes, one recording this subtask's third-writer proof) and no code or test change — verified
+    with git diff --stat. Integrated onto the tip rather than the stale point, and reported.
+    Method: cherry-pick the six code and test commits in order, drop the three ledger-only
+    ones whose YAML predated the canonicalisation, rewrite this row once through _make_rt_yaml,
+    re-stamp risk.yaml with risk verify. RED-before-GREEN is preserved: 301fcf4 RED, f2e7aa0
+    GREEN, af0a08e RED, 899d4b5 GREEN, then 4f549e3 and 3ac1112 test-hardening. Both appends
+    into repository.py and _knowledge_fake_repository.py applied with ZERO conflicts against
+    .2's mid-file edits, for the second time."
 - id: '0016.4'
   title: 'Frontend: URL source create/edit form, sync-state block, page-failure list, preview-drawer
     reuse, page provenance'

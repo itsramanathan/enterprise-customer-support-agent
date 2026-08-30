@@ -1339,6 +1339,42 @@ class FakeKnowledgeRepository:
         )
         return True
 
+    # ------------------------------------------------------------------
+    # TASK-0016.3 (§16.5, orchestrator ruling 2026-08-30). APPENDED at the
+    # end of the class, not beside `create_ingestion_job`, because another
+    # subtask is editing the rest of this file concurrently.
+    # ------------------------------------------------------------------
+
+    async def enqueue_bulk_train(
+        self, workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id,
+        max_attempts, queue,
+    ) -> IngestionJobRow:
+        """Mirrors the asyncpg `enqueue_bulk_train`: the SAME enqueue
+        `create_ingestion_job` performs, plus ONE
+        `knowledge_source.train_requested` audit event — and every refusal
+        raises BEFORE that write, so a source reported `skipped` or
+        `not_found` leaves no event behind.
+
+        Delegates the enqueue rather than restating it, so §11.4's
+        supersede-then-insert rule and the three refusals cannot drift
+        between this method and the one bulk is specified to reuse."""
+        job = await self.create_ingestion_job(
+            workspace_id,
+            agent_id,
+            source_id,
+            request_id=request_id,
+            actor_user_id=actor_user_id,
+            max_attempts=max_attempts,
+            queue=queue,
+        )
+        self._audit(
+            action="knowledge_source.train_requested",
+            resource_type="knowledge_source",
+            resource_id=source_id,
+            actor_user_id=actor_user_id,
+        )
+        return job
+
 
 _EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 

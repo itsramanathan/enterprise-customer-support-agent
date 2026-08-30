@@ -68,8 +68,11 @@ def test_every_workspace_scoped_route_at_head_has_a_membership_dependency() -> N
     # {source_id}/preview): 31 -> 32 total, 24 -> 25 workspace-scoped.
     # TASK-0015 (§15.6) adds one more (POST .../knowledge/sync, the ADR
     # 0003 rule-4 endpoint): 32 -> 33 total, 25 -> 26 workspace-scoped.
-    assert len(routes) == 33, f"expected 33 total APIRoutes at HEAD (TASK-0015 added 1), found {len(routes)}: {[route_id(r) for r in routes]}"
-    assert len(scoped) == 26, f"expected 26 workspace-scoped routes at HEAD (TASK-0015 added 1), found {len(scoped)}: {[route_id(r) for r in scoped]}"
+    # TASK-0016.3 (§16.4/§16.5) adds two, both in the new module
+    # `routes/knowledge_bulk.py` (POST .../sources/{source_id}/enable and
+    # POST .../sources:bulk): 33 -> 35 total, 26 -> 28 workspace-scoped.
+    assert len(routes) == 35, f"expected 35 total APIRoutes at HEAD (TASK-0016.3 added 2), found {len(routes)}: {[route_id(r) for r in routes]}"
+    assert len(scoped) == 28, f"expected 28 workspace-scoped routes at HEAD (TASK-0016.3 added 2), found {len(scoped)}: {[route_id(r) for r in scoped]}"
 
     assert not violations, (
         "Route(s) with {workspace_id} in their path but no require_membership "
