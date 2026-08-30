@@ -310,6 +310,10 @@ def test_enable_is_idempotent() -> None:
         "enabling an already-enabled source must not take it offline — it is a no-op, and a "
         "live source has to keep serving what it was serving"
     )
+    assert response.json()["source"]["status"] == "active", (
+        "a serving source must still report status 'active' after a no-op enable; got "
+        f"{response.json()['source']['status']!r}"
+    )
     assert repo._sources[serving].active_version_id == pointer_before, (
         "the serving pointer of a never-disabled source must be UNTOUCHED by an enable; "
         f"was {pointer_before}, now {repo._sources[serving].active_version_id}"
