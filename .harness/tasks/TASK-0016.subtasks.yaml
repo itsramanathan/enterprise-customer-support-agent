@@ -114,6 +114,10 @@ subtasks:
   - 021bf8a
   - e75fb51
   - c76136e
+  - 0870b74
+  - 0ec510e
+  - e3c9b98
+  - cee1552
   proof:
   - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
   - tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
@@ -139,7 +143,7 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at: '2026-08-30T19:50:46.093430+00:00'
+  updated_at: '2026-08-30T19:53:51.907233+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real signature
     is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the shipped one
