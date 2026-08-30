@@ -1,0 +1,74 @@
+id: EXP-0023
+scope:
+  repo: enterprise-customer-support-agent
+  area: 
+    a-dev-only-dependency-on-the-entry-point-import-path-is-invisible-to-every-dev-check
+  files:
+  - pyproject.toml
+  - tests/invariants/test_base_dependencies_cover_src_imports.py
+  - src/enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py
+trigger:
+  when:
+  - a new module under src/ imports a third-party package at module scope
+  - a package is added to the `dev` extra because that is where the tests needed it
+  - an adapter is wired into a selector that the application's entry point imports
+  - reasoning "the whole suite passes and mypy is clean, so the dependency set is fine"
+  - a package is used directly in src/ but arrives transitively (fastapi pulling 
+    pydantic and starlette)
+mistake: >
+  `adapters/knowledge/embedding_openai_compatible.py` imports `httpx` at module scope;
+  `embedding_deterministic.py` imports that module for `select_embedding_provider`; and
+  `api/main.py` imports THAT. So httpx sat squarely on the application entry point's
+  import path while being declared only in the `dev` extra. Every test passed, mypy
+  passed, the local environment was fine — and a clean production image could not import
+  `api/main.py` at all. `pydantic` and `starlette` were the same defect wearing a
+  disguise: imported directly by `api/`, declared nowhere, working only because fastapi
+  happened to pull them, and due to break on the fastapi release that stops.
+root_cause: >
+  Every check this repo runs — pytest, mypy, the invariants — executes in an environment
+  where the dev extra is INSTALLED. In that environment a dev-only declaration and a base
+  declaration are indistinguishable: the import resolves either way. The failure is only
+  observable in an environment no check ever constructs, so no amount of test coverage
+  can see it. Transitive arrival has the same shape: the import resolves, so nothing
+  fails, until an upstream package drops the re-export.
+correct_rule: >
+  A package you `import` under src/ is a package you declare in `[project] dependencies`
+  — base, not the dev extra, and never left to arrive transitively. The guard cannot be
+  "the imports resolve" (they always do); it must compare the imports found in SOURCE
+  against the DECLARATION TEXT in pyproject.toml, so that it fails in the fully-installed
+  environment, which is the only environment the suite ever runs in. Map module names to
+  distribution names from `importlib.metadata.packages_distributions()`, never a
+  hand-written table — bs4 -> beautifulsoup4, docx -> python-docx,
+  python_multipart -> python-multipart are exactly the pairs a hand table gets wrong.
+required_check: >
+  tests/invariants/test_base_dependencies_cover_src_imports.py — every third-party module
+  imported under src/ appears in the base dependency list. It reads declaration text, not
+  resolvability, which is what lets it fail where everything is installed.
+example_fix: pyproject.toml — httpx, pydantic and starlette moved/added to base 
+  [project] dependencies at ba68f18, with the class closed by 
+  tests/invariants/test_base_dependencies_cover_src_imports.py. Found not by the backend
+  suite but by TASK-0015.8's headed browser proof against a rebuilt image — TASK-0015.6,
+  2026-08-30
+confidence: high
+times_prevented: 0
+preconditions:
+- pyproject declares a `dev` extra, and every local and CI environment installs it
+- src/ is importable from the test environment without a production-shaped install
+not_applicable_when:
+- the import is inside a test-only module or guarded by a TYPE_CHECKING block, where a 
+  dev-extra declaration is correct
+- the import is genuinely optional and guarded at runtime by a try/except ImportError 
+  with a working fallback
+expires_when:
+- CI builds and imports the production image on every commit, making the missing 
+  dependency fail mechanically rather than by inspection
+- the project stops using extras and declares one dependency set
+last_verified_sha: ba68f18
+risk_tags:
+- packaging
+- deploy-env
+- import-path
+created_at: 2026-08-30
+last_verified: 2026-08-30
+superseded_by:
+state: ACTIVE

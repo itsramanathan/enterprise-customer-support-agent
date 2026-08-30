@@ -1,0 +1,70 @@
+id: EXP-0024
+scope:
+  repo: enterprise-customer-support-agent
+  area: bulk-git-add-in-a-shared-worktree-misattributes-another-subtasks-work
+  files:
+  - .harness/tasks/TASK-0015.subtasks.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+trigger:
+  when:
+  - two or more subtask agents work concurrently in ONE worktree
+  - reaching for `git add -A`, `git add .`, or `git commit -a`
+  - a subtask's commit stat lists files that are not in its own owned_paths
+  - reconstructing "which commit delivered X" from the ledger and finding the sha 
+    belongs to a different subtask
+  - a sidecar row's `commits` list is used as the provenance for a deliverable
+mistake: >
+  Subtask .7's GREEN commit 34cda9f ("bounded retry on connection establishment") was
+  staged with a bulk add in a worktree where .6 had uncommitted work in flight. It
+  absorbed eleven files that belong to .6 — INV-NET-0002.yaml, the repo-model index entry,
+  tests/invariants/test_outbound_fetch_single_egress.py,
+  tests/invariants/test_provider_adapters_reachable_conform.py and others — into a commit
+  whose subject, sidecar row and ledger entry all say .7. The code was correct and the
+  tests passed; what broke was provenance. A later reader asking "when did the egress
+  invariant land, and under which review?" gets .7's answer, which is wrong, and .6's
+  sidecar under-reports what it delivered.
+root_cause: >
+  In a shared worktree the working tree is not a subtask's private space, but `git add -A`
+  assumes it is: it stages by TIME (whatever is dirty now) rather than by OWNERSHIP
+  (whatever this subtask's owned_paths cover). Concurrency makes those two sets diverge
+  silently, and nothing downstream re-checks — the commit succeeds, the tests pass, and
+  the misattribution is only visible to someone reconciling the ledger later.
+correct_rule: >
+  In a shared worktree, stage BY PATH, always: `git add <explicit paths from your
+  owned_paths>`, never `-A`, never `.`, never `commit -a`. Before committing, run
+  `git status --short` and confirm every staged path is one of yours; if a file you do
+  not own is dirty, leave it dirty and tell the orchestrator. When an absorption is
+  discovered after the fact, do not rewrite history to "fix" it — record the true
+  ownership in the sidecar (a note that sha X carries subtask Y's files) so the ledger
+  tells the truth even though the commit does not.
+required_check: >
+  `git status --short` immediately before every commit in a shared worktree, compared
+  against the subtask's owned_paths. There is no automated guard for this today — the
+  discipline is the check, which is why this record exists.
+example_fix: no history rewrite. 34cda9f's absorption of .6's eleven files was recorded 
+  in the sidecar at a4dec2d ('record that 34cda9f carries .6's eleven granted paths') 
+  and reconciled into TASK-0015.yaml at the endgame, so provenance is recoverable from 
+  the ledger even though the commit subject is wrong — TASK-0015.6/.7, 2026-08-30
+confidence: high
+times_prevented: 0
+preconditions:
+- more than one agent commits into the same worktree during a task
+- subtasks declare owned_paths that are disjoint by design
+not_applicable_when:
+- the worktree belongs to exactly one agent for the whole task, where -A stages only 
+  that agent's work
+- the commit is a deliberate whole-tree operation (an initial import, a generated-file 
+  refresh) whose subject says so
+expires_when:
+- each subtask gets its own worktree or branch, so the working tree cannot contain 
+  another subtask's uncommitted work
+- a pre-commit hook refuses staged paths outside the active subtask's owned_paths
+last_verified_sha: 34cda9f
+risk_tags:
+- provenance
+- harness
+- concurrency
+created_at: 2026-08-30
+last_verified: 2026-08-30
+superseded_by:
+state: ACTIVE
