@@ -105,10 +105,11 @@ subtasks:
   - tests/api/test_crawl_config_validation.py
   - tests/api/test_url_source_crud.py
   - tests/api/test_source_list_filters.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
   brief: .harness/briefs/TASK-0016.2.md
   agent: opus st-0016-2
   model: opus
-  status: blocked
+  status: done
   commits:
   - 021bf8a
   - e75fb51
@@ -136,21 +137,9 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_source_type_filter_selects_only_that_type
   - tests/api/test_source_list_filters.py::test_status_filter_distinguishes_active_disabled_and_never_trained
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
-  blocking_reason: "enable_source's conditional clear of active_version_id is forbidden by
-    tests/invariants/test_knowledge_activation_atomicity.py, which asserts that the ONLY
-    UPDATE literal touching knowledge_sources.active_version_id lives inside
-    activate_version's AST body. Landing the orchestrator's 2026-08-30 conditional-clear
-    ruling requires amending that invariant; tests/invariants is nobody's owned_path in
-    overview §3. Awaiting a ruling on the amendment and on who lands it."
-  blocking_reason_plain: "Switching a source back on is supposed to leave it needing to be
-    retrained before it answers again. Making that true means clearing the pointer that says
-    which answers are live — but a standing safety rule says only one place in the whole
-    codebase is allowed to touch that pointer, and this is not that place. The rule was
-    written years-of-decisions ago and its own explanation names this exact situation as the
-    thing it was guarding against. Both rules are binding, so somebody above this subtask has
-    to decide which one bends. The code change itself is written and saved, and takes minutes
-    to apply once that decision arrives."
-  updated_at: '2026-08-30T19:39:44.395146+00:00'
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at: '2026-08-30T19:50:46.093430+00:00'
   notes:
   - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real
     signature is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the
@@ -267,6 +256,30 @@ subtasks:
     clear, and a pre-disable job surviving the window fails its CAS as 'activation lost',
     which is fail-safe. TASK-0016.3's 15/15 probe did not cover this: it ran the 15 enable and
     bulk tests only, never tests/invariants, so its merged probe tree is red here too."
+  - "UNBLOCKED AND LANDED. The orchestrator granted an explicit carve-out for
+    tests/invariants/test_knowledge_activation_atomicity.py (precedent: .3's enqueue_bulk_train
+    carve-out) and ruled the guarded-SQL + two-named-writers shape. That file is added to
+    owned_paths above to record the carve-out rather than leaving it implicit. Landed as ONE
+    commit because splitting the amendment from the clear leaves the suite red in between."
+  - "WHAT THE AMENDMENT ASSERTS, and why it is not a name allowlist. Each of the two permitted
+    pointer-writers must carry its GUARD PREDICATE VERBATIM in the same SQL literal:
+    activate_version carries 'disabled_at IS NULL' and 'active_version_id IS NOT DISTINCT
+    FROM'; enable_source carries 'disabled_at IS NOT NULL'. Permitting a method by NAME would
+    have let a future unguarded UPDATE inside that same method through — the exact hole the
+    original single-writer rule closed. A second test asserts the other direction, so the rule
+    cannot pass by finding nothing and cannot silently shrink to whatever still matches."
+  - "NON-VACUITY MEASURED, not assumed. Removing enable_source's guard: 2 failed / 4 passed.
+    Removing activate_version's CAS predicate: 2 failed / 4 passed. Restored: 6 passed. Both
+    guards are load-bearing, in both directions."
+  - "THE SQL GUARD IS REDUNDANT AT RUNTIME AND LOAD-BEARING STATICALLY. The Python branch on
+    was_disabled already prevents the write on the idempotent path; 'AND disabled_at IS NOT
+    NULL' exists because the invariant reads string literals rather than control flow. It also
+    makes the write idempotent against a concurrent enable, which the Python branch alone does
+    not."
+  - "NO SEPARATE RED, third occurrence, accepted by the orchestrator and recorded here. A
+    knowingly-red invariant must not enter history, and the behavioural RED already exists as
+    .3's two frozen pointer tests plus the probe recorded above. The amendment's own
+    non-vacuity is proven by the two guard-removal probes instead."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'

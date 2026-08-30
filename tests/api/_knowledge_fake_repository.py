@@ -392,12 +392,18 @@ class FakeKnowledgeRepository:
             # what every other source method here does (orchestrator ruling
             # 2026-08-30, superseding overview §4a).
             return None
-        # `active_version_id` is untouched — a re-enabled source comes back
-        # with whatever pointer it had and must be trained again; a restore
-        # here is the EXP-0010 defect.
-        state.disabled_at = None
-        state.updated_at = _now()
-        # Audited on the idempotent path too (§16.4).
+        # CONDITIONAL clear, mirroring api/repository.py::enable_source
+        # exactly — see its docstring for why both halves are required.
+        # Clearing on a real re-enable stops the source answering from a
+        # snapshot nobody re-approved (EXP-0010); NOT clearing on the
+        # idempotent path stops an enable of an already-serving source
+        # taking it offline.
+        if state.disabled_at is not None:
+            state.disabled_at = None
+            state.active_version_id = None
+            state.updated_at = _now()
+        # Audited on the idempotent path too, where nothing was written
+        # (§16.4) — the no-op still records that somebody acted.
         self._audit(
             action="knowledge_source.enable", resource_type="knowledge_source",
             resource_id=source_id, actor_user_id=actor_user_id,
