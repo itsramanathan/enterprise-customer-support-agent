@@ -34,4 +34,4 @@ projects:
   default_branch: dev
   ledger: .harness
   worktrees:
-  - {path: ../wt/TASK-0015, branch: task/0015-url-sync}
+  - {path: ../wt/TASK-0016, branch: task/0016-url-ui}

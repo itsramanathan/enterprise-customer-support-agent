@@ -161,6 +161,16 @@ evals:
     attribute) — TASK-0014 §14.11.
   location: tests/invariants/test_outbound_fetch_single_egress.py
   status: passing
+- invariant: INV-NET-0002
+  proves: "The §14.12 exemption from INV-NET-0001's single-egress rule covers exactly one
+    module (adapters/knowledge/embedding_openai_compatible.py) and stays narrow: its destination
+    is resolved from Settings alone — the adapter is constructed at exactly one call site,
+    select_embedding_provider(settings), so no tenant, crawled page, crawl_config, uploaded
+    file or request body can influence the URL it dials — and its client is built with follow_redirects=False
+    and trust_env=False, so neither a 302 nor an ambient proxy variable can move that destination
+    after the fact. TASK-0015 §14.12/§15.11 (DEC-04)."
+  location: tests/api/test_embedding_provider_selection.py
+  status: passing
 - invariant: INV-PROVIDER-0001
   proves: "Every `provider_adapters` instance reachable from `create_app()` must actually
     satisfy its port's Protocol — not just by public-method-name superset (what discovery

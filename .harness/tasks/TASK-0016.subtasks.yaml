@@ -1,0 +1,235 @@
+task: TASK-0016
+subtasks:
+- id: '0016.1'
+  title: Contracts §16 + risk (surface corpus-management-ui) + analysis
+  summary_plain: 'Writes the paperwork before any code: the rule book for managing a library
+    of websites and files as a corpus — how a website source is created and edited, how a
+    switched-off source is switched back on, how several sources are changed at once — plus
+    the list of safety claims and the exact test that will have to prove each one. Also settles
+    seven questions the parallel URL-engine task left open. No program code is written in
+    this step.'
+  owned_paths:
+  - docs/specs/phase2-contracts.md
+  - .harness/tasks/TASK-0016.yaml
+  - .harness/tasks/TASK-0016.risk.yaml
+  - .harness/tasks/TASK-0016.analysis.yaml
+  brief: .harness/briefs/TASK-0016.1.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.2'
+  title: 'API: url source create/edit with crawl_config validation and single-insert write
+    path, list filters (q, source_type, status), Source.url {crawl_config, sync_state}; no
+    migration — 0015 migration 0011 landed the schema'
+  summary_plain: 'Lets someone register a website as a knowledge source: the settings for
+    which pages to visit are checked strictly at the door — an out-of-range value is refused
+    rather than quietly trimmed — and written in the same single step, because the database
+    refuses a website source that carries no such settings. No database change is needed;
+    the previous task already added the column. Editing those settings never takes the currently
+    live answers offline; it only changes what the next visit does. Also adds searching and
+    filtering the source list, and reports how many pages a source currently holds and how
+    many have vanished from the site.'
+  owned_paths:
+  - src/enterprise_support_agent/knowledge/crawl_config.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_crawl_config_validation.py
+  - tests/api/test_url_source_crud.py
+  - tests/api/test_source_list_filters.py
+  brief: .harness/briefs/TASK-0016.2.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof:
+  - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
+  - tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
+  - tests/api/test_crawl_config_validation.py::test_allowed_domains_defaults_to_the_seed_hosts
+  - tests/api/test_crawl_config_validation.py::test_deny_wins_over_allow_in_path_rules
+  - tests/api/test_crawl_config_validation.py::test_max_pages_above_the_configured_cap_is_refused_not_clamped
+  - tests/api/test_crawl_config_validation.py::test_max_depth_above_five_is_refused
+  - tests/api/test_crawl_config_validation.py::test_schedule_hours_other_than_24_or_168_is_refused
+  - tests/api/test_crawl_config_validation.py::test_respect_robots_in_the_body_is_refused_not_ignored
+  - tests/api/test_crawl_config_validation.py::test_a_seed_url_refused_by_the_address_policy_is_a_422_at_its_index
+  - tests/api/test_url_source_crud.py::test_create_url_source_persists_the_canonical_crawl_config
+  - tests/api/test_url_source_crud.py::test_a_url_source_is_created_with_its_crawl_config_in_one_insert
+  - tests/api/test_url_source_crud.py::test_create_url_source_without_a_crawl_config_is_refused
+  - tests/api/test_url_source_crud.py::test_put_crawl_config_creates_no_version_and_leaves_the_active_version_live
+  - tests/api/test_url_source_crud.py::test_put_crawl_config_records_the_crawl_config_update_audit_event
+  - tests/api/test_url_source_crud.py::test_get_source_returns_url_block_with_crawl_config_and_sync_state
+  - tests/api/test_url_source_crud.py::test_non_url_source_carries_a_null_url_block
+  - tests/api/test_url_source_crud.py::test_page_count_and_tombstoned_count_come_from_active_snapshot_membership
+  - tests/api/test_source_list_filters.py::test_q_matches_title_and_seed_url_case_insensitively
+  - tests/api/test_source_list_filters.py::test_q_longer_than_the_bound_is_refused
+  - tests/api/test_source_list_filters.py::test_source_type_filter_selects_only_that_type
+  - tests/api/test_source_list_filters.py::test_status_filter_distinguishes_active_disabled_and_never_trained
+  - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.3'
+  title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
+    module'
+  summary_plain: 'Adds two things the corpus never had: switching a switched-off source back
+    on — it comes back needing to be retrained, and never pretends otherwise — and doing one
+    thing to up to a hundred sources at once, where each source gets its own result line so
+    one bad entry never spoils the rest, and an id belonging to someone else looks exactly
+    like an id that does not exist.'
+  owned_paths:
+  - src/enterprise_support_agent/api/routes/knowledge_bulk.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - tests/api/test_source_enable_route.py
+  - tests/api/test_sources_bulk_route.py
+  brief: .harness/briefs/TASK-0016.3.md
+  agent: unassigned
+  model: opus
+  status: proposed
+  commits: []
+  proof:
+  - tests/api/test_source_enable_route.py::test_enable_requires_editor
+  - tests/api/test_source_enable_route.py::test_enable_clears_disabled_at_and_leaves_active_version_null
+  - tests/api/test_source_enable_route.py::test_enable_is_audited
+  - tests/api/test_source_enable_route.py::test_enable_is_idempotent
+  - tests/api/test_source_enable_route.py::test_enable_on_a_foreign_source_is_indistinguishable_from_absent
+  - tests/api/test_sources_bulk_route.py::test_bulk_requires_editor
+  - tests/api/test_sources_bulk_route.py::test_results_are_in_request_order_after_dedupe
+  - tests/api/test_sources_bulk_route.py::test_ids_above_one_hundred_or_empty_are_refused
+  - tests/api/test_sources_bulk_route.py::test_an_out_of_agent_id_is_not_found_and_does_not_fail_the_call
+  - tests/api/test_sources_bulk_route.py::test_a_non_member_gets_the_same_404_as_an_unknown_workspace
+  - tests/api/test_sources_bulk_route.py::test_bulk_train_enqueues_and_executes_no_job_inline
+  - tests/api/test_sources_bulk_route.py::test_bulk_train_skips_a_source_with_a_running_job
+  - tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.4'
+  title: 'Frontend: URL source create/edit form, sync-state block, page-failure list, preview-drawer
+    reuse, page provenance'
+  summary_plain: 'The screen for adding a website: the form for which pages to visit, a panel
+    showing when it was last checked and what it found, a list naming any pages that could
+    not be read and why, and — in the answer preview — the web address of the page an answer
+    came from — which the server already sends today but the screen currently throws away.
+    Every one of those strings comes from a website the company does not control, so all of
+    them are drawn as plain text and never as clickable links.'
+  owned_paths:
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/knowledge-crawl-form.ts
+  - frontend/src/lib/knowledge-crawl-form.test.ts
+  - frontend/src/lib/knowledge-sync-display.ts
+  - frontend/src/lib/knowledge-sync-display.test.ts
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts'
+  brief: .harness/briefs/TASK-0016.4.md
+  agent: unassigned
+  model: sonnet
+  status: proposed
+  commits: []
+  proof:
+  - frontend/src/lib/knowledge-crawl-form.test.ts
+  - frontend/src/lib/knowledge-sync-display.test.ts
+  - frontend/src/lib/api-client.test.ts
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.5'
+  title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
+    disable, re-enable with must-train-again notice'
+  summary_plain: 'Makes a library of hundreds of sources manageable: search by name or web
+    address, filter by kind and by state, tick the rows on the page you are looking at, and
+    act on all of them at once. Switching many off asks you to type the number first. Switching
+    one back on says plainly, and keeps saying, that it has to be retrained before the assistant
+    can use it again.'
+  owned_paths:
+  - frontend/src/lib/knowledge-source-filters.ts
+  - frontend/src/lib/knowledge-source-filters.test.ts
+  - frontend/src/lib/knowledge-bulk.ts
+  - frontend/src/lib/knowledge-bulk.test.ts
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx'
+  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx'
+  brief: .harness/briefs/TASK-0016.5.md
+  agent: unassigned
+  model: sonnet
+  status: proposed
+  commits: []
+  proof:
+  - frontend/src/lib/knowledge-source-filters.test.ts
+  - frontend/src/lib/knowledge-bulk.test.ts
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.6'
+  title: Poisoned-content claim (plan §8.3 property 2) — chunk and preview text renders 
+    as text nodes only, vitest static half extended plus the headed half
+  summary_plain: 'Proves that text taken from a website can never act on the screen. A page
+    that contains something designed to run when displayed is put through the real product
+    in a real browser: the dangerous text shows up as words a person can read, nothing runs,
+    nothing is fetched, and no clickable link is made out of it. Also extends the existing
+    source-code check to cover the new screens.'
+  owned_paths:
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - tests/fixtures/poison/url_page_poison.html
+  - e2e/tests/knowledge-poisoned-render.spec.ts
+  - e2e/tests/knowledge-poisoned-render-steps.ts
+  brief: .harness/briefs/TASK-0016.6.md
+  agent: unassigned
+  model: sonnet
+  status: proposed
+  commits: []
+  proof:
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.7'
+  title: Headed browser proofs at 1280 and 390 plus accessibility for the whole URL 
+    journey; route-coverage invariant checked
+  summary_plain: 'Walks the whole journey in a real browser on a laptop screen and on a phone
+    screen: add a website, see what it found, see where an answer came from, change the settings
+    and confirm the assistant keeps answering from what it already has, search, select several,
+    switch them off with a typed confirmation, switch them back on. Then checks the same journey
+    works with a keyboard alone and reads correctly to a screen reader.'
+  owned_paths:
+  - e2e/tests/knowledge-url-journey.spec.ts
+  - e2e/tests/knowledge-url-journey-steps.ts
+  - e2e/tests/knowledge-url-journey-a11y.spec.ts
+  brief: .harness/briefs/TASK-0016.7.md
+  agent: unassigned
+  model: sonnet
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:
+- id: '0016.8'
+  title: Endgame — gates, independent review, browser_qa headed, merge, one re-gate pass
+  summary_plain: 'Checks the finished work the mechanical way: run every gate, have an independent
+    reviewer who did not write the code go looking for defects, fix what is found starting
+    with a failing test, run the real browser check, then merge the branch and re-stamp the
+    ledger once. No brief file — the orchestrator runs this step from the overview.'
+  owned_paths: []
+  brief:
+  agent: unassigned
+  model: fable
+  status: proposed
+  commits: []
+  proof: []
+  blocking_reason:
+  blocking_reason_plain:
+  updated_at:

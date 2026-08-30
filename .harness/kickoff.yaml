@@ -12,8 +12,9 @@ git:
   # 2026-08-29: all Phase 2 work lands on `phase-2` (dev stays the baseline
   # at ab5d8a0; publish is an owner decision). TASK-0004..0014 are `complete`
   # on this branch; re-gated at 3b9e9a5 (2026-08-30); the next batch re-gate
-  # runs ONCE at final HEAD after TASK-0016 merges (owner-approved deviation
-  # from phase2-close-plan step 2 .9 — both tasks land in one session, so an
+  # runs ONCE at final HEAD after TASK-0016 merges (advisor-recommended
+  # deviation under the owner's one-session instruction (2026-08-30) from
+  # phase2-close-plan step 2 .9 — both tasks land in one session, so an
   # intermediate batch would be re-staled immediately).
   branch: phase-2
   # No commit is currently verified (see phases 0/1 notes below): U12 re-ran
@@ -27,7 +28,7 @@ git:
   # ddd0c2d (the prior value here) was never a verified commit either; not
   # advancing this to a sha that still isn't verified — leaving unset until
   # a real verified state exists.
-  last_verified_commit: 3b9e9a5
+  last_verified_commit: b7044de
 
 # One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
 # is the only phase with a completion record; it lives in the task ledger
@@ -170,8 +171,9 @@ active_tasks:
   # is the live view of this list.
 - .harness/tasks/TASK-0013.yaml
 - .harness/tasks/TASK-0014.yaml
-  # 2026-08-30: TASK-0015 (URL snapshot model and synchronisation) is the
-  # active task for this session per docs/phase2-close-plan.md step 2.
-- .harness/tasks/TASK-0015.yaml
+  # 2026-08-30: TASK-0015 (URL snapshot model and synchronisation) merged at
+  # b7044de. TASK-0016 (URL corpus UI) is the active task for this session
+  # per docs/phase2-close-plan.md step 2.
+- .harness/tasks/TASK-0016.yaml
 
 last_checkpoint: .harness/checkpoints.md

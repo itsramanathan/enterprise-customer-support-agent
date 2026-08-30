@@ -6,7 +6,20 @@ checkpoint 003 (state), `docs/controlplane/subtasks.md` (subtask sidecars), this
 
 ## 0. Trigger
 
-In the next session say:
+**Status 2026-08-30 (later session):** steps 1–2 DONE. TASK-0015 complete, merged to
+`phase-2` at b7044de (gates pass at 9c4373f, agentic pass 697a13a, EXP-0022..0026), not
+pushed. Window #2 done: TASK-0016 worktree `../wt/TASK-0016` exists with `.env`/npm
+installed; briefs `.harness/briefs/TASK-0016.*` and sidecar
+`.harness/tasks/TASK-0016.subtasks.yaml` are installed; kickoff/factory point at 0016;
+LIM-live-stack-test-races root cause corrected. Deviation from step 2 `.9`: NO
+intermediate re-gate — ONE batch re-gate of all 16 tasks at final HEAD after 0016 merges
+(step 4). Known from 0015.8: the retrieval-preview panel never renders `page:` — 0016.4
+must. In the next session say:
+
+> Resume Phase 2: execute docs/phase2-close-plan.md step 3. Start TASK-0016 in
+> ../wt/TASK-0016 — briefs are installed; dispatch .1 (opus).
+
+Original trigger (historical):
 
 > Resume Phase 2: execute docs/phase2-close-plan.md from step 1. Start TASK-0015.
 

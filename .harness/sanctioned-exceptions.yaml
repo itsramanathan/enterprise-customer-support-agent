@@ -253,22 +253,38 @@ limitations:
     4 infra flakes out of 27 gate runs in the 2026-08-30 re-gate batch:
     a Postgres SSL-upgrade refusal, a blob reconciler row race, a
     fixture-disposal concurrency failure, and one Playwright 30s
-    timeout. Root cause: backend infra tests share the compose database
-    with the live `reconciler`/`worker` containers, so a test's own
-    fixture teardown races those containers' real background activity
-    against the same rows.
+    timeout. Root cause corrected by TASK-0015 subtask .7 (see its brief's
+    "Evidence and residual"): all four recorded shapes are one shape, not
+    three or four — a momentary postmaster refusal to accept a new
+    connection's SSL upgrade (`rejected SSL upgrade`, i.e. an ErrorResponse
+    to `SSLRequest` per asyncpg's `TLSUpgradeProto.data_received`), raised
+    inside the failing test's own connect path. It is NOT shared-DB row
+    contention with the live `reconciler`/`worker` containers, and NOT
+    connection-pool saturation — measured against the stack, Postgres held
+    only 3 client backends against `max_connections=100` at failure time,
+    and forcing genuine saturation (250 concurrent connects) raises a
+    distinct `TooManyConnectionsError`. The host-level forcing function
+    behind the momentary refusal is unidentified, most likely Docker
+    Desktop resource pressure outside this repo's control.
   owner: >-
-    repo-owner — candidate fix is TASK-0015 subtask .7 (test isolation:
-    either backend infra tests get their own database via the existing
-    `E2E_DATABASE_URL`-style resolver, or the compose test profile stops
-    `reconciler`/`worker` during gates) — a class fix with its own
-    RED/GREEN against the recorded flake shapes, not a per-instance
-    patch.
+    repo-owner — delivered fix (TASK-0015 subtask .7): a bounded, logged
+    retry on connection *establishment only* in `tests/api/conftest.py`,
+    guarded by `tests/api/test_transient_connect_refusal.py`. A separate
+    database for infra tests was considered and dropped by orchestrator
+    ruling — it would sit behind the same postmaster socket and prevent
+    none of the four recorded failures.
   disposition:
     kind: accepted
     reason: >-
-      infra-only flakes from live-stack test races; logs preserved at
-      .harness/evidence/regate-2026-08-30/ (gitignored); candidate fix
-      scoped as TASK-0015 subtask .7.
+      infra-only flakes from a momentary postmaster connect refusal, not
+      shared-DB row contention or connection saturation; logs preserved at
+      .harness/evidence/regate-2026-08-30/ (gitignored); fix delivered as
+      TASK-0015 subtask .7 (bounded connect-establishment retry + guard
+      test). Residual, left open deliberately: one observed genuine
+      shared-table row race, distinct from the four recorded shapes —
+      `tests/api/test_ingestion_worker.py::test_run_once_returns_false_on_an_empty_queue`
+      failed once in 3 runs under `tests/api -m infra`. Database isolation
+      retains independent merit for that residual; it is not a fix for the
+      four recorded flakes.
     review_by: "2026-09-30"
   recorded_at: "2026-08-30"
