@@ -385,11 +385,20 @@ subtasks:
   brief: .harness/briefs/TASK-0015.8.md
   agent: sonnet st-0015-8
   model: sonnet
-  status: running
+  status: blocked
   commits: []
   proof: []
-  blocking_reason:
-  blocking_reason_plain:
+  blocking_reason: "A clean rebuild of the task-0015 app image (needed because the running
+    image predated .3/.4/.5, causing POST .../knowledge/sync to 404) fails to boot at all:
+    api/main.py -> embedding_deterministic.py -> embedding_openai_compatible.py (0015.6) does
+    `import httpx` at module scope, but httpx is declared only in pyproject.toml's dev optional-dependencies,
+    not the base dependencies the production image installs. Not in 0015.8's owned_paths;
+    reported to orchestrator."
+  blocking_reason_plain: Rebuilding the app from the latest code (needed because the 
+    running one was out of date) makes it crash immediately on startup -- one of the 
+    earlier steps added code that needs an outside library the production build never 
+    installs. This is not something this step is allowed to fix (it lives in someone 
+    else's files), so it has been reported and this step is paused until it's fixed.
   updated_at: '2026-08-30T00:00:00+00:00'
 - id: '0015.9'
   title: 'Endgame (orchestrator): retrieve, risk verify, gates, independent agentic review,
