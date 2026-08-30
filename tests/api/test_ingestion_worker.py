@@ -398,6 +398,7 @@ def test_run_once_fails_a_source_sync_row_with_unsupported_job_kind_as_the_syste
                     # "Files are never re-synced" — so a source this test
                     # wants enqueued has to actually be a url source.
                     "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', "
+                    "crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), "
                     "next_sync_at = now() - interval '1 hour' WHERE id = $1",
                     source.id,
                 )

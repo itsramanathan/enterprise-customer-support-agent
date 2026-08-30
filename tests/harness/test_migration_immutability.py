@@ -56,7 +56,11 @@ MANIFEST: dict[str, str] = {
     # knowledge_chunks.page_version_id, the sync-state and crawl_config
     # columns, and the source_type CHECK widened to admit 'url'. See that
     # migration's own docstring.
-    "0011": "42d94187d6334c9a1fe3e7dc4ba3051aa9d9e3656a32b05293ddfc4b183baeae",
+    # In-task revision (owner decision relayed 2026-08-30): 0011 gained
+    # ck_knowledge_sources_crawl_config_pairs_with_url before ever passing
+    # a gate — the same in-place precedent 0008 and 0009 record above. See
+    # that migration's own docstring for why the pairing is an equivalence.
+    "0011": "62df21cba94b2cda002502e75471eae2bb847227a9c783600b1d9e7d74da4fd4",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)

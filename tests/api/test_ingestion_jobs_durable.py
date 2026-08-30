@@ -475,27 +475,27 @@ def test_enqueue_due_source_syncs_selects_exactly_the_due_set(
             conn = await asyncpg.connect(infra_settings.database_url)
             try:
                 await conn.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
+                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), next_sync_at = $1 WHERE id = $2",
                     now - timedelta(hours=1),
                     due_id,
                 )
                 await conn.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
+                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), next_sync_at = $1 WHERE id = $2",
                     now - timedelta(hours=1),
                     due_open_job_id,
                 )
                 await conn.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
+                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), next_sync_at = $1 WHERE id = $2",
                     now + timedelta(hours=1),
                     not_due_id,
                 )
                 await conn.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = false, source_type = 'url', next_sync_at = $1 WHERE id = $2",
+                    "UPDATE knowledge_sources SET schedule_enabled = false, source_type = 'url', crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), next_sync_at = $1 WHERE id = $2",
                     now - timedelta(hours=1),
                     disabled_schedule_id,
                 )
                 await conn.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1, disabled_at = now() "
+                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), next_sync_at = $1, disabled_at = now() "
                     "WHERE id = $2",
                     now - timedelta(hours=1),
                     disabled_source_id,
@@ -541,7 +541,7 @@ def test_enqueue_due_source_syncs_selects_exactly_the_due_set(
             conn2 = await asyncpg.connect(infra_settings.database_url)
             try:
                 await conn2.execute(
-                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', next_sync_at = $1 WHERE id = $2",
+                    "UPDATE knowledge_sources SET schedule_enabled = true, source_type = 'url', crawl_config = jsonb_build_object('seed_urls', jsonb_build_array('https://example.invalid/')), next_sync_at = $1 WHERE id = $2",
                     now - timedelta(hours=1),
                     fresh_due_id,
                 )

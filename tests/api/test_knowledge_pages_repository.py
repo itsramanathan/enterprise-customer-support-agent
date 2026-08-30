@@ -79,6 +79,11 @@ NEW_PROTOCOL_METHODS = (
 )
 
 
+# The minimum §14.9 shape. Migration 0011 pairs it with source_type='url',
+# so every url fixture in this task has to say what it would crawl.
+CRAWL_CONFIG = '{"seed_urls": ["https://example.invalid/"]}'
+
+
 def _vector(seed: float) -> list[float]:
     return [round(seed + i * 0.001, 6) for i in range(64)]
 
@@ -108,14 +113,18 @@ async def _insert_source(
 ) -> uuid.UUID:
     source_id = uuid.uuid4()
     await connection.execute(
-        "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title, schedule_enabled) "
-        "VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO knowledge_sources "
+        "(id, workspace_id, agent_id, source_type, title, schedule_enabled, crawl_config) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)",
         source_id,
         workspace_id,
         agent_id,
         source_type,
         f"{source_type} source",
         schedule_enabled,
+        # 0011's ck_knowledge_sources_crawl_config_pairs_with_url: a url
+        # source always carries a config and a non-url source never does.
+        CRAWL_CONFIG if source_type == "url" else None,
     )
     return source_id
 
@@ -677,6 +686,100 @@ def test_a_page_absent_from_the_new_snapshot_stops_being_retrievable_without_row
             assert tombstone is not None
         finally:
             await connection.close()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.infra
+def test_a_ui_set_tombstoned_at_does_not_change_retrieval(
+    infra_workspace: dict[str, uuid.UUID], infra_settings: Settings
+) -> None:
+    """The other side of the tombstone rule, and the one that is easy to
+    get wrong later rather than now.
+
+    §15.4 states as a PROHIBITION, not an omission, that
+    `knowledge_pages.tombstoned_at` never gates retrieval and that no
+    query in the retrieval path may read it. Membership and the flag are
+    two representations of one fact, so a design where a UI-set
+    `tombstoned_at` could hide a page that IS in the active snapshot is a
+    split brain: the page would be present by membership and absent by
+    flag with no rule saying which wins. Membership wins, always.
+
+    So: tombstone a page that is still a member — the state a careless UI
+    write, or a stale tombstone from a sync where the page briefly 404'd
+    and came back, actually produces — and assert its chunks are still
+    returned, with their provenance intact.
+
+    This pins behaviour that is already correct; it cannot go from red to
+    green. Its non-vacuity was checked by falsification instead: adding
+    `AND p.tombstoned_at IS NULL` to `retrieve()`'s WHERE clause turns it
+    red (`assert 'still a member' in set()`) while every other test in
+    this module stays green — i.e. this is the only test that catches
+    exactly that mistake."""
+
+    async def _run() -> None:
+        workspace_id = infra_workspace["workspace_id"]
+        connection = await asyncpg.connect(infra_settings.database_url)
+        try:
+            agent_id = await _insert_agent(connection, workspace_id)
+            source_id = await _insert_source(connection, workspace_id=workspace_id, agent_id=agent_id)
+            snapshot = await _insert_version(
+                connection, source_id=source_id, user_id=infra_workspace["user_id"], version=1
+            )
+            await _set_active(connection, source_id, snapshot)
+        finally:
+            await connection.close()
+
+        now = datetime.now(timezone.utc)
+        async with infra_repository(infra_settings) as repo:
+            page = await repo.upsert_page(
+                workspace_id, agent_id, source_id, canonical_url="https://example.invalid/live", now=now
+            )
+            page_version = await repo.insert_page_version(
+                page.id,
+                fetched_at=now,
+                http_status=200,
+                content_sha256=hashlib.sha256(b"live body").hexdigest(),
+                content="live body",
+                byte_size=9,
+            )
+            await repo.add_snapshot_member(snapshot, page_version.id, ordinal=0)
+
+            connection = await asyncpg.connect(infra_settings.database_url)
+            try:
+                await _insert_chunk(
+                    connection,
+                    workspace_id=workspace_id,
+                    agent_id=agent_id,
+                    source_id=source_id,
+                    source_version_id=snapshot,
+                    ordinal=0,
+                    text="still a member",
+                    embedding=_vector(0.5),
+                    page_version_id=page_version.id,
+                )
+                # The UI (or a stale tombstone from a sync where the page
+                # briefly 404'd) marks the page gone while it is still a
+                # member of the active snapshot.
+                await connection.execute(
+                    "UPDATE knowledge_pages SET tombstoned_at = $1 WHERE id = $2", now, page.id
+                )
+                stored = await connection.fetchval(
+                    "SELECT tombstoned_at FROM knowledge_pages WHERE id = $1", page.id
+                )
+                assert stored is not None, "the fixture did not actually set tombstoned_at"
+            finally:
+                await connection.close()
+
+            rows = await repo.retrieve(workspace_id, agent_id, _vector(0.5), limit=50)
+
+        by_text = {r.text: r for r in rows}
+        assert "still a member" in by_text, (
+            "a tombstoned page that is STILL a member of the active snapshot stopped being "
+            "retrievable — retrieval is reading tombstoned_at, which §15.4 forbids"
+        )
+        assert by_text["still a member"].page_canonical_url == "https://example.invalid/live"
+        assert by_text["still a member"].page_version_id == page_version.id
 
     asyncio.run(_run())
 

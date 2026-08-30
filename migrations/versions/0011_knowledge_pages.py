@@ -94,6 +94,36 @@ prose:
    and CRUD over it remain TASK-0016 (`docs/phase2-remaining-plan.md`
    §8.1). TASK-0015 reads this column and never writes it from a request.
 
+**In-task revision (owner decision relayed 2026-08-30, before this
+revision had passed any gate — the same in-place precedent `0008` and
+`0009` record in their own docstrings).** `crawl_config` gains the pairing
+constraint `ck_knowledge_sources_crawl_config_pairs_with_url`:
+
+```
+CHECK ((source_type = 'url') = (crawl_config IS NOT NULL))
+```
+
+An **equivalence**, deliberately, not the implication `source_type='url'
+-> crawl_config IS NOT NULL`. Both halves earn their keep. Left to right:
+"a crawl cannot start without its `seed_urls`" stops being a hope that
+TASK-0016's route validates and becomes a fact the database enforces
+against every writer, including a hand-run `UPDATE`. Right to left: a
+`text` or `file` source carrying crawl settings is a contradiction, and
+an unconstrained half would let those accumulate silently on sources that
+can never crawl — then be read by whatever later feature decides
+`crawl_config IS NOT NULL` is a cheap way to find crawlable sources.
+
+The cost is real and is accepted: **no URL source can be inserted without
+a `crawl_config`**, and TASK-0015 never writes that column from a request
+(CRUD is TASK-0016's). So every URL source in this task's tests — and in
+`.3`/`.4`/`.5`'s — must seed one explicitly. That is the intended shape:
+the only writer of a URL source is the TASK-0016 route that validates
+§14.9, and until it exists a URL source is a test fixture, which should
+have to say what it would crawl.
+
+`downgrade()` drops this constraint FIRST, before the `crawl_config`
+column it names.
+
 **`downgrade()` is real.** It drops in reverse, drops the new guard
 function and trigger, restores `knowledge_chunks` and `knowledge_sources`
 to their `0010` shape exactly, and restores `0009`'s three-value
@@ -237,9 +267,23 @@ def upgrade() -> None:
         "ALTER TABLE knowledge_sources ADD CONSTRAINT knowledge_sources_source_type_check "
         "CHECK (source_type IN ('text', 'qa', 'file', 'url'))"
     )
+    # The pairing is an EQUIVALENCE, not an implication: a url source
+    # always has a crawl_config and a non-url source never does. Written
+    # as its own named constraint rather than folded into the source_type
+    # CHECK above, so downgrade() can restore 0009's three-value form
+    # without having to reason about this clause.
+    op.execute(
+        "ALTER TABLE knowledge_sources ADD CONSTRAINT ck_knowledge_sources_crawl_config_pairs_with_url "
+        "CHECK ((source_type = 'url') = (crawl_config IS NOT NULL))"
+    )
 
 
 def downgrade() -> None:
+    # The pairing constraint goes first: it names crawl_config, which the
+    # DROP COLUMN below would otherwise have to cascade away.
+    op.execute(
+        "ALTER TABLE knowledge_sources DROP CONSTRAINT ck_knowledge_sources_crawl_config_pairs_with_url"
+    )
     # Restore 0009's three-value source_type CHECK (0010 did not touch it).
     op.execute("ALTER TABLE knowledge_sources DROP CONSTRAINT knowledge_sources_source_type_check")
     op.execute(
