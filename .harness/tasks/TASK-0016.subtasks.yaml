@@ -309,14 +309,14 @@ subtasks:
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
-  summary_plain: 'Adds two things the corpus never had: switching a switched-off source back
+  summary_plain: "Adds two things the corpus never had: switching a switched-off source back
     on — it comes back needing to be retrained, and never pretends otherwise — and doing one
     thing to up to a hundred sources at once, where each source gets its own result line so
     one bad entry never spoils the rest, and an id belonging to someone else looks exactly
     like an id that does not exist. Every source that is actually acted on gets its own entry
-    in the audit trail, so ''who did this to this source'' stays answerable one source at
-    a time; a source that was skipped or not found gets no entry, because nothing happened
-    to it.'
+    in the audit trail, so 'who did this to this source' stays answerable one source at a
+    time; a source that was skipped or not found gets no entry, because nothing happened to
+    it."
   owned_paths:
   - src/enterprise_support_agent/api/routes/knowledge_bulk.py
   - src/enterprise_support_agent/api/main.py
@@ -507,39 +507,39 @@ subtasks:
   - frontend/src/lib/knowledge-sync-display.test.ts
   - frontend/src/lib/api-client.test.ts
   blocking_reason:
-  blocking_reason_plain: 'RESOLVED by the team lead. Two files nobody on this task owns each
+  blocking_reason_plain: "RESOLVED by the team lead. Two files nobody on this task owns each
     got the one line they needed once a website source became a recognised type — a carve-out,
-    nothing else in either file touched. The card that shows a source''s details now also
-    shows a website''s sync history and any pages that failed, mirroring how it already shows
-    an uploaded file''s details — another carve-out, additive only. The sync history the screen
+    nothing else in either file touched. The card that shows a source's details now also shows
+    a website's sync history and any pages that failed, mirroring how it already shows an
+    uploaded file's details — another carve-out, additive only. The sync history the screen
     is supposed to show is still written to the database but not yet sent to the screen by
     the server; that part was handed off to the team that owns the server code, and this screen
     was already built ready to receive it either way. Everything else is done and passing:
     the form itself, the panel, the failed-page list, and the full wire connection to the
-    server.'
+    server."
   updated_at: 2026-08-30T12:55:00Z
   notes:
-  - 'CARVE-OUTS executed per orchestrator ruling (commit 19d6a55): knowledge-source-display.ts:38
-    and knowledge-file-filters.ts:28 each gained exactly one Record entry (`url: "Website"`)
-    once KnowledgeSourceType widened; nothing else in either file was touched. SourceCard.tsx
-    (TASK-0011/0013''s, not otherwise this subtask''s) gained one additive branch mirroring
+  - "CARVE-OUTS executed per orchestrator ruling (commit 19d6a55): knowledge-source-display.ts:38
+    and knowledge-file-filters.ts:28 each gained exactly one Record entry (`url: \"Website\"\
+    `) once KnowledgeSourceType widened; nothing else in either file was touched. SourceCard.tsx
+    (TASK-0011/0013's, not otherwise this subtask's) gained one additive branch mirroring
     its existing `source.file ? <FileSourceRow/> : null` shape, plus two new optional props
     threaded into its SourceForm mount for url-source edit wiring. SourcesBoard.tsx was not
-    touched — that stays .5''s per the ruling.'
-  - 'FINDING #3 ROUTED TO .2: `_serialize_job` (api/routes/knowledge.py:448) does not emit
+    touched — that stays .5's per the ruling."
+  - "FINDING #3 ROUTED TO .2: `_serialize_job` (api/routes/knowledge.py:448) does not emit
     `progress` on any job-returning route today, so PageFailuresList renders nothing against
     live data until that lands. Built against the agreed optional shape (`progress?: {page_failures?:
-    PageFailure[]}`) either way — no rework needed once .2''s commit merges.'
-  - 'KNOWN GAP, out of ruled scope: editing an existing url source''s TITLE is not wired.
-    UrlSourceForm''s edit path sends only `crawl_config` (matching contracts §16.2''s crawl_config-only
-    edit — creates no version, touches no active_version_id), never `title`. A title-only
-    edit for a url source would need a small follow-up.'
-  - 'ENABLE SEMANTICS HEADS-UP (informational, no code here): team lead flagged that re-enable
+    PageFailure[]}`) either way — no rework needed once .2's commit merges."
+  - "KNOWN GAP, out of ruled scope: editing an existing url source's TITLE is not wired. UrlSourceForm's
+    edit path sends only `crawl_config` (matching contracts §16.2's crawl_config-only edit
+    — creates no version, touches no active_version_id), never `title`. A title-only edit
+    for a url source would need a small follow-up."
+  - "ENABLE SEMANTICS HEADS-UP (informational, no code here): team lead flagged that re-enable
     now clears active_version_id on a REAL transition out of disabled (comes back not serving,
     must train again), while an already-enabled enable stays a pure no-op — this landed after
-    this subtask''s base (7694c71) and is not yet in this worktree. No UI in this subtask''s
-    owned_paths shows enable copy (that''s .5''s bulk/re-enable surface); passed along for
-    whoever builds it.'
+    this subtask's base (7694c71) and is not yet in this worktree. No UI in this subtask's
+    owned_paths shows enable copy (that's .5's bulk/re-enable surface); passed along for whoever
+    builds it."
 - id: '0016.5'
   title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
     disable, re-enable with must-train-again notice'
@@ -579,16 +579,21 @@ subtasks:
 - id: '0016.7'
   title: Headed browser proofs 1280/390 + axe a11y + poisoned-content text-node proof; 
     route-coverage invariant
-  summary_plain: 'Walks the whole journey in a real browser on a laptop screen and on a phone
-    screen: add a website, see what it found, see where an answer came from, change the settings
-    and confirm the assistant keeps answering from what it already has, search, select several,
-    switch them off with a typed confirmation, switch them back on. Also proves that text
-    taken from a website can never act on the screen: a page containing something designed
-    to run when displayed is put through the real product and shows up as words a person can
-    read, with nothing executed, nothing fetched, and no clickable link made out of it, extending
-    the existing source-code check to the new screens. Then checks the same journey against
-    the accessibility pattern the product already uses (accessible names, keyboard reachability,
-    and announced state) for every control TASK-0016 added.'
+  summary_plain: "Walked the whole website-source journey in a real browser at a laptop width
+    and a phone width: added a website, saw what the (seeded, not really fetched from the
+    internet -- the product refuses to reach real internet addresses by design) sync produced,
+    saw where an answer came from, changed the crawl settings and confirmed the assistant
+    kept answering from what it already had, searched and filtered with the results surviving
+    a page reload, selected several sources and switched them off with a typed confirmation,
+    then switched them back on and saw the durable notice that they need retraining. Checked
+    that a viewer cannot reach the switch-off controls and that a non-member sees the same
+    not-found page as a nonexistent agent. Checked the typed-count switch-off confirmation
+    and the select-all checkbox by keyboard and by their spoken-aloud names. Separately proved
+    that text taken from a poisoned web page can never run as code or become a link when the
+    product displays it -- it always shows up as plain words. Found two problems in other
+    people's screens (reported, not fixed): the bulk-action summary message never actually
+    appears after a real action succeeds, and a brand new website source is mislabelled as
+    'needs retraining' before it was ever trained."
   owned_paths:
   - e2e/tests/knowledge-url-journey.spec.ts
   - e2e/tests/knowledge-url-journey-steps.ts
@@ -598,15 +603,19 @@ subtasks:
   - e2e/tests/knowledge-poisoned-render.spec.ts
   - e2e/tests/knowledge-poisoned-render-steps.ts
   brief: .harness/briefs/TASK-0016.7.md
-  agent: unassigned
+  agent: sonnet st-0016-7
   model: sonnet
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - e15b136
+  - d54a99a
+  - db4ceb4
+  - b5eb1df
   proof:
   - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T21:38:12.427522+00:00'
 - id: '0016.8'
   title: Endgame — gates, independent review, browser_qa headed, merge, one re-gate pass
   summary_plain: 'Checks the finished work the mechanical way: run every gate, have an independent
