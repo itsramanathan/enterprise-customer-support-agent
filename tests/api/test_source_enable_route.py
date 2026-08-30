@@ -252,7 +252,23 @@ def test_enable_is_idempotent() -> None:
     the UI to show an error for a state the caller already has. A second
     call that succeeds silently WITHOUT auditing loses the record that
     someone acted — and "who re-enabled this source" becomes unanswerable
-    precisely in the case where it was done twice."""
+    precisely in the case where it was done twice.
+
+    **The third half, added after `.2` caught the gap.** Re-enabling twice is
+    not the only idempotent path, and it is the easy one: after the first
+    enable the pointer is already null, so a second call cannot be observed
+    clearing anything. The case with teeth is enabling a source that was
+    NEVER disabled and IS currently serving. "No-op" has to mean no-op there
+    too — an implementation that clears `active_version_id` unconditionally
+    takes a live, working source OFFLINE, which is the mirror image of the
+    defect the disable-then-enable assertions catch: an availability failure
+    instead of a stale-serving one. Without this fixture the rest of this
+    test passes against exactly that implementation, which is the vacuous
+    pass `.2` identified.
+
+    The two halves together pin the CONDITIONAL shape: clear the pointer
+    when the source really was disabled, touch nothing when it was not, and
+    audit either way."""
     app, repo = _app_and_repo()
     source_id = _seed_disabled_source(repo)
     client = _client_for(app, USER_IDS["editor"])
@@ -274,6 +290,34 @@ def test_enable_is_idempotent() -> None:
         "knowledge_source.enable",
         "knowledge_source.enable",
     ]
+
+    # The half that was missing: a source that was NEVER disabled and is
+    # SERVING right now. Enabling it must change nothing about what it
+    # serves, and must still audit.
+    serving = repo.seed_source(
+        workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["live handbook"],
+        source_type="text", title="Never disabled", active_index=0,
+    )
+    pointer_before = repo._sources[serving].active_version_id
+    assert pointer_before is not None and repo._sources[serving].disabled_at is None, (
+        "fixture must be a SERVING, never-disabled source or this proves nothing"
+    )
+
+    response = client.post(_enable_path(serving), json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["source"]["disabled_at"] is None
+    assert response.json()["source"]["active_version"] is not None, (
+        "enabling an already-enabled source must not take it offline — it is a no-op, and a "
+        "live source has to keep serving what it was serving"
+    )
+    assert repo._sources[serving].active_version_id == pointer_before, (
+        "the serving pointer of a never-disabled source must be UNTOUCHED by an enable; "
+        f"was {pointer_before}, now {repo._sources[serving].active_version_id}"
+    )
+    assert [e["resource_id"] for e in repo.audit_events][-1] == serving, (
+        f"the no-op enable must still be audited: {repo.audit_events}"
+    )
+    assert repo.audit_events[-1]["action"] == "knowledge_source.enable"
 
 
 def test_enable_on_a_foreign_source_is_indistinguishable_from_absent() -> None:
