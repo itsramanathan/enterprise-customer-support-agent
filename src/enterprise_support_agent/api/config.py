@@ -452,7 +452,17 @@ class Settings(BaseSettings):
         default="http://localhost:3000,http://localhost:5173",
         validation_alias="CORS_ALLOWED_ORIGINS",
     )
-    session_secret: str | None = None
+    # repr=False (TASK-0015.6 review advisory 1): keeps the value out of
+    # repr(Settings)/str(Settings), which pydantic otherwise renders field
+    # by field in the clear. Nothing logs a Settings instance today — this
+    # is here so that the day someone adds a debug
+    # `logger.info(f"settings={settings}")`, the signing secret does not go
+    # to stdout and onward to wherever logs ship. Distinct from
+    # `hide_input_in_errors` above, which closes the OTHER leak (the
+    # ValidationError envelope); a secret needs both, and neither implies
+    # the other. Proven by
+    # tests/api/test_embedding_provider_selection.py::test_no_secret_appears_in_the_settings_repr.
+    session_secret: str | None = Field(default=None, repr=False)
     # No explicit alias needed: pydantic-settings already derives the env
     # var name DEFAULT_AGENT_MODEL_ID by uppercasing the field name, same
     # as session_secret/SESSION_SECRET. An explicit validation_alias here
@@ -526,7 +536,9 @@ class Settings(BaseSettings):
     # construction rather than at the first embed.
     knowledge_embedding_base_url: str | None = None
     knowledge_embedding_model: str | None = None
-    knowledge_embedding_api_key: str | None = None
+    # repr=False for the same reason as session_secret above (DEC-04:
+    # "never logged, never echoed").
+    knowledge_embedding_api_key: str | None = Field(default=None, repr=False)
     knowledge_embedding_timeout_s: float = 30.0
     knowledge_embedding_batch_size: int = 32
     # TASK-0015 (phase2-contracts.md §15.10) — the URL-sync crawl budget.

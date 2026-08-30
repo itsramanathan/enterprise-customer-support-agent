@@ -221,7 +221,6 @@ _MODEL_ID_TOKENS = (
     "embed-english",
     "embed-multilingual",
 )
-_URL_SCHEME_RE = re.compile(r"https?://", re.IGNORECASE)
 
 
 def _string_literals(tree: ast.AST) -> list[str]:
@@ -231,10 +230,15 @@ def _string_literals(tree: ast.AST) -> list[str]:
     return [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
 
 
-def _literal_violations(source: str) -> list[str]:
+def _literal_violations(source: str, module: str = "") -> list[str]:
+    """`module` is the path relative to `src/`; "" (the default, used by
+    the negative fixture) allowlists nothing, so the fixture cannot
+    accidentally inherit a real module's exemption."""
+    allowed_hosts = _ALLOWED_URL_HOSTS.get(module, set())
     violations: list[str] = []
     for literal in _string_literals(ast.parse(source)):
-        if _URL_SCHEME_RE.search(literal):
+        hosts = {h.split(":")[0].lower() for h in _URL_LITERAL_RE.findall(literal)}
+        if hosts - allowed_hosts:
             violations.append(literal)
             continue
         lowered = literal.lower()
@@ -243,26 +247,65 @@ def _literal_violations(source: str) -> list[str]:
     return violations
 
 
-def _embedding_modules() -> dict[str, str]:
+# Review advisory (2): the scan covers ALL of `src/`, not just the
+# embedding adapters. The rule is "never a string literal in source", so a
+# base URL hardcoded into a route handler, a worker or a settings default
+# breaks it exactly as much as one in the adapter — and only the adapter
+# was ever being looked at.
+#
+# Widening it means meeting the three legitimate URL literals this
+# codebase already has. They are allowlisted BY PATH AND BY HOST, not by a
+# regex that waves at "localhost-ish" strings: a per-file host allowlist
+# means a NEW url in one of these same files still fails, which a blanket
+# file exclusion would not catch.
+_ALLOWED_URL_HOSTS: dict[str, set[str]] = {
+    # Settings.cors_allowed_origins_raw's dev default, and the module
+    # docstring entry documenting that same default. Frontend dev-server
+    # origins for CORS — not model routing, and not a destination this
+    # process ever dials.
+    "enterprise_support_agent/api/config.py": {"localhost"},
+    # §14.5's canonicalisation docstring. The one URL here is the link-
+    # local metadata address, present as the example of what the URL
+    # kernel BLOCKS — the opposite of a hardcoded endpoint.
+    "enterprise_support_agent/knowledge/url/canonical.py": {"169.254.169.254"},
+}
+_URL_LITERAL_RE = re.compile(r"https?://([^\s,'\"/)`]+)", re.IGNORECASE)
+
+
+def _scanned_modules() -> dict[str, str]:
+    """Every module under `src/`, keyed by its path relative to `src/`."""
+    src_root = REPO_ROOT / "src"
     return {
-        path.name: path.read_text(encoding="utf-8")
-        for path in sorted(EMBEDDING_MODULES_DIR.glob("embedding_*.py"))
+        str(path.relative_to(src_root)): path.read_text(encoding="utf-8")
+        for path in sorted(src_root.rglob("*.py"))
     }
 
 
 def test_the_embedding_modules_are_discovered_and_non_empty() -> None:
     """EXP-0006: a guard must fail on the ABSENCE of coverage, not only
-    on a detected violation. A rename that moved the adapter out of this
-    glob would otherwise make the scan below vacuously green."""
-    modules = _embedding_modules()
-    assert "embedding_openai_compatible.py" in modules
-    assert "embedding_deterministic.py" in modules
-    assert all(source.strip() for source in modules.values())
+    on a detected violation. A rename that moved the adapter out of the
+    scan would otherwise make the check below vacuously green."""
+    modules = _scanned_modules()
+    assert "enterprise_support_agent/adapters/knowledge/embedding_openai_compatible.py" in modules
+    assert "enterprise_support_agent/adapters/knowledge/embedding_deterministic.py" in modules
+    assert all(source.strip() for source in modules.values() if source)
+
+
+def test_every_allowlisted_path_still_exists() -> None:
+    """An allowlist entry for a file that has been renamed or deleted
+    silently stops meaning anything, and the next file to take that path
+    inherits the exemption (EXP-0006 applied to the exemption rather than
+    to the scan)."""
+    modules = _scanned_modules()
+    for module in _ALLOWED_URL_HOSTS:
+        assert module in modules, f"{module} is allowlisted but no longer exists under src/"
 
 
 def test_no_model_id_or_base_url_literal_appears_under_src() -> None:
     offenders = {
-        name: violations for name, source in _embedding_modules().items() if (violations := _literal_violations(source))
+        name: violations
+        for name, source in _scanned_modules().items()
+        if (violations := _literal_violations(source, name))
     }
     assert not offenders, (
         "base URL / model-id literals found in embedding adapter source — DEC-04 requires all "

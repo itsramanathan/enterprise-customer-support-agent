@@ -100,6 +100,11 @@ def select_embedding_provider(settings: Settings) -> EmbeddingProvider:
         # `Settings` has already refused this combination if any of the
         # three were unset, so the asserts document that guarantee rather
         # than re-deriving it — and narrow `str | None` to `str` for mypy.
+        # Review advisory 3, declined deliberately: NOT narrowed to a
+        # plain cast. config.py's `_validate_url_sync_and_embedding_provider`
+        # is load-bearing here — if a refactor ever moves or drops that
+        # refusal, this assert is what turns "dial an endpoint built from
+        # None" into a loud failure at the seam that assumed it.
         base_url = settings.knowledge_embedding_base_url
         model = settings.knowledge_embedding_model
         api_key = settings.knowledge_embedding_api_key
