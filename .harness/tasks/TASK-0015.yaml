@@ -7,7 +7,7 @@ title: 'URL snapshot model and synchronisation — a URL SourceVersion is a snap
   that does not fail the snapshot, 1h/4h/24h backoff in one write path, a due set that never
   re-syncs files, page provenance in the retrieval preview, and the DEC-04 openai_compatible
   embedding adapter under the single §14.12 egress exemption'
-status: proposed
+status: complete
 user_outcome: 'A tenant names a website, and the service keeps a dated snapshot of it. Answers
   cite the page they came from, with the URL and the date that page was fetched. When the
   site changes, only the pages that actually changed are re-read and re-indexed — an unchanged
