@@ -1,0 +1,474 @@
+id: TASK-0016
+tier: full
+kind: feature
+why:
+  statement: "Every capability TASK-0016 needs already exists below the waterline, and none
+    of it is reachable by a person. TASK-0014 built the URL security kernel, TASK-0015 built
+    the snapshot model, the sync engine, the per-page failure vocabulary, the backoff, and
+    — in migration 0011 — the crawl_config column, the widened source_type CHECK and the pairing
+    constraint that makes a URL source without a crawl config unrepresentable. What none of
+    them built is the WRITE PATH and the SCREEN. 0011's own docstring (:117) records the omission
+    deliberately: TASK-0015 'never writes that column from a request'. So today the database
+    can hold a URL source and no request can create one. The same gap runs through the read
+    side, and there it is already costing something measurable: get_source_sync_state (repository.py:1323,
+    :3878) was written by 0015 with a docstring saying it is 'read after a sync and rendered
+    by TASK-0016', and nothing reads it; api/routes/knowledge.py already emits a `page` block
+    with canonical_url, page_version_id and fetched_at on every URL chunk, and frontend/src/lib/types.ts
+    has no field for it and RetrievalPreviewPanel.tsx renders nothing — TASK-0015's .8 recorded
+    this from screenshot evidence. The wire data is present and the screen discards it. That
+    is the sharpest statement of the motivation: this task is not adding a capability, it
+    is closing the distance between a capability and a person, and the distance is currently
+    total. The second motivation is that management at scale has failure modes the single-source
+    flows never had. A corpus of one website is administered by clicking it; a corpus of three
+    hundred is administered by searching, filtering and acting on many at once, and each of
+    those three is a place where a plausible design silently lies. A paginator whose total
+    ignores the filter tells the operator there are 300 sources when they filtered to 4. A
+    bulk endpoint that 404s the whole call for one stale id in a list of a hundred destroys
+    ninety-nine good results and, worse, tells the caller that an id exists in some other
+    tenant. A re-enable that restores a source to the list without saying it has no active
+    version shows a row that looks live and answers nothing — EXP-0010's serving-pointer class,
+    which this repository has already shipped once (EXP-0002: 249 green backend tests over
+    a UI that told users a version was live after they had archived it). A crawl-config edit
+    implemented as a version bump would take the agent's current answers offline to change
+    a setting that only affects the next sync. And an out-of-range max_pages that is clamped
+    rather than refused hands the operator a corpus quietly bounded at a number they did not
+    choose. Each of these is a specific, nameable defect available in this task's exact shape,
+    and each is what §16 and the risk record's property_framing exist to refuse in advance
+    rather than to describe afterwards."
+  evidence:
+  - docs/phase2-close-plan.md §3 — the BINDING subtask table for TASK-0016, whose .1 row
+    asks for 'Contracts §16 + risk + analysis' and names NO ADR, and whose header 
+    records 'no migration expected'. That expectation is now correct in full (see the 
+    §14.9 contradiction below)
+  - docs/phase2-remaining-plan.md §8 — CRUD (§8.1), re-enable and bulk (§8.2), and the 
+    poisoned-content claim (§8.3), whose own text scopes property (2) to the UI half and
+    leaves the prompt-boundary and tool-isolation claims to Phase 3
+  - docs/specs/phase2-contracts.md §14 (TASK-0014's URL security kernel — §14.6 
+    canonical form, §14.7 robots always on, §14.9 the crawl_config shape) and §15 
+    (TASK-0015's snapshot model and sync engine), both CONSUMED unchanged; and §17 
+    (TASK-0013's file product journey), whose §17.2 latest-vs-active labelling this task
+    reuses verbatim
+  - STEP 0 VERIFICATION, run in this worktree at HEAD f6f3d82 (the MERGED tree, after 
+    task/0015-url-sync landed on phase-2) rather than assumed from the overview's 
+    pre-merge table at wt/TASK-0015 @ f291a5d. All seven answers are unchanged by the 
+    merge; the seven grep outputs are recorded verbatim in `class`'s sibling notes below
+    and reproduced in contracts §16.0
+  - V1 CONFIRMED — `grep -n "source_type IN" migrations/versions/0011_*.py` returns 
+    `:268    "CHECK (source_type IN ('text', 'qa', 'file', 'url'))"` and the downgrade's
+    three-value restore at `:291`. The CHECK admits 'url'
+  - V2 CONFIRMED — the same grep returns `:263 op.execute("ALTER TABLE knowledge_sources
+    ADD COLUMN crawl_config JSONB NULL")` and, at `:276-277`, `ADD CONSTRAINT 
+    ck_knowledge_sources_crawl_config_pairs_with_url CHECK ((source_type = 'url') = 
+    (crawl_config IS NOT NULL))`, with the downgrade dropping the pairing constraint 
+    FIRST at `:285`. TASK-0015's migration 0011 landed both halves
+  - V3 CONFIRMED — `grep -n disabled_at migrations/versions/0006_*.py` returns `:67            
+    disabled_at TIMESTAMPTZ NULL,`. Re-enable is a state flip on a column that has 
+    existed since 0006; it needs no schema change
+  - "V4 CONFIRMED — `grep -n 'def get_source_sync_state|class SourceSyncStateRow' src/enterprise_support_agent/api/repository.py`
+    returns THREE hits: `:353 class SourceSyncStateRow`, `:1323` (Protocol) and `:3878` (asyncpg).
+    The method is fully implemented. .2 CALLS it; adding a twin is the finding"
+  - V5 CONFIRMED — `_serialize_source` (api/routes/knowledge.py:287) returns exactly 
+    `id, agent_id, source_type, title, status, active_version, latest_version, 
+    latest_job, file, disabled_at, created_at, updated_at`. There is no `url` key and no
+    sync field. The Source.url block is new and is .2's
+  - V6 CONFIRMED — `grep -n '^## ' docs/specs/phase2-contracts.md` returns headings 
+    §0-§15 then §17 at `:1937`, with §15 at `:1498`. §16 is FREE and unclaimed; this 
+    amendment takes it, appended at the END of the file after §17 per that file's 
+    landing-order rule
+  - 'V7 CONFIRMED — `grep -n KNOWLEDGE_CRAWL_MAX_PAGES src/enterprise_support_agent/api/config.py`
+    returns `:363` (the settings table comment, attributed to TASK-0015 §15.10), `:551 knowledge_crawl_max_pages:
+    int = 200` and the 1..2000 fail-closed validation at `:950-952`. TASK-0016 declares NO
+    setting: .2 READS this one and api/config.py and .env.example are untouched'
+  - MIGRATION HEAD CONFIRMED — `ls migrations/versions/` returns 0001..0011 with 
+    0011_knowledge_pages.py head. TASK-0016 adds no file under migrations/ and writes no
+    DDL; tests/harness/test_migration_immutability.py enforces that 0001-0011 are 
+    immutable (EXP-0005)
+  - src/enterprise_support_agent/api/routes/knowledge.py — the `page` block the backend 
+    ALREADY emits on URL chunks, set only when page_version_id, page_canonical_url and 
+    page_fetched_at are all non-None, with the comment that a text/qa/file chunk 
+    'carries no `page` key at all — absence, never' a null. The frontend must not invent
+    a null variant
+  - src/enterprise_support_agent/api/routes/knowledge_sync.py — TASK-0015's route, the 
+    precedent for .3 putting its two new endpoints in their own module rather than 
+    opening the single-owner api/routes/knowledge.py
+  - ".harness/learned/experiences — EXP-0002 (a UI that told users a version was live after
+    they had archived it, over 249 green backend tests: why browser_qa is headed and never
+    skipped, and why INV-QA-0001 exists), EXP-0004 (concurrent edits to a shared surface file
+    are the recorded failure mode — hence api/repository.py, tests/api/_knowledge_fake_repository.py,
+    api/routes/knowledge.py and the three frontend surface files each have exactly ONE writer),
+    EXP-0010 (the serving-pointer class, which re-enable falls squarely into), EXP-0011 (a
+    gate's exit code promotes a task's status, never the agent), EXP-0013 (now is an explicit
+    parameter, never read from the clock inside a write path)"
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py and 
+    frontend/src/lib/knowledge-chunk-text-rendering.test.ts — the STATIC half of plan 
+    §8.3's property (2), already passing today; the latter's own docstring defers the 
+    headed half to e2e/, which is the deferral §16.7 closes and does not re-prove
+  - e2e/tests/knowledge-file-journey-a11y.spec.ts — the accessibility precedent .7's 
+    scope was trimmed to by owner decision 2026-08-30 (accessible names via 
+    getByRole/getByLabel, one keyboard-reachability check, one announced-state check). 
+    There is no axe-core in any package.json in this repo and none is introduced
+  - tests/api/conftest.py — there is no pytest-asyncio in this repository; every test is
+    def test_...() with asyncio.run(...) inside
+  - LIM-live-stack-test-races and LIM-e2e-collection-import-failure — the two open 
+    limitations bearing on .7's headed run
+  reproduction:
+class: "A capability that is complete in the database and the API but has no write path and
+  no reader — and the management surface that finally exposes it must act on MANY items at
+  once, under a filter, with per-item outcomes. Two class-defining hazards, both dimension-generic
+  and both recurring wherever a bulk-and-filter surface is put over an existing store. FIRST:
+  a paired invariant that lives in the SCHEMA cannot be satisfied by a sequence of statements
+  that is individually valid. ck_knowledge_sources_crawl_config_pairs_with_url makes (source_type
+  = 'url') = (crawl_config IS NOT NULL) a database truth, so the ordinary two-step 'insert
+  the row, then update the detail' fails at the constraint, not at review — the write must
+  be one statement. That is the same shape as any NOT NULL pairing, any check spanning two
+  columns, any composite key: the atomicity of the WRITE is dictated by the invariant's scope,
+  and code that assumes it may build a row incrementally is refused by the store rather than
+  by a test. SECOND, and the one that generates most of this task's property_framing: A COLLECTION
+  OPERATION MUST NOT HAVE A SCALAR OUTCOME. When one request names a hundred items, the natural
+  implementations all collapse the answer — 404 the whole call for one absent id, 409 the
+  whole call for one busy item, count a total over the unfiltered set, confirm a destructive
+  action with a yes/no that carries no reference to what was selected. Each collapse loses
+  information the caller needed and, in a multi-tenant store, each one leaks: a call that
+  behaves differently for an id belonging to another tenant than for an id belonging to nobody
+  is an existence oracle, however carefully the body is worded. Closing the class structurally
+  means the PER-ITEM RESULT IS THE ERROR CHANNEL — every named id gets exactly one row, in
+  request order, and 'not found' and 'not yours' are the same row — the total is computed
+  under the same predicate as the page, and a destructive confirmation is bound to the selection
+  by naming its cardinality. THIRD, riding on both: a state flip that clears a disabled flag
+  without restoring a serving pointer produces an item that LOOKS restored and answers nothing,
+  so the surface that performs the flip owes a durable statement of what is still missing
+  — not a toast."
+impact:
+  sites:
+  - path: docs/specs/phase2-contracts.md
+    role: primary
+    in_scope: true
+  - path: .harness/tasks/TASK-0016.yaml
+    role: primary
+    in_scope: true
+  - path: .harness/tasks/TASK-0016.risk.yaml
+    role: primary
+    in_scope: true
+  - path: .harness/tasks/TASK-0016.analysis.yaml
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/crawl_config.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/repository.py
+    role: primary
+    in_scope: true
+  - path: tests/api/_knowledge_fake_repository.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_crawl_config_validation.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_url_source_crud.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_source_list_filters.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge_bulk.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/v1.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_source_enable_route.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_sources_bulk_route.py
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/types.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/api-client.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/api-client.test.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-crawl-form.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-crawl-form.test.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-sync-display.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-sync-display.test.ts
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-filters.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-filters.test.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-bulk.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-bulk.test.ts
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-url-journey.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-url-journey-steps.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-url-journey-a11y.spec.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+    role: primary
+    in_scope: true
+  - path: tests/fixtures/poison/url_page_poison.html
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-poisoned-render.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/knowledge-poisoned-render-steps.ts
+    role: primary
+    in_scope: true
+  - path: migrations/versions/0011_knowledge_pages.py
+    role: sibling
+    in_scope: false
+    reason: "the applied head, and the site of the pairing constraint that DICTATES this task's
+      single-statement insert. TASK-0016 adds NO migration: crawl_config JSONB NULL (:263),
+      the source_type CHECK widened to include 'url' (:268) and ck_knowledge_sources_crawl_config_pairs_with_url
+      (:271-277) all landed here in TASK-0015. EXP-0005: 0001-0011 are applied and immutable
+      and none may be edited. If .2 comes to believe a schema change is required, that is
+      a report to the orchestrator and a conversation about a 0012, never a local decision"
+  - path: src/enterprise_support_agent/api/config.py
+    role: sibling
+    in_scope: false
+    reason: 'V7: TASK-0016 declares no Setting. .2 READS the existing settings.knowledge_crawl_max_pages
+      (:551, default 200, validated 1..2000 at :950-952) as the cap it refuses above, and
+      adds nothing. EXP-0004 records concurrent edits to this exact file as a failure mode;
+      giving it zero writers in this task is the strongest form of that discipline'
+  - path: .env.example
+    role: sibling
+    in_scope: false
+    reason: the mirror of api/config.py. No new Setting, so nothing to mirror (V7)
+  - path: src/enterprise_support_agent/knowledge/url/canonical.py
+    role: sibling
+    in_scope: false
+    reason: TASK-0014's canonicaliser. Every seed and sitemap URL in a crawl_config 
+      passes through it UNCHANGED — knowledge/crawl_config.py imports it and adds no 
+      second opinion. A second canonical form would be two authorities for one fact
+  - path: src/enterprise_support_agent/knowledge/url/address_policy.py
+    role: sibling
+    in_scope: false
+    reason: TASK-0014's URL admission. A seed refused here is a 422 at its index in the 
+      request body. NO RUNTIME BYPASS may be added for e2e convenience — that is a 
+      contract amendment, not a test fixture, and is the highest-severity finding 
+      available in this task
+  - path: src/enterprise_support_agent/api/routes/knowledge_sync.py
+    role: sibling
+    in_scope: false
+    reason: "TASK-0015's sync route, CONSUMED unchanged: .4/.5 call it and .3 does not touch
+      it. It is also the structural precedent for .3's new module. Note the corrected fact
+      recorded in overview §4d: this route has NO 409 and no source_ids field — already_queued
+      is a normal, non-error outcome the UI must never render as a failure. §11's 409 still
+      lives on POST .../sources/{source_id}/train"
+  - path: src/enterprise_support_agent/adapters/knowledge/errors.py
+    role: sibling
+    in_scope: false
+    reason: USER_MESSAGES is where user-facing error text is authored. The UI renders 
+      job.error / ApiError.message VERBATIM and uses failure_kind for tone and badge 
+      only; no new user-facing error string is written in TypeScript (§16.6). No new 
+      failure kind is needed, so this file is unchanged
+  - path: .harness/learned/repo-model/index.yaml
+    role: sibling
+    in_scope: false
+    reason: line 118's route-count comment goes stale when .3 mounts two new routes 
+      (0015's sync route may already have moved it). This file is NON-ATTESTATION, so it
+      must be written in the pre-gate window BEFORE the first gate of the batch, and it 
+      belongs to the ORCHESTRATOR, not to .1 or .3. .3 reports the count it produced; 
+      the orchestrator reconciles
+  - path: tests/invariants/test_page_routes_have_browser_coverage.py
+    role: sibling
+    in_scope: false
+    reason: "expected to be VACUOUS for this task: TASK-0016 adds no new page.tsx — everything
+      lands on the existing Build > Data sources page, and settings/storage/page.tsx already
+      exists from TASK-0013. .7 RUNS this invariant and states in its sidecar which happened;
+      'no new page route, the invariant was already satisfied' is a complete answer, and claiming
+      to have closed an invariant that was never open is not"
+  - path: ADR/
+    role: sibling
+    in_scope: false
+    reason: TASK-0016 adds NO ADR. The close plan's .1 row names none, and the decisions
+      this task implements are already recorded in ADR 0039 (blob ledger), 0040 
+      (outbound fetch and URL security posture), 0041 (isolated parser) and 0042 (URL 
+      snapshot and differential reuse). Do not invent 0043
+  contracts:
+  - docs/specs/phase2-contracts.md §16 (new dated amendment, appended at the END of the 
+    file after §17 — §16.0 numbering mapping and the retirement of §14.9's now-stale 
+    migration sentence; §16.1 the crawl_config write path; §16.2 URL source CRUD and 
+    Source.url; §16.3 list filters; §16.4 re-enable; §16.5 bulk; §16.6 UI rules; §16.7 
+    the poisoned-content claim, UI half only; §16.8 the bound proof list)
+  - NO migration, NO ADR and NO Setting — each an explicit negative finding of Step 0 
+    (0011 is head and already carries every column; the close plan names no ADR; V7 
+    confirms knowledge_crawl_max_pages already exists)
+  - 'TWO new route paths, both in the new module api/routes/knowledge_bulk.py mounted from
+    v1.py: POST .../knowledge/sources/{sid}/enable and POST .../knowledge/sources:bulk. THREE
+    extended routes with no new path: POST /sources (accepts source_type url), PUT /sources/{sid}
+    (accepts crawl_config), GET /sources (gains q, source_type, status)'
+  invariants_affected:
+  - "tests/invariants/test_route_authz.py and tests/invariants/test_route_indistinguishability.py
+    — the two new routes are editor+ and their tenancy denial must be byte-identical to an
+    unknown workspace (I2). The bulk route is the sharper case: the WHOLE call is 404 for
+    a non-member, while an out-of-agent id inside an otherwise valid call is a per-id 'not_found'
+    indistinguishable from a nonexistent id"
+  - tests/invariants/test_discovery_matches_declaration.py — the route-count pin moves 
+    by two for .3's endpoints (.3 reports, the orchestrator writes index.yaml in the 
+    pre-gate window)
+  - INV-KNOW-0004 — bulk 'train' reuses the existing per-source train machinery and 
+    stays ENQUEUE-ONLY; no job is ever executed inline, and a source with an open job is
+    a per-id 'skipped' with a reason rather than a 409
+  - INV-QA-0001 — every surface §16 adds owes browser-level coverage; browser_qa is 
+    headed and never skipped (EXP-0002)
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py and 
+    frontend/src/lib/knowledge-chunk-text-rendering.test.ts — the static half of plan 
+    §8.3's property (2), which must keep passing and which .7 EXTENDS to the new URL 
+    components rather than re-proving
+  - status_enums — no enum.Enum under src/. The bulk action vocabulary and the per-id 
+    status vocabulary are string constants in a namespace, following 
+    ports/malware_scanner.py's ScanStatus
+  - tests/invariants/test_e2e_screenshot_dir_outside_repo.py — .7's two-viewport 
+    screenshots go to E2E_SCREENSHOT_DIR outside the repository
+  - tests/harness/test_migration_immutability.py — unchanged and must stay green; this 
+    task edits no applied revision because it adds no migration at all
+  adrs:
+  - ADR 0040 (outbound fetch and URL security posture) — CONSUMED unchanged. 
+    crawl_config.py imports TASK-0014's canonicaliser and address policy and adds no 
+    second opinion; no runtime bypass is added for e2e
+  - ADR 0042 (URL snapshot and differential reuse posture) — CONSUMED unchanged. §16.2 
+    RECORDS 0015's shipped meanings for page_count (membership in the active snapshot) 
+    and tombstoned_count (knowledge_pages rows with tombstoned_at IS NOT NULL) and does 
+    not redefine them; in particular tombstoned_count is NOT made membership-derived
+  - ADR 0041 (isolated parser) — CONSUMED unchanged. Crawled page content is already 
+    parsed and sanitized in the sacrificial child, which is why §16.7's UI-half claim is
+    about RENDERING as text nodes and not about parsing
+  - ADR 0039 (blob ledger) — CONSUMED unchanged; the file source type this task's 
+    filters and bulk actions also cover
+  - ADR 0003 (document ingestion and sync strategy) — rule 2-4's activation and sync 
+    semantics are what §16.2's 'a crawl_config edit creates no version and leaves the 
+    active version live' preserves
+  - NO NEW ADR. The close plan §3 .1 row asks for contracts + risk + analysis and names 
+    no ADR; ADR 0043 is not invented (overview §0)
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Freeze the shape before any code exists, then give every shared surface exactly
+  one writer. (1) ORDERING AS THE ORACLE: .1 runs first and alone, writing contracts §16,
+  the risk record and this file, so risk.yaml's property_framing.authored_at precedes implementation_started_at.
+  A property framed after the code is a description of what was built, and HAR-004 exists
+  because that is indistinguishable from an oracle unless the timeline is mechanical. The
+  proof node ids are frozen in overview §5 and restated VERBATIM in §16.8 and in risk.yaml's
+  evidence[].proof, so risk.py verify's narrowness rule holds across all six implementing
+  subtasks and no slice can quietly rename its own proof. (2) CLOSE THE PAIRED-INVARIANT CLASS
+  AT THE WRITE, NOT AT THE ROUTE: a URL source's INSERT carries its crawl_config in the SAME
+  statement. This is not a preference expressed in review — the 0011 pairing constraint makes
+  insert-then-update fail at the database — so the design records WHY the single statement
+  is forced, and the proof asserts the single insert rather than only the end state. Validation
+  is a PURE module (knowledge/crawl_config.py, no I/O) that imports TASK-0014's canonicaliser
+  and address policy rather than re-deciding either, and is FAIL-CLOSED throughout: an out-of-range
+  value is REFUSED at its field index, never clamped, and an unknown key like respect_robots
+  is a 422 rather than a silently ignored field — because a silently ignored security key
+  reads to the operator as an honoured one. (3) CLOSE THE SCALAR-OUTCOME CLASS BY MAKING THE
+  PER-ITEM RESULT THE ERROR CHANNEL: bulk returns one row per distinct id, in request order
+  after dedupe; a busy source is 'skipped' with a reason rather than a 409 that discards the
+  other results; an out-of-agent id is 'not_found', the SAME row a nonexistent id gets, so
+  the response is not an existence oracle; and only a non-member 404s the whole call, which
+  is the tenancy boundary and not an item-level fact. The same principle governs the list:
+  count_sources takes the SAME three filters as list_sources, because a total computed under
+  a different predicate than the page is a lying paginator. (4) MAKE THE SERVING POINTER VISIBLE:
+  enable_source clears disabled_at and deliberately leaves active_version_id alone, and the
+  UI states DURABLY — next to the control and after a successful enable, not in a toast that
+  disappears — that the source must be trained again. EXP-0010's class and EXP-0002's shipped
+  instance are both this shape, and a toast is not a fix for it. Symmetrically, a crawl_config
+  edit creates no version and touches no active_version_id, so changing a setting never takes
+  the live corpus offline. (5) BIND THE DESTRUCTIVE CONFIRMATION TO THE SELECTION: bulk disable
+  requires typing the COUNT, and a count that does not match disables nothing; selection is
+  explicit ids on the current page only, with the header checkbox's accessible name saying
+  'on this page' — the label is the mechanism that stops a screen-reader user believing they
+  selected everything matching the filter. 'Select all matching filter' is deferred and is
+  not built. (6) SINGLE-OWNER EVERY CONTENDED FILE (EXP-0004): .2 alone writes api/repository.py,
+  the fake repository and api/routes/knowledge.py — including every method .3 needs, because
+  a Protocol method that never lands in the fake breaks the offline suite repo-wide; .3 puts
+  its two routes in a NEW module and adds no repository method; .4 alone writes types.ts,
+  api-client.ts and actions.ts, landing the WHOLE 0016 client surface even though .5 consumes
+  half of it; .5 owns the board container and .4 owns the form. .7 writes no component at
+  all — a defect it finds in someone else's file is a finding routed to its owner, which is
+  a success and not a licence to patch. (7) READ WHAT IS ALREADY ON THE WIRE: .4 closes TASK-0015
+  .8's recorded gap by giving the retrieval-preview chunk type an OPTIONAL `page` key — absent,
+  never null, for text/qa/file — and rendering the canonical URL where a person can read it.
+  (8) PROVE IT WHERE ONLY A BROWSER CAN: .7 drives the journey headed at 1280 and 390, extends
+  the existing text-node rendering proof to the new components, and matches knowledge-file-journey-a11y.spec.ts's
+  tooling rather than adding an a11y library. Real outbound crawling is NOT provable here
+  — TASK-0014's address policy refuses the compose bridge's private addresses by design —
+  so .7 seeds snapshots through the API exactly as TASK-0015 .8 did, proves the journey and
+  the display, and SAYS SO in its sidecar. An honest narrower claim beats a bypass. RED before
+  GREEN in separate commits throughout."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: '2026-08-30T18:18:21.291291+00:00'
+updated_at: '2026-08-30T18:20:46.391488+00:00'
