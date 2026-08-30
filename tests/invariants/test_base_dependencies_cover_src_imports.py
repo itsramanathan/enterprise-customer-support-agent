@@ -149,14 +149,22 @@ def test_a_declared_dependency_under_an_aliased_module_name_is_accepted() -> Non
     assert not offenders, "beautifulsoup4 is declared; its `bs4` module must not be flagged"
 
 
-def test_the_application_entry_point_imports() -> None:
+def test_every_third_party_import_under_src_is_reachable_from_the_application_entry_point() -> None:
     """Behavioural sibling for the structural checks above
-    (tests/harness/test_structural_tests_are_paired.py). It proves the
-    module graph rooted at `create_app` actually loads — which is the
-    thing the production image failed to do — but it CANNOT prove the
-    declaration is right, because everything is installed here. That is
-    precisely why the structural comparison above exists and why this
-    test is not a substitute for it."""
+    (tests/harness/test_structural_tests_are_paired.py). It BUILDS the
+    app — the exact operation the production image could not perform —
+    so the whole module graph rooted at `create_app`, including
+    `select_embedding_provider` and therefore
+    `embedding_openai_compatible`, is imported and executed for real.
+
+    What it deliberately does NOT prove: that the declaration is
+    correct. Everything is installed in this environment, so this test
+    passed happily throughout the entire window in which the production
+    image was unbootable. That is exactly why the structural comparison
+    above exists, and why this one is a companion to it rather than a
+    substitute for it."""
+    from enterprise_support_agent.api.config import Settings
     from enterprise_support_agent.api.main import create_app
 
-    assert callable(create_app)
+    app = create_app(Settings(session_secret="a" * 32))
+    assert app.state.settings.knowledge_embedding_provider == "deterministic"
