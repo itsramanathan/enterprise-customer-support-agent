@@ -502,6 +502,7 @@ subtasks:
   - 6183ad1
   - 7f6db61
   - 19d6a55
+  - b66289a
   proof:
   - frontend/src/lib/knowledge-crawl-form.test.ts
   - frontend/src/lib/knowledge-sync-display.test.ts
@@ -540,6 +541,19 @@ subtasks:
     this subtask's base (7694c71) and is not yet in this worktree. No UI in this subtask's
     owned_paths shows enable copy (that's .5's bulk/re-enable surface); passed along for whoever
     builds it."
+  - "FIX ROUND (worktree wt/TASK-0016.4f, branch task/0016-4fix, base cf82115, commit b66289a)
+    per .7's headed run: (i) SCOPE GAP — the §17.2 preview drawer (version-preview-group)
+    was only ever mounted inside SourceCard.tsx's `source.file` branch, so a url source had
+    none, despite close-plan .4 naming 'preview drawer reuse (§17)' in scope. Fixed by widening
+    the mount condition to `source.file || source.url` (FileSourceRow itself stays file-only);
+    VersionPreview.tsx untouched, §17.2 labelling unchanged. (ii) STALE SPEC — e2e/tests/knowledge-url-sync.spec.ts's
+    provenance test asserted the canonical URL is NOT rendered (TASK-0015's documented gap);
+    this subtask's earlier RetrievalPreviewPanel change closed that gap, so the assertion
+    was updated to expect it IS rendered (one-file carve-out, orchestrator-granted; no other
+    spec touched). Verified: lint/typecheck/vitest (245/19) clean, tests/invariants (217/4
+    skipped) clean, and `npx playwright test knowledge-url-sync knowledge-url-journey` 10/10
+    passed against the task-0016 compose stack after rebuilding its frontend image from this
+    worktree (source is baked in, not bind-mounted)."
 - id: '0016.5'
   title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
     disable, re-enable with must-train-again notice'

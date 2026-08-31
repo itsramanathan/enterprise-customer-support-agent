@@ -172,26 +172,34 @@ export function SourceCard({ agentId, source, canMutate, fileActionsSlot }: Sour
       <p className="source-card__updated">Updated {source.updated_at}</p>
 
       {source.file ? (
-        <>
-          <FileSourceRow
-            sourceId={source.id}
-            file={source.file}
-            latestVersion={source.latest_version}
-            activeVersion={source.active_version}
-            fileActionsSlot={fileActionsSlot}
-          />
-          {/* §17.2: never render latest_version under an "Active" heading when active is
-              null (EXP-0010) — the Active disclosure only appears once an active version
-              actually exists; a missing pointer is the backend's 409, not a UI substitution. */}
-          <div className="version-preview-group" data-testid="version-preview-group">
-            {source.latest_version ? (
-              <VersionPreview agentId={agentId} sourceId={source.id} which="latest" />
-            ) : null}
-            {source.active_version ? (
-              <VersionPreview agentId={agentId} sourceId={source.id} which="active" />
-            ) : null}
-          </div>
-        </>
+        <FileSourceRow
+          sourceId={source.id}
+          file={source.file}
+          latestVersion={source.latest_version}
+          activeVersion={source.active_version}
+          fileActionsSlot={fileActionsSlot}
+        />
+      ) : null}
+
+      {/* TASK-0016.4-fix (.7's headed run, scope gap): the drawer is generic over source
+          type — `preview_source_version` (api/routes/knowledge.py) reads only
+          latest_version/active_version, nothing file-specific — but this component only
+          ever mounted it inside the `source.file` branch above, so a url source had NO
+          §17.2 preview anywhere. Widened, not rebuilt: §17.2: never render latest_version
+          under an "Active" heading when active is null (EXP-0010) — the Active disclosure
+          only appears once an active version actually exists; a missing pointer is the
+          backend's 409, not a UI substitution. Labelling is VersionPreview's own
+          (describeVersionRole), unchanged by this widen. text/qa sources are unaffected —
+          this drawer has never been mounted for them and this fix doesn't start. */}
+      {source.file || source.url ? (
+        <div className="version-preview-group" data-testid="version-preview-group">
+          {source.latest_version ? (
+            <VersionPreview agentId={agentId} sourceId={source.id} which="latest" />
+          ) : null}
+          {source.active_version ? (
+            <VersionPreview agentId={agentId} sourceId={source.id} which="active" />
+          ) : null}
+        </div>
       ) : null}
 
       {/* TASK-0016.4 (orchestrator ruling #2): mirrors the `source.file` branch above —
