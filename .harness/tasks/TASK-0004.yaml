@@ -226,22 +226,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: ab5d8a07c57ab54946deb6492fe7bd6c1e296443
-    head_sha: 686d89b95864fbd3168edada977178128a81b03b
+    head_sha: 4baf9caaf14ef27ccd2176ced75337ce91a1d42c
     tree_clean: true
     command: review.py TASK-0004 --verdict pass --range 
-      ab5d8a07c57ab54946deb6492fe7bd6c1e296443..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at 686d89b; the code diff ab5d8a07c57ab54946deb6492fe7bd6c1e296443..HEAD
-      is unchanged since the prior recorded pass 13e9436b1aa23f2313dc0dbdc1eab26240fd5330
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: b99d54052ea9d7ce1864be007d70dc6468f90d690466383f95275eb0bc863cca
-    diff_sha256: 890e30b6390e4b2f3accae57eec10ab3e09b3858a22f3d1e6086e0d47ee0cc79
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      ab5d8a07c57ab54946deb6492fe7bd6c1e296443..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      ab5d8a07c57ab54946deb6492fe7bd6c1e296443..4baf9caaf14ef27ccd2176ced75337ce91a1d42c
+    evidence_digest: 4e704962cc44a18cd8168b85e5b71f6b58f8ee67ae84b283ed16114e32aaca5b
+    diff_sha256: 3ede88a8ac8a2239c8ac216985e5dc3ff16636776fca2d771e69ed181e1f1d5d
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: 'sonnet implementers t4-group-a/b/c1/c2/e/f (session b237b9c3), orchestrated
       by fable-5'
-    ran_at: '2026-08-30T01:04:31.390459+00:00'
+    ran_at: '2026-08-31T04:40:07.746653+00:00'
   browser_qa:
     status: pass
     base_sha: 686d89b95864fbd3168edada977178128a81b03b
@@ -436,7 +435,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-30T01:04:31.390459+00:00"
+updated_at: "2026-08-31T04:40:07.746653+00:00"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
