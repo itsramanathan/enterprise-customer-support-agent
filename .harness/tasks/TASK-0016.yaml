@@ -368,4 +368,206 @@ commits: []
 pr:
 learned: []
 created_at: '2026-08-30T18:18:12.531225+00:00'
-updated_at: '2026-08-31T04:21:04.856822+00:00'
+updated_at: '2026-08-31T04:21:04.950156+00:00'
+reconciliation:
+  predicted_files:
+  - docs/specs/phase2-contracts.md
+  - .harness/tasks/TASK-0016.yaml
+  - .harness/tasks/TASK-0016.risk.yaml
+  - .harness/tasks/TASK-0016.analysis.yaml
+  - src/enterprise_support_agent/knowledge/crawl_config.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_crawl_config_validation.py
+  - tests/api/test_url_source_crud.py
+  - tests/api/test_source_list_filters.py
+  - src/enterprise_support_agent/api/routes/knowledge_bulk.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - tests/api/test_source_enable_route.py
+  - tests/api/test_sources_bulk_route.py
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/knowledge-crawl-form.ts
+  - frontend/src/lib/knowledge-crawl-form.test.ts
+  - frontend/src/lib/knowledge-sync-display.ts
+  - frontend/src/lib/knowledge-sync-display.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/lib/knowledge-source-filters.ts
+  - frontend/src/lib/knowledge-source-filters.test.ts
+  - frontend/src/lib/knowledge-bulk.ts
+  - frontend/src/lib/knowledge-bulk.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - e2e/tests/knowledge-url-journey.spec.ts
+  - e2e/tests/knowledge-url-journey-steps.ts
+  - e2e/tests/knowledge-url-journey-a11y.spec.ts
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - tests/fixtures/poison/url_page_poison.html
+  - e2e/tests/knowledge-poisoned-render.spec.ts
+  - e2e/tests/knowledge-poisoned-render-steps.ts
+  actual_files:
+  - .harness/briefs/TASK-0016.7.md
+  - .harness/briefs/TASK-0016.endgame-carryforwards.md
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0016.analysis.yaml
+  - .harness/tasks/TASK-0016.risk.yaml
+  - .harness/tasks/TASK-0016.subtasks.yaml
+  - .harness/tasks/TASK-0016.yaml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-poisoned-render-steps.ts
+  - e2e/tests/knowledge-poisoned-render.spec.ts
+  - e2e/tests/knowledge-url-journey-a11y.spec.ts
+  - e2e/tests/knowledge-url-journey-steps.ts
+  - e2e/tests/knowledge-url-journey.spec.ts
+  - e2e/tests/knowledge-url-sync-steps.ts
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/globals.css
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-bulk.test.ts
+  - frontend/src/lib/knowledge-bulk.ts
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - frontend/src/lib/knowledge-crawl-form.test.ts
+  - frontend/src/lib/knowledge-crawl-form.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-filters.test.ts
+  - frontend/src/lib/knowledge-source-filters.ts
+  - frontend/src/lib/knowledge-sync-display.test.ts
+  - frontend/src/lib/knowledge-sync-display.ts
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/knowledge_bulk.py
+  - src/enterprise_support_agent/knowledge/crawl_config.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_crawl_config_validation.py
+  - tests/api/test_source_enable_route.py
+  - tests/api/test_source_list_filters.py
+  - tests/api/test_sources_bulk_route.py
+  - tests/api/test_url_source_crud.py
+  - tests/fixtures/poison/url_page_poison.html
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/briefs/TASK-0016.7.md
+  - .harness/briefs/TASK-0016.endgame-carryforwards.md
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0016.subtasks.yaml
+  - e2e/tests/knowledge-url-sync-steps.ts
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/globals.css
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - src/enterprise_support_agent/api/main.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §16 (new dated amendment, appended at the END of the 
+    file after §17 — §16.0 the numbering mapping and the retirement of §14.9's stale 
+    migration sentence; §16.1 the crawl_config WRITE path (single-statement insert 
+    forced by 0011's pairing constraint) and respect_robots refused rather than ignored;
+    §16.2 URL source CRUD, PUT crawl_config creating no version, Source.url 
+    {crawl_config, sync_state} and the two counts' already-shipped meanings; §16.3 list 
+    filters q / source_type / status and total reflecting the filter; §16.4 re-enable, 
+    editor+, audited, idempotent, returning with NO active version; §16.5 bulk, dedupe 
+    in request order, per-id results as the error channel, tenancy 404 for the whole 
+    call; §16.6 UI rules; §16.7 the poisoned-content claim, UI half only; §16.8 the 
+    bound proof list)
+  - NO MIGRATION. TASK-0016 adds no file under migrations/ and writes no DDL. The 
+    crawl_config JSONB column, the source_type CHECK widened to include 'url' and the 
+    pairing constraint ck_knowledge_sources_crawl_config_pairs_with_url all landed in 
+    TASK-0015's migration 0011_knowledge_pages (:263, :268, :271-277). 0011 is head and 
+    0001-0011 are applied and immutable. Contracts §14.9 (line 1340) assigned the column
+    and its migration to TASK-0016; that sentence is now STALE and §16.0 says so rather 
+    than editing §14.9, because amendments are additive
+  - "NEW routes (two, both in a NEW module api/routes/knowledge_bulk.py mounted from v1.py,
+    so the two wave-2 subtasks never open the same file — exactly TASK-0015's knowledge_sync.py
+    precedent; the URL paths are unchanged from plan §8.2): POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/enable
+    (editor+, audited knowledge_source.enable, idempotent, 200 with active_version_id null)
+    and POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources:bulk (editor+, audited
+    per affected source, 200 with per-id results in request order after dedupe)"
+  - "EXTENDED routes (no new path): POST /sources accepts source_type 'url' with a crawl_config;
+    PUT /sources/{sid} accepts a crawl_config and records knowledge_source.crawl_config_update;
+    GET /sources gains ?q= (bounded at 200 chars), ?source_type= and ?status= with total reflecting
+    the filter"
+  - 'NEW repository methods (single-owner .2, Protocol + asyncpg + fake): enable_source, update_crawl_config,
+    and three keyword-only filters on the EXISTING list_sources and count_sources. get_source_sync_state
+    ALREADY EXISTS (repository.py:1323 Protocol, :3878 asyncpg) and is CALLED, never twinned.
+    KnowledgeSourceRow gains crawl_config'
+  - NO new Setting and NO ADR. .2 reads the existing settings.knowledge_crawl_max_pages 
+    (TASK-0015's KNOWLEDGE_CRAWL_MAX_PAGES, api/config.py:551) and declares nothing; 
+    api/config.py and .env.example are untouched. The decisions this task implements are
+    recorded in ADR 0039/0040/0041/0042 — no ADR 0043 is invented
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-31T04:21:04.950156+00:00'
