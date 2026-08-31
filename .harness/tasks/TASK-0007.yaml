@@ -119,22 +119,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf
-    head_sha: c636db3e22944fc1200e6517365822bb5731c66a
+    head_sha: 6eca59d87ce9a5d5f2748ce51db826af3315820c
     tree_clean: true
     command: review.py TASK-0007 --verdict pass --range 
-      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at c636db3; the code diff cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..HEAD
-      is unchanged since the prior recorded pass 6757330512d616561b354608c60b9754f58fa286
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: aebf5591161bac092259cb0db220c8244d5fc8a55d1b32fad09cee9e02c216d5
-    diff_sha256: 5eaad2d34818ebb95fdc7ba4dadc7808a8362dd514c4e74e8d88aef01a149f86
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..6eca59d87ce9a5d5f2748ce51db826af3315820c
+    evidence_digest: d5f34bf1fdfdc4a9be40939a5049a0f47e713948034ab29a766435e9d99ed39e
+    diff_sha256: 4c69e9ab7c4bd618830cc62df723df96a3e3a02c9aa473fae2e278b7382c6614
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-30T01:19:39.568895+00:00'
+    ran_at: '2026-08-31T04:40:08.430691+00:00'
   browser_qa:
     status: pass
     base_sha: c636db3e22944fc1200e6517365822bb5731c66a
@@ -289,7 +288,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-30T01:19:39.568895+00:00"
+updated_at: "2026-08-31T04:40:08.430691+00:00"
 reconciliation:
   predicted_files:
   - docker-compose.yml
