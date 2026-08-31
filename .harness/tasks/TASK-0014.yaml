@@ -203,22 +203,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: f27f7dcd82a23b3ee0799b71a104da37c0de6106
-    head_sha: c5d0e4b45d5d01343a08c0c34e11102a559e3c3a
+    head_sha: c293521916cef11908f1a333d5d61bc1e92a9d13
     tree_clean: true
     command: review.py TASK-0014 --verdict pass --range 
-      f27f7dcd82a23b3ee0799b71a104da37c0de6106..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at c5d0e4b; the code diff f27f7dcd82a23b3ee0799b71a104da37c0de6106..HEAD
-      is unchanged since the prior recorded pass cabc40a829cd19fb5c13b71a5a7ebbd2477ccad8
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: 302222ce01f5447cd48cb0f8015e5c20044dcb8679930087261246ee432683b1
-    diff_sha256: e6257d42e30662f5d3fbcfe5f1fa857b5ad6d137665c92446ae496ba7b51c174
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      f27f7dcd82a23b3ee0799b71a104da37c0de6106..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      f27f7dcd82a23b3ee0799b71a104da37c0de6106..c293521916cef11908f1a333d5d61bc1e92a9d13
+    evidence_digest: dd2fc41614c6edeebe0a30718879a9b6187a72dfad97bb53d1ef28058729ffac
+    diff_sha256: ef7ec709ae15fc03ffe0d4f4fe0f8b10f4fff7206c55d8848a12335c744a57f1
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
       TASK-0014.subtasks.yaml (opus st-0014-1/3/4, sonnet st-0014-2/5)
-    ran_at: '2026-08-30T02:00:15.600051+00:00'
+    ran_at: '2026-08-31T04:40:09.977864+00:00'
   browser_qa:
     status: pass
     base_sha: c5d0e4b45d5d01343a08c0c34e11102a559e3c3a
@@ -505,4 +504,4 @@ reconciliation:
   unpredicted_contracts: []
   ran_at: '2026-08-29T22:11:43.686849+00:00'
 created_at: '2026-08-29T16:20:00Z'
-updated_at: '2026-08-30T02:00:15.600051+00:00'
+updated_at: '2026-08-31T04:40:09.977864+00:00'
