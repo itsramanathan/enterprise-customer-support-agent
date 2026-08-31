@@ -145,7 +145,7 @@ export async function seedUrlSourceWithActiveSnapshot(
     const versionRow = await client.query<{ id: string }>(
       "INSERT INTO knowledge_source_versions " +
         "(id, source_id, version, content_sha256, content, status, created_by) " +
-        "VALUES (gen_random_uuid(), $1, 1, $2, '', 'staged', $3) RETURNING id",
+        "VALUES (gen_random_uuid(), $1, 1, $2, '', 'active', $3) RETURNING id",
       [sourceId, `e2e-seed-sha-${suffix}`, userId],
     );
     const sourceVersionId = versionRow.rows[0].id;

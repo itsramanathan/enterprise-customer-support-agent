@@ -94,7 +94,7 @@ export async function attachActiveSnapshotToUrlSource(
     const versionRow = await client.query<{ id: string }>(
       "INSERT INTO knowledge_source_versions " +
         "(id, source_id, version, content_sha256, content, status, created_by) " +
-        "VALUES (gen_random_uuid(), $1, $2, $3, '', 'staged', $4) RETURNING id",
+        "VALUES (gen_random_uuid(), $1, $2, $3, '', 'active', $4) RETURNING id",
       [sourceId, nextVersion, `e2e-journey-seed-sha-${s}`, userId],
     );
     const sourceVersionId = versionRow.rows[0].id;
