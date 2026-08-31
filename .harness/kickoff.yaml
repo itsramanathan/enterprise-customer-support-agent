@@ -11,8 +11,8 @@ updated: "2026-08-29"
 git:
   # 2026-08-29: all Phase 2 work lands on `phase-2` (dev stays the baseline
   # at ab5d8a0; publish is an owner decision). TASK-0004..0014 are `complete`
-  # on this branch; re-gated at 3b9e9a5 (2026-08-30); the next batch re-gate
-  # runs ONCE at final HEAD after TASK-0016 merges (advisor-recommended
+  # on this branch; re-gated at 3b9e9a5 (2026-08-30); the batch re-gate of all 16 tasks
+  # runs at final HEAD 18db460 (2026-08-31, TASK-0016 merged) (advisor-recommended
   # deviation under the owner's one-session instruction (2026-08-30) from
   # phase2-close-plan step 2 .9 — both tasks land in one session, so an
   # intermediate batch would be re-staled immediately).

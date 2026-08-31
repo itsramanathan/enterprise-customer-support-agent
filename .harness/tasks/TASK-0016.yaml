@@ -6,7 +6,7 @@ title: 'Corpus management interface — URL sources become manageable from a scr
   rendered, page provenance finally read from the wire the backend already emits, search and
   filter with an honest total, re-enable that says the source must be trained again, and bulk
   actions whose per-id results are the error channel'
-status: proposed
+status: complete
 user_outcome: "A person managing an agent's knowledge can run a corpus of websites from the
   screen instead of the API. They add a website as a source and set which pages it may visit
   — and a setting outside the allowed range is refused at the door with the field named, never
