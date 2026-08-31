@@ -277,22 +277,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 0ff2a63da6717188e9cdf3bb8279d701a0a71789
-    head_sha: 5f48f23f3ce607533b4a594da91ed1c5be28e26f
+    head_sha: 232277bed9baf283acdf308f767db45c4d81b779
     tree_clean: true
     command: review.py TASK-0012 --verdict pass --range 
-      0ff2a63da6717188e9cdf3bb8279d701a0a71789..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at 5f48f23; the code diff 0ff2a63da6717188e9cdf3bb8279d701a0a71789..HEAD
-      is unchanged since the prior recorded pass 8f04bc1db371a0d1f21749996a8af4bc5ae8d060
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: 9445328a728c6ac886104e662ca402c6f49e17c26aa35fe3f35755549a0c9dba
-    diff_sha256: 29e5589aa6a61f18cfe9e06a986873435684f46eb88e3983983e0f6b508fcd74
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      0ff2a63da6717188e9cdf3bb8279d701a0a71789..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      0ff2a63da6717188e9cdf3bb8279d701a0a71789..232277bed9baf283acdf308f767db45c4d81b779
+    evidence_digest: d9cd98cb4d559de0e23452481f2cec52419c2278afb121403a2490123bbe1e38
+    diff_sha256: 266d8d5f5f57cff16ee90b75d823461b7e496c46decce71b53c19fb31261c6c4
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: sonnet implementer t12-file-processing, orchestrated by fable-5 
       (session 01S1F3b9)
-    ran_at: '2026-08-30T01:45:01.359442+00:00'
+    ran_at: '2026-08-31T04:40:09.554007+00:00'
   browser_qa:
     status: pass
     base_sha: 5f48f23f3ce607533b4a594da91ed1c5be28e26f
@@ -591,7 +590,7 @@ learned:
 - INV-KNOW-0007
 - INV-KNOW-0008
 created_at: "2026-08-29T05:18:00Z"
-updated_at: "2026-08-30T01:45:01.359442+00:00"
+updated_at: "2026-08-31T04:40:09.554007+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0010_knowledge_scan_metadata.py
