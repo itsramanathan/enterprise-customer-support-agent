@@ -197,19 +197,22 @@ gates:
   agentic_loop:
     status: pass
     base_sha: f6f3d82b08f065b012cb18a21d030f768dcd0584
-    head_sha: ae73ff94c74b39d9305d972c8b265e4b6776e2cd
+    head_sha: 8516a6345fb063bfc6c096f91f8b587105a8241a
     tree_clean: true
-    command: review.py TASK-0016 --verdict pass --range f6f3d82..ae73ff9 --reviewer 
-      opus-5-reviewer-t0016-review
+    command: review.py TASK-0016 --verdict pass --range 
+      f6f3d82b08f065b012cb18a21d030f768dcd0584..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
     evidence: review.py verdict=pass over 
-      f6f3d82b08f065b012cb18a21d030f768dcd0584..ae73ff94c74b39d9305d972c8b265e4b6776e2cd
-    evidence_digest: d69b01bc40bfc258f822bdca9e92e39ac8d4764057823c464e9f5146a1724339
-    diff_sha256: c2e100c3e1b62ed75006da89157bce6758d6627bebcc9fee7141b12bb46a1f8f
-    reviewer: opus-5-reviewer-t0016-review
+      f6f3d82b08f065b012cb18a21d030f768dcd0584..8516a6345fb063bfc6c096f91f8b587105a8241a
+    evidence_digest: 51b9514792dfc0b6661ea85763daefa81a156157f58e09bbccfec30604cf3639
+    diff_sha256: 74cc88363a4e846977df51c2d253c86f48fcf11127cce1314f90e4ac2328bad1
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: fable-5 orchestrator (session 01N2FSc3VCYcmj89TaZDmNyM); subtask agents
       per TASK-0016.subtasks.yaml (opus st-0016-1 for .1, then .2/.3 opus, .4/.5/.7 
       sonnet, endgame fable-5)
-    ran_at: '2026-08-31T04:21:04.856822+00:00'
+    ran_at: '2026-08-31T04:40:10.382789+00:00'
   browser_qa:
     status: pass
     base_sha: e3306f49a17cc1f34bf17de6ce7c81693ddd6e33
@@ -368,7 +371,7 @@ commits: []
 pr:
 learned: []
 created_at: '2026-08-30T18:18:12.531225+00:00'
-updated_at: '2026-08-31T04:21:04.950156+00:00'
+updated_at: '2026-08-31T04:40:10.382789+00:00'
 reconciliation:
   predicted_files:
   - docs/specs/phase2-contracts.md
