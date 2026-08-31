@@ -175,22 +175,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 91f4facbdbaf1ddb85bb02cf6d7cd35031c88129
-    head_sha: ec95bcb95b7b1612db4f062a85db86edf165cc6c
+    head_sha: afbf61d15c4adbcc3a0868b6672583d5f764b4f2
     tree_clean: true
     command: review.py TASK-0013 --verdict pass --range 
-      91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at ec95bcb; the code diff 91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..HEAD
-      is unchanged since the prior recorded pass 78fa6d63f36b3fb98ba86e5e5b1fb87049c0f1d3
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: e4ec874d1b9defa22880fed4e80e6806af4bdd55ffaf605e1ce246ac77ea1fce
-    diff_sha256: 589fe74fdb01128b4eb2042c30bc09f80e6a6aa1509024cee3f6255a0983a20d
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..afbf61d15c4adbcc3a0868b6672583d5f764b4f2
+    evidence_digest: b572d965d1d799b98a6294499be8f8c796bd2ece29b2a187816a1882c8a85ba3
+    diff_sha256: 5cfdc948c08c6b634ec125e6b32835f1abc6b66765620caef29b2a8fe30956ca
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
       TASK-0013.subtasks.yaml
-    ran_at: '2026-08-30T01:50:02.696820+00:00'
+    ran_at: '2026-08-31T04:40:09.768559+00:00'
   browser_qa:
     status: pass
     base_sha: ec95bcb95b7b1612db4f062a85db86edf165cc6c
@@ -375,7 +374,7 @@ commits:
 - 384cade8b33278fd48d843f8dbf792cc4be4ba96
 - 88498f70126bf736a435466fe6584adf82cade09
 created_at: '2026-08-29T15:40:00+00:00'
-updated_at: '2026-08-30T01:50:02.696820+00:00'
+updated_at: '2026-08-31T04:40:09.768559+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/routes/knowledge.py
