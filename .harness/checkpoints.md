@@ -385,3 +385,26 @@ batch re-gate after TASK-0016 merges.
   > into .7 verbatim; a11y = existing file-journey precedent). Start TASK-0016 in
   > ../wt/TASK-0016 — briefs installed; dispatch .1 (opus).
   Applies when: resuming Phase 2 work after TASK-0015, or orchestrating TASK-0016's subtasks.
+
+## Checkpoint 005 — 2026-08-31 — TASK-0016 complete, phase-wide re-gate green
+
+- Batch re-gate of all 15 live tasks complete at `04eab00`: `python3 -m
+  tools.harness.check` exits 0 — **0 blocking findings, 11 warnings** (the
+  warnings are the accepted LIM/limitation records). All gates
+  (developer_loop, agentic_loop, browser_qa) pass per task at their
+  re-stamped heads; evidence in `.harness/evidence/regate-2026-08-31/`.
+- Flake tax, recorded honestly: full-suite browser rolls failed ~1 random
+  spec per roll (durable-jobs api-restart, url-journey 1280 — both the
+  recorded LIM-live-stack-test-races shapes). TASK-0015's gate needed 3
+  rolls, TASK-0016's 4. Three background driver runs were reaped by the
+  environment; the batch finished as chunked foreground runs.
+- **Correction:** commit `04eab00`'s message credits a pre-run prune of
+  leaked infra-test knowledge_sources. That prune transaction ROLLED BACK
+  (knowledge_blobs FK violation, `DELETE 0`) — the attempt-4 pass was
+  ordinary roll variance. The leaked `e2e file upload` / `e2e storage
+  summary` sources (~720) are still in the compose DB; pruning them needs
+  a blobs-first delete order and is left for step 4 / a hygiene task.
+- Step 4 (owner): release notes rev 9, progress overview, kickoff.yaml
+  `last_verified_commit` update + EXP records (that doc batch re-stales
+  gates by design — `04eab00` stays the point-in-time proof), then push +
+  PR `phase-2 → dev`.
