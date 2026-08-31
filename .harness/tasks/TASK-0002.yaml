@@ -138,23 +138,22 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: 4744c73ccd830720bc85085fb54a6b82b484b470
+    head_sha: fcc9a67121d8975928885b0fcb67a5240c44febb
     tree_clean: true
     command: review.py TASK-0002 --verdict pass --range 
-      84167cf8f268e66cc2556af020aa173b578b0b0f..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at 4744c73; the code diff 84167cf8f268e66cc2556af020aa173b578b0b0f..HEAD
-      is unchanged since the prior recorded pass 8ef8da34da5d2ac8b0fdb4d5997d6d5e35fd41fd
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: 638dc35aef11325ed9601a6455e400c341454986c669ef2a83ad2dfd30940df6
-    diff_sha256: 2d1143908214d8d8ba9b495093767ac373227166ff255300b41bc8d0cb745da7
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      84167cf8f268e66cc2556af020aa173b578b0b0f..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      84167cf8f268e66cc2556af020aa173b578b0b0f..fcc9a67121d8975928885b0fcb67a5240c44febb
+    evidence_digest: b78188b17aa504bc474d51b07398c2233638c44b61a2a668b795b3528f343894
+    diff_sha256: ae9be4330f74d61a9a11c00226c3ae1eebca9337fd577f15ad72c781f4ebc738
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-30T00:53:53.382928+00:00'
+    ran_at: '2026-08-31T04:40:07.513710+00:00'
   browser_qa:
     status: pass
     base_sha: 4744c73ccd830720bc85085fb54a6b82b484b470
@@ -331,4 +330,4 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-30T00:53:53.382928+00:00'
+updated_at: '2026-08-31T04:40:07.513710+00:00'
