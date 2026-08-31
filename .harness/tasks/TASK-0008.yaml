@@ -126,22 +126,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82
-    head_sha: 5cee20c7b7192182a30260b74a5b68ae7c496f7e
+    head_sha: 80d1dcdb33e5c552920004e7002c3893ef0a2cd9
     tree_clean: true
     command: review.py TASK-0008 --verdict pass --range 
-      c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at 5cee20c; the code diff c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..HEAD
-      is unchanged since the prior recorded pass be3bbe84c6af16ec686e935cc684b25b083a130d
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: 1e07a56c18597d929a71028317888fc47c5cba0e58de348b1aeeb061a3726fbe
-    diff_sha256: fe4793147e73822ba60409290c90a4430ae9d912707d1b5c55cfd331826b2417
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..80d1dcdb33e5c552920004e7002c3893ef0a2cd9
+    evidence_digest: d000a0cb3e2ffd6f3e607e30985ffa6231e21f82271816b401af60cbdb36e256
+    diff_sha256: 2e961589e074ae458620f03a6865fb5dc3a3a1cd74bad1b2f0b95cdad92a4449
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: sonnet implementer t8-p2-037 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-30T01:24:44.809691+00:00'
+    ran_at: '2026-08-31T04:40:08.651483+00:00'
   browser_qa:
     status: pass
     base_sha: 5cee20c7b7192182a30260b74a5b68ae7c496f7e
@@ -299,7 +298,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-30T01:24:44.809691+00:00"
+updated_at: "2026-08-31T04:40:08.651483+00:00"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
