@@ -127,21 +127,20 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: be72e9a8863dc9585598a57a4125eb33667c8a41
+    head_sha: ed035f80001591ab976b41530eba5995ca656a12
     tree_clean: true
     command: review.py TASK-0001 --verdict pass --range 
-      37f2bc63c0bb7459803fde57eca2a52485e28374..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at be72e9a; the code diff 37f2bc63c0bb7459803fde57eca2a52485e28374..HEAD
-      is unchanged since the prior recorded pass 4e765e2209441889ea8b21c3ffa8024087784181
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: d61712d4dfcd6ac4c1d07e6727d838a291b7050239e16538c16ab07de411baae
-    diff_sha256: c1c20d8376fa393849bc3ba00fc33b20dc0935d939134a751ed51d7aef35c659
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      37f2bc63c0bb7459803fde57eca2a52485e28374..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      37f2bc63c0bb7459803fde57eca2a52485e28374..ed035f80001591ab976b41530eba5995ca656a12
+    evidence_digest: bc26df78964902d5f6c2e4cffc491719d763d925df379df9477e54bd9e43b9d0
+    diff_sha256: 0faada9168b80d4fd0207fba0eb9f10ad5e21273a821d3c62c5ae3446353f9fb
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-30T00:48:53.720920+00:00'
+    ran_at: '2026-08-31T04:40:07.276167+00:00'
   browser_qa:
     status: pass
     base_sha: be72e9a8863dc9585598a57a4125eb33667c8a41
@@ -312,4 +311,4 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-30T00:48:53.720920+00:00'
+updated_at: '2026-08-31T04:40:07.276167+00:00'
