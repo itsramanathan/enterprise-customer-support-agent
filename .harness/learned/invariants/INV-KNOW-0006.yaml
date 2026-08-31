@@ -56,6 +56,6 @@ risk_tags:
 - parser-isolation
 - resource-limits
 - untrusted-content
-last_verified_sha: b7044de524891b2584c9de64497b1d4f90bae5b0
+last_verified_sha: 10a267f55e5bfe01ad2bc3dede743a5e5393316d
 interpreter: /opt/anaconda3/bin/python3
 python_version: 3.14.6

@@ -48,7 +48,13 @@ from enterprise_support_agent.api.errors import install_error_handlers
 from enterprise_support_agent.api.logging_config import configure_logging
 from enterprise_support_agent.api.request_context import RequestIdMiddleware
 from enterprise_support_agent.api.routes import auth as auth_routes
-from enterprise_support_agent.api.routes import health, knowledge, knowledge_sync, v1
+from enterprise_support_agent.api.routes import (
+    health,
+    knowledge,
+    knowledge_bulk,
+    knowledge_sync,
+    v1,
+)
 
 # P2-037 follow-up (TASK-0008): configured once, at import time — not
 # inside create_app() itself, which the test suite calls per-test (see
@@ -151,6 +157,13 @@ def create_app(settings: Settings | None = None, *, now: Callable[[], object] | 
     # mounted into another router does not end up carrying the parent's
     # `/api/v1` prefix on the route object the invariants enumerate.
     app.include_router(knowledge_sync.router)
+    # TASK-0016 (§16.4/§16.5): `POST .../sources/{sid}/enable` and
+    # `POST .../sources:bulk`. Mounted here for the two reasons above,
+    # unchanged — `knowledge_bulk.py` imports `_require_agent` from
+    # `routes/v1.py` and `_serialize_source` from `routes/knowledge.py`, so
+    # including it from inside v1 would close an import cycle, and the
+    # prefix-on-the-route-object problem is the same one.
+    app.include_router(knowledge_bulk.router)
 
     return app
 

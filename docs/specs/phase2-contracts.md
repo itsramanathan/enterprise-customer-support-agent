@@ -2046,3 +2046,405 @@ Error text stays authored in the backend (TASK-0008:
 `adapters/knowledge/errors.py::USER_MESSAGES` plus "Support code: <request
 id>"); the UI renders `job.error` / `ApiError.message` verbatim and uses
 `job.failure_kind` for tone and badge only.
+
+---
+
+## 16. Amendment (2026-08-30, TASK-0016): corpus management interface
+
+*Numbering, established mechanically rather than assumed. `grep -n '^## '
+docs/specs/phase2-contracts.md`, run in this worktree at the merged head
+`f6f3d82` (after `task/0015-url-sync` landed on `phase-2`), returned headings
+`§0`–`§15` and then `§17` at line 1937, with `§15` at line 1498 — so **§16 was
+free and unclaimed**, and this amendment takes it. Like §17, it is appended at
+the **end of the file**: this file is ordered by when amendments landed, not by
+number, and §17's own preamble (line 1937) records that rule. Nothing in §0–§15
+or §17 is edited; every change below is additive.*
+
+***Which migration this amendment claims: none.*** `ls
+migrations/versions/` returns `0001`–`0011` with `0011_knowledge_pages.py` at
+head, and **TASK-0016 adds no file under `migrations/` and writes no DDL**.
+Three facts that this task needs and that a reader would expect it to have
+added all landed in **TASK-0015's** `0011`: `crawl_config JSONB NULL` (`:263`),
+the `source_type` CHECK widened to `IN ('text','qa','file','url')` (`:268`, with
+`downgrade()` restoring the three-value form at `:291`), and the pairing
+constraint `ck_knowledge_sources_crawl_config_pairs_with_url` (`:271-277`,
+dropped first in `downgrade()` at `:285`). `disabled_at` — everything re-enable
+needs — has existed since `0006` (`:67`).
+
+***A contradiction this amendment retires.*** §14.9 (line 1340) assigned
+`crawl_config`'s column **and its migration** to TASK-0016. That sentence is now
+**stale**: TASK-0015's `0011` landed both, and `docs/phase2-close-plan.md` §3's
+"no migration expected" is therefore correct as written. §14.9 is **not
+edited** — an amendment is additive and an earlier section is never rewritten —
+so this paragraph is where the correction lives. What §14.9 assigned to
+TASK-0016 and still holds is the **write path**, which is §16.1 below.
+
+### 16.1 The `crawl_config` write path
+
+The **shape** of `crawl_config` is §14.9's and is **not restated here**; §14.9
+remains the single definition of its fields. What §16 freezes is the write
+path that `0011`'s own docstring (`:117`) deliberately left open, recording
+that TASK-0015 *"never writes that column from a request"*.
+
+**A URL source's `INSERT` carries its `crawl_config` in the same statement.**
+This is not a style preference. The pairing constraint makes
+
+    CHECK ((source_type = 'url') = (crawl_config IS NOT NULL))
+
+a database truth, so the ordinary two-step "insert the row, then update the
+detail" is refused **at the database**, not at review time. A URL source
+without a crawl config, and a non-URL source carrying one, are both
+unrepresentable. The route additionally owes the caller a typed `422` rather
+than letting a constraint violation surface as a `500`: the constraint is the
+backstop, not the error message.
+
+Validation lives in a **pure module** (`knowledge/crawl_config.py`, no I/O)
+that **imports** TASK-0014's canonicaliser and address policy
+(`knowledge/url/canonical.py`, `knowledge/url/address_policy.py`) and adds no
+second opinion — a second admission decision would be two authorities for one
+fact. A seed or sitemap URL the address policy refuses is a `422` **at its
+index** in the body, e.g. `("body","crawl_config","seed_urls",3)`; a refusal
+that does not name the offending index forces the operator to guess which of
+twenty URLs was the problem. **No runtime bypass of the address policy may be
+added** — for e2e convenience or otherwise. That is a contract amendment, not a
+test fixture.
+
+Validation is **fail-closed throughout: an out-of-range value is REFUSED, never
+clamped.** A clamp returns success while substituting a bound the operator did
+not choose. `max_pages` is bounded by `settings.knowledge_crawl_max_pages`
+(TASK-0015's `KNOWLEDGE_CRAWL_MAX_PAGES`, `api/config.py:551`) — TASK-0016
+**reads** that setting and **declares none of its own**; `api/config.py` and
+`.env.example` are untouched by this task.
+
+**`respect_robots` is not a field.** A body carrying it is a `422`, not a
+silently ignored key. Robots is unconditionally honoured (§14.7, and §14.9
+states it explicitly), and silent ignoring is the worse failure of the two: a
+caller who sends `respect_robots: false` and receives a `201` will believe they
+turned it off.
+
+### 16.2 URL source CRUD
+
+`POST .../knowledge/sources` accepts `source_type: "url"` with a
+`crawl_config`, subject to §16.1. `PUT .../knowledge/sources/{sid}` accepts a
+`crawl_config` and:
+
+- records the audit event `knowledge_source.crawl_config_update`;
+- **creates no version row and touches no `active_version_id`.**
+
+The edit therefore affects the **next** sync only, and current knowledge stays
+live. This is the rule most likely to be broken by a plausible implementation:
+reusing the existing version-bump path would take the agent's current answers
+offline in order to change a setting that does not affect them.
+
+A source serialization gains `url`, which is `null` for text, Q&A and file
+sources and otherwise carries `{crawl_config, sync_state}`. `sync_state` is
+read from TASK-0015's **existing** `get_source_sync_state`
+(`api/repository.py:1323` Protocol, `:3878` asyncpg — whose docstring already
+says it is *"read after a sync and rendered by TASK-0016"*). **No second
+read is written.** Its fields are `SourceSyncStateRow`'s: `source_id`,
+`source_type`, `active_version_id`, `disabled_at`, `schedule_enabled`,
+`schedule_hours`, `next_sync_at`, `last_sync_error`,
+`consecutive_sync_failures`, `page_count`, `tombstoned_count`. There is **no
+`last_synced_at` field**; "last synced" is derived for display from the active
+snapshot's own timestamp.
+
+The two counts keep the meanings TASK-0015 shipped, which §16 **records rather
+than redefines**:
+
+- **`page_count`** — membership rows in the **active snapshot**
+  (`repository.py:3889`).
+- **`tombstoned_count`** — `knowledge_pages` rows for the source with
+  `tombstoned_at IS NOT NULL` (`:3891`).
+
+They are independent numbers over different tables **on purpose**: membership
+is the sole authority on what is retrievable (§15.4) and the tombstone flag has
+no say in it, so a reader must be able to see both without inferring one from
+the other. **`tombstoned_count` must not be "corrected" to be
+membership-derived** — that change looks like a consistency fix and is a
+regression.
+
+### 16.3 List filters
+
+`GET .../knowledge/sources` gains three optional query parameters:
+
+| Parameter | Rule |
+|---|---|
+| `?q=` | substring match against the title **or**, for `url` sources, any seed URL; case-insensitive. **Bounded at 200 characters** — longer is `422` at `("query","q")`, never truncated |
+| `?source_type=` | one of `text｜qa｜file｜url` |
+| `?status=` | one of `active｜disabled｜never_trained` |
+
+**`total` is computed under the same predicate as the returned page.** A total
+that ignores a filter the page applied is a lying paginator, and it lies in the
+direction that tells an operator there are hundreds of matches when there are
+four. An unrecognised `status` or `source_type` value is a `422` rather than a
+silently ignored filter, because an ignored filter returns a superset the
+caller believes is a subset.
+
+`?status=active` **excludes a source with no active version.** That is the
+list-side half of §16.4's rule.
+
+### 16.4 Re-enable
+
+    POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/enable
+         editor+, audited (knowledge_source.enable), typed body {reason?: str}
+         200 -> {"source": Source}            # active_version_id is null
+         404 for a foreign or absent source, byte-identical to an unknown
+             workspace (I2)
+
+Enable clears `disabled_at` and **leaves `active_version_id` alone**. The
+source therefore comes back with **no active version and must be trained
+again**, and **the UI says so** (§16.6). A "helpful" restore of the previous
+pointer is the defect this rule exists to refuse: it makes a source that nobody
+re-approved start answering again. This repository has shipped that class once
+already (EXP-0002, over 249 green backend tests), and EXP-0010 names it.
+
+Enable is **idempotent**: enabling an enabled source is a no-op that still
+returns the row and still audits. A second enable must not `409` — a retry
+after a dropped response would look like a failure — and must not succeed
+silently without auditing, which would lose the record that someone acted.
+
+This **supersedes slice 1's "tombstone only" note**: source disable is now a
+two-way state, and that is the precondition for bulk disable.
+
+### 16.5 Bulk
+
+    POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources:bulk
+         editor+, audited per action, typed body
+         {"ids": [uuid, …] (1..100, deduplicated, order preserved),
+          "action": "train"|"disable"|"enable", "reason"?: str}
+         200 -> {"results": [{"id", "status", "job_id"?, "reason"?}, …]}
+                 IN REQUEST ORDER, after dedupe, one row per distinct id
+
+`status` is one of `queued｜disabled｜enabled｜skipped｜not_found`.
+
+**The per-id result is the error channel.** A collection operation must not
+have a scalar outcome, and each of the natural collapses loses something the
+caller needed:
+
+- **An id outside this agent is `not_found`** — indistinguishable from a
+  nonexistent id. Never `404` the whole call for one bad id: that destroys the
+  other ninety-nine results, and a status that distinguished "exists in another
+  tenant" from "exists nowhere" would make this route an enumeration oracle
+  across tenants, however carefully the body is worded.
+- **A non-member gets a `404` for the whole call** (I2). The tenancy boundary
+  is a whole-call fact, unlike an item-level one; returning a result list would
+  confirm which ids exist.
+- **A source with a queued or running job is `skipped` with a `reason`, not a
+  `409`.** Collapsing a busy item into a status code discards every other
+  outcome.
+- `disable` on an already-disabled source is `skipped`; `enable` on an
+  already-enabled one is `enabled` (idempotent, per §16.4).
+
+`train` reuses the existing `POST .../sources/{sid}/train` machinery
+(`api/routes/knowledge.py:610`) and stays **enqueue-only, never inline**
+(INV-KNOW-0004) — a hundred-source bulk train executed inline is a request that
+never returns. Idempotency across bulk train, single train, TASK-0015's
+agent-wide sync and the scheduled due-set sweep is structural, via `0008`'s
+partial unique index `ux_ingestion_jobs_one_open_per_source`: exactly one
+enqueue wins and the losers are **reported**, not raised.
+
+Each affected source gets **one audit event**. A single event for the batch
+makes "who disabled this source" unanswerable per source; an event for a source
+whose result was `skipped` or `not_found` records an action that never
+happened.
+
+**Selection is explicit ids only.** "Select all matching filter" is deferred
+(plan §8.2) — it is not built, and nothing in the UI may imply it.
+
+Both routes live in a **new module**, `api/routes/knowledge_bulk.py`, mounted
+from `v1.py` — exactly as TASK-0015 put `POST .../knowledge/sync` in
+`knowledge_sync.py`. The URL paths are unchanged from plan §8.2; only the
+Python module differs, so that two concurrent subtasks never open the same
+file.
+
+### 16.6 UI rules
+
+- **Re-enable must say the source has to be trained again.** The copy is
+  visible next to the enable control **and after a successful enable** — a
+  durable notice associated with the source row it describes, **not a toast
+  that disappears**. A re-enabled source with no active version is not serving
+  and the UI must never imply it is (EXP-0010).
+- **Bulk disable requires a typed confirmation naming the count** ("type 7 to
+  disable 7 sources"). A count that does not match the selection disables
+  nothing. This is a usability guard, **not a security control** — the API is
+  reachable directly, which is why every server-side rule above is proven
+  independently of it.
+- **Selection is the current page only.** The header checkbox's **accessible
+  name says "on this page"**; the label is the mechanism that stops a
+  screen-reader user believing they selected everything matching the filter
+  before confirming a disable.
+- **Latest vs active labelling is §17.2's, unchanged**: "Latest (not yet
+  live)" and "Active (what the agent uses)", never one shown as the other,
+  never a fallback.
+- **Error text is authored in the backend** (`adapters/knowledge/errors.py::
+  USER_MESSAGES` plus "Support code: <request id>"). The UI renders
+  `job.error` / `ApiError.message` **verbatim** and uses `failure_kind` for
+  tone and badge only. No new user-facing error string is written in
+  TypeScript.
+- **`already_queued` is a normal outcome, never a failure.** TASK-0015's sync
+  route has **no `409` and no `source_ids` field**, so a caller cannot name a
+  subset and `already_queued` is the whole answer ("3 sources were already
+  syncing"). Rendering it as an error teaches the operator to re-click
+  something that is already working. §11's `409` still applies where it lives,
+  on `POST .../sources/{source_id}/train`.
+- **Page provenance is rendered.** The retrieval preview and the version drawer
+  show `page: {canonical_url, page_version_id, fetched_at}` for URL chunks.
+  The backend already emits this: `api/routes/knowledge.py` sets
+  `result["page"]` only when `page_version_id`, `page_canonical_url` and
+  `page_fetched_at` are all non-`None`, and a text/Q&A/file chunk carries **no
+  `page` key at all — absence, never `null`**. The frontend must not invent a
+  `null` variant. Closing this gap is a **required deliverable**: TASK-0015's
+  `.8` recorded from screenshot evidence that the wire data is present and the
+  screen discards it.
+
+### 16.7 Poisoned content — the UI half only
+
+This section claims `docs/phase2-remaining-plan.md` §8.3 **property (2)** and
+nothing more.
+
+**Proven:** chunk text and preview text reach the browser as **text nodes**.
+No component renders them as active markup, no script in page content
+executes, and no link in page content navigates.
+
+**Not proven, and not claimed:** that poisoned content cannot influence what
+the agent **does**. The prompt-boundary and tool-isolation properties are Phase
+3's; §8.3 says so in its own text. Any sentence resembling *"poisoned content
+never changes what the system does"* would be overreach and is deliberately
+absent here.
+
+The **static half already exists and passes today** —
+`tests/invariants/test_knowledge_poisoned_content_boundary.py` and
+`frontend/src/lib/knowledge-chunk-text-rendering.test.ts`, whose own docstring
+explicitly defers the headed half to `e2e/`. **This amendment closes that
+deferral**; it does not re-prove the static half, which is extended to cover
+the components TASK-0016 adds rather than rewritten.
+
+One honest limit on the browser proof, inherited from TASK-0015 `.8`:
+TASK-0014's address policy refuses loopback, private and link-local addresses,
+so a compose-internal hostname resolving to a `172.x` bridge address is refused
+**by design**. The headed proofs therefore **seed snapshots through the API**
+and prove the journey and the display; the outbound fetch itself is covered by
+TASK-0014's own proofs. An honest narrower claim beats a bypass.
+
+### 16.8 Proofs this amendment binds
+
+Frozen here so every subtask creates tests with exactly these ids: `risk.py
+verify`'s narrowness rule fails a bare path that collects more than one test
+(`proof_too_broad`), and a renamed proof breaks the binding silently.
+
+```
+tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
+tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
+tests/api/test_crawl_config_validation.py::test_allowed_domains_defaults_to_the_seed_hosts
+tests/api/test_crawl_config_validation.py::test_deny_wins_over_allow_in_path_rules
+tests/api/test_crawl_config_validation.py::test_max_pages_above_the_configured_cap_is_refused_not_clamped
+tests/api/test_crawl_config_validation.py::test_max_depth_above_five_is_refused
+tests/api/test_crawl_config_validation.py::test_schedule_hours_other_than_24_or_168_is_refused
+tests/api/test_crawl_config_validation.py::test_respect_robots_in_the_body_is_refused_not_ignored
+tests/api/test_crawl_config_validation.py::test_a_seed_url_refused_by_the_address_policy_is_a_422_at_its_index
+
+tests/api/test_url_source_crud.py::test_create_url_source_persists_the_canonical_crawl_config
+tests/api/test_url_source_crud.py::test_a_url_source_is_created_with_its_crawl_config_in_one_insert
+tests/api/test_url_source_crud.py::test_create_url_source_without_a_crawl_config_is_refused
+tests/api/test_url_source_crud.py::test_put_crawl_config_creates_no_version_and_leaves_the_active_version_live
+tests/api/test_url_source_crud.py::test_put_crawl_config_records_the_crawl_config_update_audit_event
+tests/api/test_url_source_crud.py::test_get_source_returns_url_block_with_crawl_config_and_sync_state
+tests/api/test_url_source_crud.py::test_non_url_source_carries_a_null_url_block
+tests/api/test_url_source_crud.py::test_page_count_and_tombstoned_count_come_from_active_snapshot_membership
+
+tests/api/test_source_list_filters.py::test_q_matches_title_and_seed_url_case_insensitively
+tests/api/test_source_list_filters.py::test_q_longer_than_the_bound_is_refused
+tests/api/test_source_list_filters.py::test_source_type_filter_selects_only_that_type
+tests/api/test_source_list_filters.py::test_status_filter_distinguishes_active_disabled_and_never_trained
+tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
+
+tests/api/test_source_enable_route.py::test_enable_requires_editor
+tests/api/test_source_enable_route.py::test_enable_clears_disabled_at_and_leaves_active_version_null
+tests/api/test_source_enable_route.py::test_enable_is_audited
+tests/api/test_source_enable_route.py::test_enable_is_idempotent
+tests/api/test_source_enable_route.py::test_enable_on_a_foreign_source_is_indistinguishable_from_absent
+
+tests/api/test_sources_bulk_route.py::test_bulk_requires_editor
+tests/api/test_sources_bulk_route.py::test_results_are_in_request_order_after_dedupe
+tests/api/test_sources_bulk_route.py::test_ids_above_one_hundred_or_empty_are_refused
+tests/api/test_sources_bulk_route.py::test_an_out_of_agent_id_is_not_found_and_does_not_fail_the_call
+tests/api/test_sources_bulk_route.py::test_a_non_member_gets_the_same_404_as_an_unknown_workspace
+tests/api/test_sources_bulk_route.py::test_bulk_train_enqueues_and_executes_no_job_inline
+tests/api/test_sources_bulk_route.py::test_bulk_train_skips_a_source_with_a_running_job
+tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
+```
+
+**Frontend proofs are vitest files**, run by `npm run test` and reported by the
+`developer_loop` gate rather than as pytest node ids:
+
+```
+frontend/src/lib/knowledge-crawl-form.test.ts
+frontend/src/lib/knowledge-sync-display.test.ts
+frontend/src/lib/knowledge-source-filters.test.ts
+frontend/src/lib/knowledge-bulk.test.ts
+frontend/src/lib/knowledge-chunk-text-rendering.test.ts   (extended, not rewritten)
+```
+
+One existing title in the last of those is cited directly by
+`TASK-0016.risk.yaml` because it passes **today** and must keep passing:
+`no component under src/ uses dangerouslySetInnerHTML`.
+
+**Headed proofs** run under the `browser_qa` gate, which is headed and never
+skipped (INV-QA-0001, EXP-0002), at **1280×800 and 390×844**. The gate's own
+evidence record is the primary artifact; the following seven titles are
+additionally bound as `risk.yaml` proof ids because they carry the M8
+adversarial trio for a `production_impacting` task — two of which TASK-0015's
+risk record **deferred to this task by name**:
+
+```
+e2e/tests/knowledge-url-journey.spec.ts::a viewer cannot bulk disable or enable and a non-member sees the tenancy 404
+e2e/tests/knowledge-url-journey.spec.ts::a transport failure on the bulk call is reported and disables nothing
+e2e/tests/knowledge-url-journey.spec.ts::the must train again notice survives a reload and names its source row
+e2e/tests/knowledge-url-journey.spec.ts::already queued sources are reported as a normal outcome and not as a failure
+e2e/tests/knowledge-url-journey.spec.ts::the corpus journey completes at 390 with no sideways scroll
+e2e/tests/knowledge-url-journey-a11y.spec.ts::the typed count confirmation is reachable by keyboard and its accessible name states the action and the count
+e2e/tests/knowledge-url-journey-a11y.spec.ts::the bulk header checkbox accessible name says on this page
+e2e/tests/knowledge-poisoned-render.spec.ts::crawled page text reaches the DOM as a text node and never as markup
+```
+
+Accessibility work matches the existing precedent
+`e2e/tests/knowledge-file-journey-a11y.spec.ts` — accessible names via
+`getByRole`/`getByLabel`, keyboard reachability, and an announced-state check.
+**No a11y library is introduced**; there is none in this repository today.
+
+### 16.9 Endgame addendum (2026-08-30, TASK-0016 .8 — orchestrator pre-gate writes)
+
+Four clarifications recorded at implementation end; each documents what shipped,
+none rewrites an earlier section.
+
+1. **§16.4 pointer semantics.** "Leaves `active_version_id` alone" means enable
+   *never restores, infers or back-fills* a pointer. What shipped: a **real**
+   re-enable (`disabled_at` was set) clears BOTH `disabled_at` and
+   `active_version_id` in one guarded statement (`AND disabled_at IS NOT NULL`),
+   so the source comes back not serving and must be trained again; the
+   idempotent already-enabled path touches nothing, still audits, still returns
+   the row. The cleared pointer id is recorded in the audit `after` payload.
+   The single-writer rule became a two-guarded-writers rule — see
+   `tests/invariants/test_knowledge_activation_atomicity.py`'s docstring for
+   the decision record (quiescence: the CAS requires `disabled_at IS NULL`, so
+   the two writers' guards are disjoint by construction).
+
+2. **§16.5 bulk-train audit.** Bulk `train` writes exactly one
+   `knowledge_source.train_requested` audit event per source whose outcome is
+   `queued` — nothing for `skipped`/`not_found` — via the append-only
+   repository method `enqueue_bulk_train` (same transaction as the enqueue).
+   Single-source train stays activation-audited, unchanged.
+
+3. **§16.5 queued-supersede.** A source with an open QUEUED train job reports
+   `queued`, not `skipped`: the reused machinery applies §11.4's
+   supersede-then-insert, so the caller ends with exactly one open train job —
+   the thing they asked for. `skipped` covers a RUNNING job of any kind, an
+   open job of a different kind, or a disabled source. (A re-queued source is
+   `queued` and therefore does get the `train_requested` event.)
+
+4. **§16.5 mount point.** `knowledge_bulk.py` is mounted on the app in
+   `api/main.py` — the same way the sync precedent this section cites actually
+   mounts (`knowledge_sync.py`, `main.py:153`); §16.5's "mounted from `v1.py`"
+   phrasing was imprecise. Additionally, `_serialize_job` now emits an optional
+   `progress` key carrying §15.8's `page_failures` when the job row has one
+   (absent otherwise) — the wire half §15.8's record always anticipated.

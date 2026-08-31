@@ -1,0 +1,842 @@
+task: TASK-0016
+surfaces:
+- id: corpus-management-ui
+  route: "The corpus-management surface as a whole: POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources
+    (extended to accept source_type 'url' with a crawl_config), PUT .../sources/{sid} (extended
+    to accept a crawl_config), GET .../sources (extended with ?q=, ?source_type=, ?status=),
+    plus two NEW routes in api/routes/knowledge_bulk.py — POST .../sources/{sid}/enable and
+    POST …/sources:bulk — and the Build > Data sources screen that drives all five and renders
+    sync state, per-page failures and retrieval-preview page provenance"
+  property_framing:
+    property_author: opus st-0016-1 (TASK-0016.1 records subtask, orchestrated by 
+      fable-5)
+    authored_at: '2026-08-30T18:33:17.033394+00:00'
+    implementation_started_at: '2026-08-30T18:47:40.579432+00:00'
+  actors:
+    matrix:
+    - role: owner
+      allowed: true
+      expect: 200/201 on every verb of this surface within their own workspace
+    - role: admin
+      allowed: true
+      expect: '200/201 on every verb of this surface within their own workspace. Note the
+        asymmetry with TASK-0015: the agent-wide sync this screen TRIGGERS is admin+, while
+        the source CRUD, enable and bulk verbs on this surface are editor+'
+    - role: editor
+      allowed: true
+      expect: 200/201 on create, crawl_config edit, enable and bulk — these act on 
+        sources the editor already administers. 403 on the agent-wide sync button, which
+        is TASK-0015's admin+ route rendered on this screen
+    - role: viewer
+      allowed: false
+      expect: 403 on create, crawl_config edit, enable and bulk — a plain role denial 
+        inside a workspace the caller can already see, so 403 and not the tenancy 404. A
+        viewer MAY read the source list, its filters, the sync state, the failures list 
+        and the retrieval preview's page provenance; the read side is viewer+ and only 
+        the write verbs are editor+
+    - role: non-member
+      allowed: false
+      expect: 404 on every verb, byte-identical to an unknown workspace (I2), so 
+        membership cannot be inferred from any response. On bulk this is a WHOLE-CALL 
+        404 — never a per-id result list, which would confirm which ids exist
+    - role: cross-agent-caller
+      allowed: false
+      expect: a source id belonging to another agent (or another workspace) inside an 
+        otherwise valid bulk call is a per-id 'not_found' — the SAME row a nonexistent 
+        id gets, deliberately indistinguishable, so the bulk endpoint is not an 
+        enumeration oracle. On the single-source enable route the same id is a 
+        whole-call 404, likewise indistinguishable from absent
+    - role: screen-reader-user
+      allowed: true
+      expect: "the same outcomes as any other user of their role, plus: the header checkbox's
+        name says 'on this page' so they cannot believe they selected everything matching
+        the filter; the typed-count confirmation is keyboard-completable and its name states
+        the action and the count; and the 'must train again' notice is associated with its
+        row rather than read out of context"
+    - role: hostile-origin
+      allowed: false
+      expect: a crawled site's page content may reach the browser only as TEXT NODES. It
+        may not become active markup, may not execute, may not cause a navigation, and 
+        may not influence any subsequent request's destination. A seed URL naming a 
+        loopback, private or link-local address is refused by TASK-0014's address policy
+        at its index, and no runtime bypass exists
+    equivalent_verbs:
+    - verb: knowledge.source.disable
+      when: the pre-existing single-source disable has the same effect as one row of a 
+        bulk disable. Both are editor+, so bulk opens no lower-privilege path to the 
+        same state; what bulk adds is CARDINALITY, which is why the typed-count 
+        confirmation exists rather than a second permission tier
+    - verb: knowledge.source.train
+      when: bulk 'train' reuses the existing per-source train machinery unchanged 
+        (api/routes/knowledge.py:610), editor+ in both cases, enqueue-only in both cases
+        (INV-KNOW-0004). Bulk adds no second execution path
+    - verb: knowledge.agent.sync
+      when: "TASK-0015's POST .../knowledge/sync, admin+, rendered on this screen. Its effect
+        overlaps bulk train — both cause snapshots to be rebuilt — and it sits at a HIGHER
+        tier than bulk train, which is the safe direction: bulk train acts on ids the caller
+        named, sync fans out across every URL source of the agent"
+    - verb: knowledge.source.crawl_config_update
+      when: 'a crawl_config edit changes what a future crawl fetches. It does NOT overlap
+        activation: it creates no version and touches no active_version_id, which is exactly
+        what keeps it from being an unprivileged path to changing what the agent currently
+        answers with'
+  state:
+    persists:
+    - knowledge_sources.crawl_config — the JSONB column added by 0011; written for the 
+      FIRST TIME from a request by this task, in the same INSERT as the source row on 
+      create, and by a targeted UPDATE on edit
+    - knowledge_sources.source_type — 'url' becomes reachable from a request; the CHECK 
+      has admitted it since 0011:268
+    - knowledge_sources.disabled_at — cleared by enable, set by disable (single or 
+      bulk); the column has existed since 0006:67
+    - knowledge_sources.active_version_id — DELIBERATELY NOT WRITTEN by any verb on this
+      surface. Enable leaves it alone and a crawl_config edit leaves it alone
+    - ingestion_jobs — one queued row per source for bulk 'train', through the existing 
+      enqueue path and the 0008 partial unique index
+    - audit events — knowledge_source.enable, knowledge_source.crawl_config_update, and 
+      one event per affected source for each bulk action
+    before: "an agent has some knowledge sources. No URL source can be created from a request
+      at all (0011's docstring: TASK-0015 never writes crawl_config from a request). get_source_sync_state
+      exists and nothing reads it. The backend emits page provenance on URL chunks and the
+      frontend has no field for it. A disabled source can be disabled but not re-enabled.
+      The source list has no search and no filters, and actions are one source at a time"
+    after: a URL source can be created with a validated, canonical crawl_config written 
+      in one statement, and edited without disturbing the live snapshot; its sync state,
+      page and tombstone counts and per-page failures are readable; a retrieval preview 
+      shows the canonical URL and fetch date an answer came from; the list is searchable
+      and filterable with a total that matches the filter; a disabled source can be 
+      re-enabled, returning with NO active version and saying so durably; and up to 100 
+      sources can be trained, disabled or enabled in one call whose per-id results are 
+      the error channel. Nothing that was serving before any of these verbs stops 
+      serving because of them, except a deliberate disable
+    illegal_transitions:
+    - 'a URL source row -> existing without a crawl_config (unrepresentable: ck_knowledge_sources_crawl_config_pairs_with_url,
+      which is what forces the single-statement INSERT; the route additionally owes a typed
+      422 rather than letting a constraint violation surface as a 500)'
+    - a non-url source -> carrying a crawl_config (the same pairing constraint in the 
+      other direction — crawl settings on a text source could never take effect and 
+      would mislead)
+    - a crawl_config edit -> a new source version, or a changed active_version_id (the 
+      edit affects the NEXT sync only and current knowledge stays live; the mechanism is
+      a targeted single-column UPDATE, never the version-bump path)
+    - an out-of-range crawl_config value -> clamped and accepted (fail-closed refusal 
+      naming the field; a clamp returns success while substituting a bound the operator 
+      never chose)
+    - 'a body carrying respect_robots -> accepted and the key ignored (422 instead: robots
+      is unconditionally honoured, and silently ignoring the key lets a caller believe they
+      turned it off)'
+    - "an enable -> restoring, inferring or back-filling active_version_id (a re-enabled source
+      is not serving until re-trained: EXP-0010, and EXP-0002's shipped instance)"
+    - a re-enabled source -> presented as serving (a durable notice next to the control 
+      and after the action, not a toast; and ?status=active must exclude it)
+    - one absent or foreign id -> failing the whole call (per-id 'not_found' preserves 
+      the other results, and the two cases are indistinguishable)
+    - a per-id result -> distinguishing an id in another tenant from one that exists 
+      nowhere (that difference is an existence oracle across tenants, however the body 
+      is worded)
+    - a busy source in a bulk train -> a 409 for the whole call ('skipped' with a reason
+      instead; the per-id row IS the error channel)
+    - a filtered list -> a total computed over the unfiltered set (count_sources takes 
+      the same three filters as list_sources)
+    - an over-length q -> truncated and executed (422 at ('query','q'); a truncated 
+      search answers a question nobody asked)
+    - a bulk disable -> proceeds on a typed count that fails to match the selection 
+      (nothing is disabled)
+    - "a header checkbox -> implying selection of everything matching the filter (in the accessible
+      name as well as visually: 'select all matching filter' is deferred and not built)"
+    - crawled page text -> reaching the DOM as active markup (text nodes only, no 
+      dangerouslySetInnerHTML, no link execution)
+    - a seed URL refused by the address policy -> admitted by a second opinion inside 
+      crawl_config.py (TASK-0014's canonicaliser and admission are IMPORTED, and no 
+      runtime bypass is added for e2e)
+    - tombstoned_count -> redefined as membership-derived (0015's definition is the 
+      authority and the two counts are independent on purpose)
+    - already_queued -> rendered as a failure (that route has no 409 and no source_ids 
+      field; already_queued is the normal answer)
+  atomicity:
+    mechanism: single INSERT statement for source-plus-crawl_config (forced by 
+      ck_knowledge_sources_crawl_config_pairs_with_url, not chosen); targeted 
+      single-column UPDATE for a crawl_config edit and for disabled_at, so neither 
+      read-modify-writes any other column; the EXISTING 0008 partial unique index 
+      ux_ingestion_jobs_one_open_per_source for bulk train's enqueue idempotency; and 
+      PER-ITEM independence for bulk — each id is applied and reported on its own, so 
+      the call has no all-or-nothing semantics to violate
+    midway_failure: "The single-statement insert cannot leave a partial URL source: either
+      the row exists with its crawl_config or no row exists, because the intermediate state
+      is refused by the constraint. A crash during a crawl_config edit leaves the PREVIOUS
+      config, and — critically — leaves the active snapshot serving either way, because the
+      edit never touches active_version_id. A crash partway through a bulk call leaves the
+      already-applied ids applied and the rest untouched; this is deliberate and is why the
+      response is a per-id list rather than a status code. The honest cost is that a client
+      whose connection drops mid-bulk does not learn which ids were applied: the mitigation
+      is that every action on this surface is idempotent (enable on an enabled source is a
+      no-op that still audits; disable on a disabled source is 'skipped'; train on a source
+      with an open job is 'skipped'), so the safe recovery is to REPEAT the call and read
+      the results, never to reason about a partial one. A crash between applying an action
+      and writing its audit event would lose the record rather than the action; both are written
+      in the same transaction per source to prevent that"
+  concurrency:
+    contended:
+    - knowledge_sources.disabled_at — written by single disable, bulk disable and 
+      enable, and read by the ?status= filter and by the due-set sweep (a disabled 
+      source is not due)
+    - knowledge_sources.crawl_config — written by create and by an edit, and READ 
+      concurrently by a running crawl that already started from the previous value
+    - the ingestion_jobs partial unique index over (source_id) WHERE status IN 
+      ('queued','running') — contended by bulk train, single train, TASK-0015's 
+      agent-wide sync route and the scheduled due-set sweep
+    - knowledge_sources.active_version_id — read by every retrieval and by this screen's
+      status derivation; written by activation, which is NOT a verb on this surface
+    interleavings:
+    - bulk train || the scheduled due-set sweep (both enqueue for the same source; the 
+      partial unique index admits exactly one and the loser is reported 'skipped', not 
+      409'd)
+    - bulk train || TASK-0015's agent-wide sync (same mechanism, same outcome; the sync 
+      route reports its losers in already_queued, which the UI must render as normal)
+    - a crawl_config edit || a sync already running for that source (the running crawl 
+      completes under the config it started with; the edit binds the next one)
+    - bulk disable || a sync running for one of the selected sources (the disable writes
+      only disabled_at; the in-flight crawl finishes and activates normally)
+    - two bulk calls naming overlapping ids (each action is idempotent per id, so the 
+      overlap is a repeat rather than a double-apply)
+    - a filtered list read || a concurrent disable (the page and the total may disagree 
+      by one row — see accepted_race)
+    accepted_race: 'list_sources and count_sources are two statements, so a source disabled
+      between them can make the returned page and the total disagree by one. ACCEPTED: the
+      cost is a momentarily off-by-one count on a screen that is refreshed by the very action
+      that caused it, and the alternative — a repeatable-read transaction spanning both —
+      buys consistency this surface does not need. What is NOT accepted, and is proven separately,
+      is the two using DIFFERENT PREDICATES: a transient skew of one row is noise, while a
+      total computed over the unfiltered set is a systematic lie'
+  trust:
+    inputs:
+    - field: crawl_config.seed_urls
+      required: true
+      supplied_by: UI | raw-API-caller
+      on_missing: a url source cannot be created at all — 422 from the route and, as 
+        backstop, the 0011 pairing constraint. Fail-closed. Every seed passes 
+        TASK-0014's canonicaliser and address policy unchanged; a seed can only NARROW 
+        what is fetched, never widen it
+    - field: crawl_config.max_pages
+      required: true
+      supplied_by: UI | raw-API-caller
+      on_missing: REFUSED above settings.knowledge_crawl_max_pages, never clamped. The 
+        effective ceiling is the configured cap; a tenant value may lower it and never 
+        raise it
+    - field: crawl_config.allowed_domains
+      required: false
+      supplied_by: UI | raw-API-caller
+      on_missing: defaults to exactly the hosts of the seed URLs — the narrowest safe 
+        default. It is never empty and never a wildcard, so an omitted list cannot widen
+        the crawl beyond the sites named
+    - field: crawl_config.path_deny
+      required: false
+      supplied_by: UI | raw-API-caller
+      on_missing: empty. Where both lists match, DENY WINS — precedence resolved the 
+        permissive way is how an excluded section gets crawled
+    - field: crawl_config.schedule_hours
+      required: true
+      supplied_by: UI | raw-API-caller
+      on_missing: must be exactly 24 or 168; any other value is refused, never coerced 
+        to the nearest legal one
+    - field: respect_robots
+      required: false
+      supplied_by: raw-API-caller
+      on_missing: 'NOT A FIELD. Its presence in a body is a 422, not a silent ignore, because
+        a caller who sends respect_robots: false and receives a 201 will believe robots is
+        off. Robots is unconditionally honoured (§14.7)'
+    - field: bulk.ids
+      required: true
+      supplied_by: UI | raw-API-caller
+      on_missing: 422. Bounded 1..100, deduplicated preserving first-occurrence order. 
+        An id the caller may not act on is a per-id 'not_found', never a whole-call 
+        failure and never distinguishable from a nonexistent id
+    - field: bulk.action
+      required: true
+      supplied_by: UI | raw-API-caller
+      on_missing: 422. Closed vocabulary train|disable|enable — string constants, not an
+        enum.Enum under src/
+    - field: q
+      required: false
+      supplied_by: UI | raw-API-caller
+      on_missing: no search filter applied. Bounded at 200 characters; longer is 422 at 
+        ('query','q'), never truncated. Matched as a substring against title and seed 
+        URLs — parameterised, never interpolated into SQL
+    - field: status
+      required: false
+      supplied_by: UI | raw-API-caller
+      on_missing: no status filter. Closed vocabulary active|disabled|never_trained; an 
+        unrecognised value is 422 rather than silently ignored, because an ignored 
+        filter returns a superset the operator believes is a subset
+    - field: typed bulk-disable confirmation count
+      required: true
+      supplied_by: UI
+      on_missing: the client-side confirmation does not proceed and NOTHING is disabled.
+        This is a usability guard on the UI only and is explicitly NOT a security 
+        control — the API is reachable directly, which is why every server-side claim 
+        above is proven at api kind independently of it
+    - field: page content from a crawled site
+      required: false
+      supplied_by: hostile-origin
+      on_missing: absent or hostile content is rendered as TEXT, never as markup. It 
+        reaches the browser already parsed and sanitized by TASK-0012's sacrificial 
+        child (ADR 0041); this surface's obligation is that the rendering layer does not
+        undo that
+    - env: KNOWLEDGE_CRAWL_MAX_PAGES
+      required: false
+      supplied_by: compose-env
+      on_missing: default 200, validated 1..2000 at Settings construction 
+        (api/config.py:551, :950-952). TASK-0016 READS it and declares no Setting of its
+        own (V7); it is the cap above which a requested max_pages is refused
+    below_ui_reachable: true
+  evidence:
+  - claim: 'A seed_urls list shorter than 1 or longer than 20 is REFUSED. FALSIFIED BY: a
+      request carrying 0 seeds, or 21 seeds, that returns anything but a 422 — including a
+      201 whose stored crawl_config silently holds a truncated list of 20 The trust input
+      crawl_config.max_pages is likewise required and bounded; neither list length nor page
+      ceiling is silently adjusted to fit.'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'More than 5 sitemap_urls is REFUSED. FALSIFIED BY: a 6-entry sitemap list that
+      is accepted, or accepted-and-trimmed to 5'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'allowed_domains, when the caller supplies none, defaults to exactly the HOSTS
+      OF THE SEED URLS — so an unspecified domain list can never be wider than the seeds.
+      FALSIFIED BY: a config with no allowed_domains whose parsed value is empty, wildcard,
+      or contains any host that is not a seed host — any of which would let the crawl leave
+      the sites the operator named'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_allowed_domains_defaults_to_the_seed_hosts
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'In the path rules, DENY WINS OVER ALLOW. FALSIFIED BY: a path matching both an
+      allow pattern and a deny pattern that is admitted — precedence resolved the permissive
+      way is how an excluded section of a site gets crawled anyway'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_deny_wins_over_allow_in_path_rules
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'A max_pages above settings.knowledge_crawl_max_pages is REFUSED, NOT CLAMPED.
+      FALSIFIED BY: a request naming a max_pages above the configured cap that returns 2xx
+      — whatever value is stored. A clamp is the specific defect: it returns success while
+      silently substituting a bound the operator did not choose, so the corpus is capped at
+      a number nobody agreed to and nothing in the response says so DECLARED SHAPE COVERED:
+      an out-of-range crawl_config.max_pages value is never clamped and accepted; the range
+      bound is fail-closed at the configured cap.'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_max_pages_above_the_configured_cap_is_refused_not_clamped
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'A max_depth above 5 is REFUSED, not clamped. FALSIFIED BY: max_depth 6 accepted,
+      or accepted with 5 stored'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_max_depth_above_five_is_refused
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'schedule_hours is EXACTLY 24 or 168 and nothing else. FALSIFIED BY: any third
+      value (1, 0, 72, -24) that is accepted, or coerced to the nearest legal value The trust
+      input crawl_config.schedule_hours is required; an unrecognised value is refused rather
+      than coerced.'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_schedule_hours_other_than_24_or_168_is_refused
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'respect_robots is NOT A FIELD: a body carrying it is REFUSED, not silently ignored.
+      FALSIFIED BY: a request whose body contains respect_robots (true OR false) that returns
+      2xx. Silent ignoring is worse than acceptance here — the operator who sent respect_robots:
+      false reads a 201 as confirmation that robots is now off, when robots is unconditionally
+      on (§14.7, §14.9). The response must contradict them DECLARED SHAPE COVERED: a body
+      carrying respect_robots is never accepted with the key ignored.'
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_respect_robots_in_the_body_is_refused_not_ignored
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "A seed URL refused by TASK-0014's address policy is a 422 AT ITS INDEX in the
+      body (loc ('body','crawl_config','seed_urls',N)) — crawl_config.py imports the existing
+      canonicaliser and admission and adds no second opinion. FALSIFIED BY: a loopback, private
+      or link-local seed that is stored; or a refusal whose loc does not name the offending
+      index, which forces the operator to guess which of 20 URLs was the problem; or any second,
+      more permissive admission decision reached inside crawl_config.py DECLARED SHAPE COVERED:
+      a seed URL refused by the address policy is never admitted by a second opinion inside
+      crawl_config.py. The trust input crawl_config.seed_urls is required and fail-closed:
+      absent seeds refuse the source outright."
+    proof: 
+      tests/api/test_crawl_config_validation.py::test_a_seed_url_refused_by_the_address_policy_is_a_422_at_its_index
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "Creating a URL source persists the CANONICAL form of its crawl_config — the URLs
+      TASK-0014's canonicaliser produced, not the raw strings the caller typed. FALSIFIED
+      BY: a stored seed_urls that differs from the canonical form of the submitted input"
+    proof: 
+      tests/api/test_url_source_crud.py::test_create_url_source_persists_the_canonical_crawl_config
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "A URL source's row and its crawl_config are written in ONE INSERT. FALSIFIED BY:
+      an implementation that inserts the source row and then UPDATEs crawl_config — which
+      does not merely offend style, it fails at the database, because ck_knowledge_sources_crawl_config_pairs_with_url
+      (0011:271-277) makes the intermediate row unrepresentable. The proof asserts the single
+      statement, not only the end state, because an end-state-only assertion passes against
+      a two-step write that happens to be in one transaction DECLARED SHAPE COVERED: a URL
+      source row existing without a crawl_config is unrepresentable — there is no window in
+      which the row exists and the config does not."
+    proof: 
+      tests/api/test_url_source_crud.py::test_a_url_source_is_created_with_its_crawl_config_in_one_insert
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "A URL source with no crawl_config cannot be created. FALSIFIED BY: a source_type
+      'url' request with no crawl_config that returns 2xx, or that reaches the database and
+      raises a raw constraint-violation 500 instead of a typed 422 — the constraint is the
+      backstop, the route owes the operator the readable refusal"
+    proof: 
+      tests/api/test_url_source_crud.py::test_create_url_source_without_a_crawl_config_is_refused
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "A crawl_config edit CREATES NO VERSION and leaves the active version live and
+      serving. FALSIFIED BY: a PUT that inserts a knowledge_source_versions row, or changes
+      active_version_id, or makes any retrieval over that agent return different chunks than
+      it did before the edit. This is the claim most likely to catch a real defect: the obvious
+      implementation reuses the existing version-bump path and thereby takes the agent's current
+      answers offline to change a setting that only affects the NEXT sync DECLARED SHAPE COVERED:
+      a crawl_config edit never produces a new source version and never yields a changed active_version_id.
+      INTERLEAVING COVERED — a crawl_config edit against a sync already running for that source:
+      the running crawl completes under the config it started with and the edit binds the
+      next one, which is the stated semantics rather than an accident."
+    proof: 
+      tests/api/test_url_source_crud.py::test_put_crawl_config_creates_no_version_and_leaves_the_active_version_live
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'A crawl_config edit records the knowledge_source.crawl_config_update audit event.
+      FALSIFIED BY: a successful PUT after which no such event exists for that source, or
+      an event recorded under a different verb — a change to what a crawler will fetch must
+      be attributable'
+    proof: 
+      tests/api/test_url_source_crud.py::test_put_crawl_config_records_the_crawl_config_update_audit_event
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "GET /sources/{sid} returns a url block carrying BOTH crawl_config and sync_state,
+      the latter sourced from 0015's EXISTING get_source_sync_state. FALSIFIED BY: a URL source
+      whose response has no url block; or a sync_state assembled by a second, newly-written
+      repository method rather than by calling get_source_sync_state (repository.py:1323,
+      :3878) — a twin read would be a second authority for one fact and could drift from the
+      one the sync engine writes"
+    proof: 
+      tests/api/test_url_source_crud.py::test_get_source_returns_url_block_with_crawl_config_and_sync_state
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'A text, Q&A or file source carries a NULL url block. FALSIFIED BY: a non-url source
+      presenting a url object — an empty or default-filled crawl_config on a text source would
+      suggest crawl settings that can never take effect DECLARED SHAPE COVERED: a non-url
+      source carrying a crawl_config is refused by the same pairing constraint in the other
+      direction.'
+    proof: 
+      tests/api/test_url_source_crud.py::test_non_url_source_carries_a_null_url_block
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "page_count is membership in the ACTIVE SNAPSHOT and tombstoned_count is knowledge_pages
+      rows with tombstoned_at IS NOT NULL — two independent numbers over different tables,
+      reported as 0015 defined them. FALSIFIED BY: a page_count derived from anything but
+      active-snapshot membership; or a tombstoned_count 'corrected' to be membership-derived.
+      The second is the trap: it looks like a consistency fix and is a regression, because
+      membership is the SOLE authority on retrievability (§15.4) and the tombstone flag has
+      no say in it, so a reader must be able to see both without inferring one from the other
+      DECLARED SHAPE COVERED: tombstoned_count is never redefined as membership-derived."
+    proof: 
+      tests/api/test_url_source_crud.py::test_page_count_and_tombstoned_count_come_from_active_snapshot_membership
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: '?q= matches the title OR any seed URL of a url source, case-insensitively, as
+      a substring. FALSIFIED BY: a source findable by its title but not by a substring of
+      its seed URL, or a match that is case-sensitive — either makes a corpus of hundreds
+      unnavigable by the identifier the operator actually remembers'
+    proof: 
+      tests/api/test_source_list_filters.py::test_q_matches_title_and_seed_url_case_insensitively
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "A ?q= longer than 200 characters is REFUSED at ('query','q'), never truncated.
+      FALSIFIED BY: a 201-character query that returns 200 — a silently truncated search returns
+      results for a query the operator did not type DECLARED SHAPE COVERED: an over-length
+      q is never truncated and executed."
+    proof: 
+      tests/api/test_source_list_filters.py::test_q_longer_than_the_bound_is_refused
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: '?source_type= selects only that type. FALSIFIED BY: any row of another type in
+      a filtered response'
+    proof: 
+      tests/api/test_source_list_filters.py::test_source_type_filter_selects_only_that_type
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: '?status= distinguishes active, disabled and never_trained as three DIFFERENT sets.
+      FALSIFIED BY: a never-trained source appearing under active — the case that matters,
+      because a source with no active version is not serving and must not be listed among
+      those that are (EXP-0010) DECLARED SHAPE COVERED: a re-enabled source is never presented
+      as serving — ?status=active excludes it, which is the list-side half of the same rule
+      the UI states in words.'
+    proof: 
+      tests/api/test_source_list_filters.py::test_status_filter_distinguishes_active_disabled_and_never_trained
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: '`total` is computed under the SAME predicate as the returned page. FALSIFIED BY:
+      a filtered response whose total equals the unfiltered count — count_sources ignoring
+      a filter list_sources applied is a lying paginator, and it lies in the direction that
+      makes the operator believe there are hundreds of matches when there are four DECLARED
+      SHAPE COVERED: a filtered list never reports a total computed over the unfiltered set.'
+    proof: 
+      tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'The enable route requires editor or above. FALSIFIED BY: a viewer receiving anything
+      but 403 within a workspace they belong to'
+    proof: tests/api/test_source_enable_route.py::test_enable_requires_editor
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "Enable clears disabled_at and DELIBERATELY LEAVES active_version_id NULL — the
+      source comes back not serving and must be trained again. FALSIFIED BY: an enable that
+      restores, infers or back-fills an active version. A helpful restore is the defect: it
+      makes a source that has not been re-trained answer with a pointer the operator never
+      re-approved. This is EXP-0010's class and EXP-0002's shipped instance DECLARED SHAPE
+      COVERED: an enable never reaches active_version_id by restoring, inferring or back-filling
+      it. An owner and an admin get the same outcome as an editor here — the tier is editor
+      and above, and no higher role gains a restoring variant of the verb."
+    proof: 
+      tests/api/test_source_enable_route.py::test_enable_clears_disabled_at_and_leaves_active_version_null
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'Every enable writes a knowledge_source.enable audit event. FALSIFIED BY: a successful
+      enable with no event'
+    proof: tests/api/test_source_enable_route.py::test_enable_is_audited
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'Enable is IDEMPOTENT: enabling an already-enabled source is a no-op that still
+      returns the row and still audits. FALSIFIED BY: a second enable that 409s or 4xxs, which
+      would make a retried request after a dropped response look like a failure; or one that
+      succeeds silently WITHOUT auditing, which loses the record that someone acted'
+    proof: tests/api/test_source_enable_route.py::test_enable_is_idempotent
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "Enabling a source in another agent or workspace is BYTE-IDENTICAL to enabling
+      one that does not exist (I2). FALSIFIED BY: any observable difference — status, body,
+      or timing class — between the two, which would turn the enable route into an existence
+      oracle for another tenant's source ids This is the cross-agent-caller row of the actors
+      matrix: a caller naming a source in another agent is answered exactly as one naming
+      a source that never existed."
+    proof: 
+      tests/api/test_source_enable_route.py::test_enable_on_a_foreign_source_is_indistinguishable_from_absent
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'The bulk route requires editor or above. FALSIFIED BY: a viewer receiving anything
+      but 403 within their own workspace'
+    proof: tests/api/test_sources_bulk_route.py::test_bulk_requires_editor
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'Results are one row per DISTINCT id, in REQUEST ORDER, after dedupe preserving
+      first occurrence. FALSIFIED BY: a duplicated id producing two rows (which would double-apply
+      an action, or double-count it in a confirmation), or results in an order the caller
+      cannot align with the list they sent INTERLEAVING COVERED — two bulk calls naming overlapping
+      ids: dedupe plus per-id idempotence make the overlap a repeat, never a double-apply.'
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_results_are_in_request_order_after_dedupe
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'An empty ids list, or one above 100, is REFUSED. FALSIFIED BY: a 101-id request
+      that succeeds, or one that succeeds having silently processed only the first 100 — a
+      truncated bulk action reports success over items it never touched'
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_ids_above_one_hundred_or_empty_are_refused
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "An id outside this agent is a PER-ID 'not_found' and does not fail the call. FALSIFIED
+      BY: a 404 for the whole call (which destroys the other 99 results over one stale id),
+      or a per-id status that distinguishes 'exists elsewhere' from 'does not exist' (which
+      makes the bulk endpoint an enumeration oracle across tenants) DECLARED SHAPE COVERED:
+      one absent or foreign id never causes failing the whole call, and a per-id result never
+      goes as far as distinguishing an id that exists in another tenant from one that exists
+      nowhere. The trust input bulk.ids is required, bounded and deduplicated."
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_an_out_of_agent_id_is_not_found_and_does_not_fail_the_call
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'A NON-MEMBER of the workspace gets the same 404 as an unknown workspace, for the
+      WHOLE call (I2). FALSIFIED BY: a 403, or a per-id result list returned to a non-member
+      — the tenancy boundary is a whole-call fact, unlike an item-level one, and returning
+      rows would confirm which ids exist'
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_a_non_member_gets_the_same_404_as_an_unknown_workspace
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "Bulk 'train' ENQUEUES and executes no job inline (INV-KNOW-0004). FALSIFIED BY:
+      any ingestion work performed within the request — a hundred-source bulk train that runs
+      inline is a request that never returns and a worker protocol bypassed"
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_bulk_train_enqueues_and_executes_no_job_inline
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "A source with a queued or running job is 'skipped' WITH A REASON, not a 409. FALSIFIED
+      BY: a 409 for the whole call when one of many sources is busy — the per-id result IS
+      the error channel for bulk, and collapsing it to a status code discards every other
+      outcome DECLARED SHAPE COVERED: a busy source in a bulk train never yields a 409 for
+      the whole call. INTERLEAVING COVERED — bulk train against the scheduled due-set sweep,
+      and bulk train against TASK-0015's agent-wide sync: all three enqueue through the same
+      0008 partial unique index, exactly one wins, and the losers are reported ('skipped'
+      here, already_queued on the sync route) rather than raised. The trust input bulk.action
+      is a closed vocabulary."
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_bulk_train_skips_a_source_with_a_running_job
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "Every bulk action writes ONE audit event PER AFFECTED SOURCE. FALSIFIED BY: a
+      single event for the batch (which makes 'who disabled this source' unanswerable per
+      source), or an event written for a source whose result was skipped or not_found (which
+      records an action that never happened)"
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'STATIC HALF, already passing and kept passing: no component under frontend/src
+      uses dangerouslySetInnerHTML, so chunk and preview text cannot reach the DOM as markup.
+      FALSIFIED BY: any component — including the URL components .4 and .5 add — introducing
+      dangerouslySetInnerHTML or an equivalent raw-HTML injection. Cited at its existing title
+      because this proof exists TODAY; §16.7 extends it to the new components and does not
+      re-prove it'
+    proof: frontend/src/lib/knowledge-chunk-text-rendering.test.ts::no component under 
+      src/ uses dangerouslySetInnerHTML
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'M8 TRIO (1/3) ROLE-VARIANT JOURNEY, rendered: an editor completes the corpus-management
+      journey, a viewer is refused the destructive controls, and a non-member sees the tenancy
+      404. FALSIFIED BY: a viewer reaching a working bulk-disable or enable control on screen
+      — the API refusal proven above is not enough, because a control that is rendered and
+      then 403s teaches the operator that the system is broken rather than that they lack
+      permission'
+    proof: e2e/tests/knowledge-url-journey.spec.ts::a viewer cannot bulk disable or 
+      enable and a non-member sees the tenancy 404
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "M8 TRIO (2/3) TRANSPORT-FAILURE INJECTION: a bulk call whose transport fails is
+      reported to the operator and DISABLES NOTHING. FALSIFIED BY: a UI that shows success
+      after a failed request, or one that renders a locally-authored error string rather than
+      the backend's message verbatim (§16.6), or a selection silently applied on retry"
+    proof: e2e/tests/knowledge-url-journey.spec.ts::a transport failure on the bulk call
+      is reported and disables nothing
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "M8 TRIO (3/3) KEYBOARD PATH ON A PRODUCTION-IMPACTING CONFIRMATION: the typed-count
+      bulk-disable confirmation is completable by keyboard alone, and its accessible name
+      states the action and the count. FALSIFIED BY: a confirmation reachable only by mouse,
+      or one whose accessible name omits the count — the count IS the safety mechanism, so
+      a name that hides it removes the protection for exactly the users who cannot see the
+      dialog. This is the claim TASK-0015's risk record DEFERRED to this task by name DECLARED
+      SHAPE COVERED: a bulk disable never proceeds on a typed count that fails to match the
+      selection. The typed bulk-disable confirmation count is a required UI input and a usability
+      guard only, never a security control."
+    proof: e2e/tests/knowledge-url-journey-a11y.spec.ts::the typed count confirmation is
+      reachable by keyboard and its accessible name states the action and the count
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "The bulk header checkbox's accessible name says 'on this page'. FALSIFIED BY:
+      a header checkbox named 'Select all' — selection is explicit ids on the current page
+      only, 'select all matching filter' is DEFERRED and not built, and the label is the only
+      mechanism that stops a screen-reader user believing they just selected every source
+      matching their filter before confirming a disable DECLARED SHAPE COVERED: a header checkbox
+      never goes as far as implying selection of everything matching the filter."
+    proof: e2e/tests/knowledge-url-journey-a11y.spec.ts::the bulk header checkbox 
+      accessible name says on this page
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "The 'must train again' notice is DURABLE and associated with the source row it
+      describes — present after a reload, not a toast. FALSIFIED BY: the notice appearing
+      only transiently, or rendered as floating text a screen reader reads out of context.
+      A disappearing notice leaves a row that looks restored and answers nothing"
+    proof: e2e/tests/knowledge-url-journey.spec.ts::the must train again notice survives
+      a reload and names its source row
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'The journey works at 390x844 as well as 1280x800: the bulk action bar does not
+      cover the rows it acts on, the confirmation input stays reachable, and long canonical
+      URLs wrap rather than forcing sideways scroll. FALSIFIED BY: horizontal page scroll
+      at 390, or a confirm button pushed off-screen by the on-screen keyboard'
+    proof: e2e/tests/knowledge-url-journey.spec.ts::the corpus journey completes at 390 
+      with no sideways scroll
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: A REAL outbound crawl of a live site is exercised end to end in the browser 
+      proof. NOT CLAIMED. TASK-0014's address policy refuses loopback, private and 
+      link-local addresses, so a compose-internal hostname resolving to a 172.x bridge 
+      address is refused BY DESIGN. .7 seeds snapshots through the API exactly as 
+      TASK-0015 .8 did and proves the JOURNEY AND THE DISPLAY; the outbound fetch itself
+      is covered by TASK-0014's own 27 proofs. No runtime bypass of the address policy 
+      may be added for e2e convenience — that is a contract amendment and the 
+      highest-severity finding available in this task
+    proof:
+    kind: e2e
+    disposition: deferred
+    required_by: production
+    reason: structurally unprovable in this environment without weakening the security 
+      kernel. Recorded so the narrower browser claim is not mistaken for the wider one; 
+      never counted as proof of outbound crawling
+    verified_sha:
+  - claim: The prompt-boundary and tool-isolation halves of the poisoned-content 
+      property — that retrieved page text cannot change what the agent DOES. NOT CLAIMED
+      HERE. Plan §8.3's own text scopes those to Phase 3; §16.7 claims property (2), the
+      rendering half, only
+    proof:
+    kind: e2e
+    disposition: deferred
+    required_by: production
+    reason: "Phase 3 scope by the plan's own text. Recorded to keep §16.7's claim narrow:
+      any sentence resembling 'poisoned content never changes what the system does' would
+      be overreach"
+    verified_sha:
+  - claim: "Crawled page text never reaches the DOM as active markup: what a hostile origin
+      serves is rendered by reaching the browser as a text node and nothing else. FALSIFIED
+      BY: any element constructed from page content, any executed script, or any navigation
+      the test did not initiate. This is the hostile-origin row of the actors matrix and it
+      is plan §8.3 property (2), the UI half only. SCOPE, stated once here rather than in
+      a second row: the poison fixture's markup must appear as visible text rather than as
+      elements, with no console error indicating an executed script and no navigation the
+      test did not initiate. This is plan §8.3 property (2), the UI half ONLY — it does NOT
+      claim that poisoned content cannot influence what the model does; the prompt-boundary
+      and tool-isolation claims are Phase 3's and are not made here."
+    proof: e2e/tests/knowledge-poisoned-render.spec.ts::crawled page text reaches the 
+      DOM as a text node and never as markup
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: "TASK-0015's already_queued is never rendered as a failure. FALSIFIED BY: a UI
+      that shows an error, a red badge, or a retry prompt when the sync route reports sources
+      that were already queued. That route has no 409 and no source_ids field, so already_queued
+      is the normal answer to a request the caller could not have narrowed, and presenting
+      it as a failure teaches the operator to re-click something that is already working."
+    proof: e2e/tests/knowledge-url-journey.spec.ts::already queued sources are reported 
+      as a normal outcome and not as a failure
+    kind: e2e
+    disposition: blocking
+    required_by: production
+    verified_sha: b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+  - claim: 'INTERLEAVING — bulk disable against a sync running for one of the selected sources:
+      the disable writes only disabled_at and removes the source from the due set, so the
+      in-flight crawl finishes and activates normally. FALSIFIED BY: a disable that aborts,
+      orphans or corrupts a running snapshot — retrievability is governed by membership and
+      the active pointer, and disabled_at has no say in it (§15.4).'
+    proof: 
+      tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
+    kind: api
+    disposition: deferred
+    required_by: production
+    reason: the crawl-side half of this interleaving is TASK-0015's proven territory 
+      (membership is the sole authority on retrievability) and this task adds no crawl 
+      code. Recorded so the interaction is not rediscovered as a surprise; the bulk-side
+      write is proven blocking by the audit and state claims above, and this row is 
+      never counted as proof of the crawl-side half
+    verified_sha:
+  - claim: 'INTERLEAVING — a filtered list read against a concurrent disable: the page and
+      the total may disagree by one row, and that skew is ACCEPTED. FALSIFIED BY: a skew that
+      is systematic rather than transient — i.e. the two statements using different predicates,
+      which is the real defect and is proven blocking separately. A concurrent disable moving
+      one row between two statements is noise; a total over the unfiltered set is a lie.'
+    proof: 
+      tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
+    kind: api
+    disposition: accepted-risk
+    required_by: production
+    verified_sha:
+    accepted_risk:
+      owner: repo-owner
+      date: '2026-08-30'
+      reason: list_sources and count_sources are two statements. Wrapping them in one 
+        repeatable-read transaction buys consistency this screen does not need — the 
+        action that causes the skew is the same action that refreshes the screen. What 
+        is NOT accepted, and is proven blocking, is the two using different predicates.
+production_impacting: true
+created_at: '2026-08-30T18:33:17.033394+00:00'
+updated_at: '2026-08-30T21:35:25.650615+00:00'

@@ -626,6 +626,7 @@ class WorkspaceAgentRepository(Protocol):
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
+        crawl_config: dict[str, object] | None = None,
     ) -> KnowledgeSourceRow:
         """Creates the source AND its version-1 row in one transaction
         (§1: a source always has at least one version once created), then
@@ -633,7 +634,29 @@ class WorkspaceAgentRepository(Protocol):
         sanitized (`adapters.knowledge.sanitizer.sanitize`) BEFORE
         `content_sha256` is computed or either value is persisted — the
         PII-boundary seam (§1 "Sanitize before persist";
-        `tests/invariants/test_knowledge_pii_persistence_boundary.py`)."""
+        `tests/invariants/test_knowledge_pii_persistence_boundary.py`).
+
+        TASK-0016 (§16.1): `crawl_config` is written in the SAME INSERT as
+        the source row, never by a follow-up UPDATE. Migration 0011's
+        `ck_knowledge_sources_crawl_config_pairs_with_url` makes
+        `(source_type = 'url') = (crawl_config IS NOT NULL)` a database
+        truth, so the intermediate row an insert-then-update would create
+        is unrepresentable and the second step never runs — this is a
+        constraint, not a style preference. Required for
+        `source_type='url'` and refused (by the same constraint) for every
+        other type; the route owes the caller a typed 422 first, so the
+        constraint is only ever the backstop.
+
+        `schedule_enabled` and `schedule_hours` are written from the SAME
+        parsed config in that statement. §14.9 lists both inside
+        `crawl_config` while `knowledge/url_crawl.py` (`:596`) reads
+        `schedule_hours` off the COLUMN and calls the column the decider;
+        writing only the jsonb would let the two disagree, so the UI would
+        show one cadence beside another and the scheduler would run a
+        third. `next_sync_at` is deliberately NOT written here —
+        `record_sync_outcome` is §15.9's single write path for it, and a
+        source that has never synced becomes due only after its first
+        (manual or bulk) sync."""
         ...
 
     async def append_source_version(
@@ -690,6 +713,92 @@ class WorkspaceAgentRepository(Protocol):
         `None` if not found (404)."""
         ...
 
+    async def enable_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        """TASK-0016 (§16.4). A **conditional** clear, branching on
+        whether the source was actually disabled:
+
+        - **was disabled** -> `disabled_at = NULL` **and
+          `active_version_id = NULL`**;
+        - **already enabled** -> touch nothing at all.
+
+        Both branches return the row and both write
+        `knowledge_source.enable`.
+
+        Why the pointer is cleared, when §16.4 also says "leaves
+        `active_version_id` alone". `disable_source` sets `disabled_at`
+        and touches no pointer, `_SOURCE_SELECT_SQL` joins the active
+        version with no `disabled_at` predicate, and
+        `derive_source_status` returns `"active"` as soon as `disabled_at`
+        clears. So an enable that left the pointer would hand back
+        `status="active"` with a populated `active_version` — a source
+        answering from a snapshot nobody re-approved, which is EXP-0010's
+        class and EXP-0002's shipped instance. That contradicts everything
+        else §16.4 says: its own wire comment (`# active_version_id is
+        null`), its "comes back with no active version and must be trained
+        again", and the §16.8-frozen proof id
+        `test_enable_clears_disabled_at_and_leaves_active_version_null`.
+        "Leaves alone" forbids **restoring** a pointer — the risk oracle
+        names its falsifiers as restore, infer, back-fill — and clearing
+        is none of those. Measured, not reasoned: TASK-0016.3's suite
+        scores 13/15 with no clear and 15/15 with this one.
+
+        Why the clear is **conditional**. An unconditional clear passes
+        the two pointer tests and breaks idempotency: enabling a source
+        that was never disabled and is currently serving would take a
+        working source offline — the mirror-image availability defect, and
+        14/15 on the same suite. §16.4's "no-op" has to mean no writes,
+        not "the same writes again".
+
+        **Idempotent**: a second enable must not 409 — a retry after a
+        dropped response would read as a failure — and must not succeed
+        without auditing, which would lose the record that somebody acted.
+        The audit `after` carries the cleared pointer id, so the trail
+        answers which version stopped serving and when.
+
+        Returns `None` for an absent or foreign source (404), and takes no
+        `now` — `updated_at` comes from SQL `now()`, mirroring
+        `disable_source`. That pairing supersedes subtask-overview §4a's
+        non-optional return and `now: datetime` parameter (orchestrator
+        rulings, 2026-08-30)."""
+        ...
+
+    async def update_crawl_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        crawl_config: dict[str, object],
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        """TASK-0016 (§16.2). Writes the `jsonb` column — plus the paired
+        `schedule_enabled`/`schedule_hours` columns, for the coherence
+        reason `create_source` documents — and the audit event
+        `knowledge_source.crawl_config_update`.
+
+        **Creates no version row and touches no `active_version_id`.** The
+        edit affects the NEXT sync only and current knowledge stays live.
+        Reusing the existing version-bump path here would take the agent's
+        current answers offline in order to change a setting that does not
+        affect them, which is the highest-severity defect available on
+        this surface.
+
+        Same disabled/not-found shape as `append_source_version`: raises
+        `SourceDisabledError` for a disabled source (409), returns `None`
+        when no such source exists in this workspace/agent (404)."""
+        ...
+
     async def get_source(
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
     ) -> KnowledgeSourceRow | None:
@@ -717,20 +826,50 @@ class WorkspaceAgentRepository(Protocol):
         ...
 
     async def list_sources(
-        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        limit: int | None = None,
+        offset: int | None = None,
+        q: str | None = None,
+        source_type: str | None = None,
+        status: str | None = None,
     ) -> list[KnowledgeSourceRow]:
         """§6.1: "adopts the agents-list amendment verbatim" for the
         no-params/limit/offset shape, EXCEPT ordering — §6.1 restates
         "Order `created_at, id`" as a single ascending order for BOTH the
         unpaginated and paginated paths (unlike `list_agents`, whose
         paginated path is newest-first `DESC`). `offset is None`, not
-        `not offset` (EXP-0008: 0 is a legitimate explicit offset)."""
+        `not offset` (EXP-0008: 0 is a legitimate explicit offset).
+
+        TASK-0016 (§16.3) adds three keyword-only filters. `q` matches the
+        title OR — for a `url` source — any seed URL in its stored
+        `crawl_config`, case-insensitively, as a substring. `status` is
+        one of `active|disabled|never_trained`, where `active` EXCLUDES a
+        source with no active version (the list-side half of §16.4: a
+        source that is not serving must not be listed among those that
+        are). `count_sources` takes the SAME three and both build their
+        predicate from `_source_filter_sql`, because two hand-written
+        WHERE clauses drift and the drift is invisible until a user pages
+        past the end of a filtered list."""
         ...
 
-    async def count_sources(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> int:
-        """Full row count for `(workspace_id, agent_id)`, independent of
-        `limit`/`offset` — backs `list_sources`'s paginated `total`, same
-        shape as `count_agents`."""
+    async def count_sources(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        q: str | None = None,
+        source_type: str | None = None,
+        status: str | None = None,
+    ) -> int:
+        """Row count for `(workspace_id, agent_id)` UNDER THE SAME
+        PREDICATE `list_sources` applied, independent of `limit`/`offset`
+        — backs `list_sources`'s paginated `total`, same shape as
+        `count_agents`. A total that ignores a filter the page applied is
+        a lying paginator, and it lies in the direction that tells an
+        operator there are hundreds of matches when there are four."""
         ...
 
     async def create_ingestion_job(
@@ -1677,6 +1816,62 @@ class WorkspaceAgentRepository(Protocol):
         matches nothing and this returns `False`."""
         ...
 
+    # ------------------------------------------------------------------
+    # TASK-0016.3 (§16.5, orchestrator ruling 2026-08-30). APPENDED, not
+    # interleaved: this method is added by the bulk subtask under a
+    # widened owned-paths carve-out while another subtask edits the rest
+    # of this file, so it sits at the very end of the Protocol and at the
+    # very end of the asyncpg class rather than beside its relatives.
+    # ------------------------------------------------------------------
+
+    async def enqueue_bulk_train(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        """One source's share of `POST .../knowledge/sources:bulk` with
+        `action: "train"` — the SAME enqueue `create_ingestion_job`
+        performs, plus ONE `knowledge_source.train_requested` audit event
+        in the SAME transaction.
+
+        **Why this is not a flag on `create_ingestion_job`.** §16.5 wants
+        one audit event per affected source for every bulk action, and
+        `create_ingestion_job` deliberately writes none — job creation is
+        internal ingestion state, not one of §6's declared audit actions,
+        and `POST .../sources/{sid}/train` accordingly audits two hops
+        deep at activation (`tests/invariants/
+        test_mutating_routes_audited.py`'s `_KNOWN_UNAUDITED_BY_DESIGN`
+        records exactly that). Adding an enqueue-time event there would
+        silently change the single-source route's audit behaviour to buy
+        bulk its own, so bulk gets its own method and that route is left
+        untouched. `enqueue_agent_syncs` +
+        `knowledge_source.sync_requested` is the standing precedent for
+        an enqueue-time audit written inside the repository transaction.
+
+        **The event is written for a QUEUED source only.** Every refusal
+        below raises before the audit write, so a source reported
+        `skipped` or `not_found` leaves no event behind — an audit row
+        for an action that never happened is worse than no row at all,
+        because nothing downstream can tell the two apart.
+
+        Refusals are `create_ingestion_job`'s own three, unchanged, so the
+        caller needs no new vocabulary: `SourceNotFoundError` (absent, or
+        in another agent — indistinguishable), `SourceDisabledError`, and
+        `IngestionJobConflictError` for a `running` job of any kind or an
+        open job of a kind other than `train`. §11.4's
+        supersede-then-insert is likewise inherited: an open QUEUED
+        `train` row is superseded rather than refused, so the source ends
+        with exactly one open train job — which is what the caller asked
+        for."""
+        ...
+
 
 _AGENT_SELECT_SQL = """
     SELECT a.id, a.workspace_id, a.name, a.status, a.created_at, a.updated_at,
@@ -1768,6 +1963,112 @@ _SOURCE_LIST_CLAUSE = " WHERE s.workspace_id = $1 AND s.agent_id = $2 ORDER BY s
 _SOURCE_PAGE_CLAUSE = (
     " WHERE s.workspace_id = $1 AND s.agent_id = $2 ORDER BY s.created_at, s.id LIMIT $3 OFFSET $4"
 )
+
+# TASK-0016 (§16.3): the closed vocabularies the route validates against
+# and this module trusts. Both are also asserted at the route (a value
+# outside them is a 422, never a silently ignored filter), so reaching
+# here with something else is a programming error, not a request.
+SOURCE_TYPES: tuple[str, ...] = ("text", "qa", "file", "url")
+SOURCE_STATUS_FILTERS: tuple[str, ...] = ("active", "disabled", "never_trained")
+
+# The `?q=` bound (§16.3). A longer query is refused at the route, never
+# truncated — a silently truncated search returns results for a query the
+# operator did not type. Lives here beside the predicate that consumes it.
+SOURCE_Q_MAX_CHARS = 200
+
+
+def _schedule_columns_from(crawl_config: dict[str, object] | None) -> tuple[bool, int]:
+    """The `(schedule_enabled, schedule_hours)` COLUMN values that pair
+    with a stored `crawl_config` (TASK-0016, §16.1/§16.2).
+
+    §14.9 puts both inside `crawl_config`, while `knowledge/url_crawl.py`
+    (`:596`) reads `schedule_hours` off the column and records that the
+    column is what §15.7's due set and §15.9's backoff operate on — so the
+    column decides. Writing only the jsonb would let a source display one
+    cadence and be scheduled on another. Derived in ONE place so the
+    create and update paths cannot drift.
+
+    A non-integer `schedule_hours` cannot reach here from a request
+    (`parse_crawl_config` refuses anything but 24 or 168); the fallback
+    exists for a value written before that validation existed and is the
+    column's own DDL default."""
+    if not crawl_config:
+        return False, 24
+    hours = crawl_config.get("schedule_hours", 24)
+    return (
+        bool(crawl_config.get("schedule_enabled")),
+        hours if isinstance(hours, int) and not isinstance(hours, bool) else 24,
+    )
+
+
+def _like_escape(value: str) -> str:
+    """Escape LIKE's own metacharacters so a `%` a user typed searches for
+    a literal `%`. Backslash first, or it would escape the escapes this
+    function is about to add."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _source_filter_sql(
+    *,
+    q: str | None,
+    source_type: str | None,
+    status: str | None,
+    next_index: int,
+) -> tuple[str, list[object]]:
+    """The ONE predicate `list_sources` and `count_sources` both append
+    after `s.workspace_id = $1 AND s.agent_id = $2`.
+
+    Returns `(sql_fragment, params)`, where the fragment's placeholders
+    start at `$next_index`. Written once and shared rather than repeated
+    per call site: two separately hand-written WHERE clauses drift, and a
+    page and a total under different predicates is the lying-paginator
+    defect §16.3 names — invisible until someone pages past the end of a
+    filtered list.
+    """
+    fragments: list[str] = []
+    params: list[object] = []
+    index = next_index
+
+    if source_type is not None:
+        fragments.append(f" AND s.source_type = ${index}")
+        params.append(source_type)
+        index += 1
+
+    if status == "active":
+        # EXCLUDES a source with no active version — §16.4's list-side
+        # half. A never-trained source is not serving and must not appear
+        # among those that are (EXP-0010).
+        fragments.append(" AND s.disabled_at IS NULL AND s.active_version_id IS NOT NULL")
+    elif status == "disabled":
+        fragments.append(" AND s.disabled_at IS NOT NULL")
+    elif status == "never_trained":
+        fragments.append(" AND s.disabled_at IS NULL AND s.active_version_id IS NULL")
+
+    if q is not None:
+        # Title OR any seed URL of a url source. The seed URLs stored in
+        # `crawl_config` are the CANONICAL forms TASK-0016 writes, which
+        # is what makes a substring the operator remembers from the
+        # address bar find the source (§16.1's "store the canonical form").
+        fragments.append(
+            f"""
+            AND (
+                s.title ILIKE ${index} ESCAPE '\\'
+                OR (
+                    s.source_type = 'url'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements_text(
+                            COALESCE(s.crawl_config -> 'seed_urls', '[]'::jsonb)
+                        ) AS seed(url)
+                        WHERE seed.url ILIKE ${index} ESCAPE '\\'
+                    )
+                )
+            )"""
+        )
+        params.append(f"%{_like_escape(q)}%")
+        index += 1
+
+    return "".join(fragments), params
 
 _VERSION_COLUMNS = (
     "id, source_id, version, content_sha256, content, qa, status, created_by, created_at, "
@@ -2546,6 +2847,7 @@ class AsyncpgWorkspaceAgentRepository:
         actor_user_id: uuid.UUID,
         reason: str | None,
         request_id: str,
+        crawl_config: dict[str, object] | None = None,
     ) -> KnowledgeSourceRow:
         # Sanitize BEFORE anything is persisted or hashed (§1 "Sanitize
         # before persist") — the direct `sanitize(` call in this method's
@@ -2564,14 +2866,30 @@ class AsyncpgWorkspaceAgentRepository:
         try:
             async with connection.transaction():
                 source_id = uuid.uuid4()
+                # ONE statement, crawl_config included (§16.1). An
+                # insert-then-UPDATE would leave a url row with a NULL
+                # crawl_config between the two, which migration 0011's
+                # ck_knowledge_sources_crawl_config_pairs_with_url refuses
+                # at the first statement — so the second step never runs
+                # and the sequence fails at the database, not at review.
+                # The schedule columns come from the SAME parsed config:
+                # url_crawl.py:596 reads schedule_hours off the COLUMN and
+                # calls it the decider, so a jsonb-only write would let the
+                # displayed cadence and the scheduled one disagree.
+                schedule_enabled, schedule_hours = _schedule_columns_from(crawl_config)
                 await connection.execute(
-                    "INSERT INTO knowledge_sources (id, workspace_id, agent_id, source_type, title) "
-                    "VALUES ($1, $2, $3, $4, $5)",
+                    "INSERT INTO knowledge_sources "
+                    "(id, workspace_id, agent_id, source_type, title, crawl_config, "
+                    " schedule_enabled, schedule_hours) "
+                    "VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)",
                     source_id,
                     workspace_id,
                     agent_id,
                     source_type,
                     title,
+                    json.dumps(crawl_config) if crawl_config is not None else None,
+                    schedule_enabled,
+                    schedule_hours,
                 )
                 version_id = uuid.uuid4()
                 await connection.execute(
@@ -2791,6 +3109,161 @@ class AsyncpgWorkspaceAgentRepository:
         finally:
             await self.pool.release(connection)
 
+    async def enable_source(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT disabled_at, active_version_id FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    return None
+
+                was_disabled = source["disabled_at"] is not None
+                cleared_active_version_id = source["active_version_id"] if was_disabled else None
+                if was_disabled:
+                    # `active_version_id` IS cleared here: disable leaves the
+                    # pointer in the column, so an enable that did not clear
+                    # it would return status="active" with a populated
+                    # active_version — a source answering from a snapshot
+                    # nobody re-approved (EXP-0010 / EXP-0002). §16.4's
+                    # "leaves alone" forbids RESTORING a pointer, which this
+                    # is not.
+                    # `AND disabled_at IS NOT NULL` is this writer's GUARD,
+                    # and it is in the SQL rather than only in the Python
+                    # branch above so that
+                    # tests/invariants/test_knowledge_activation_atomicity.py
+                    # can see it: that check reads string literals, not
+                    # control flow, and it now asserts each of the two
+                    # permitted pointer-writers carries its guard verbatim.
+                    # Redundant with the `if` at runtime, load-bearing
+                    # statically — and it makes the write idempotent against
+                    # a concurrent enable as well.
+                    await connection.execute(
+                        "UPDATE knowledge_sources "
+                        "SET disabled_at = NULL, active_version_id = NULL, updated_at = now() "
+                        "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 "
+                        "AND disabled_at IS NOT NULL",
+                        workspace_id,
+                        agent_id,
+                        source_id,
+                    )
+                # else: NO write at all. §16.4's idempotent enable is a
+                # no-op, and an unconditional clear here would take an
+                # already-enabled, currently-serving source offline — the
+                # mirror-image availability defect.
+                row = await connection.fetchrow(
+                    _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+                )
+                # Audited even when the source was already enabled: the
+                # no-op is idempotence, not absence of an action, and
+                # dropping the event here would lose the record that
+                # somebody acted (§16.4).
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.enable",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    # The cleared pointer id is recorded so the trail
+                    # answers WHICH version stopped serving and when, not
+                    # merely that an enable happened. `None` on the
+                    # idempotent path, where nothing stopped serving.
+                    after={
+                        "disabled": False,
+                        "was_disabled": was_disabled,
+                        "cleared_active_version_id": (
+                            str(cleared_active_version_id)
+                            if cleared_active_version_id is not None
+                            else None
+                        ),
+                    },
+                )
+            assert row is not None
+            return _source_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    async def update_crawl_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        crawl_config: dict[str, object],
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> KnowledgeSourceRow | None:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    return None
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                # No version row is inserted and `active_version_id` is not
+                # in this SET list: the edit binds the NEXT sync and current
+                # knowledge stays live (§16.2). A running crawl completes
+                # under the config it started with, which is the stated
+                # semantics rather than an accident — `url_crawl` reads the
+                # config once at the top of its run.
+                schedule_enabled, schedule_hours = _schedule_columns_from(crawl_config)
+                await connection.execute(
+                    "UPDATE knowledge_sources "
+                    "SET crawl_config = $4::jsonb, schedule_enabled = $5, schedule_hours = $6, "
+                    "    updated_at = now() "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                    json.dumps(crawl_config),
+                    schedule_enabled,
+                    schedule_hours,
+                )
+                row = await connection.fetchrow(
+                    _SOURCE_SELECT_SQL + _SOURCE_GET_CLAUSE, workspace_id, agent_id, source_id
+                )
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.crawl_config_update",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"crawl_config": crawl_config},
+                )
+            assert row is not None
+            return _source_row(row)
+        finally:
+            await self.pool.release(connection)
+
     async def get_source(
         self, workspace_id: uuid.UUID, agent_id: uuid.UUID, source_id: uuid.UUID
     ) -> KnowledgeSourceRow | None:
@@ -2850,27 +3323,69 @@ class AsyncpgWorkspaceAgentRepository:
             await self.pool.release(connection)
 
     async def list_sources(
-        self, workspace_id: uuid.UUID, agent_id: uuid.UUID, *, limit: int | None = None, offset: int | None = None
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        limit: int | None = None,
+        offset: int | None = None,
+        q: str | None = None,
+        source_type: str | None = None,
+        status: str | None = None,
     ) -> list[KnowledgeSourceRow]:
+        predicate, filter_params = _source_filter_sql(
+            q=q, source_type=source_type, status=status, next_index=3
+        )
+        params: list[object] = [workspace_id, agent_id, *filter_params]
+        page_clause = ""
+        if limit is not None or offset is not None:
+            page_clause = f" LIMIT ${len(params) + 1} OFFSET ${len(params) + 2}"
+            params += [limit, offset or 0]
         connection = await self.pool.acquire()
         try:
-            if limit is None and offset is None:
-                rows = await connection.fetch(_SOURCE_SELECT_SQL + _SOURCE_LIST_CLAUSE, workspace_id, agent_id)
-            else:
-                rows = await connection.fetch(
-                    _SOURCE_SELECT_SQL + _SOURCE_PAGE_CLAUSE, workspace_id, agent_id, limit, offset or 0
-                )
+            # Written as ONE f-string at the call site, not assembled into a
+            # local first, so `tests/invariants/test_read_then_write_atomicity
+            # .py` can statically resolve the statement it is about to
+            # classify. Its resolver reads a module constant and treats an
+            # unresolvable interpolation as empty — which is exactly right
+            # here: `predicate` and `page_clause` only ever add WHERE and
+            # LIMIT text, never a FROM, a write keyword or a FOR UPDATE, so
+            # the shape the checker sees is the shape that runs. A local
+            # variable would have made the whole call invisible to it, which
+            # is the silent-skip failure (E4) that checker exists to close.
+            rows = await connection.fetch(
+                f"{_SOURCE_SELECT_SQL} WHERE s.workspace_id = $1 AND s.agent_id = $2"
+                f"{predicate} ORDER BY s.created_at, s.id{page_clause}",
+                *params,
+            )
             return [_source_row(r) for r in rows]
         finally:
             await self.pool.release(connection)
 
-    async def count_sources(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> int:
+    async def count_sources(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        q: str | None = None,
+        source_type: str | None = None,
+        status: str | None = None,
+    ) -> int:
+        # Same builder as list_sources, so the page and the total can never
+        # be computed under different predicates (§16.3).
+        predicate, filter_params = _source_filter_sql(
+            q=q, source_type=source_type, status=status, next_index=3
+        )
         connection = await self.pool.acquire()
         try:
+            # Same one-f-string shape as list_sources, for the same
+            # static-resolvability reason.
             total = await connection.fetchval(
-                "SELECT COUNT(*) FROM knowledge_sources WHERE workspace_id = $1 AND agent_id = $2",
+                "SELECT COUNT(*) FROM knowledge_sources s "
+                f"WHERE s.workspace_id = $1 AND s.agent_id = $2{predicate}",
                 workspace_id,
                 agent_id,
+                *filter_params,
             )
             return int(total)
         finally:
@@ -4649,5 +5164,122 @@ class AsyncpgWorkspaceAgentRepository:
                 "UPDATE knowledge_blobs SET state = 'orphaned' WHERE id = $1 AND state = 'finalized'", blob_id
             )
             return result != "UPDATE 0"
+        finally:
+            await self.pool.release(connection)
+
+    # ------------------------------------------------------------------
+    # TASK-0016.3 (§16.5). Appended — see the Protocol declaration above
+    # for why this lives at the end of the class rather than beside
+    # `create_ingestion_job`, whose body it deliberately mirrors rather
+    # than modifies.
+    # ------------------------------------------------------------------
+
+    async def enqueue_bulk_train(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+        max_attempts: int,
+        queue: str,
+    ) -> IngestionJobRow:
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                source = await connection.fetchrow(
+                    "SELECT active_version_id, disabled_at FROM knowledge_sources "
+                    "WHERE workspace_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
+                    workspace_id,
+                    agent_id,
+                    source_id,
+                )
+                if source is None:
+                    raise SourceNotFoundError(str(source_id))
+                if source["disabled_at"] is not None:
+                    raise SourceDisabledError(str(source_id))
+
+                existing_job = await connection.fetchrow(
+                    "SELECT id, status, kind FROM ingestion_jobs WHERE source_id = $1 "
+                    "AND status IN ('queued', 'running') FOR UPDATE",
+                    source_id,
+                )
+                # Identical to `create_ingestion_job`'s two refusals, and
+                # identical for the same reasons: the open-job index is
+                # kind-blind (migration 0010), so a `running` row of any
+                # kind and an open `rescan`/`source_sync` row both block,
+                # while a queued `train` row is superseded below (§13.5:
+                # "Neither kind ever supersedes the other").
+                if existing_job is not None and existing_job["status"] == "running":
+                    raise IngestionJobConflictError(str(source_id))
+                if existing_job is not None and existing_job["kind"] != "train":
+                    raise IngestionJobConflictError(str(source_id))
+
+                latest_version_id = await connection.fetchval(
+                    "SELECT id FROM knowledge_source_versions WHERE source_id = $1 "
+                    "ORDER BY version DESC LIMIT 1",
+                    source_id,
+                )
+                assert latest_version_id is not None, (
+                    "a source always has at least one version once created (§1)"
+                )
+
+                job_id = uuid.uuid4()
+                # §11.4: supersede-then-insert, not insert-then-supersede
+                # — the partial unique index allows only ONE open row per
+                # source at any instant, so the old `queued` row is marked
+                # terminal (status flip only) BEFORE the new row exists,
+                # and `superseded_by` is set in a third statement once
+                # there is a committed row for its FK to point at.
+                if existing_job is not None:
+                    await connection.execute(
+                        "UPDATE ingestion_jobs SET status = 'superseded', finished_at = now() "
+                        "WHERE id = $1 AND status = 'queued'",
+                        existing_job["id"],
+                    )
+                await connection.execute(
+                    "INSERT INTO ingestion_jobs "
+                    "(id, source_id, source_version_id, status, kind, requested_by, request_id, "
+                    "attempt, max_attempts, inject_failure, queue) "
+                    "VALUES ($1, $2, $3, 'queued', 'train', $4, $5, 1, $6, false, $7)",
+                    job_id,
+                    source_id,
+                    latest_version_id,
+                    actor_user_id,
+                    request_id,
+                    max_attempts,
+                    queue,
+                )
+                if existing_job is not None:
+                    await connection.execute(
+                        "UPDATE ingestion_jobs SET superseded_by = $1 WHERE id = $2",
+                        job_id,
+                        existing_job["id"],
+                    )
+                # Inside the transaction, deliberately, and only now that
+                # the row is certain: the audit row and the enqueue
+                # succeed or fail as one unit. `resource_id` is the
+                # SOURCE, not the job — "who asked for this source to be
+                # retrained" is the question the trail has to answer, and
+                # `after` carries the job id for anyone following the
+                # other direction.
+                await write_audit_event(
+                    connection,
+                    workspace_id=workspace_id,
+                    actor_user_id=actor_user_id,
+                    action="knowledge_source.train_requested",
+                    resource_type="knowledge_source",
+                    resource_id=source_id,
+                    request_id=request_id,
+                    reason=reason,
+                    after={"job_id": str(job_id)},
+                )
+                row = await connection.fetchrow(
+                    f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE id = $1", job_id
+                )
+            assert row is not None
+            return _job_row(row)
         finally:
             await self.pool.release(connection)

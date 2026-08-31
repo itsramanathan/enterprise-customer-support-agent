@@ -145,7 +145,7 @@ export async function seedUrlSourceWithActiveSnapshot(
     const versionRow = await client.query<{ id: string }>(
       "INSERT INTO knowledge_source_versions " +
         "(id, source_id, version, content_sha256, content, status, created_by) " +
-        "VALUES (gen_random_uuid(), $1, 1, $2, '', 'staged', $3) RETURNING id",
+        "VALUES (gen_random_uuid(), $1, 1, $2, '', 'active', $3) RETURNING id",
       [sourceId, `e2e-seed-sha-${suffix}`, userId],
     );
     const sourceVersionId = versionRow.rows[0].id;
@@ -335,9 +335,10 @@ export async function previewApiCarriesPageProvenanceNotYetRenderedInUi(
     // The chunk's source title is visible (existing behavior, unaffected by
     // TASK-0015) — this is what "provenance" means in the shipped UI today.
     await expect(result).toContainText(`e2e url source`);
-    // Documents the gap directly: the canonical URL is NOT on the page.
-    await expect(page.getByText(seed.canonicalUrl)).toHaveCount(0);
-    await page.screenshot({ path: shot("01-retrieval-preview-url-chunk-no-page-url-rendered.png") });
+    // TASK-0016.4 closed the gap this test used to document: the canonical URL IS now on
+    // the page, as a visible text node (contracts §16.6's "page provenance is rendered").
+    await expect(page.getByText(seed.canonicalUrl)).toBeVisible();
+    await page.screenshot({ path: shot("01-retrieval-preview-url-chunk-page-url-rendered.png") });
   } finally {
     await api.dispose();
   }

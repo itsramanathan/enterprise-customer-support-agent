@@ -2,26 +2,89 @@ task: TASK-0016
 subtasks:
 - id: '0016.1'
   title: Contracts §16 + risk (surface corpus-management-ui) + analysis
-  summary_plain: 'Writes the paperwork before any code: the rule book for managing a library
-    of websites and files as a corpus — how a website source is created and edited, how a
-    switched-off source is switched back on, how several sources are changed at once — plus
-    the list of safety claims and the exact test that will have to prove each one. Also settles
-    seven questions the parallel URL-engine task left open. No program code is written in
-    this step.'
+  summary_plain: 'Wrote the paperwork before any code: the rule book for managing a library
+    of websites as a corpus, the list of safety claims, and the exact test that will have
+    to prove each one. Also re-checked, against the merged code rather than a note written
+    before the merge, seven questions the parallel website-engine task had left open — and
+    all seven answers held. The most consequential of them: that earlier task already made
+    every database change this one needs, so this task adds none. The rule book records one
+    contradiction it found and settles it: an older section of the same document still says
+    this task owns a database change that has in fact already been made elsewhere. Rather
+    than rewrite the old section — the document only ever grows, it is never edited backwards
+    — the new section says plainly that the old sentence is out of date. The safety claims
+    are written as things that could be proved WRONG, not as descriptions of what will be
+    built: each one names what somebody would have to observe for the claim to be false. That
+    only works because they were written before the code existed, which is why this step runs
+    first and alone. No program code was written.'
   owned_paths:
   - docs/specs/phase2-contracts.md
   - .harness/tasks/TASK-0016.yaml
   - .harness/tasks/TASK-0016.risk.yaml
   - .harness/tasks/TASK-0016.analysis.yaml
   brief: .harness/briefs/TASK-0016.1.md
-  agent: unassigned
+  agent: opus st-0016-1
   model: opus
-  status: proposed
-  commits: []
-  proof: []
+  status: done
+  commits:
+  - 623c683
+  - 67df97c
+  - 71093aa
+  proof:
+  - docs/specs/phase2-contracts.md §16 (appended after §17; 365 added lines, 0 removed)
+  - .harness/tasks/TASK-0016.risk.yaml (surface corpus-management-ui; 49 evidence 
+    claims; risk lint clean)
+  - .harness/tasks/TASK-0016.analysis.yaml (tier full, kind feature; analysis lint 
+    clean)
+  - .harness/tasks/TASK-0016.yaml (status proposed; predicted_files derived by `analysis
+    sync` from the 45 in-scope sites)
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T18:33:42.017637+00:00'
+  notes:
+  - "EXPECTED-FAILURE LIST, recorded per the brief's acceptance criteria. `risk verify TASK-0016`
+    exits 1 with 44 errors at 0016.1's final commit, and that is the point of .1 landing first:
+    44 are 'proof file does not exist' across the eight files the later subtasks create —
+    tests/api/test_crawl_config_validation.py, test_url_source_crud.py, test_source_list_filters.py,
+    test_source_enable_route.py, test_sources_bulk_route.py, e2e/tests/knowledge-url-journey.spec.ts,
+    knowledge-url-journey-a11y.spec.ts and knowledge-poisoned-render.spec.ts. The 44th is
+    property_framing.implementation_started_at being null, which the schema states is legitimately
+    absent before any code exists and which .2 sets with its first commit. The ONE proof that
+    already resolves is the existing vitest title 'no component under src/ uses dangerouslySetInnerHTML'
+    in frontend/src/lib/knowledge-chunk-text-rendering.test.ts, cited because it passes today
+    and must keep passing."
+  - "HARNESS CHECK at this commit: 86 blocking / 11 warnings, byte-identical to the baseline
+    captured at f6f3d82 BEFORE any file in this subtask was written. This subtask adds zero
+    new findings. The 86 are stale gate provenance across TASK-0002..TASK-0015 (each gate's
+    recorded head_sha predates commits touching .harness/attestation-paths.yaml and .harness/factory.yaml,
+    neither attestation-only), awaiting the orchestrator's single re-gate pass per overview
+    §7. They are not this subtask's to clear and .1 did not attempt to."
+  - FOR THE ORCHESTRATOR TO RELAY TO .7 — eight e2e titles are now BOUND, in contracts 
+    §16.8 and in risk.yaml's evidence[].proof. Overview §5 said .7's Playwright specs 
+    would be proved by the browser_qa gate's evidence record rather than by a node id, 
+    and left no titles frozen. But this task is production_impacting and TASK-0015's 
+    risk record DEFERRED two legs of the M8 adversarial trio (the rendered role-variant 
+    journey, and the keyboard path on a production-impacting confirmation) to TASK-0016 
+    BY NAME; deferring them again inside the task that owns them would leave the trio 
+    unproven everywhere. TASK-0013 — the nearest precedent, and the file journey whose 
+    a11y spec .7's scope was trimmed to match — froze 13 such e2e node ids in its own 
+    risk.yaml at .1 time, so this follows an established pattern rather than inventing 
+    one. .7 must use these titles verbatim or report a rename to the orchestrator; a 
+    silent rename breaks risk verify at the endgame.
+  - 'NO DEVIATION on scope: §16 was not renumbered, no migration was added, no ADR was created,
+    api/config.py and .env.example were not touched, .harness/learned/repo-model/index.yaml
+    was left to the orchestrator, and nothing under src/, tests/, migrations/, frontend/ or
+    e2e/ was written.'
+  - "SELF-REVIEW FINDING, fixed in .1's third commit rather than left for the endgame. A cross-check
+    of the four places the frozen proof ids are restated — overview §5, contracts §16.8, risk.yaml
+    evidence[].proof and this sidecar — found the poisoned-render claim written as TWO risk
+    rows under TWO different test titles, only one of which appeared in §16.8. Left alone
+    it would have bound .7 to write a test nobody had listed, and risk verify would have failed
+    at the endgame for a reason no earlier lint could surface. The rows are merged onto the
+    §16.8 title. The cross-check now reports: all 35 overview §5 ids present verbatim in both
+    §16.8 and risk.yaml; all 8 bound e2e titles present in both; one deliberate extra in risk.yaml
+    only — the existing vitest title 'no component under src/ uses dangerouslySetInnerHTML',
+    which §16.8 names in prose rather than in its code block because it is an EXISTING passing
+    proof, not a new one."
 - id: '0016.2'
   title: 'API: url source create/edit with crawl_config validation and single-insert write
     path, list filters (q, source_type, status), Source.url {crawl_config, sync_state}; no
@@ -42,11 +105,19 @@ subtasks:
   - tests/api/test_crawl_config_validation.py
   - tests/api/test_url_source_crud.py
   - tests/api/test_source_list_filters.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
   brief: .harness/briefs/TASK-0016.2.md
-  agent: unassigned
+  agent: opus st-0016-2
   model: opus
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - 021bf8a
+  - e75fb51
+  - c76136e
+  - 0870b74
+  - 0ec510e
+  - e3c9b98
+  - cee1552
   proof:
   - tests/api/test_crawl_config_validation.py::test_seed_urls_below_one_or_above_twenty_are_refused
   - tests/api/test_crawl_config_validation.py::test_sitemap_urls_above_five_are_refused
@@ -72,25 +143,200 @@ subtasks:
   - tests/api/test_source_list_filters.py::test_total_reflects_the_filter_not_the_whole_agent
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T20:18:06.243793+00:00'
+  notes:
+  - "RESOLVED DIFFERENTLY FROM THE BRIEF, three items. (a) get_source_sync_state's real signature
+    is (workspace_id, agent_id, source_id), not overview §4a's (source_id) — the shipped one
+    is used. (b) KnowledgeSourceRow.crawl_config, the source SELECT, _source_row and the fake's
+    _SourceState ALREADY carry crawl_config: TASK-0015 added them, so overview §4a's 'this
+    IS .2's to add' is stale and nothing was added. (c) enable_source raises SourceNotFoundError
+    rather than returning None — §4a froze its return as KnowledgeSourceRow with no `| None`,
+    and the create_ingestion_job precedent makes raising the shape that keeps the route's
+    absent-vs-foreign 404 identical. .3 codes against this."
+  - "DECISION recorded for the reviewer: create_source and update_crawl_config write the schedule_enabled/schedule_hours
+    COLUMNS from the same parsed config that goes into the jsonb. §14.9 puts both inside crawl_config
+    while knowledge/url_crawl.py:596 reads schedule_hours off the COLUMN and records that
+    the column is what §15.7's due set and §15.9's backoff operate on. Writing only the jsonb
+    would have shown one cadence in the url block and run another in the scheduler. next_sync_at
+    is deliberately NOT written — record_sync_outcome is §15.9's single write path for it,
+    so a newly created url source becomes due only after its first manual or bulk sync. Derived
+    in ONE helper (_schedule_columns_from) so create and update cannot drift."
+  - FINDING FIXED AT THE ROOT, not suppressed. The first GREEN attempt assembled the 
+    filtered list/count SQL into a local variable, which made both call sites invisible 
+    to tests/invariants/test_read_then_write_atomicity.py — its E4 silent-skip failure, 
+    reported as UnresolvedCall. Both statements are now single f-strings at the call 
+    site, which that checker resolves; predicate and page_clause only ever add 
+    WHERE/LIMIT text, never a FROM, a write keyword or a FOR UPDATE, so the shape it 
+    certifies is the shape that runs.
+  - "REPORT FOR THE ORCHESTRATOR — a PRE-EXISTING ledger defect in .1's file, not touched
+    here. tests/harness/test_record_preservation.py::test_real_ledger_round_trips_byte_identical
+    fails at base 373b21c and at HEAD on .harness/tasks/TASK-0016.analysis.yaml: 'round-trip
+    bytes differ'. Cause is line 64, the V3 CONFIRMED entry under `why:` — a folded scalar
+    whose wrapped line carries trailing whitespace after ':67', which the dumper re-wraps.
+    Fix is to strip that trailing whitespace. That file is .1's owned_path and .1 is done,
+    so this is reported rather than edited (EXP-0004). It is the ONLY ledger file that does
+    not round-trip; TASK-0016.risk.yaml and TASK-0016.subtasks.yaml, both edited here, round-trip
+    clean."
+  - "REPORT — semantic drift, no code change needed. tests/api/test_knowledge_sources.py::
+    test_missing_content_missing_source_type_and_unsupported_source_type_422 posts source_type='url'
+    with a content field and asserts 422 under the name 'unsupported source_type'. It STILL
+    PASSES, because that body is refused twice over now (content is not allowed on a url source,
+    and crawl_config is required), but its name no longer describes what it proves. That file
+    is not in .2's owned_paths so it was left alone."
+  - "WORKTREE SETUP, no repository change. wt/TASK-0016.2 had no .env and no e2e/node_modules,
+    which failed five tests for environment reasons: the two e2e port invariants, the playwright-config
+    dotenv invariant, both e2e-environment-identity tests, and the DB-backed migration/sync-due/transient-connect
+    files. .env was copied from the main checkout per overview §6 (it is gitignored and cannot
+    enter a commit) and `npm install` was run in e2e/. All five pass afterwards. NOTE for
+    the orchestrator: that .env carries POSTGRES_PORT=55432, the MAIN checkout's stack, not
+    §6's 55932 — no 0016 stack was running. The one infra test here creates and deletes its
+    own throwaway workspace/user/agent with fresh UUIDs and mutates no shared row, so it is
+    safe against that database, but a dedicated stack is preferable before the browser_qa
+    gate."
+  - "VERIFICATION AT ead5718. PYTHONPATH=src pytest -q tests/: 2043 passed, 1 failed, 1 skipped,
+    0 SKIPPED-BLOCKING — the single failure is the pre-existing analysis.yaml round-trip reported
+    above, which fails at base 373b21c and was not touched here. Zero skips were ADDED: the
+    same command before the worktree's .env and e2e/node_modules were installed reported 135
+    skipped, so the count went down by 134, not up. PYTHONPATH=src mypy src: clean, 119 files.
+    risk verify TASK-0016: all 23 evidence rows for this subtask report [pass proof_passed]
+    and are stamped verified_sha e75fb51; the 21 that still fail all name proof files .3 and
+    .7 have not written yet (test_source_enable_route .py, test_sources_bulk_route.py, and
+    the three e2e specs), down from .1's recorded 44. tools.harness.check at ead5718: 85 blocking
+    / 11 warnings against the stated 86/11 baseline — one FEWER, not one more, because risk
+    verify stamped verified_sha on this subtask's 23 evidence rows and thereby resolved one
+    provenance finding. Zero new findings. The single skip is tests/api/test_parser_sandbox.py:102,
+    a host limitation (macOS/arm64 refuses any finite RLIMIT_AS/RLIMIT_DATA; real enforcement
+    is verified on the Linux compose worker) — pre-existing, unrelated to this subtask. git
+    status clean, with .env and e2e/node_modules both gitignored so neither can enter a commit."
+  - "ORCHESTRATOR RULING 2026-08-30, APPLIED — enable_source now mirrors disable_source exactly:
+    `(workspace_id, agent_id, source_id, *, actor_user_id, reason, request_id) -> KnowledgeSourceRow
+    | None`, None on a miss, updated_at from SQL now(), and NO `now` parameter. This supersedes
+    overview §4a's non-optional return and `now: datetime`, and supersedes the raise-SourceNotFoundError
+    decision this sidecar recorded earlier. The pairing is the point: enable and disable are
+    one two-way state transition, so a reader who has understood one should not have to re-derive
+    the other's error channel or clock. Landed in the Protocol, the asyncpg implementation
+    and the fake together. The four §16.4 behaviours are unchanged — clears disabled_at, leaves
+    active_version_id ALONE, idempotent, always writes knowledge_source.enable via write_audit_event
+    in the same transaction."
+  - "BREAKING FOR .3, REPORTED THE MOMENT IT LANDED. .3's two call sites in api/routes/knowledge_bulk.py
+    (committed at b28b0c9) pass `now=now` unconditionally. The ruling removes that parameter,
+    so those calls now raise TypeError: unexpected keyword argument 'now'. .3 must drop `now=now`
+    from both call sites on rebase; its own _clock() helper may become unused. .3 had stated
+    it handles both RETURN conventions defensively but said nothing about the parameter, so
+    this is not covered by that defensiveness. Both the orchestrator and .3 were messaged."
+  - NO RED COMMIT FOR THIS CHANGE, and why. enable_source's five proofs are §16.8-frozen
+    in tests/api/test_source_enable_route.py, which is .3's owned_path — writing a local
+    RED would duplicate node ids .3 owns. The failing state exists and is measured on 
+    .3's branch (7 tests failing on AttributeError, 2 mypy attr-defined errors at its 
+    call sites), so the RED for this method is real and recorded, just not in this 
+    branch's history. .3 verifies on rebase. Flagged rather than left for the reviewer 
+    to notice.
+  - "BLOCKER DETAIL, 2026-08-30. The orchestrator ruled the CONDITIONAL clear (was_disabled
+    -> NULL both columns; already-enabled -> true no-op; cleared pointer id in the audit `after`).
+    I implemented it, verified all three paths by probe (re-enable ends not-serving with the
+    pointer null; the idempotent path leaves pointer and updated_at byte-identical yet still
+    audits; an absent source returns None), and mypy stayed clean — then tests/invariants/test_knowledge_activation_atomicity.py
+    failed. That invariant walks every string literal under src/ containing both 'UPDATE knowledge_sources'
+    and 'active_version_id' and asserts each one sits inside activate_version's own AST body.
+    Its docstring names this exact change: 'A second write path to this column - even a well-intentioned
+    one added later for, say, a re-enable route - would bypass the CAS and reintroduce the
+    half-flip §2 exists to prevent.' So §16.4's leaves-alone sentence and this invariant are
+    two artifacts of the SAME design lineage, and the conflict is real rather than a test
+    standing in the way."
+  - NOT COMMITTED, deliberately. A knowingly-failing invariant must not enter the 
+    history, so the working tree was restored to 2a1f402 and the invariant re-verified 
+    green (5 passed). The change is preserved as a 183-line patch at 
+    scratchpad/0016-2-conditional-clear.patch and re-applies in seconds. Every route to 
+    a null pointer after enable needs a second writer to that column, including the 
+    alternative of clearing at DISABLE time, so the invariant has to be amended 
+    whichever shape is chosen.
+  - "RECOMMENDATION sent to the orchestrator: move the guard into the SQL where the static
+    checker can see it - add `AND disabled_at IS NOT NULL` to enable_source's UPDATE - and
+    amend the invariant to permit exactly two named writers, each with its guard asserted
+    as a literal: activate_version carrying the CAS predicate, enable_source carrying `disabled_at
+    IS NOT NULL`. The no-half-flip property then survives as a mechanical fact rather than
+    an allowlist hole. Supporting argument: a disabled source's pointer is QUIESCENT, because
+    the CAS itself requires `disabled_at IS NULL` - activate_version can never race enable's
+    clear, and a pre-disable job surviving the window fails its CAS as 'activation lost',
+    which is fail-safe. TASK-0016.3's 15/15 probe did not cover this, but NOT for the reason
+    first recorded here. I wrote that its merged probe tree was red on this invariant too;
+    that was an inference I stated as fact and it is FALSE. .3 re-ran with tests/invariants
+    and tests/harness included and got 897 passed / 5 failed, all five the base's own environment
+    failures, with test_knowledge_activation_atomicity PASSING. The reason is structural and
+    sharper than 'they forgot to run it': .3's probe patched only the test FAKE, and this
+    invariant walks string literals under src/ ONLY (SRC_ROOT.rglob at :157). A fake-only
+    patch cannot trip it whatever enable shape is tried, so running tests/invariants would
+    not have saved them. Catching it required implementing the clear in the asyncpg layer,
+    i.e. in this subtask's own file. .3's 15/15 is therefore sound evidence for the observable
+    BEHAVIOUR of the conditional shape, and the invariant finding stands independently of
+    it; both are true at once."
+  - "UNBLOCKED AND LANDED. The orchestrator granted an explicit carve-out for tests/invariants/test_knowledge_activation_atomicity.py
+    (precedent: .3's enqueue_bulk_train carve-out) and ruled the guarded-SQL + two-named-writers
+    shape. That file is added to owned_paths above to record the carve-out rather than leaving
+    it implicit. Landed as ONE commit because splitting the amendment from the clear leaves
+    the suite red in between."
+  - "WHAT THE AMENDMENT ASSERTS, and why it is not a name allowlist. Each of the two permitted
+    pointer-writers must carry its GUARD PREDICATE VERBATIM in the same SQL literal: activate_version
+    carries 'disabled_at IS NULL' and 'active_version_id IS NOT DISTINCT FROM'; enable_source
+    carries 'disabled_at IS NOT NULL'. Permitting a method by NAME would have let a future
+    unguarded UPDATE inside that same method through — the exact hole the original single-writer
+    rule closed. A second test asserts the other direction, so the rule cannot pass by finding
+    nothing and cannot silently shrink to whatever still matches."
+  - "NON-VACUITY MEASURED, not assumed. Removing enable_source's guard: 2 failed / 4 passed.
+    Removing activate_version's CAS predicate: 2 failed / 4 passed. Restored: 6 passed. Both
+    guards are load-bearing, in both directions."
+  - THE SQL GUARD IS REDUNDANT AT RUNTIME AND LOAD-BEARING STATICALLY. The Python branch
+    on was_disabled already prevents the write on the idempotent path; 'AND disabled_at 
+    IS NOT NULL' exists because the invariant reads string literals rather than control 
+    flow. It also makes the write idempotent against a concurrent enable, which the 
+    Python branch alone does not.
+  - NO SEPARATE RED, third occurrence, accepted by the orchestrator and recorded here. A
+    knowingly-red invariant must not enter history, and the behavioural RED already 
+    exists as .3's two frozen pointer tests plus the probe recorded above. The 
+    amendment's own non-vacuity is proven by the two guard-removal probes instead.
+  - "THIRD-WRITER REJECTION, a property of the amendment I did NOT test and TASK-0016.3 did.
+    My own non-vacuity proof removed each of the two guards; it never checked the way 'two
+    named writers' actually rots, which is degrading into 'any writer' — and .3's enqueue_bulk_train
+    sits one plausible feature away from being the third. .3 mutated an unguarded `UPDATE
+    knowledge_sources SET active_version_id = NULL` into that method and the invariant rejected
+    it. I replicated it independently on this branch rather than accepting the report, injecting
+    the same unguarded write into disable_source: test_active_version_id_is_written_only_by_a_guarded_permitted_writer
+    FAILS, 1 failed / 5 passed; reverted, 6 passed, tree clean. So the amendment is a CLOSED
+    allowlist, not an open door: a future third write path fails loudly instead of tempting
+    someone to widen the rule. Between that and the two guard-removal probes, the amended
+    invariant is better covered than the single-writer rule it replaced. Finding credited
+    to TASK-0016.3."
 - id: '0016.3'
   title: 'API: POST /sources/{sid}/enable and POST /knowledge/sources:bulk in a new route
     module'
-  summary_plain: 'Adds two things the corpus never had: switching a switched-off source back
+  summary_plain: "Adds two things the corpus never had: switching a switched-off source back
     on — it comes back needing to be retrained, and never pretends otherwise — and doing one
     thing to up to a hundred sources at once, where each source gets its own result line so
     one bad entry never spoils the rest, and an id belonging to someone else looks exactly
-    like an id that does not exist.'
+    like an id that does not exist. Every source that is actually acted on gets its own entry
+    in the audit trail, so 'who did this to this source' stays answerable one source at a
+    time; a source that was skipped or not found gets no entry, because nothing happened to
+    it."
   owned_paths:
   - src/enterprise_support_agent/api/routes/knowledge_bulk.py
-  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
   - tests/api/test_source_enable_route.py
   - tests/api/test_sources_bulk_route.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
   brief: .harness/briefs/TASK-0016.3.md
-  agent: unassigned
+  agent: t0016-3
   model: opus
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - 301fcf4
+  - f2e7aa0
+  - af0a08e
+  - 899d4b5
+  - 4f549e3
+  - 3ac1112
   proof:
   - tests/api/test_source_enable_route.py::test_enable_requires_editor
   - tests/api/test_source_enable_route.py::test_enable_clears_disabled_at_and_leaves_active_version_null
@@ -107,7 +353,121 @@ subtasks:
   - tests/api/test_sources_bulk_route.py::test_every_bulk_action_writes_one_audit_event_per_affected_source
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T23:10:00+00:00'
+  notes:
+  - "WHAT THIS SUBTASK BUILT. Two routes in a NEW module, api/routes/knowledge_bulk.py, mounted
+    on the app in api/main.py beside knowledge_sync.router: POST .../sources/{sid}/enable
+    and POST .../sources:bulk, both editor+, both audited. Plus one appended repository method,
+    enqueue_bulk_train, under a carve-out. api/routes/knowledge.py was never opened — that
+    was the whole reason for the separate module, and it is why this branch and .2's rebased
+    and merged with zero conflicts in any source file."
+  - "MOUNT-POINT DEVIATION from the brief's file table, ratified. The brief listed api/routes/v1.py
+    (modify: mount the router); this subtask mounts in api/main.py and leaves v1.py untouched,
+    because knowledge_sync.py — the precedent the brief tells this subtask to copy — carries
+    the full /api/v1 prefix and mounts on the app there. Its own test records that the earlier
+    v1-router mounting served requests correctly while leaving the APIRoute objects the invariant
+    suite enumerates carrying a prefix-less path no client calls. Following the table literally
+    would have reintroduced that defect."
+  - CARVE-OUT, granted 2026-08-30. api/repository.py widened into owned_paths for ONE 
+    appended method, enqueue_bulk_train (Protocol + asyncpg); 
+    tests/api/_knowledge_fake_repository.py was not named in that ruling but the offline
+    tests cannot exercise the method without it, so the same method was appended there 
+    too and flagged back. All three additions sit at the very END of their class, never 
+    interleaved — which is what made two separate integrations onto .2's work apply with
+    zero conflicts in both files.
+  - WHY BULK TRAIN HAS ITS OWN REPOSITORY METHOD. create_ingestion_job deliberately 
+    writes no audit event, which is exactly why the single-source train route sits in 
+    _KNOWN_UNAUDITED_BY_DESIGN and audits two hops deep at activation. Adding an 
+    enqueue-time event there would have bought bulk its per-source audit by silently 
+    changing that route. So enqueue_bulk_train performs the identical enqueue — same 
+    0008 partial-unique path, same supersede-then-insert, same three refusals — plus one
+    knowledge_source.train_requested row in the same transaction, written only once the 
+    enqueue is certain, so a skipped or not_found source leaves no event behind. A test 
+    asserts the single-source route still writes NOTHING at enqueue, because that is the
+    regression the tempting fix would have caused and no other test would have caught 
+    it.
+  - DESIGN FINDING, fixed rather than worked around. The bulk handler first dispatched 
+    to three per-action helper functions. test_mutating_routes_audited AST-walks the 
+    ENDPOINT one hop for repository.<method>(...) calls, by design, so that 'provably 
+    audited' never blurs into 'presumed audited' — and a helper dispatch is invisible to
+    it. The route failed the invariant with 'none of its repository calls (none) write 
+    an audit event' while auditing perfectly well. The three calls moved into the 
+    handler body where the proof can see them. Nothing was added to 
+    _KNOWN_UNAUDITED_BY_DESIGN and the invariant was not edited.
+  - 'PER-ID EXCEPTION HANDLING, proven rather than asserted. Structural: an AST walk of the
+    bulk handler finds one for-loop, two try blocks, BOTH inside it and ZERO outside. Empirical,
+    because structure alone does not show the TESTS would notice: mutating the route so every
+    handler re-raises — one bad id fails the whole call — fails test_bulk_train_skips_a_source_with_a_running_job
+    and test_every_bulk_action_writes_one_audit_event_per_affected_source, and passes without
+    the mutation. The ordering does it: the audit test sends [p, busy, q, absent, r] and asserts
+    r is queued, so a busy id and an absent id both precede ids that must still succeed. Honest
+    limit: test_an_out_of_agent_id_is_not_found_and_does_not_fail_the_call does NOT fail under
+    that mutation, because it uses `disable`, where a miss is a None return rather than an
+    exception — covered, by a different mechanism.'
+  - CONTRACT NUANCE inherited from 11.4, ratified. 16.5 says a source with a 'queued or 
+    running' job is skipped. But create_ingestion_job — the machinery 16.5 says to reuse
+    unchanged — supersedes an open QUEUED train row and inserts a fresh one, so such a 
+    source reports 'queued', still ends with exactly one open train job, and therefore 
+    DOES get its train_requested audit. Forcing 'skipped' would be a check-then-act 
+    TOCTOU. What genuinely conflicts is a running job of any kind, or an open job of a 
+    different kind.
+  - "THE ACTIVE_VERSION_ID FINDING, and the counter-finding that corrected it — the most consequential
+    exchange in this subtask, and neither half was right alone. 16.4 says BOTH 'enable leaves
+    active_version_id ALONE' and 'the source comes back with NO active version and must be
+    trained again'. Those cannot both hold: disable never clears the pointer, _SOURCE_SELECT_SQL
+    joins the active version with no disabled_at predicate, and derive_source_status returns
+    'active' the moment disabled_at goes null while the pointer is set — so a literal reading
+    returns a re-enabled source presented as SERVING from a snapshot nobody re-approved, which
+    is EXP-0010 exactly. This subtask escalated an UNCONDITIONAL clear. .2 reproduced the
+    finding independently and then falsified that fix: an unconditional clear takes a source
+    that was never disabled and is currently serving OFFLINE — an availability failure that
+    is the mirror image of the stale-serving one. This subtask's idempotency test could not
+    see it, because it only ever enabled the same source twice and the pointer is already
+    null by the second call. The missing fixture landed at 4f549e3 (a never-disabled SERVING
+    source; the pointer must be byte-identical afterwards) and the derived-status half at
+    3ac1112 — status is derived and its precedence chain reads disabled_at BEFORE active_version_id,
+    so it can be wrong even when the pointer is right. Ruled: conditional clear, implemented
+    in .2's enable_source with the guard in the SQL."
+  - "THREE-WAY PROBE that settled the shape, run on a throwaway merge worktree. Same tree,
+    same 15 tests, only enable_source's body varied: (1) no clear — 13/15, the two pointer
+    tests fail; (2) UNCONDITIONAL clear — 14/15, test_enable_is_idempotent fails, confirming
+    .2's counter-finding by test rather than by argument and confirming the new fixture really
+    discriminates; (3) CONDITIONAL clear — 15/15. Only shape (3) satisfies all three frozen
+    enable claims at once."
+  - "PROBE BLIND SPOT, recorded because the lesson generalises and the record should not credit
+    the probe with more than it checked. .2 pointed out the probe never ran tests/invariants.
+    Re-running it with tests/invariants and tests/harness gives 897 passed / 5 pre-existing
+    environment failures, and test_knowledge_activation_atomicity PASSES there. That is not
+    a contradiction of .2's finding; it is the blind spot restated, and deeper than a forgotten
+    test path. The probe only ever patched the test FAKE, while that invariant AST-walks string
+    literals under src/, so it structurally CANNOT see the constraint whichever enable shape
+    it tries — running the invariants would not have saved it. So the 15/15 is evidence for
+    the observable BEHAVIOUR of the conditional shape and nothing more, and .2's finding stands
+    independent of it. Both true at once; .2 corrected their own inference-as-measurement
+    in the same exchange (7917c5f). The general rule for the EXP record: a subtask that does
+    not own api/repository.py can only patch the fake, every AST-walking invariant in this
+    repo reads src/ exclusively, and fake-versus-real divergence is therefore invisible to
+    the whole suite."
+  - "THIRD-WRITER CHECK on .2's invariant amendment, run by this subtask because nobody else
+    had. .2 proved both guards load-bearing by removing each; the untested risk of relaxing
+    'one writer' to 'two named writers' is that it degrades into 'any writer', which no existing
+    test would catch and which enqueue_bulk_train sits one plausible feature away from becoming.
+    Mutating a third write path in — UPDATE knowledge_sources SET active_version_id = NULL
+    inside enqueue_bulk_train — FAILS test_active_version_id_is_written_only_by_a_guarded_permitted_writer
+    (1 failed / 5 passed). The amendment is a closed allowlist, not an open door. The two
+    guards are also disjoint by construction rather than by luck: activate_version's CAS requires
+    disabled_at IS NULL and enable's clear requires disabled_at IS NOT NULL, so the writers
+    cannot race at all."
+  - "INTEGRATION NOTE. The orchestrator named 195dd96 as the integration point; task/0016-url-ui
+    had already advanced to 55ce072, which is 195dd96 plus TWO DOC-ONLY commits (carry-forward
+    notes, one recording this subtask's third-writer proof) and no code or test change — verified
+    with git diff --stat. Integrated onto the tip rather than the stale point, and reported.
+    Method: cherry-pick the six code and test commits in order, drop the three ledger-only
+    ones whose YAML predated the canonicalisation, rewrite this row once through _make_rt_yaml,
+    re-stamp risk.yaml with risk verify. RED-before-GREEN is preserved: 301fcf4 RED, f2e7aa0
+    GREEN, af0a08e RED, 899d4b5 GREEN, then 4f549e3 and 3ac1112 test-hardening. Both appends
+    into repository.py and _knowledge_fake_repository.py applied with ZERO conflicts against
+    .2's mid-file edits, for the second time."
 - id: '0016.4'
   title: 'Frontend: URL source create/edit form, sync-state block, page-failure list, preview-drawer
     reuse, page provenance'
@@ -125,67 +485,135 @@ subtasks:
   - frontend/src/lib/knowledge-crawl-form.test.ts
   - frontend/src/lib/knowledge-sync-display.ts
   - frontend/src/lib/knowledge-sync-display.test.ts
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts'
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
   brief: .harness/briefs/TASK-0016.4.md
-  agent: unassigned
+  agent: sonnet t0016-4
   model: sonnet
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - 353210f
+  - b8c6aae
+  - 9f1b9d3
+  - 6183ad1
+  - 7f6db61
+  - 19d6a55
+  - b66289a
   proof:
   - frontend/src/lib/knowledge-crawl-form.test.ts
   - frontend/src/lib/knowledge-sync-display.test.ts
   - frontend/src/lib/api-client.test.ts
   blocking_reason:
-  blocking_reason_plain:
-  updated_at:
+  blocking_reason_plain: "RESOLVED by the team lead. Two files nobody on this task owns each
+    got the one line they needed once a website source became a recognised type — a carve-out,
+    nothing else in either file touched. The card that shows a source's details now also shows
+    a website's sync history and any pages that failed, mirroring how it already shows an
+    uploaded file's details — another carve-out, additive only. The sync history the screen
+    is supposed to show is still written to the database but not yet sent to the screen by
+    the server; that part was handed off to the team that owns the server code, and this screen
+    was already built ready to receive it either way. Everything else is done and passing:
+    the form itself, the panel, the failed-page list, and the full wire connection to the
+    server."
+  updated_at: 2026-08-30T12:55:00Z
+  notes:
+  - "CARVE-OUTS executed per orchestrator ruling (commit 19d6a55): knowledge-source-display.ts:38
+    and knowledge-file-filters.ts:28 each gained exactly one Record entry (`url: \"Website\"\
+    `) once KnowledgeSourceType widened; nothing else in either file was touched. SourceCard.tsx
+    (TASK-0011/0013's, not otherwise this subtask's) gained one additive branch mirroring
+    its existing `source.file ? <FileSourceRow/> : null` shape, plus two new optional props
+    threaded into its SourceForm mount for url-source edit wiring. SourcesBoard.tsx was not
+    touched — that stays .5's per the ruling."
+  - "FINDING #3 ROUTED TO .2: `_serialize_job` (api/routes/knowledge.py:448) does not emit
+    `progress` on any job-returning route today, so PageFailuresList renders nothing against
+    live data until that lands. Built against the agreed optional shape (`progress?: {page_failures?:
+    PageFailure[]}`) either way — no rework needed once .2's commit merges."
+  - "KNOWN GAP, out of ruled scope: editing an existing url source's TITLE is not wired. UrlSourceForm's
+    edit path sends only `crawl_config` (matching contracts §16.2's crawl_config-only edit
+    — creates no version, touches no active_version_id), never `title`. A title-only edit
+    for a url source would need a small follow-up."
+  - "ENABLE SEMANTICS HEADS-UP (informational, no code here): team lead flagged that re-enable
+    now clears active_version_id on a REAL transition out of disabled (comes back not serving,
+    must train again), while an already-enabled enable stays a pure no-op — this landed after
+    this subtask's base (7694c71) and is not yet in this worktree. No UI in this subtask's
+    owned_paths shows enable copy (that's .5's bulk/re-enable surface); passed along for whoever
+    builds it."
+  - "FIX ROUND (worktree wt/TASK-0016.4f, branch task/0016-4fix, base cf82115, commit b66289a)
+    per .7's headed run: (i) SCOPE GAP — the §17.2 preview drawer (version-preview-group)
+    was only ever mounted inside SourceCard.tsx's `source.file` branch, so a url source had
+    none, despite close-plan .4 naming 'preview drawer reuse (§17)' in scope. Fixed by widening
+    the mount condition to `source.file || source.url` (FileSourceRow itself stays file-only);
+    VersionPreview.tsx untouched, §17.2 labelling unchanged. (ii) STALE SPEC — e2e/tests/knowledge-url-sync.spec.ts's
+    provenance test asserted the canonical URL is NOT rendered (TASK-0015's documented gap);
+    this subtask's earlier RetrievalPreviewPanel change closed that gap, so the assertion
+    was updated to expect it IS rendered (one-file carve-out, orchestrator-granted; no other
+    spec touched). Verified: lint/typecheck/vitest (245/19) clean, tests/invariants (217/4
+    skipped) clean, and `npx playwright test knowledge-url-sync knowledge-url-journey` 10/10
+    passed against the task-0016 compose stack after rebuilding its frontend image from this
+    worktree (source is baked in, not bind-mounted)."
 - id: '0016.5'
   title: 'Frontend: search/filter, current-page bulk selection, typed-count confirmation for
     disable, re-enable with must-train-again notice'
   summary_plain: 'Makes a library of hundreds of sources manageable: search by name or web
-    address, filter by kind and by state, tick the rows on the page you are looking at, and
-    act on all of them at once. Switching many off asks you to type the number first. Switching
-    one back on says plainly, and keeps saying, that it has to be retrained before the assistant
-    can use it again.'
+    address, filter by kind and by status (serving, switched off, never trained), tick the
+    rows on the page you are looking at, and act on all of them at once. Switching many off
+    asks you to type the exact number first, and refuses if you type the wrong one; the result
+    summary now actually stays on screen afterward, which it did not before this fix round.
+    Switching one back on says plainly, right on its row and again after you reload the page,
+    that it has to be retrained before the assistant can use it again -- it is never shown
+    as live until that happens, and that notice no longer wrongly appears on a source that
+    was never switched off in the first place, which was a bug caught by the browser walkthrough.
+    Changing a search or filter clears whatever you had ticked, so a selection never carries
+    over to rows you can no longer see.'
   owned_paths:
   - frontend/src/lib/knowledge-source-filters.ts
   - frontend/src/lib/knowledge-source-filters.test.ts
   - frontend/src/lib/knowledge-bulk.ts
   - frontend/src/lib/knowledge-bulk.test.ts
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx'
-  - 'frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx'
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
   brief: .harness/briefs/TASK-0016.5.md
-  agent: unassigned
+  agent: sonnet st-0016-5
   model: sonnet
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - f4ba0aa
+  - 354a763
+  - ac7c60b
+  - 9a1b353
+  - 35a7d96
+  - 90ce476
   proof:
   - frontend/src/lib/knowledge-source-filters.test.ts
   - frontend/src/lib/knowledge-bulk.test.ts
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T21:54:07.843218+00:00'
 - id: '0016.7'
   title: Headed browser proofs 1280/390 + axe a11y + poisoned-content text-node proof; 
     route-coverage invariant
-  summary_plain: 'Walks the whole journey in a real browser on a laptop screen and on a phone
-    screen: add a website, see what it found, see where an answer came from, change the settings
-    and confirm the assistant keeps answering from what it already has, search, select several,
-    switch them off with a typed confirmation, switch them back on. Also proves that text
-    taken from a website can never act on the screen: a page containing something designed
-    to run when displayed is put through the real product and shows up as words a person can
-    read, with nothing executed, nothing fetched, and no clickable link made out of it, extending
-    the existing source-code check to the new screens. Then checks the same journey against
-    the accessibility pattern the product already uses (accessible names, keyboard reachability,
-    and announced state) for every control TASK-0016 added.'
+  summary_plain: "Walked the whole website-source journey in a real browser at a laptop width
+    and a phone width: added a website, saw what the (seeded, not really fetched from the
+    internet -- the product refuses to reach real internet addresses by design) sync produced,
+    saw where an answer came from, changed the crawl settings and confirmed the assistant
+    kept answering from what it already had, searched and filtered with the results surviving
+    a page reload, selected several sources and switched them off with a typed confirmation,
+    then switched them back on and saw the durable notice that they need retraining. Checked
+    that a viewer cannot reach the switch-off controls and that a non-member sees the same
+    not-found page as a nonexistent agent. Checked the typed-count switch-off confirmation
+    and the select-all checkbox by keyboard and by their spoken-aloud names. Separately proved
+    that text taken from a poisoned web page can never run as code or become a link when the
+    product displays it -- it always shows up as plain words. Found two problems in other
+    people's screens (reported, not fixed): the bulk-action summary message never actually
+    appears after a real action succeeds, and a brand new website source is mislabelled as
+    'needs retraining' before it was ever trained."
   owned_paths:
   - e2e/tests/knowledge-url-journey.spec.ts
   - e2e/tests/knowledge-url-journey-steps.ts
@@ -195,15 +623,19 @@ subtasks:
   - e2e/tests/knowledge-poisoned-render.spec.ts
   - e2e/tests/knowledge-poisoned-render-steps.ts
   brief: .harness/briefs/TASK-0016.7.md
-  agent: unassigned
+  agent: sonnet st-0016-7
   model: sonnet
-  status: proposed
-  commits: []
+  status: done
+  commits:
+  - e15b136
+  - d54a99a
+  - db4ceb4
+  - b5eb1df
   proof:
   - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
   blocking_reason:
   blocking_reason_plain:
-  updated_at:
+  updated_at: '2026-08-30T21:38:12.427522+00:00'
 - id: '0016.8'
   title: Endgame — gates, independent review, browser_qa headed, merge, one re-gate pass
   summary_plain: 'Checks the finished work the mechanical way: run every gate, have an independent

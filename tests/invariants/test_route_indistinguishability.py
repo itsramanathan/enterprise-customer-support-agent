@@ -133,7 +133,9 @@ def test_every_workspace_scoped_route_is_indistinguishable_at_head() -> None:
     # TASK-0012 (§13.5) added 1 more workspace-scoped route (POST
     # .../versions/{version_id}/rescan): 23 -> 24.
     # TASK-0015 (§15.6) adds one more (POST .../knowledge/sync): 25 -> 26.
-    assert len(routes) == 26, f"expected 26 workspace-scoped routes at HEAD (TASK-0015 added 1), found {len(routes)}"
+    # TASK-0016.3 (§16.4/§16.5) adds two (POST .../sources/{source_id}/enable
+    # and POST .../sources:bulk, both in routes/knowledge_bulk.py): 26 -> 28.
+    assert len(routes) == 28, f"expected 28 workspace-scoped routes at HEAD (TASK-0016.3 added 2), found {len(routes)}"
 
     mismatches = find_distinguishable_routes(routes, _real_app_client_factory)
 

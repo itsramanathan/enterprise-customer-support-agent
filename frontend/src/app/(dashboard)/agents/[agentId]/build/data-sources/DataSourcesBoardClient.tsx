@@ -1,7 +1,7 @@
 "use client";
 
 import { ReactNode } from "react";
-import { KnowledgeSource } from "@/lib/types";
+import { KnowledgeSource, SourceListFilters } from "@/lib/types";
 import { VersionDownloadLink } from "./UploadControl";
 import { SourcesBoard } from "./SourcesBoard";
 
@@ -10,6 +10,10 @@ interface DataSourcesBoardClientProps {
   workspaceId: string;
   mutable: boolean;
   initialSources: KnowledgeSource[];
+  // TASK-0016 §16.3: parsed from the URL by page.tsx (a plain, serializable object — safe to
+  // pass across the server/client boundary, unlike a function; see this component's own reason
+  // for existing, below).
+  initialFilters: SourceListFilters;
   // Already-rendered by the server component (page.tsx) — passing a rendered ReactNode across
   // the server/client boundary is fine; only passing a *function* is not (see this component's
   // own reason for existing, below).
@@ -37,6 +41,7 @@ export function DataSourcesBoardClient({
   workspaceId,
   mutable,
   initialSources,
+  initialFilters,
   uploadSlot,
   storageSlot,
 }: DataSourcesBoardClientProps) {
@@ -45,6 +50,7 @@ export function DataSourcesBoardClient({
       agentId={agentId}
       workspaceId={workspaceId}
       initialSources={initialSources}
+      initialFilters={initialFilters}
       canMutate={mutable}
       uploadSlot={uploadSlot}
       storageSlot={storageSlot}

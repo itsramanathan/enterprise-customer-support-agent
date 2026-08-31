@@ -57,6 +57,9 @@ from enterprise_support_agent.api.multipart_stream import (
     stream_multipart_file,
 )
 from enterprise_support_agent.api.repository import (
+    SOURCE_Q_MAX_CHARS,
+    SOURCE_STATUS_FILTERS,
+    SOURCE_TYPES,
     BlobNotAvailableError,
     BlobRow,
     FileSourceSummary,
@@ -66,6 +69,7 @@ from enterprise_support_agent.api.repository import (
     SourceAlreadyDisabledError,
     SourceDisabledError,
     SourceNotFoundError,
+    SourceSyncStateRow,
     SourceVersionRow,
     StorageQuotaExceededError,
     WorkspaceAgentRepository,
@@ -80,6 +84,11 @@ from enterprise_support_agent.api.routes.v1 import (
 from enterprise_support_agent.api.tenancy import get_repository_for_tenancy as get_repository
 from enterprise_support_agent.api.tenancy import require_membership
 from enterprise_support_agent.domain.knowledge import ChunkingOptions, derive_source_status
+from enterprise_support_agent.knowledge.crawl_config import (
+    CrawlConfigError,
+    parse_crawl_config,
+    to_json,
+)
 from enterprise_support_agent.ports.blob_store import BlobStore, temp_key_for
 
 # §1: "1..500 pairs, each field 1..4000 chars" — contract literals, not
@@ -119,6 +128,26 @@ def _validation_error(loc: tuple[str, ...], msg: str) -> RequestValidationError:
     (content/qa vs. the source's actual `source_type`), not just the
     request body in isolation."""
     return RequestValidationError([{"loc": loc, "msg": msg, "type": "value_error"}])
+
+
+def _parsed_crawl_config(raw: dict[str, Any], settings: Settings) -> dict[str, object]:
+    """§16.1: validate fail-closed, then hand back the CANONICAL jsonb the
+    repository stores. `max_pages`'s ceiling is passed in from `Settings`
+    — `knowledge/crawl_config.py` imports no config of its own, which
+    keeps TASK-0015's ownership of `KNOWLEDGE_CRAWL_MAX_PAGES` intact and
+    the module unit-testable with no environment (TASK-0016 declares no
+    setting).
+
+    A `CrawlConfigError`'s `loc` is relative to the config object, so it
+    is prefixed here and the caller reads
+    `("body","crawl_config","seed_urls",3)` — the index is what stops an
+    operator who pasted twenty URLs from having to guess which one
+    failed."""
+    try:
+        parsed = parse_crawl_config(raw, max_pages_cap=settings.knowledge_crawl_max_pages)
+    except CrawlConfigError as exc:
+        raise _validation_error(("body", "crawl_config", *exc.loc), str(exc)) from exc  # type: ignore[arg-type]
+    return to_json(parsed)
 
 
 def _reject_blank_or_oversized_qa_field(value: str) -> str:
@@ -161,13 +190,35 @@ class CreateSourceBody(BaseModel):
     title: str
     content: str | None = None
     qa: list[QAPairBody] | None = None
+    # TASK-0016 (§16.1). Typed as a raw object, NOT a pydantic submodel:
+    # a submodel silently drops keys it does not declare, and
+    # `respect_robots` must be REFUSED rather than ignored. Every rule
+    # lives in `knowledge/crawl_config.py::parse_crawl_config`, which also
+    # owns the `loc` tuples an operator needs to find the offending entry.
+    crawl_config: dict[str, Any] | None = None
     reason: str | None = None
 
     @model_validator(mode="after")
     def _validate(self) -> "CreateSourceBody":
-        if self.source_type not in ("text", "qa"):
-            raise ValueError("source_type must be one of 'text', 'qa'")
+        if self.source_type not in ("text", "qa", "url"):
+            raise ValueError("source_type must be one of 'text', 'qa', 'url'")
         object.__setattr__(self, "title", _reject_blank(self.title))
+        if self.source_type == "url":
+            # The route-level half of migration 0011's pairing CHECK, so
+            # the caller reads a typed 422 instead of a constraint
+            # violation surfacing as a 500 — the constraint is the
+            # backstop, not the error message (§16.1).
+            if self.crawl_config is None:
+                raise ValueError("crawl_config is required for a url source")
+            if self.qa is not None:
+                raise ValueError("qa is not allowed for a url source")
+            if self.content is not None:
+                # A url source's content arrives from a SYNC, never from
+                # the request body.
+                raise ValueError("content is not allowed for a url source")
+            return self
+        if self.crawl_config is not None:
+            raise ValueError(f"crawl_config is not allowed for a {self.source_type} source")
         if self.source_type == "text":
             if self.qa is not None:
                 raise ValueError("qa is not allowed for a text source")
@@ -187,6 +238,8 @@ class UpdateSourceBody(BaseModel):
     title: str | None = None
     content: str | None = None
     qa: list[QAPairBody] | None = None
+    # TASK-0016 (§16.2) — same raw-object reasoning as CreateSourceBody.
+    crawl_config: dict[str, Any] | None = None
     reason: str | None = None
 
     @model_validator(mode="after")
@@ -199,6 +252,8 @@ class UpdateSourceBody(BaseModel):
             raise ValueError("content and qa may not both be present in the same edit")
         if self.qa is not None and len(self.qa) > _QA_MAX_PAIRS:
             raise ValueError(f"qa must contain at most {_QA_MAX_PAIRS} pairs")
+        if self.crawl_config is not None and (self.content is not None or self.qa is not None):
+            raise ValueError("crawl_config may not be combined with a content or qa edit")
         return self
 
 
@@ -284,7 +339,65 @@ def _serialize_file(f: FileSourceSummary | None) -> dict[str, object] | None:
     }
 
 
-def _serialize_source(row: KnowledgeSourceRow) -> dict[str, object]:
+def _serialize_sync_state(
+    state: SourceSyncStateRow | None, row: KnowledgeSourceRow
+) -> dict[str, object]:
+    """§16.2's `sync_state`, from TASK-0015's EXISTING
+    `get_source_sync_state`. No second read is written here — a twin would
+    be a second authority for one fact and could drift from the one the
+    sync engine writes.
+
+    `last_synced_at` is DERIVED, not a column: `SourceSyncStateRow` has no
+    such field and §16.2 says to take it from the active snapshot's own
+    timestamp. A url source's active version IS its active snapshot, so
+    that version's `created_at` is when the corpus the agent answers from
+    was last assembled. `None` before the first sync.
+
+    The two counts are passed through UNCHANGED. `page_count` is
+    active-snapshot membership and `tombstoned_count` is
+    `knowledge_pages.tombstoned_at IS NOT NULL`; they are independent
+    numbers over different tables on purpose (§15.4) and "correcting"
+    the second to be membership-derived is a regression that looks like a
+    consistency fix."""
+    active = row.active_version
+    return {
+        "last_synced_at": active.created_at.isoformat() if active is not None else None,
+        "next_sync_at": state.next_sync_at.isoformat()
+        if state is not None and state.next_sync_at is not None
+        else None,
+        "last_sync_error": state.last_sync_error if state is not None else None,
+        "page_count": state.page_count if state is not None else 0,
+        "tombstoned_count": state.tombstoned_count if state is not None else 0,
+    }
+
+
+async def _source_payload(
+    repository: WorkspaceAgentRepository,
+    workspace_id: uuid.UUID,
+    agent_id: uuid.UUID,
+    row: KnowledgeSourceRow,
+) -> dict[str, object]:
+    """`_serialize_source` plus §16.2's `url` block, which needs a read.
+
+    The sync-state read is per url source rather than batched: a batched
+    twin read is exactly what §16.2 forbids, so a list page carrying N url
+    sources issues N calls to the one existing method. Bounded by the
+    page in the paginated path; the unpaginated path is an agent's whole
+    corpus, which is the same shape every other read on this route
+    already has."""
+    url_block: dict[str, object] | None = None
+    if row.source_type == "url":
+        sync_state = await repository.get_source_sync_state(workspace_id, agent_id, row.id)
+        url_block = {
+            "crawl_config": row.crawl_config or {},
+            "sync_state": _serialize_sync_state(sync_state, row),
+        }
+    return _serialize_source(row, url=url_block)
+
+
+def _serialize_source(
+    row: KnowledgeSourceRow, *, url: dict[str, object] | None = None
+) -> dict[str, object]:
     # `JobSummary.status` is plain `str` at the repository layer (the DB
     # CHECK constraint enforces the enum, not mypy — same shape
     # `ingestion_runner.py`'s own `# type: ignore[arg-type]` documents for
@@ -307,6 +420,11 @@ def _serialize_source(row: KnowledgeSourceRow) -> dict[str, object]:
         "latest_version": _serialize_latest_version(row.latest_version),
         "latest_job": _serialize_job_summary(row.latest_job),
         "file": _serialize_file(row.file),
+        # TASK-0016 (§16.2): `null` for text/qa/file — an absent key, or an
+        # empty/default-filled crawl_config on a text source, would suggest
+        # crawl settings that can never take effect. Same shape
+        # `_serialize_file` already returns `None` in.
+        "url": url,
         "disabled_at": row.disabled_at.isoformat() if row.disabled_at else None,
         "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat(),
@@ -328,7 +446,7 @@ def _serialize_version(v: SourceVersionRow, *, include_content: bool) -> dict[st
 
 
 def _serialize_job(job: IngestionJobRow) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "id": str(job.id),
         "source_id": str(job.source_id),
         "source_version_id": str(job.source_version_id),
@@ -345,6 +463,26 @@ def _serialize_job(job: IngestionJobRow) -> dict[str, object]:
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
         "created_at": job.created_at.isoformat(),
     }
+    # TASK-0016 (§15.8): the crawl worker records per-page failures on
+    # `ingestion_jobs.progress`, but nothing here ever emitted them — the
+    # rows existed in the database and no client could read them, so the
+    # per-page failure UI had no data source. Found during TASK-0016.4's
+    # orientation.
+    #
+    # Rendered VERBATIM: `error_kind` is a member of §15.8's closed
+    # CRAWL_FAILURE_KINDS vocabulary, authored in the backend, and is
+    # never a raw exception string and never a resolved IP address — a
+    # failure record leaking the address a hostname resolved to would
+    # hand back exactly the network information §14.2 exists to withhold.
+    # So this reshapes nothing and authors no string of its own.
+    #
+    # ABSENT, not an empty object, when there is nothing to report — the
+    # same discipline the retrieval preview's `page` key follows (§16.2).
+    # An empty `progress` on a text/qa/file train job would invite a UI to
+    # render "0 pages failed" for a source that was never crawled.
+    if job.progress:
+        payload["progress"] = job.progress
+    return payload
 
 
 # --- routes ----------------------------------------------------------------
@@ -356,20 +494,63 @@ async def list_sources(
     agent_id: uuid.UUID,
     limit: Annotated[int | None, Query(gt=0, le=MAX_PAGE_SIZE)] = None,
     offset: Annotated[int | None, Query(ge=0)] = None,
+    q: str | None = None,
+    source_type: str | None = None,
+    status: str | None = None,
     membership=Depends(require_membership("viewer")),
     repository: WorkspaceAgentRepository = Depends(get_repository),
 ) -> dict[str, object]:
+    # Order matters, same reasoning `preview_source_version` documents:
+    # membership and `_require_agent` run BEFORE the filters are validated,
+    # so a non-member or a caller naming another workspace's agent gets
+    # I2's 404 rather than a 422 — otherwise a malformed filter would
+    # answer differently from a well-formed one and become a
+    # workspace-existence oracle.
     await _require_agent(repository, workspace_id, agent_id)
 
+    # §16.3. Each of these is REFUSED rather than ignored: an ignored
+    # filter returns a superset the caller believes is a subset, and a
+    # truncated `q` returns results for a query nobody typed.
+    if q is not None and len(q) > SOURCE_Q_MAX_CHARS:
+        raise _validation_error(
+            ("query", "q"), f"q must not exceed {SOURCE_Q_MAX_CHARS} characters"
+        )
+    if source_type is not None and source_type not in SOURCE_TYPES:
+        raise _validation_error(
+            ("query", "source_type"), f"source_type must be one of: {', '.join(SOURCE_TYPES)}"
+        )
+    if status is not None and status not in SOURCE_STATUS_FILTERS:
+        raise _validation_error(
+            ("query", "status"), f"status must be one of: {', '.join(SOURCE_STATUS_FILTERS)}"
+        )
+
     if limit is None and offset is None:
-        sources = await repository.list_sources(workspace_id, agent_id)
-        return {"sources": [_serialize_source(s) for s in sources]}
+        sources = await repository.list_sources(
+            workspace_id, agent_id, q=q, source_type=source_type, status=status
+        )
+        return {
+            "sources": [
+                await _source_payload(repository, workspace_id, agent_id, s) for s in sources
+            ]
+        }
 
     require_limit_when_offset_given(limit, offset)
 
-    sources = await repository.list_sources(workspace_id, agent_id, limit=limit, offset=offset or 0)
-    total = await repository.count_sources(workspace_id, agent_id)
-    return {"sources": [_serialize_source(s) for s in sources], "total": total}
+    sources = await repository.list_sources(
+        workspace_id, agent_id, limit=limit, offset=offset or 0,
+        q=q, source_type=source_type, status=status,
+    )
+    # The SAME three filters — a total computed over the unfiltered set is
+    # a lying paginator (§16.3).
+    total = await repository.count_sources(
+        workspace_id, agent_id, q=q, source_type=source_type, status=status
+    )
+    return {
+        "sources": [
+            await _source_payload(repository, workspace_id, agent_id, s) for s in sources
+        ],
+        "total": total,
+    }
 
 
 @router.post("/sources", status_code=201)
@@ -383,9 +564,17 @@ async def create_source(
 ) -> dict[str, object]:
     await _require_agent(repository, workspace_id, agent_id)
 
+    stored_crawl_config: dict[str, object] | None = None
     if body.source_type == "text":
         assert body.content is not None  # CreateSourceBody._validate enforces this for a text source
         content = body.content
+    elif body.source_type == "url":
+        # §16.1: a url source's version 1 is empty — the snapshot arrives
+        # from a sync, not from the request body — and its config is
+        # validated here, then written in create_source's single INSERT.
+        content = ""
+        assert body.crawl_config is not None  # CreateSourceBody._validate enforces this
+        stored_crawl_config = _parsed_crawl_config(body.crawl_config, settings)
     else:
         content = _qa_to_content(body.qa or [])
     if len(content) > settings.knowledge_max_content_chars:
@@ -404,8 +593,9 @@ async def create_source(
         actor_user_id=membership.user_id,
         reason=body.reason,
         request_id=get_request_id(),
+        crawl_config=stored_crawl_config,
     )
-    return {"source": _serialize_source(source)}
+    return {"source": await _source_payload(repository, workspace_id, agent_id, source)}
 
 
 @router.get("/sources/{source_id}")
@@ -424,7 +614,7 @@ async def get_source(
     versions = await repository.list_source_versions(workspace_id, agent_id, source_id)
     latest_id = versions[-1].id if versions else None
     return {
-        "source": _serialize_source(source),
+        "source": await _source_payload(repository, workspace_id, agent_id, source),
         "versions": [_serialize_version(v, include_content=(v.id == latest_id)) for v in versions],
     }
 
@@ -536,6 +726,31 @@ async def update_source(
         raise _validation_error(("body", "qa"), "qa is not allowed for a text source")
     if body.content is not None and source.source_type != "text":
         raise _validation_error(("body", "content"), "content is not allowed for a qa source")
+    if body.crawl_config is not None and source.source_type != "url":
+        raise _validation_error(
+            ("body", "crawl_config"),
+            f"crawl_config is not allowed for a {source.source_type} source",
+        )
+
+    if body.crawl_config is not None:
+        # §16.2: the crawl_config branch creates NO version and touches NO
+        # active_version_id, so the agent keeps answering from what it
+        # already has and the change binds the NEXT sync. It deliberately
+        # does not fall through to `append_source_version` below.
+        try:
+            crawl_result = await repository.update_crawl_config(
+                workspace_id,
+                agent_id,
+                source_id,
+                crawl_config=_parsed_crawl_config(body.crawl_config, settings),
+                actor_user_id=membership.user_id,
+                reason=body.reason,
+                request_id=get_request_id(),
+            )
+        except SourceDisabledError as exc:
+            raise ConflictError("A disabled source cannot be edited.") from exc
+        if crawl_result is None:
+            raise NotFoundError(f"Knowledge source {source_id} was not found.")
 
     if body.content is not None or body.qa is not None:
         content = body.content if body.content is not None else _qa_to_content(body.qa or [])
@@ -578,7 +793,7 @@ async def update_source(
 
     refreshed = await repository.get_source(workspace_id, agent_id, source_id)
     assert refreshed is not None  # just mutated (or read) above under the same tenancy scope
-    return {"source": _serialize_source(refreshed)}
+    return {"source": await _source_payload(repository, workspace_id, agent_id, refreshed)}
 
 
 @router.delete("/sources/{source_id}")
@@ -604,7 +819,7 @@ async def disable_source(
         raise ConflictError("This knowledge source is already disabled.") from exc
     if result is None:
         raise NotFoundError(f"Knowledge source {source_id} was not found.")
-    return {"source": _serialize_source(result)}
+    return {"source": await _source_payload(repository, workspace_id, agent_id, result)}
 
 
 @router.post("/sources/{source_id}/train", status_code=202)
@@ -1047,7 +1262,7 @@ async def upload_source(
         )
     except BlobNotAvailableError as exc:
         raise BlobNotAvailableHttpError(translate(IngestionFailureKind.BLOB_NOT_AVAILABLE, get_request_id())) from exc
-    return {"source": _serialize_source(source)}
+    return {"source": await _source_payload(repository, workspace_id, agent_id, source)}
 
 
 @router.put("/sources/{source_id}/upload")
@@ -1100,7 +1315,7 @@ async def upload_source_version(
 
     refreshed = await repository.get_source(workspace_id, agent_id, source_id)
     assert refreshed is not None  # just mutated above under the same tenancy scope
-    return {"source": _serialize_source(refreshed)}
+    return {"source": await _source_payload(repository, workspace_id, agent_id, refreshed)}
 
 
 @router.get("/sources/{source_id}/versions/{version_id}/download")
