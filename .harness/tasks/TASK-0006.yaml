@@ -141,22 +141,21 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8f07f5d4071244136c111d99a3048a266db8b6de
-    head_sha: cc882f551d8b300b767407284b331aa91e20a863
+    head_sha: efb9cf4b3e0668d1c083bdd9a0a46494802afc87
     tree_clean: true
     command: review.py TASK-0006 --verdict pass --range 
-      8f07f5d4071244136c111d99a3048a266db8b6de..HEAD --reviewer opus regate-batch 
-      (independent re-verdict after TASK-0014 merge)
-    evidence: "re-verdict after the TASK-0014 URL-kernel merge: developer_loop and browser_qa
-      re-run green at cc882f5; the code diff 8f07f5d4071244136c111d99a3048a266db8b6de..HEAD
-      is unchanged since the prior recorded pass f19a119ae5efd41876b9e8fe8895a852d745cecf
-      apart from ledger/attestation commits, so the earlier agentic reading of this task's
-      diff still holds and is re-affirmed here by an independent reviewer."
-    evidence_digest: 0f0cc3c5e985420da4e02a2d786022562d002a51abcc41c235fe98f81b0c3b4d
-    diff_sha256: 6e73a409f072e1a236cb52813515f7802e5a2a3bd6b20f2aca2983b12ee0a7c5
-    reviewer: opus regate-batch (independent re-verdict after TASK-0014 merge)
+      8f07f5d4071244136c111d99a3048a266db8b6de..HEAD --reviewer opus 
+      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
+      TASK-0016 opus review t0016-review stand)
+    evidence: review.py verdict=pass over 
+      8f07f5d4071244136c111d99a3048a266db8b6de..efb9cf4b3e0668d1c083bdd9a0a46494802afc87
+    evidence_digest: e1a758041bb7675bb98fc7906959b7316cca996affabda9655566e6452a7529c
+    diff_sha256: 387349034698f3eca1543519d352c3cb8f13c1cdde6180eca925da0b1b47a477
+    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
+      verdict + TASK-0016 opus review t0016-review stand)
     implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-30T01:14:44.215286+00:00'
+    ran_at: '2026-08-31T04:40:08.206918+00:00'
   browser_qa:
     status: pass
     base_sha: cc882f551d8b300b767407284b331aa91e20a863
@@ -314,7 +313,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-30T01:14:44.215286+00:00"
+updated_at: "2026-08-31T04:40:08.206918+00:00"
 reconciliation:
   predicted_files:
   - tools/harness/gate.py
