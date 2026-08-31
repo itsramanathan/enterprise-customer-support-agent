@@ -2411,3 +2411,40 @@ Accessibility work matches the existing precedent
 `e2e/tests/knowledge-file-journey-a11y.spec.ts` — accessible names via
 `getByRole`/`getByLabel`, keyboard reachability, and an announced-state check.
 **No a11y library is introduced**; there is none in this repository today.
+
+### 16.9 Endgame addendum (2026-08-30, TASK-0016 .8 — orchestrator pre-gate writes)
+
+Four clarifications recorded at implementation end; each documents what shipped,
+none rewrites an earlier section.
+
+1. **§16.4 pointer semantics.** "Leaves `active_version_id` alone" means enable
+   *never restores, infers or back-fills* a pointer. What shipped: a **real**
+   re-enable (`disabled_at` was set) clears BOTH `disabled_at` and
+   `active_version_id` in one guarded statement (`AND disabled_at IS NOT NULL`),
+   so the source comes back not serving and must be trained again; the
+   idempotent already-enabled path touches nothing, still audits, still returns
+   the row. The cleared pointer id is recorded in the audit `after` payload.
+   The single-writer rule became a two-guarded-writers rule — see
+   `tests/invariants/test_knowledge_activation_atomicity.py`'s docstring for
+   the decision record (quiescence: the CAS requires `disabled_at IS NULL`, so
+   the two writers' guards are disjoint by construction).
+
+2. **§16.5 bulk-train audit.** Bulk `train` writes exactly one
+   `knowledge_source.train_requested` audit event per source whose outcome is
+   `queued` — nothing for `skipped`/`not_found` — via the append-only
+   repository method `enqueue_bulk_train` (same transaction as the enqueue).
+   Single-source train stays activation-audited, unchanged.
+
+3. **§16.5 queued-supersede.** A source with an open QUEUED train job reports
+   `queued`, not `skipped`: the reused machinery applies §11.4's
+   supersede-then-insert, so the caller ends with exactly one open train job —
+   the thing they asked for. `skipped` covers a RUNNING job of any kind, an
+   open job of a different kind, or a disabled source. (A re-queued source is
+   `queued` and therefore does get the `train_requested` event.)
+
+4. **§16.5 mount point.** `knowledge_bulk.py` is mounted on the app in
+   `api/main.py` — the same way the sync precedent this section cites actually
+   mounts (`knowledge_sync.py`, `main.py:153`); §16.5's "mounted from `v1.py`"
+   phrasing was imprecise. Additionally, `_serialize_job` now emits an optional
+   `progress` key carrying §15.8's `page_failures` when the job row has one
+   (absent otherwise) — the wire half §15.8's record always anticipated.
