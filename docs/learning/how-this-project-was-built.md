@@ -312,6 +312,38 @@ Merged at `b7044de`; `EXP-0022..0026`; 60 files touched. Not pushed.
 
 ---
 
+### Act 10 — The screen, the contradiction, and the re-gate (08-30 → 08-31, session `01N2FSc3VCYcmj89TaZDmNyM`, TASK-0016)
+
+Phase 2's last task put a management screen over everything: URL sources with validated
+crawl settings, search/filter over hundreds of sources, bulk actions with per-id
+outcomes, honest re-enable. Same decomposition as Acts 8–9 — seven subtasks with briefs
+and sidecars, opus on the backend in *parallel per-subtask worktrees* (end-of-class
+appends produced zero source merge conflicts across two integrations), sonnet on the
+frontend and the headed proofs, opus reviewing independently.
+
+The act's centrepiece was a contradiction inside the contract itself: §16.4 said enable
+"leaves `active_version_id` alone" *and* "comes back with no active version" — and the
+invariant suite contained the enforcement twin, a single-writer rule whose docstring
+names a re-enable route as the thing it forbids. Three agents settled it by measurement,
+not argument: no-clear ships a stale-serving defect (13/15), an unconditional clear
+takes a serving source offline (14/15, a vacuity in its proposer's own fixture, named by
+the other agent), and only the conditional clear passes 15/15. The fix moved the guard
+into the SQL where the AST-walking invariant could see it, and relaxed "one writer" to
+"two writers, each guard asserted as a literal string" — with a third-writer mutation
+proving the amendment is a closed allowlist, not an open door.
+
+The endgame taught the harness's edges the hard way: a carry-forwards commit under
+`.harness/briefs/` re-staled three fresh gates (briefs are not attestation); the
+hand-maintained `commits:` list was empty, then unordered — a multi-worktree task
+satisfies the ancestor-chain rule with its first-parent chain; two implementer agents
+idled hours waiting on their own backgrounded check runs and the environment reaped
+three background re-gate drivers — the batch finished as chunked foreground runs with
+per-task commits, so every kill lost nothing. The phase-wide re-gate then re-stamped all
+15 live tasks at final HEAD: **0 blocking findings at `04eab00`**, at a measured flake
+tax of ~1 random headed spec per roll (0015's gate took 3 rolls, 0016's 4), with one
+commit-message correction recorded in checkpoint 005 because a "fix" it credited had
+silently rolled back.
+
 ## 3. The setup — what the harness is and why it matters
 
 The harness is a git-tracked ledger plus tools that read it. Its single idea: **a task's status is

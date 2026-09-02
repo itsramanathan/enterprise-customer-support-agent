@@ -165,6 +165,21 @@ surfaces, plus one gap the ledger itself created:
   never by time, in a shared worktree) is still a manners rule, not a check, which is exactly
   §5.14's honest-limits list one entry longer.
 
+**Evidence added by TASK-0016 (2026-08-31).** The by-hand list above gained fresh instances,
+each a candidate for mechanisation: the orchestrator relayed crossed rulings between agents
+whose messages raced (three integration pings naming three moving shas — resolved only
+because the subtask checked ancestry before acting); two implementers idled hours awaiting
+their own backgrounded verification, and the recovery was the orchestrator polling worktrees
+and taking verification over; the phase-wide re-gate ran as hand-chunked foreground calls
+after the environment reaped three background drivers; and the ledger's hand-maintained
+`commits:` field produced three successive mechanical failures (empty, metadata-polluted,
+unordered) before the first-parent rule was discovered — the checker knew the rule all
+along and told nobody until asked. Against that: the same session produced the two-writer
+invariant amendment proven non-vacuous in three directions by two different agents, a
+fixture-fidelity defect caught because a *correct* predicate refused a lying seeder, and an
+unprompted retraction of an inference reported as measurement. The gap this factory still
+has is not judgment; it is that its judgment runs on rails a human lays down turn by turn.
+
 ## 4. The road to a self-learning, self-improving factory
 
 Ordered so each step is useful on its own and makes the next one possible. Each names the

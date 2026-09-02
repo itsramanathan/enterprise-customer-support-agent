@@ -11,8 +11,8 @@ updated: "2026-08-29"
 git:
   # 2026-08-29: all Phase 2 work lands on `phase-2` (dev stays the baseline
   # at ab5d8a0; publish is an owner decision). TASK-0004..0014 are `complete`
-  # on this branch; re-gated at 3b9e9a5 (2026-08-30); the batch re-gate of all 16 tasks
-  # runs at final HEAD 18db460 (2026-08-31, TASK-0016 merged) (advisor-recommended
+  # on this branch; re-gated at 3b9e9a5 (2026-08-30); the batch re-gate of all 15 live
+  # tasks ran at final HEAD: check exit 0, 0 blocking at 04eab00 (2026-08-31) (advisor-recommended
   # deviation under the owner's one-session instruction (2026-08-30) from
   # phase2-close-plan step 2 .9 — both tasks land in one session, so an
   # intermediate batch would be re-staled immediately).
@@ -28,7 +28,7 @@ git:
   # ddd0c2d (the prior value here) was never a verified commit either; not
   # advancing this to a sha that still isn't verified — leaving unset until
   # a real verified state exists.
-  last_verified_commit: b7044de
+  last_verified_commit: 04eab00
 
 # One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
 # is the only phase with a completion record; it lives in the task ledger

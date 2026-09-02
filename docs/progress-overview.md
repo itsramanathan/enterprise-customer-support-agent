@@ -175,13 +175,33 @@ of this — before Phase 2 closes; a single final re-gate of all 16 tasks is def
 merges rather than repeated after every intermediate step. Still true: **none of this has been
 pushed**, and the project's continuous-integration system has never run on this branch.
 
+## Update — 2026-08-31: the corpus has a screen, and Phase 2 is closed
+
+TASK-0016 delivered the management surface for everything Phase 2 built: URL sources are
+created and edited with validated crawl settings; hundreds of sources are searched,
+filtered and acted on in bulk with a typed-count confirmation and a per-source outcome
+each; a re-enabled source says plainly that it must be trained again — because re-enable
+now genuinely clears the active version rather than silently resuming a snapshot nobody
+re-approved, a contradiction found in the contract itself and resolved by measurement
+against three candidate semantics. Sync state, per-page failures and page provenance are
+rendered at last. All 8 contract-frozen browser proofs pass headed; the full browser
+suite is 69/69.
+
+After the merge, a single batch re-gate re-stamped **all 15 live tasks at the final
+commit**: the project's mechanical checker reports **0 blocking findings at `04eab00`**.
+
+**Numbers at this checkpoint (2026-08-31, Phase 2 complete):** 2,062 automated backend
+tests, 253 frontend unit tests across 19 files, 69 browser end-to-end tests run headed
+against the live stack, 16 of 16 tracked Phase 2 tasks closed (15 gated at final HEAD;
+TASK-0003 abandoned by design), 0 blocking findings.
+
 ## Pending
 
 ### Rest of Phase 2 (one step)
 
 | Step | What it delivers | Why it matters |
 |---|---|---|
-| **TASK-0016 Corpus management UI** *(next, last of Phase 2)* | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures; storing and validating the crawl settings whose shape TASK-0014 already fixed; render the page provenance TASK-0015 now returns. | Day-to-day management of a large knowledge base. |
+| **TASK-0016 Corpus management UI** *(done 2026-08-31 — Phase 2 complete)* | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures; storing and validating the crawl settings whose shape TASK-0014 already fixed; render the page provenance TASK-0015 now returns. | Day-to-day management of a large knowledge base. |
 
 Phase 2 is finished when this is complete, verified and gated. The remaining "analysis before
 change" harness steps are still owed as a separate batch.
@@ -216,10 +236,10 @@ change" harness steps are still owed as a separate batch.
 - Known gaps are registered openly with a review date rather than hidden. Three such gaps were
   added this session, all from the safe-fetching review: small conservative imprecisions that
   refuse *more* than strictly necessary rather than less, each with a September review date.
-- One caveat worth stating plainly: **all of this is verified on one machine.** The work sits on a
-  local branch that has not been pushed, and the project's continuous-integration system has never
-  run on it. Every number above comes from local runs recorded in the ledger.
-
+- One caveat, updated 2026-09-01: the branch **has now been pushed** to the repository owner's
+  GitHub (`phase-2`). The continuous-integration system has still never run on it — the first CI
+  run happens when the owner opens the `phase-2 → dev` pull request. Until then every number above
+  comes from local runs recorded in the ledger.
 ## Where to look
 - Release notes (technical, cumulative): `docs/releases/phase2-slice1-release-notes.md`
 - Remaining plan for Phase 2: `docs/phase2-remaining-plan.md`
