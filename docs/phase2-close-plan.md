@@ -114,3 +114,57 @@ branch — `pull_request` triggers are unfiltered). Then Phase 3 entry (DEC-04 n
 - Control panel: `python3 -m tools.controlplane --root . --no-verify --stall-minutes 30` →
   http://127.0.0.1:8765; register each task worktree in `.harness/factory.yaml` `worktrees:`
   (that file is non-attestation — do it in the pre-gate window).
+
+## 5. Post-close plan (written 2026-09-02, session 01N2FSc3VCYcmj89TaZDmNyM)
+
+Phase 2 is complete: proof sha `04eab00` (check exit 0), pushed at `cc6b44b`,
+PR #1 `phase-2 → dev` refreshed. CI ran for the first time and failed on a
+stale pin, which reorders the next steps.
+
+### Session A — CI truth + merge (short)
+
+1. `.github/workflows/harness-check.yml:55` pins
+   `test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions`,
+   a node id deleted during the harness fix program → pytest exit 4, all
+   other jobs skip. Fix is NOT just renaming: decide the CI policy first —
+   a naive `tools.harness.check` in CI goes red on every post-gate doc
+   commit (staleness is by design; `04eab00` is the proof sha). Options:
+   run check at the PR's recorded proof sha; or teach CI the attestation
+   allowlist; or scope the CI job to schema/anchor checks and leave
+   provenance to the local re-gate discipline. Decide, fix workflow,
+   re-run checks on PR #1.
+2. Owner merges PR #1 into `dev` when green (merge target is dev, not main;
+   the push-to-main gate does not apply).
+
+### Session B — the harness batch (the recorded between-tasks window)
+
+Everything here stales gates, so it lands as ONE batch ending in ONE re-gate:
+- fix 16 U2–U10 (parked 2026-08-27; memory `harness-fix16-analysis-before-change`).
+- Mechanisms earned this task (carry-forwards items 8/8a + this session):
+  frozen-proof-id cross-check across the four restatements; fake/Protocol
+  agreement check; auto-populate/validate the hand-maintained `commits:`
+  first-parent chain (three mechanical failures paid for that field).
+- R3: add the §16.1 `allowed_ports` bound as a contract line + validation.
+- Housekeeping while gates are already staled: compose-DB prune of leaked
+  infra-test sources (blobs-first delete order — the 2026-08-31 prune rolled
+  back on the blobs FK), worktree/branch cleanup (`wt/TASK-0016*`, all
+  merged), LIM-live-stack-test-races review (due 2026-09-30).
+
+### Session C — Phase 3 entry (playground + conversation runtime)
+
+Entry blocker (DEC-04) resolved and shipped. New capability → HARNESSED_LOOP
+design protocol: contracts, ADRs, TASK-0017+ breakdown. Fold in R1
+(select-all >100 makes bulk unusable at scale) and R2 (N+1 sync-state reads
+on the unpaginated path) as the hardening precursor or the first
+corpus-touching task — a playground meeting a large corpus is what makes R1
+urgent. The poison corpus (`tests/fixtures/poison/`) is retained for Phase
+3's prompt-boundary claims (the half §16 explicitly did NOT make).
+
+### Next-session trigger
+
+> Resume: execute docs/phase2-close-plan.md §5 session A — decide the
+> harness-check CI policy, fix .github/workflows/harness-check.yml:55's
+> stale node id, get PR #1 green for the owner's merge. Then §5 session B
+> (harness batch, one re-gate). State is in memory
+> `task-0016-complete-2026-08-31` and
+> `.harness/briefs/TASK-0016.endgame-carryforwards.md`.
