@@ -1,25 +1,18 @@
-import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 import { Page, APIRequestContext, expect } from "@playwright/test";
 import { databaseUrl } from "../fixtures";
 import { DEMO_USER_EMAIL, signIn } from "./helpers";
 import { apiContextFor, waitForJob, JobBody } from "./knowledge-files-steps";
+import { resolveScreenshotDir } from "./screenshot-dir";
 
 // Screenshots default OUTSIDE the repository — same convention as
 // `knowledge-file-journey-steps.ts` and `knowledge-sources-visual.spec.ts`,
 // enforced by `tests/invariants/test_e2e_screenshot_dir_outside_repo.py`.
-// Screenshots default OUTSIDE the repository — the convention
-// tests/invariants/test_e2e_screenshot_dir_outside_repo.py enforces, so a headed run never
-// dirties the tree the harness reports `tree_clean` for. The default must be a plain
-// absolute string literal: the invariant reads this file statically and cannot resolve a
-// computed expression such as path.join(os.tmpdir(), …) to a path, so it refuses one.
-// The gate points E2E_SCREENSHOT_DIR at this run's
-// .harness/evidence/<task_id>-<run_id>/screenshots/; this fallback applies only to a bare
-// `npx playwright test`.
-const SCREENSHOT_DIR =
-  process.env.E2E_SCREENSHOT_DIR ?? "/private/tmp/esa-e2e-screenshots/0015-url-sync";
-fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+// Screenshots resolve through the shared helper (./screenshot-dir.ts): E2E_SCREENSHOT_DIR
+// when set, otherwise os.tmpdir() — OUTSIDE the repository on every platform. Enforced by
+// tests/invariants/test_e2e_screenshot_dir_outside_repo.py.
+const SCREENSHOT_DIR = resolveScreenshotDir("knowledge-url-sync");
 
 function shot(name: string): string {
   return path.join(SCREENSHOT_DIR, name);

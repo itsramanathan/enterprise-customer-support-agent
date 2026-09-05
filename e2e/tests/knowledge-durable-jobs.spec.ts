@@ -1,6 +1,7 @@
 import { request as pwRequest, type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../fixtures";
 import { runCompose, signIn, signInAs, VIEWER_USER_EMAIL, waitForApiHealthy } from "./helpers";
+import { resolveScreenshotDir } from "./screenshot-dir";
 
 // TASK-0010 group (f) — headed e2e for the durable ingestion-job-lease surface
 // (.harness/tasks/TASK-0010.risk.yaml, surface `ingestion-job-lease`, the three `kind: e2e`
@@ -22,9 +23,9 @@ import { runCompose, signIn, signInAs, VIEWER_USER_EMAIL, waitForApiHealthy } fr
 
 const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
 const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
-const SCREENSHOT_DIR =
-  process.env.E2E_SCREENSHOT_DIR_DURABLE_JOBS ??
-  "/private/tmp/claude-501/-Users-Ramanathan-1-Projects-AI-Career-Antern-enterprise-customer-support-agent/65e36f28-dc45-4fd3-8b1b-628476674d72/scratchpad/screenshots-0010f";
+// Screenshot routing: E2E_SCREENSHOT_DIR_DURABLE_JOBS, then E2E_SCREENSHOT_DIR, then os.tmpdir()
+// (see ./screenshot-dir.ts; tests/invariants/test_e2e_screenshot_dir_outside_repo.py).
+const SCREENSHOT_DIR = resolveScreenshotDir("knowledge-durable-jobs", "E2E_SCREENSHOT_DIR_DURABLE_JOBS");
 
 interface JobBody {
   id: string;

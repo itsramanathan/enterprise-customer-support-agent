@@ -254,7 +254,7 @@ def _node_tmpdir() -> Path:
     return Path(proc.stdout.strip())
 
 
-def test_a_real_playwright_run_writes_screenshots_outside_the_repository_under_tmpdir() -> None:
+def test_a_real_playwright_run_resolves_the_screenshot_directory_through_the_helper_under_tmpdir_outside_the_repository() -> None:
     """The behavioural sibling to the static checks above
     (`docs/harness-fixes/12-behaviour-tests.md`, and the same reasoning
     `test_e2e_fixture_disposal.py`'s dotenv test states: a source grep

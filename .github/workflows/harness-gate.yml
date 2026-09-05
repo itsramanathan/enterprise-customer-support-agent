@@ -78,6 +78,9 @@ jobs:
         working-directory: e2e
         env:
           E2E_BASE_URL: http://localhost:3000
+          # One known location on the runner for every spec's screenshots (the specs'
+          # own fallback is os.tmpdir(); see e2e/tests/screenshot-dir.ts).
+          E2E_SCREENSHOT_DIR: ${{ runner.temp }}/esa-e2e-screenshots
         run: xvfb-run -a npx playwright test --headed --workers=1
 
       - name: Upload Playwright report
