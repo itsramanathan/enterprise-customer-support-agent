@@ -843,22 +843,71 @@ def test_ts_no_grammar_classification_every_non_comment_slash_is_heuristic() -> 
         assert len(lx.heuristic_slashes) == len(slash_tokens), (src, lx.heuristic_slashes, slash_tokens)
 
 
-def test_lexer_line_lookup_is_constant_time() -> None:
+def test_lexer_line_lookup_keeps_count_semantics() -> None:
     """Round-5 NB: `_line()` counted newlines from offset 0 on every emitted
-    token, so lexing was quadratic (6000 x ~100-char lines: 5.1 s). It must be
-    O(1) per lookup (precomputed newline offsets + bisect) with the exact
-    `count('\\n', 0, pos) + 1` semantics kept — a position ON a newline is
-    still on the line that newline ends. Budget: 6000 generated lines in
-    under 0.5 s for one primary lex."""
+    token, so lexing was quadratic (6000 x ~100-char lines: 5.1 s). It is now
+    O(1) per lookup (precomputed newline offsets + bisect) and must keep the
+    exact `count('\\n', 0, pos) + 1` semantics — a position ON a newline is
+    still on the line that newline ends. The complexity itself is asserted by
+    `test_lexer_scales_linearly_in_input_size` below as a 2N/N ratio; this
+    test used to carry an absolute 0.5 s budget, which measured the host's CPU
+    rather than the algorithm (CI-E)."""
     lx = _cosmetic._Lexer("a\nb\n\nc", jsx=False)
     assert [lx._line(p) for p in range(7)] == [1, 1, 2, 2, 3, 4, 4]
-    line = "export const value{0} = compute(alpha{0}, beta{0}) + gamma[{0}] * delta.epsilon({0}, 'zeta{0}');\n"
-    src = "".join(line.format(i) for i in range(6000))
-    started = time.perf_counter()
-    toks = _cosmetic._Lexer(src, jsx=False).run()
-    elapsed = time.perf_counter() - started
+    toks = _cosmetic._Lexer("".join(_SCALING_LINE.format(i) for i in range(6000)), jsx=False).run()
     assert toks[-1].line == 6000, toks[-1]
-    assert elapsed < 0.5, f"lexing 6000 lines took {elapsed:.2f}s"
+
+
+_SCALING_LINE = "export const value{0} = compute(alpha{0}, beta{0}) + gamma[{0}] * delta.epsilon({0}, 'zeta{0}');\n"
+
+
+def _lex_seconds(n_lines: int, repeats: int = 3) -> float:
+    """Best-of-`repeats` wall time to lex `n_lines` identical-template lines.
+    The minimum discards scheduler/GC jitter; the template is shared by every
+    caller so the token mix per line is identical and only N varies."""
+    src = "".join(_SCALING_LINE.format(i) for i in range(n_lines))
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.perf_counter()
+        toks = _cosmetic._Lexer(src, jsx=False).run()
+        best = min(best, time.perf_counter() - started)
+        assert toks[-1].line == n_lines, toks[-1]
+    return best
+
+
+def _lex_scaling_ratio(n_lines: int, repeats: int = 3) -> float:
+    """time(2N) / time(N). Linear lexing gives ~2; a `_line()` that recounts
+    newlines from offset 0 on every emitted token gives ~4."""
+    return _lex_seconds(2 * n_lines, repeats) / _lex_seconds(n_lines, repeats)
+
+
+def _quadratic_line(self: "_cosmetic._Lexer", pos: int) -> int:
+    """The Round-5 form of `_line()` before the fix: count newlines from
+    offset 0 on every call — O(pos) per lookup, O(n^2) per lex."""
+    return self.s.count("\n", 0, pos) + 1
+
+
+def test_lexer_scales_linearly_in_input_size() -> None:
+    """CI-E: the property the Round-5 fix bought is algorithmic — `_line()` is
+    O(1) (bisect over precomputed newline offsets), so a lex is linear in its
+    input. An absolute wall-clock budget measures the runner's CPU, not that
+    property (a GitHub runner took 0.85 s against a 0.5 s budget on correct
+    code). Assert scaling instead: doubling the input must not much more than
+    double the time. Linear measures ~2.0; the quadratic form ~4.0; 3 is the
+    midpoint. 3000/6000 lines, best of three, so the timings are tens of
+    milliseconds — well above timer granularity — on any host."""
+    ratio = _lex_scaling_ratio(3000)
+    assert ratio < 3, f"lexing 6000 lines took {ratio:.2f}x as long as 3000 — `_line()` is not O(1)"
+
+
+def test_lexer_scaling_check_catches_the_quadratic_line_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behavioural teeth for the scaling assertion: with `_line()` put back to
+    its pre-fix `count()` form the SAME measurement must report a ratio at or
+    above the threshold, or the check above guards nothing. 1000/2000 lines
+    keeps the deliberately quadratic lex to a few seconds (measured 3.9x)."""
+    monkeypatch.setattr(_cosmetic._Lexer, "_line", _quadratic_line)
+    ratio = _lex_scaling_ratio(1000)
+    assert ratio >= 3, f"quadratic `_line()` only scaled {ratio:.2f}x — the scaling check has no teeth"
 
 
 def _always_operand(self: "_cosmetic._Lexer") -> bool:
