@@ -22,6 +22,7 @@ refuses for both (see ANALYSIS-SCHEMA.yaml's "Applicability" section).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -227,21 +228,72 @@ def shape_findings(doc: Any) -> list[Finding]:
     return AnalysisShape(doc).findings
 
 
-def lint_analysis(doc: Any, *, attestation_must_be_null: bool = True) -> list[Finding]:
+# --- reviewer_attestation: the ONE shape predicate --------------------------------
+#
+# Batch integration R-A (2026-09-05). `review.py --attest-analysis` (fix 16
+# U6) is the only sanctioned writer of this block and writes exactly
+# ATTESTATION_KEYS: `reviewer` (a non-blank id), `head_sha` (`git rev-parse
+# HEAD` — a full object id), `agreed` (a bool), `notes` (str or null). The
+# skeleton writes the same four keys all-null. Anything else — a short or
+# missing sha beside a reviewer, `agreed: yes`, an extra key, a blank
+# reviewer — was typed by hand, and `attestation.hand_written` names it.
+#
+# Why a shape rule rather than "must be null at lint time": lint is run by
+# THREE readers with different timing — the author (pre-attestation),
+# check.py's completeness rule (any time, including after attestation) and
+# check.py's first-impl-commit rule (reading the analysis at an ancestor sha
+# where the attestation is, by definition, present). Under the null rule the
+# second and third readers each grew their own escape hatch (a
+# `attestation_must_be_null=False` switch; a per-finding code filter in
+# review.py), and the moment the first attestation was written every
+# correctly attested analysis in the ledger became blocking
+# `analysis.incomplete`. One predicate, no switches, no filters.
+
+ATTESTATION_KEYS = ("reviewer", "head_sha", "agreed", "notes")
+# A full git object id (SHA-1; SHA-256 repos write 64 hex). `git rev-parse
+# HEAD` never abbreviates, so a shorter value was not written by review.py.
+_GIT_OBJECT_ID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+def attestation_hand_written_reason(attestation: Any) -> str | None:
+    """None when `attestation` is the skeleton (every key null) or exactly
+    what `review.py --attest-analysis` writes; otherwise the first reason it
+    cannot have come from that tool. Never raises: a non-mapping is itself
+    a reason (the shape walker reports the container type separately)."""
+    if not isinstance(attestation, dict):
+        return f"reviewer_attestation is {type(attestation).__name__}, not a mapping"
+    if all(v is None for v in attestation.values()):
+        return None  # the skeleton — not yet attested
+    extra = sorted(str(k) for k in attestation if k not in ATTESTATION_KEYS)
+    if extra:
+        return f"unexpected key(s) {extra} — the writer emits exactly {list(ATTESTATION_KEYS)}"
+    reviewer = attestation.get("reviewer")
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        return f"reviewer={reviewer!r} is not a non-blank id"
+    head_sha = attestation.get("head_sha")
+    if not isinstance(head_sha, str) or not _GIT_OBJECT_ID_RE.match(head_sha):
+        return f"head_sha={head_sha!r} is not a full git object id (the writer records `git rev-parse HEAD`)"
+    agreed = attestation.get("agreed")
+    if not isinstance(agreed, bool):
+        return f"agreed={agreed!r} is not a bool"
+    notes = attestation.get("notes")
+    if notes is not None and not isinstance(notes, str):
+        return f"notes={notes!r} is neither null nor a string"
+    return None
+
+
+def lint_analysis(doc: Any) -> list[Finding]:
     """Return every completeness finding for one analysis record. Empty
     list = clean. Never raises on a structurally short document — every
     lookup below is defensive (`or {}` / `or []`) so a document missing a
     whole section reports as findings, not a crash; `analysis.py` is meant
     to be run against an incomplete, in-progress file.
 
-    `attestation_must_be_null` (fix 16 U3): the default (True) is the
-    author-time rule — `reviewer_attestation` must still be null because
-    only `review.py --attest-analysis` may write it. A reader judging an
-    ALREADY-ATTESTED document (check.py's first-impl-commit rule reads the
-    analysis at an ancestor sha where the attestation is, by definition,
-    present) passes False to lint the authored content under the same rule
-    set without the attestation itself counting as a defect. One switch,
-    shared by every caller, rather than each caller stripping the field."""
+    ONE rule set for every reader (author-time `analysis.py lint`, check.py's
+    completeness wrapper, check.py's ancestor-sha read, review.py's
+    attest-mode refusal): an attested document is not dirty for being
+    attested — `attestation_hand_written_reason` decides whether the block
+    is the writer's shape or a hand-typed one (batch integration R-A)."""
     shape = AnalysisShape(doc)
     findings: list[Finding] = list(shape.findings)
     doc = shape.doc
@@ -330,14 +382,16 @@ def lint_analysis(doc: Any, *, attestation_must_be_null: bool = True) -> list[Fi
                 Finding("defect_missing_reproduction", "kind: defect requires a non-empty why.reproduction")
             )
 
-    # --- reviewer attestation: must be null at lint time ------------------------
-    attestation = shape.attestation
-    if attestation_must_be_null and any(v is not None for v in attestation.values()):
+    # --- reviewer attestation: the writer's shape or the skeleton, nothing else ---
+    # (a non-mapping block is already a `field_not_mapping` shape finding
+    # above; `shape.attestation` is then `{}`, i.e. read as the skeleton.)
+    hand_written = attestation_hand_written_reason(shape.attestation)
+    if hand_written is not None:
         findings.append(
             Finding(
                 "attestation.hand_written",
-                "reviewer_attestation carries a value at lint time — it must be null; only "
-                "review.py --attest-analysis may write it",
+                f"reviewer_attestation is not what review.py --attest-analysis writes ({hand_written}) "
+                "— only that tool may write it",
             )
         )
 

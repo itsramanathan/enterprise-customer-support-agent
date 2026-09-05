@@ -78,8 +78,13 @@ def _analysis_doc(*, attestation: dict | None = None) -> dict:
     }
 
 
+# The writer's shape (batch integration R-A): a FULL object id, as
+# `git rev-parse HEAD` records it — a short sha is what a hand edit looks like.
+ATTESTED_AT = "0123456789abcdef0123456789abcdef01234567"
+
+
 def _attested(*, reviewer: str = REVIEWER, agreed: bool = True) -> dict:
-    return {"reviewer": reviewer, "head_sha": "abc123", "agreed": agreed, "notes": None}
+    return {"reviewer": reviewer, "head_sha": ATTESTED_AT, "agreed": agreed, "notes": None}
 
 
 def _write_analysis(repo: Path, doc: dict) -> None:
@@ -332,16 +337,17 @@ def test_schema_tier_vocab_missing_while_a_task_uses_tier_is_vacuous() -> None:
 # --- lint_analysis: attested content must be lintable --------------------------
 
 
-def test_lint_analysis_can_lint_an_attested_document_when_told_to() -> None:
+def test_lint_analysis_lints_an_attested_document_under_the_one_rule_set() -> None:
     """An attested analysis (what the rule above must find at the ancestor
-    sha) lints dirty by construction under U1's default (`attestation.
-    hand_written`); the same rule set with `attestation_must_be_null=False`
-    lints the AUTHORED content only. Default is unchanged."""
+    sha) lints CLEAN when the block is the writer's shape — there is one
+    rule set and no switch (batch integration R-A); the authored content
+    is still judged, and a hand-typed block (short sha) is still dirty."""
     doc = _analysis_doc(attestation=_attested())
-    assert any(f.code == "attestation.hand_written" for f in analysis.lint_analysis(doc))
-    assert analysis.lint_analysis(doc, attestation_must_be_null=False) == []
+    assert analysis.lint_analysis(doc) == []
     doc["class"] = ""
-    assert any(f.code == "empty_block" for f in analysis.lint_analysis(doc, attestation_must_be_null=False))
+    assert any(f.code == "empty_block" for f in analysis.lint_analysis(doc))
+    hand_typed = _analysis_doc(attestation={**_attested(), "head_sha": "abc123"})
+    assert any(f.code == "attestation.hand_written" for f in analysis.lint_analysis(hand_typed))
 
 
 # --- review round 2: the anchor must never fail open on an empty per-commit diff ---

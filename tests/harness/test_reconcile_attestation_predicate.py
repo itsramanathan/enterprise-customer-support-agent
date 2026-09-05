@@ -222,3 +222,45 @@ def test_s2_and_s3_agree_on_an_attested_analysis_through_run_all(tmp_path: Path)
     findings = check.run_all(harness_dir, write=False, repo_root=repo, doc_pointers=())
     blocking = [f for f in findings if f.blocking and f.check_id.startswith("analysis.")]
     assert blocking == [], [str(f) for f in blocking]
+
+
+# --- the predicate itself (guards; pass at GREEN) --------------------------------
+
+
+def _writer_block(**overrides: Any) -> dict[str, Any]:
+    block: dict[str, Any] = {
+        "reviewer": REVIEWER,
+        "head_sha": "0123456789abcdef0123456789abcdef01234567",
+        "agreed": True,
+        "notes": None,
+    }
+    block.update(overrides)
+    return block
+
+
+def test_every_hand_typed_shape_is_named_and_the_writer_shape_is_not() -> None:
+    assert analysis.attestation_hand_written_reason(_writer_block()) is None
+    assert analysis.attestation_hand_written_reason(_writer_block(agreed=False, notes="disagree: x")) is None
+    assert analysis.attestation_hand_written_reason(
+        {"reviewer": None, "head_sha": None, "agreed": None, "notes": None}
+    ) is None  # the skeleton
+    hand_typed = {
+        "short sha": _writer_block(head_sha="abc123"),
+        "no sha": _writer_block(head_sha=None),
+        "agreed as a word": _writer_block(agreed="yes"),
+        "blank reviewer": _writer_block(reviewer="  "),
+        "extra key": {**_writer_block(), "signed": True},
+        "notes not text": _writer_block(notes=["a"]),
+    }
+    for label, block in hand_typed.items():
+        reason = analysis.attestation_hand_written_reason(block)
+        assert reason, label
+        doc = _analysis_doc(attestation=block)
+        assert "attestation.hand_written" in _codes(analysis.lint_analysis(doc)), label
+    # A non-mapping block: the predicate names it, and lint reports it as the
+    # shape walker's `field_not_mapping` (the container type is that walker's
+    # to name; the block is then read as the skeleton) — dirty either way.
+    assert analysis.attestation_hand_written_reason("yes")
+    doc = _analysis_doc()
+    doc["reviewer_attestation"] = "yes"
+    assert "field_not_mapping" in _codes(analysis.lint_analysis(doc))

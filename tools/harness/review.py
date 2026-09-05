@@ -311,10 +311,12 @@ def write_attestation(
     `--disagree` without `--notes` → HEAD unresolvable.
 
     Re-attestation is allowed: `lint_analysis`'s `attestation.hand_written`
-    finding is excluded from the dirty check here, because that finding
-    exists to catch a HAND edit and this function IS the writer — its own
-    previous output must not make the file immutable (a reviewer must be
-    able to re-attest after the author revises the analysis)."""
+    is a SHAPE rule (`analysis.attestation_hand_written_reason`, batch
+    integration R-A) — this function's own previous output is, by
+    construction, the accepted shape and lints clean, so the file never
+    becomes immutable (a reviewer can re-attest after the author revises
+    the analysis); a block typed by hand is not that shape and is refused
+    with every other dirty finding. No finding code is filtered here."""
     # Deferred import: analysis.py imports nothing from this module today,
     # but keeping the dependency one-directional (review → analysis) and
     # local keeps the verdict-mode import graph exactly what it was.
@@ -358,7 +360,11 @@ def write_attestation(
     except DuplicateKeyError as exc:
         return ReviewResult(False, f"refuse: {analysis_path}:{exc.line}: key {exc.key!r} repeated")
 
-    findings = [f for f in _analysis.lint_analysis(doc) if f.code != "attestation.hand_written"]
+    # ONE rule set (batch integration R-A): a prior attestation written by
+    # this tool lints clean (so re-attestation after the author revises is
+    # allowed); a hand-typed block is `attestation.hand_written` and refused
+    # like any other dirty finding.
+    findings = _analysis.lint_analysis(doc)
     if findings:
         listed = "; ".join(str(f) for f in findings)
         return ReviewResult(

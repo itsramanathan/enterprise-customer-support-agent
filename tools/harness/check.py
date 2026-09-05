@@ -1265,10 +1265,11 @@ def _attested_analysis_at(
         return False, f"analysis at {sha[:12]} does not parse: {exc}"
     if not isinstance(doc, dict):
         return False, f"analysis at {sha[:12]} is not a mapping"
-    lint = lint_analysis(doc, attestation_must_be_null=False)
+    lint = lint_analysis(doc)
     if lint:
-        # Shape defects (`field_not_mapping reviewer_attestation ...`)
-        # are lint findings too, so a scalar attestation lands here.
+        # Shape defects (`field_not_mapping reviewer_attestation ...`) and a
+        # hand-typed block (`attestation.hand_written`, R-A's shape
+        # predicate) are lint findings too, so both land here.
         return False, f"analysis at {sha[:12]} lints dirty: " + "; ".join(str(f) for f in lint)
     attestation = AnalysisShape(doc).attestation
     agreed = attestation.get("agreed")
