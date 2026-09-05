@@ -68,7 +68,18 @@ def _clean_fixture(tmp_path: Path, invariants: list[dict]) -> Path:
     ACTIVE invariants, each with an existing proof file."""
     harness_dir = _make_harness(
         tmp_path,
-        tasks=[{"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}}],
+        # `tier: exempt` — S2's analysis-completeness rule (fix16 U2) otherwise
+        # reports this fixture's analysis-less task; the same sibling edit S2
+        # made to test_check.py's clean fixtures.
+        tasks=[
+            {
+                "id": "TASK-0001",
+                "phase": 0,
+                "status": "proposed",
+                "tier": "exempt",
+                "gates": {"developer_loop": _gate()},
+            }
+        ],
     )
     evals = []
     for inv in invariants:
