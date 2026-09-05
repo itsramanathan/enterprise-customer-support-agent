@@ -165,10 +165,49 @@ _PLATFORM_TMPDIR_DEFAULT_RE = re.compile(
 )
 
 
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_LINE_COMMENT_RE = re.compile(r"^\s*//.*$", re.MULTILINE)
+
+
+def _strip_ts_comments(source: str) -> str:
+    """Drop `/* ... */` blocks and full-line `//` comments. Trailing `//`
+    after code is left alone on purpose: a naive strip would eat `//` inside
+    string literals (`"http://..."`), and a trailing comment cannot hold a
+    whole `path.join(...)` fallback anyway — the header comment that quotes
+    the expected expression is a full-line comment."""
+    return _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", source))
+
+
+def _exported_function_body(source: str, name: str) -> str:
+    """The text of `export function <name>(...) { ... }` up to its matching
+    closing brace (brace-depth walk), or "" when it is not there."""
+    match = re.search(rf"^export\s+function\s+{name}\s*\(", source, re.MULTILINE)
+    if match is None:
+        return ""
+    start = source.find("{", match.end())
+    if start == -1:
+        return ""
+    depth = 0
+    for index in range(start, len(source)):
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+    return ""
+
+
 def _helper_default_is_platform_tmpdir(helper_source: str) -> bool:
     """True when the helper's CODE falls back to
-    `path.join(os.tmpdir(), "esa-e2e-screenshots", specName)`."""
-    return _PLATFORM_TMPDIR_DEFAULT_RE.search(helper_source) is not None
+    `path.join(os.tmpdir(), "esa-e2e-screenshots", specName)`. Comments are
+    stripped first and only the body of `export function resolveScreenshotDir`
+    is searched — the helper's own header comment quotes the expected
+    expression, and a regex over the whole file was satisfied by that prose
+    with the code pointing anywhere (review round 1 of [CI-B])."""
+    body = _exported_function_body(_strip_ts_comments(helper_source), HELPER_FUNCTION)
+    return _PLATFORM_TMPDIR_DEFAULT_RE.search(body) is not None
 
 
 # The exact code line the helper's fallback lives on. The meta-tests below
