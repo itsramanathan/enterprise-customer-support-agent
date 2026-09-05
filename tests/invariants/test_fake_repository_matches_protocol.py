@@ -33,7 +33,7 @@ signature altered is reported, and reported by name.
 from __future__ import annotations
 
 import inspect
-from typing import Protocol
+from typing import Protocol, is_protocol
 
 from enterprise_support_agent.api.repository import WorkspaceAgentRepository
 
@@ -43,7 +43,13 @@ from tests.api._knowledge_fake_repository import FakeKnowledgeRepository
 def _public_methods(cls: type) -> dict[str, object]:
     """MRO-inclusive (so a Protocol subclass used as a probe still carries
     its inherited surface); `typing.Protocol`/`Generic` contribute no
-    public functions of their own."""
+    public functions of their own.
+
+    The flip side of MRO-inclusiveness is that a DOUBLE which inherits from
+    the Protocol would carry every port method as an inherited `...` stub
+    and compare equal with any number of methods deleted — that case is
+    refused up front in `signature_disagreements`, not papered over here
+    with `vars()` (which would break the Protocol-subclass probes)."""
     return {name: fn for name, fn in inspect.getmembers(cls, inspect.isfunction) if not name.startswith("_")}
 
 
@@ -56,7 +62,20 @@ def _shape(fn: object) -> list[tuple[str, str, bool]]:
 
 def signature_disagreements(protocol_cls: type, fake_cls: type) -> list[str]:
     """Every way `fake_cls`'s public surface differs from `protocol_cls`'s,
-    one human-readable line each; empty means the two agree."""
+    one human-readable line each; empty means the two agree.
+
+    A `fake_cls` that inherits from `protocol_cls` is reported as a single
+    disagreement and nothing else is compared: inheritance makes the proof
+    vacuous (every missing method is satisfied by the inherited `...` stub,
+    which returns `None` to a route test). Protocol subclasses are exempt —
+    they are specification probes (`class _Patched(Port, Protocol)`), not
+    doubles; a double declared with a `Protocol` base would slip through,
+    which is absurd enough to leave undefended."""
+    if protocol_cls in fake_cls.__mro__ and not is_protocol(fake_cls):
+        return [
+            f"{fake_cls.__name__} inherits from {protocol_cls.__name__}: every Protocol method is satisfied by an "
+            "inherited `...` stub, so the comparison is vacuous — declare the double as a plain class"
+        ]
     protocol = _public_methods(protocol_cls)
     fake = _public_methods(fake_cls)
     out: list[str] = []
