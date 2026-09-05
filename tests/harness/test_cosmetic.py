@@ -329,14 +329,29 @@ def test_ts_adding_removing_or_editing_a_literal_is_not_cosmetic_even_when_no_co
 
 
 def test_ts_regex_containing_a_double_slash_is_not_a_comment() -> None:
-    """`/\\//g` contains `//`; without the regex heuristic the rest of the
-    line (flags, later statements) reads as a comment and a change in it
-    would be hidden. The replacement string is a literal → R-H: behaviour."""
+    """`/\\//g` contains `//`; read as division, the rest of the line (flags,
+    later statements) becomes a comment and a change in it would be hidden.
+    Since round 6 every `/` is heuristic, so the guard re-lexes this regex
+    as division, sees the `//` inside the body turn into a comment, and
+    REFUSES the file (accepted, disclosed cost #2 in the module docstring:
+    a regex whose body contains two adjacent slashes is never cosmetic-
+    eligible — 0 tracked files). Behaviour changes are ok=False either way;
+    the comment-only edit is ok=False too, with the guard's reason, and so
+    is a regex with the `//` inside a character class."""
     src = "const a = s.replace(/\\//g, '-'); const b = 1;\n"
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const b = 1", "const b = 2"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("/\\//g", "/\\//gi"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("'-'", "'_'"))).ok is False
-    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const b = 1;", "const b = 1; // b"))).ok is True
+    v = classify("frontend/lib/t.ts", _b(src), _b(src.replace("const b = 1;", "const b = 1; // b")))
+    assert v.ok is False, v
+    assert v.reason == "typescript: ambiguous regex/division changes what is ignorable at line 1", v
+    cls = "const a = s.replace(/[//]/g, '-');\n// c\n"
+    v2 = classify("frontend/lib/t.ts", _b(cls), _b(cls.replace("// c", "// d")))
+    assert v2.ok is False and "ambiguous regex/division changes what is ignorable" in v2.reason, v2
+    # A regex whose body has no two adjacent slashes is unaffected: its division reading
+    # (`/ a \\ /b/g`) lexes to the same partition — no comment appears.
+    one = "const a = s.replace(/a\\/b/g, '-');\n// c\n"
+    assert classify("frontend/lib/t.ts", _b(one), _b(one.replace("// c", "// d"))).ok is True
 
 
 def test_ts_template_literal_vs_comment_vs_hole_adversarial_triple() -> None:
@@ -365,11 +380,11 @@ def test_ts_nested_template_in_hole_is_tokenized_as_code() -> None:
 
 def test_ts_division_after_operand_is_not_a_regex() -> None:
     """The heuristic reads `total / count` as division (the `/` is a code
-    token). Since round 5 that division is HEURISTIC (no token is grammar-
-    division), so the guard re-lexes it as a regex — and a `//` comment later
-    on the SAME line supplies the closing slash (`/ count; /`, then `/ ratio`
-    divides): the two readings disagree on what is ignorable and the file is
-    refused. That is the accepted, disclosed cost of the inverted allowlist:
+    token). Since round 5 that division is HEURISTIC (since round 6 EVERY
+    non-comment `/` is), so the guard re-lexes it as a regex — and a `//`
+    comment later on the SAME line supplies the closing slash (`/ count; /`,
+    then `/ ratio` divides): the two readings disagree on what is ignorable
+    and the file is refused. That is accepted, disclosed cost #1 of the guard:
     a division with a line comment on the same line is never cosmetic-
     eligible. With the comment on its own line the regex reading is
     unterminated (impossible), so the division stands and a comment rewording
@@ -516,8 +531,9 @@ def test_ts_every_audited_operand_end_lexes_the_next_slash_as_division(label: st
     `classify` never says ok=True on the hide shape: either the streams
     differ (the division reading is trusted) or the differential guard
     refuses the file (the token is heuristic and the regex reading would
-    hide code). Round 5 made every token outside the grammar allowlist
-    heuristic, so (b) is satisfied by the guard for most rows."""
+    hide code). Round 6 made every non-comment `/` heuristic (no grammar
+    classification remains), so (b) is satisfied by the guard for every
+    row."""
     before = expr + _HIDE if not expr.endswith("\n") else expr
     after = before.replace("go()", "stop()")
     primary = _cosmetic._Lexer(before, jsx=False).run()
@@ -586,7 +602,8 @@ def test_tokenizer_postfix_non_null_and_keyword_property_names_are_operands() ->
 # Review round 4: close the class structurally. Three rounds each found one more
 # operand-ending token the heuristic mis-answered, so the audit cannot be the
 # guarantee. The differential guard is: every `/` whose regex-vs-division
-# reading was not settled by grammar is re-lexed with the opposite reading; if
+# reading was not settled by grammar (since round 6: every `/` that is not
+# `//` or `/*`) is re-lexed with the opposite reading; if
 # the two readings disagree on which source spans are IGNORABLE (comment / JSX
 # text), the file is refused (`ambiguous regex/division changes what is
 # ignorable at line N`). The mutation-style test below proves the guard alone
@@ -638,8 +655,8 @@ def test_ts_differential_guard_alone_refuses_every_historical_hiding_shape(
 
 
 def test_ts_differential_guard_refuses_a_heuristic_slash_whose_other_reading_hides_code() -> None:
-    """With the CURRENT heuristic: `(x)! / 2` — `!` after `)` is grammar-
-    undecidable, the heuristic says division, the opposite reading (regex
+    """With the CURRENT heuristic: `(x)! / 2` — the `/` is heuristic like
+    every other, the heuristic says division, the opposite reading (regex
     to the first `/` of `///`) turns `//h"; go();` into a comment. The two
     readings disagree on what is ignorable, so the file is refused with the
     guard's reason — never a traceback, never ok=True."""
@@ -690,7 +707,9 @@ def test_ts_differential_guard_caps_heuristic_positions_per_file() -> None:
 # parser rescans `/` and `>` once it knows the syntactic position). The fix
 # inverts the burden of proof: the grammar-unambiguous set is an explicit
 # ALLOWLIST of tokens that can never end an operand in ANY TypeScript
-# construct; every other token is heuristic and therefore guarded.
+# construct; every other token is heuristic and therefore guarded. (History:
+# round 6 deleted the allowlist too — no grammar classification remains, every
+# non-comment `/` is guarded. The rows stay as regression shapes.)
 #
 # Allowlist deviations from the round-5 brief, each with a valid program (all
 # verified with typescript 5.9.3 createSourceFile: 0 diagnostics, BinaryExpression,
@@ -748,30 +767,6 @@ def test_ts_comparison_then_regex_still_tokenizes_and_classifies(ext: str) -> No
     assert classify(f"frontend/src/x.{ext}", _b(before), _b(before.replace("// c", "// d"))).ok is True
     kinds = [(t.kind, t.value) for t in _cosmetic.tokenize(before, jsx=(ext == "tsx"))]
     assert ("code", "/re/") in kinds, kinds
-
-
-def test_ts_grammar_allowlist_is_conservative() -> None:
-    """Structural anchor for the behavioural rows above: the grammar's
-    'unambiguous regex' set is an allowlist; nothing `>`-initial (type-
-    argument closers rescanned by the parser) and none of the contextual /
-    identifier-capable words are in it, and `_slash_grammar` never answers
-    True (unambiguous division) — every division is guarded."""
-    punct = _cosmetic._REGEX_AFTER_PUNCTUATORS
-    assert not any(p.startswith(">") for p in punct), sorted(punct)
-    assert "!" not in punct and "@" not in punct and "#" not in punct and "?." not in punct, sorted(punct)
-    kws = _cosmetic._REGEX_AFTER_KEYWORDS
-    assert kws.isdisjoint({"of", "await", "yield", "as", "satisfies", "default", "export", "import", "this", "super"}), sorted(kws)
-    for src in ("n = 5 / 2;", "n = 'a' / 2;", "n = a[0] / 2;", "n = x / 2;", "n = this / 2;", "n = (a) / 2;", "n = x! / 2;", "n = x as Foo<Bar> / 2;"):
-        lx = _cosmetic._Lexer(src, jsx=False)
-        try:
-            lx.run()  # the primary lex may itself fail (`> /` read as an unterminated regex) — the position is recorded first
-        except _cosmetic.LexError:
-            pass
-        assert len(lx.heuristic_slashes) == 1, (src, lx.heuristic_slashes)
-    for src in ("n = (/a/);", "n = x, /a/;", "return /a/;", "n = x.return, /a/;"):
-        lx = _cosmetic._Lexer(src, jsx=False)
-        lx.run()
-        assert lx.heuristic_slashes == [], (src, lx.heuristic_slashes)
 
 
 # Review round 6 (owner decision, 2026-09-05): NO grammar classification at all.
@@ -837,7 +832,7 @@ def test_ts_no_grammar_classification_every_non_comment_slash_is_heuristic() -> 
     assert not [n for n in dir(_cosmetic) if "REGEX_AFTER" in n or "grammar" in n.lower()], dir(_cosmetic)
     sources = [
         "/a/.test(s); n = (/b/); m = x, /c/; return /d/; k = x.return / 2; a /= 3;\n",
-        "n = 5 / 2;\nm = (a) / b;\nif (x) /re/.test(u);\n",
+        "n = 5 / 2;\nm = (a) / b;\n/re/.test(u);\n",
         "const r = s.replace(/\\//g, '-');\n",
         "// comment / not counted\n/* block / neither */\nn = a / b;\n",
     ]
