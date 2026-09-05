@@ -1,5 +1,6 @@
-"""TASK-0013 endgame FIX 2 — no Playwright module may DEFAULT its
-screenshot output inside the repository.
+"""TASK-0013 endgame FIX 2, re-cut by the CI wave ([CI-B]) — no Playwright
+module may DEFAULT its screenshot output inside the repository, and no
+module may pin that default to one machine.
 
 A spec that writes its PNGs under `e2e/` (or anywhere else in the working
 tree) makes every headed run dirty the tree it is being judged from. That
@@ -7,28 +8,37 @@ matters mechanically here, not just aesthetically: the harness records
 `tree_clean` alongside every gate (`tools/harness/gate.py`), and a gate
 whose own execution creates untracked files can never honestly report a
 clean tree. Adding the directory to `.gitignore` would hide the symptom
-and keep the defect — the artefacts still land in the source tree, still
-survive into the next run, and still have no durable home.
+and keep the defect.
 
-The convention the other visual specs already follow
-(`knowledge-sources-visual.spec.ts`, `knowledge-durable-jobs.spec.ts`):
-read an `E2E_SCREENSHOT_DIR*` environment variable, and default to an
-ABSOLUTE path outside the repository. The gate points that variable at
-this run's `.harness/evidence/<task_id>-<run_id>/screenshots/` directory,
-which is gitignored and named by run id, so the proof is durable and
-attributable instead of being overwritten by whatever runs next.
+The first cut of this invariant demanded a plain ABSOLUTE STRING LITERAL
+as the fallback (it refused anything it could not resolve statically).
+That forced every author into a host-specific path — five specs ended up
+defaulting to `/private/tmp/...` macOS scratchpads, three of them into
+dead per-session directories — and on a Linux runner `fs.mkdirSync` on
+such a path fails with EACCES at module load, taking the whole browser-qa
+job down (run 33976022472). The literal WAS the defect class, and this
+invariant was its cause.
 
-Static analysis of the TypeScript sources (regex over the `??` fallback
-expression), for the same reason `test_database_resolver_parity.py` is
-static: this is a one-line `const` declaration, not logic worth spinning
-up a JS interpreter to evaluate. The thing being asserted IS the literal.
+The convention now: one shared helper, `e2e/tests/screenshot-dir.ts`,
+exporting `resolveScreenshotDir(specName[, overrideEnvVar])`, which
+resolves `E2E_SCREENSHOT_DIR` (or the per-spec override) when set and
+non-empty, and otherwise `path.join(os.tmpdir(), "esa-e2e-screenshots",
+specName)` — a per-platform temp directory that exists and is writable on
+every host, and is outside the repository by construction. Every module
+that takes screenshots declares its directory through that helper and
+NOTHING under `e2e/` names a filesystem-absolute path.
 
-The two static checks are PAIRED with a behavioural sibling at the bottom
-of this module (`docs/harness-fixes/12-behaviour-tests.md`): a real
-`npx playwright test` run with `E2E_SCREENSHOT_DIR` stripped from the
-environment, asserting that no PNG lands anywhere under `e2e/`. A source
-grep proves the literal was written; only the run proves the value
-reaches `page.screenshot`.
+Static analysis of the TypeScript sources (regex over the `const`
+declaration and a raw-text scan for absolute path roots), for the same
+reason `test_database_resolver_parity.py` is static: these are one-line
+declarations, not logic worth spinning up a JS interpreter to evaluate.
+
+The static checks are PAIRED with a behavioural sibling at the bottom of
+this module (`docs/harness-fixes/12-behaviour-tests.md`): a real
+`npx playwright test` run with `E2E_SCREENSHOT_DIR` emptied, asserting
+that no PNG lands anywhere under `e2e/` AND that the PNGs the spec does
+take land under Node's `os.tmpdir()`. A source grep proves the helper was
+called; only the run proves the value reaches `page.screenshot`.
 """
 from __future__ import annotations
 
@@ -38,31 +48,67 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-E2E_TESTS = REPO_ROOT / "e2e" / "tests"
+E2E_ROOT = REPO_ROOT / "e2e"
+E2E_TESTS = E2E_ROOT / "tests"
+HELPER = E2E_TESTS / "screenshot-dir.ts"
+HELPER_FUNCTION = "resolveScreenshotDir"
+HARNESS_GATE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "harness-gate.yml"
 
-# `const SCREENSHOT_DIR =\n  process.env.FOO ?? <fallback>;` — the name is
-# matched by suffix so a per-spec variant (SCREENSHOT_DIR_DURABLE_JOBS) is
-# covered too, and `export const` is allowed.
+# Directories under e2e/ that are build/run output, never source.
+_E2E_GENERATED_DIRS = {"node_modules", "playwright-report", "test-results"}
+
+# `const SCREENSHOT_DIR =\n  <expression>;` — the name is matched by suffix so a
+# per-spec variant (SCREENSHOT_DIR_DURABLE_JOBS) is covered too, and `export
+# const` is allowed. The expression is captured whole and classified below.
 _SCREENSHOT_DIR_RE = re.compile(
-    r"^(?:export\s+)?const\s+(\w*SCREENSHOT_DIR\w*)\s*=\s*"
-    r"process\.env\.(\w+)\s*\?\?\s*(.+?);\s*$",
+    r"^(?:export\s+)?const\s+(\w*SCREENSHOT_DIR\w*)\s*=\s*(.+?);\s*$",
     re.MULTILINE | re.DOTALL,
 )
 
+# The only accepted shape: `resolveScreenshotDir("<spec-name>")` or
+# `resolveScreenshotDir("<spec-name>", "<ENV_VAR>")` — string literals only,
+# so the directory name is stable and greppable.
+_HELPER_CALL_RE = re.compile(
+    rf"^{HELPER_FUNCTION}\(\s*\"([^\"]+)\"\s*(?:,\s*\"([A-Z][A-Z0-9_]*)\"\s*)?\)$"
+)
 
-def _declarations() -> list[tuple[Path, str, str, str]]:
-    """(file, const name, env var, fallback expression) for every screenshot
-    directory declaration under `e2e/tests/`."""
-    found: list[tuple[Path, str, str, str]] = []
+# Filesystem roots that identify a host-pinned absolute path in a string
+# literal or a comment. URL paths (`/knowledge`, `/api/...`) are not in this
+# set on purpose: the class being refused is "a location on SOME developer's
+# disk", not "a string starting with a slash".
+_ABSOLUTE_PATH_ROOT_RE = re.compile(
+    r"(?<![\w/])/(?:private|Users|tmp|var|home|opt)/|(?<![\w:])[A-Za-z]:\\"
+)
+
+
+def _e2e_source_files() -> list[Path]:
+    files: list[Path] = []
+    for ts_file in sorted(E2E_ROOT.rglob("*.ts")):
+        rel_parts = ts_file.relative_to(E2E_ROOT).parts
+        if any(part in _E2E_GENERATED_DIRS for part in rel_parts):
+            continue
+        files.append(ts_file)
+    return files
+
+
+def _declarations() -> list[tuple[Path, str, str]]:
+    """(file, const name, right-hand expression) for every screenshot
+    directory declaration under `e2e/tests/`, the helper module excluded
+    (it is the one place allowed to compute the directory)."""
+    found: list[tuple[Path, str, str]] = []
     for ts_file in sorted(E2E_TESTS.rglob("*.ts")):
+        if ts_file == HELPER:
+            continue
         text = ts_file.read_text(encoding="utf-8")
         for match in _SCREENSHOT_DIR_RE.finditer(text):
-            name, env_var, fallback = match.group(1), match.group(2), match.group(3).strip()
-            found.append((ts_file, name, env_var, " ".join(fallback.split())))
+            name, expression = match.group(1), match.group(2)
+            found.append((ts_file, name, " ".join(expression.split())))
     return found
 
 
@@ -72,90 +118,173 @@ def test_at_least_one_screenshot_dir_declaration_is_found() -> None:
     list. Fail here, with a clear message, instead."""
     declarations = _declarations()
     assert declarations, (
-        f"no `const *SCREENSHOT_DIR* = process.env.X ?? ...` declaration matched under {E2E_TESTS} "
-        "— either the specs no longer take a screenshot directory from the environment (in which "
-        "case the gate can no longer route artefacts to .harness/evidence/), or this regex needs "
-        "updating alongside the refactor that moved them."
+        f"no `const *SCREENSHOT_DIR* = ...` declaration matched under {E2E_TESTS} — either the "
+        "specs no longer take a screenshot directory at all (in which case the gate can no "
+        "longer route artefacts to its evidence directory), or this regex needs updating "
+        "alongside the refactor that moved them."
     )
 
 
-def test_no_spec_defaults_its_screenshot_directory_inside_the_repository() -> None:
+def test_every_spec_resolves_its_screenshot_directory_through_the_shared_helper() -> None:
+    """Every `*SCREENSHOT_DIR*` declaration is exactly a
+    `resolveScreenshotDir("<name>"[, "<ENV>"])` call. A `process.env.X ??
+    "<literal>"` fallback — the shape the first cut of this invariant
+    demanded — is refused: it is where the five host-pinned paths came
+    from. A `__dirname`/`import.meta` fallback is refused for the original
+    reason (inside the repository by construction)."""
     violations: list[str] = []
-    for ts_file, name, env_var, fallback in _declarations():
+    for ts_file, name, expression in _declarations():
         rel = ts_file.relative_to(REPO_ROOT)
-
-        # A fallback computed from the module's own location is inside the
-        # repo by construction, whatever the path segments say.
-        if "__dirname" in fallback or "import.meta" in fallback:
-            violations.append(
-                f"{rel}: {name} (env {env_var}) falls back to {fallback} — a __dirname-relative "
-                "path is inside the repository by construction"
-            )
+        if _HELPER_CALL_RE.match(expression):
             continue
-
-        literal = re.fullmatch(r'"([^"]*)"|\'([^\']*)\'|`([^`$]*)`', fallback)
-        if literal is None:
-            violations.append(
-                f"{rel}: {name} (env {env_var}) falls back to {fallback}, which this check cannot "
-                "resolve to a path. Use a plain absolute string literal outside the repository."
+        if "__dirname" in expression or "import.meta" in expression:
+            why = "a __dirname-relative path is inside the repository by construction"
+        elif "??" in expression or "process.env" in expression:
+            why = (
+                "a per-spec `process.env.X ?? <fallback>` is the shape that produced five "
+                "host-pinned absolute literals; the helper owns env resolution and the fallback"
             )
-            continue
-
-        path_text = next(g for g in literal.groups() if g is not None)
-        candidate = Path(path_text)
-        if not candidate.is_absolute():
-            violations.append(
-                f"{rel}: {name} (env {env_var}) falls back to the relative path {path_text!r} — "
-                "relative means 'relative to the spec's cwd', i.e. inside e2e/"
-            )
-            continue
-        if candidate == REPO_ROOT or REPO_ROOT in candidate.parents:
-            violations.append(
-                f"{rel}: {name} (env {env_var}) falls back to {path_text!r}, which is inside the "
-                f"repository at {REPO_ROOT}"
-            )
+        else:
+            why = "only the shared helper may decide where screenshots go"
+        violations.append(
+            f"{rel}: {name} = {expression} — {why}; write "
+            f'{HELPER_FUNCTION}("<spec-name>") (import it from "./screenshot-dir")'
+        )
 
     assert not violations, (
-        "Playwright modules must default their screenshot output OUTSIDE the repository — a "
-        "headed run must not dirty the tree the gate reports `tree_clean` for, and .gitignore "
-        "would hide that rather than fix it. The gate exports E2E_SCREENSHOT_DIR pointing at "
-        "this run's .harness/evidence/<task_id>-<run_id>/screenshots/ directory; the fallback "
-        "only applies to a bare `npx playwright test`. Violations:\n  - "
-        + "\n  - ".join(violations)
+        "Playwright modules must resolve their screenshot directory through "
+        f"e2e/tests/screenshot-dir.ts::{HELPER_FUNCTION}, never by naming a path themselves — "
+        "the helper is what makes the default OUTSIDE the repository AND writable on every "
+        "platform (os.tmpdir()), and what makes the gate's E2E_SCREENSHOT_DIR override apply "
+        "uniformly. Violations:\n  - " + "\n  - ".join(violations)
     )
+
+
+def test_the_shared_helper_defaults_to_the_platform_temp_directory() -> None:
+    """The helper exists, exports the function by name, and its fallback is
+    `path.join(os.tmpdir(), "esa-e2e-screenshots", <specName>)` — not a
+    literal of its own (which would just move the host-pinned path into
+    one file), and not anything relative."""
+    assert HELPER.is_file(), (
+        f"{HELPER.relative_to(REPO_ROOT)} is missing — every screenshot-taking spec must import "
+        f"{HELPER_FUNCTION} from it"
+    )
+    text = HELPER.read_text(encoding="utf-8")
+    assert re.search(rf"^export\s+function\s+{HELPER_FUNCTION}\s*\(", text, re.MULTILINE), (
+        f"{HELPER.relative_to(REPO_ROOT)} must `export function {HELPER_FUNCTION}(...)`"
+    )
+    assert re.search(
+        r'path\.join\(\s*os\.tmpdir\(\)\s*,\s*"esa-e2e-screenshots"\s*,\s*specName\s*\)', text
+    ), (
+        f"{HELPER.relative_to(REPO_ROOT)} must fall back to "
+        'path.join(os.tmpdir(), "esa-e2e-screenshots", specName) — the platform temp directory '
+        "is the only default that exists and is writable on every host and is outside the "
+        "repository by construction"
+    )
+
+
+def test_nothing_under_e2e_names_a_filesystem_absolute_path() -> None:
+    """Raw-text scan (string literals AND comments) of every TypeScript
+    source under `e2e/`, generated directories excluded: no `/private/`,
+    `/Users/`, `/tmp/`, `/var/`, `/home/`, `/opt/`, or `C:\\` root. A path
+    on one developer's disk is never portable evidence — the browser-qa
+    runner has none of these directories writable, and a comment quoting
+    one invites the next author to copy it."""
+    hits: list[str] = []
+    for ts_file in _e2e_source_files():
+        for lineno, line in enumerate(ts_file.read_text(encoding="utf-8").splitlines(), start=1):
+            if _ABSOLUTE_PATH_ROOT_RE.search(line):
+                hits.append(f"{ts_file.relative_to(REPO_ROOT)}:{lineno}: {line.strip()[:120]}")
+    assert not hits, (
+        "no TypeScript source under e2e/ may name a filesystem-absolute path — resolve "
+        f"directories through {HELPER_FUNCTION} (os.tmpdir()) or the environment. Hits:\n  - "
+        + "\n  - ".join(hits)
+    )
+
+
+def _harness_gate_playwright_steps() -> list[dict[str, Any]]:
+    loaded = yaml.safe_load(HARNESS_GATE_WORKFLOW.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict), f"{HARNESS_GATE_WORKFLOW} did not parse to a mapping"
+    steps: list[dict[str, Any]] = []
+    for job in loaded.get("jobs", {}).values():
+        for step in job.get("steps", []) or []:
+            run = step.get("run")
+            if isinstance(run, str) and "playwright test" in run:
+                steps.append(step)
+    return steps
+
+
+def test_harness_gate_workflow_routes_screenshots_to_the_runner_temp_directory() -> None:
+    """The CI browser-qa job sets `E2E_SCREENSHOT_DIR` explicitly to a
+    directory under `${{ runner.temp }}`, so the run's evidence has ONE
+    known location on the runner rather than whatever `os.tmpdir()` the
+    image happens to expose. Located by the step's `run:` (the command is
+    the identity; step names are prose and other units edit this file)."""
+    steps = _harness_gate_playwright_steps()
+    assert steps, f"no step running `playwright test` found in {HARNESS_GATE_WORKFLOW.name}"
+    for step in steps:
+        env = step.get("env") or {}
+        value = env.get("E2E_SCREENSHOT_DIR")
+        assert isinstance(value, str) and "${{ runner.temp }}" in value and value.endswith(
+            "/esa-e2e-screenshots"
+        ), (
+            f"{HARNESS_GATE_WORKFLOW.name}: the `{step.get('name', step['run'])}` step must set "
+            "env E2E_SCREENSHOT_DIR: ${{ runner.temp }}/esa-e2e-screenshots explicitly; "
+            f"found {value!r}"
+        )
 
 
 def _pngs_under(directory: Path) -> set[Path]:
     return set(directory.rglob("*.png")) if directory.is_dir() else set()
 
 
-def test_a_real_playwright_run_writes_no_screenshot_inside_the_repository() -> None:
-    """The behavioural sibling to the two static checks above
+def _node_tmpdir() -> Path:
+    """Node's `os.tmpdir()` as the spec process will see it — asked of node
+    itself rather than approximated with `tempfile.gettempdir()`, so the
+    expectation and the helper read the same source of truth."""
+    node = shutil.which("node") or "node"
+    proc = subprocess.run(
+        [node, "-e", "process.stdout.write(require('node:os').tmpdir())"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        pytest.skip(f"SKIPPED-BLOCKING: node is not runnable here: {proc.stderr[-400:]}")
+    return Path(proc.stdout.strip())
+
+
+def test_a_real_playwright_run_writes_screenshots_outside_the_repository_under_tmpdir() -> None:
+    """The behavioural sibling to the static checks above
     (`docs/harness-fixes/12-behaviour-tests.md`, and the same reasoning
     `test_e2e_fixture_disposal.py`'s dotenv test states: a source grep
-    proves the literal was WRITTEN, never that its value is what
+    proves the helper was CALLED, never that its value is what
     `page.screenshot` receives).
 
-    Runs one real screenshot-taking spec with `E2E_SCREENSHOT_DIR`
-    stripped from the environment — so the module's own fallback is what
-    resolves — and asserts no PNG appeared anywhere under `e2e/`. A
-    `__dirname`-relative fallback fails this immediately; the gate's
-    override path is unaffected either way, because the override is
-    exactly what is removed here.
+    Runs one real screenshot-taking spec with `E2E_SCREENSHOT_DIR` set to
+    the EMPTY string — not merely removed from the environment, because
+    `e2e/playwright.config.ts` loads the repo-root `.env` (`override:
+    false`) and would silently re-inject a developer's value; an empty
+    string is already present, so dotenv leaves it, and the helper treats
+    empty as unset (a `??` would have turned it into a RELATIVE path, i.e.
+    inside `e2e/`). Then asserts (a) no PNG appeared anywhere under `e2e/`
+    and (b) at least one PNG appeared under `<os.tmpdir()>/esa-e2e-
+    screenshots/` during the run.
 
     SKIPPED-BLOCKING (never `@pytest.mark.skip`) when the compose stack is
     not reachable, the same convention this suite's other subprocess tests
     use — an unproven infra claim, not a pass.
     """
-    e2e_root = REPO_ROOT / "e2e"
-    before = _pngs_under(e2e_root)
+    before_repo = _pngs_under(E2E_ROOT)
+    tmp_root = _node_tmpdir() / "esa-e2e-screenshots"
     started = time.time()
 
-    child_env = {k: v for k, v in os.environ.items() if k != "E2E_SCREENSHOT_DIR"}
+    child_env = {**os.environ, "E2E_SCREENSHOT_DIR": ""}
+    child_env.pop("E2E_SCREENSHOT_DIR_DURABLE_JOBS", None)
     npx = shutil.which("npx") or "npx"
     proc = subprocess.run(
-        [npx, "playwright", "test", "--grep", "Tab reaches the upload label"],
-        cwd=e2e_root,
+        [npx, "playwright", "test", "--grep", "reachable by Tab, activates with Enter"],
+        cwd=E2E_ROOT,
         capture_output=True,
         text=True,
         env=child_env,
@@ -163,19 +292,20 @@ def test_a_real_playwright_run_writes_no_screenshot_inside_the_repository() -> N
     )
     output = proc.stdout + proc.stderr
 
-    # The assertion below is about files, so it is checked BEFORE the skip:
+    # The in-repo assertion is about files, so it is checked BEFORE the skip:
     # even a run that never reached a passing spec must not have littered
     # the tree on its way to failing.
-    after = _pngs_under(e2e_root)
-    created = sorted(str(p.relative_to(REPO_ROOT)) for p in after - before)
+    after_repo = _pngs_under(E2E_ROOT)
+    created = sorted(str(p.relative_to(REPO_ROOT)) for p in after_repo - before_repo)
     refreshed = sorted(
-        str(p.relative_to(REPO_ROOT)) for p in after & before if p.stat().st_mtime >= started
+        str(p.relative_to(REPO_ROOT))
+        for p in after_repo & before_repo
+        if p.stat().st_mtime >= started
     )
     assert not created and not refreshed, (
-        "a Playwright run with E2E_SCREENSHOT_DIR unset wrote screenshots INSIDE the repository — "
-        "the module's fallback resolves into the working tree, which is what makes a headed run "
-        f"dirty the tree the harness reports `tree_clean` for. Created: {created}; "
-        f"rewritten: {refreshed}"
+        "a Playwright run with E2E_SCREENSHOT_DIR empty wrote screenshots INSIDE the repository — "
+        "the resolved directory is in the working tree, which is what makes a headed run dirty "
+        f"the tree the harness reports `tree_clean` for. Created: {created}; rewritten: {refreshed}"
     )
 
     if proc.returncode != 0:
@@ -186,3 +316,11 @@ def test_a_real_playwright_run_writes_no_screenshot_inside_the_repository() -> N
             f"{output[-1200:]}"
         )
 
+    landed = sorted(
+        str(p) for p in _pngs_under(tmp_root) if p.stat().st_mtime >= started
+    )
+    assert landed, (
+        f"the spec passed but no PNG newer than the run start exists under {tmp_root} — the "
+        "helper's os.tmpdir() fallback is not what page.screenshot received. Output tail:\n"
+        f"{output[-1200:]}"
+    )
