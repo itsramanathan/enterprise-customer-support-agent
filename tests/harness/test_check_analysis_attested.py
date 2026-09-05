@@ -467,3 +467,48 @@ def test_schema_and_effective_tier_agree_on_null_blank_and_padded_tier() -> None
         task: dict[str, Any] = {"id": "TASK-0001", "status": "proposed", "tier": raw, "gates": {}}
         assert "schema.tier" not in _ids(check.check_schema_conformance(SCHEMA, [task])), raw
         assert check._effective_tier(task) == effective, raw
+
+
+# --- review round 3: a malformed analysis at first^ is a finding, never a crash ---
+
+
+def test_a_non_mapping_attestation_at_first_parent_is_a_finding_not_a_crash(tmp_path: Path) -> None:
+    """`reviewer_attestation: yes` (the natural hand-written shape) raised
+    AttributeError out of `_attested_analysis_at` via lint_analysis."""
+    repo = _init_repo(tmp_path)
+    for attestation in ("yes", [1], 7, True):
+        doc = _analysis_doc()
+        doc["reviewer_attestation"] = attestation
+        _write_analysis(repo, doc)
+        _commit_all(repo, f"analysis {attestation!r}")
+        _write_src(repo, f"x = {attestation!r}\n")
+        impl = _commit_all(repo, "impl")
+
+        findings = _blocking(_run(repo, _task([impl])))
+        assert len(findings) == 1, [str(f) for f in _run(repo, _task([impl]))]
+        assert "field_not_mapping" in findings[0].message and "reviewer_attestation" in findings[0].message
+
+
+def test_a_non_mapping_impact_at_first_parent_is_a_finding_not_a_crash(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    doc = _analysis_doc(attestation=_attested())
+    doc["impact"] = 5
+    _write_analysis(repo, doc)
+    _commit_all(repo, "analysis")
+    _write_src(repo)
+    impl = _commit_all(repo, "impl")
+
+    findings = _blocking(_run(repo, _task([impl])))
+    assert len(findings) == 1, [str(f) for f in _run(repo, _task([impl]))]
+    assert "field_not_mapping" in findings[0].message and "impact" in findings[0].message
+
+
+def test_schema_flags_non_string_tier_values_and_effective_tier_reads_full() -> None:
+    """Review round 2 NB-1: `_declared_tier` treated `tier: 3` / `[light]` /
+    `true` / `{a: 1}` as absent, so schema.tier went quiet on values the
+    spec says are flagged. They fire again; the rules read them as full
+    (fail closed) without raising."""
+    for raw in (3, ["light"], True, {"a": 1}):
+        task: dict[str, Any] = {"id": "TASK-0001", "status": "proposed", "tier": raw, "gates": {}}
+        assert "schema.tier" in _ids(check.check_schema_conformance(SCHEMA, [task])), raw
+        assert check._effective_tier(task) == "full", raw

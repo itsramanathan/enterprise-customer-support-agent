@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness import check
-from tools.harness._store import write_yaml_atomic
+from tools.harness._store import load_yaml, write_yaml_atomic
 
 TASK_ID = "TASK-0077"
 
@@ -226,3 +226,63 @@ def test_tier_falls_back_to_the_analysis_declaration_when_the_task_record_has_no
     _write_analysis(repo, [_site("src/a.py"), _site("src/b.py"), _site("src/c.py")], tier="light")
 
     assert len(_by_id(_run(repo, _task([c1])), "analysis.tier_understated")) == 1
+
+
+# --- review round 3: a malformed analysis is a finding on ITS task, never a crash --
+
+OTHER_ID = "TASK-0078"
+
+
+def _write_raw_analysis(repo: Path, task_id: str, doc: Any) -> None:
+    write_yaml_atomic(repo / ".harness" / "tasks" / f"{task_id}.analysis.yaml", doc)
+
+
+def test_a_non_mapping_impact_is_blocking_and_does_not_hide_another_task(tmp_path: Path) -> None:
+    """`impact: x` used to raise AttributeError out of in_scope_paths and
+    abort the whole check. It must be blocking `analysis.malformed` on THIS
+    task, and the next task's `site_untouched` must still be reported."""
+    repo = _init_repo(tmp_path)
+    c1 = _commit_files(repo, ["src/a.py"])
+    _write_analysis(repo, [_site("src/a.py")])
+    doc = load_yaml(repo / ".harness" / "tasks" / f"{TASK_ID}.analysis.yaml")
+    doc["impact"] = "x"
+    _write_raw_analysis(repo, TASK_ID, doc)
+    other = load_yaml(repo / ".harness" / "tasks" / f"{TASK_ID}.analysis.yaml")
+    other["id"] = OTHER_ID
+    other["impact"] = {"sites": [_site("src/a.py"), _site("src/never.py")], "adrs": ["ADR-0001"]}
+    _write_raw_analysis(repo, OTHER_ID, other)
+
+    tasks = [_task([c1]), _task([c1], id=OTHER_ID)]
+    findings = check.check_analysis_sites_touched(tasks, repo / ".harness", repo_root=repo)
+    malformed = _by_id(findings, "analysis.malformed")
+    assert [f.record for f in malformed] == [TASK_ID], [str(f) for f in findings]
+    assert malformed[0].blocking and "impact" in malformed[0].message
+    untouched = _by_id(findings, "analysis.site_untouched")
+    assert [(f.record, f.message.split(" ", 1)[0]) for f in untouched] == [(OTHER_ID, "src/never.py")]
+
+
+def test_a_non_mapping_document_and_scalar_sites_are_blocking(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    c1 = _commit_files(repo, ["src/a.py"])
+    _write_raw_analysis(repo, TASK_ID, ["a"])
+    malformed = _by_id(_run(repo, _task([c1])), "analysis.malformed")
+    assert len(malformed) == 1 and "document_not_mapping" in malformed[0].message
+
+    _write_analysis(repo, [_site("src/a.py")])
+    doc = load_yaml(repo / ".harness" / "tasks" / f"{TASK_ID}.analysis.yaml")
+    doc["impact"]["sites"] = "src/a.py"
+    _write_raw_analysis(repo, TASK_ID, doc)
+    malformed = _by_id(_run(repo, _task([c1])), "analysis.malformed")
+    assert len(malformed) == 1 and "impact.sites" in malformed[0].message
+
+
+def test_a_unicode_site_path_actually_touched_is_clean(tmp_path: Path) -> None:
+    """Reviewer NB-2: `git diff --name-only` quotes non-ASCII paths
+    (`"src/\\303\\274n..."`) unless core.quotepath is off, so a touched
+    site was reported untouched."""
+    repo = _init_repo(tmp_path)
+    path = "src/ünïcode.py"
+    c1 = _commit_files(repo, [path])
+    _write_analysis(repo, [_site(path)])
+
+    assert _by_id(_run(repo, _task([c1])), "analysis.site_untouched") == [], [str(f) for f in _run(repo, _task([c1]))]

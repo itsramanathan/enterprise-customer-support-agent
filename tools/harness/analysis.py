@@ -161,6 +161,12 @@ def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
 
 
+def shape_findings(doc: Any) -> list[Finding]:
+    """RED stub (review round 3): the one shape walker every analysis
+    reader goes through. Implemented in the GREEN commit."""
+    return []
+
+
 def lint_analysis(doc: dict[str, Any], *, attestation_must_be_null: bool = True) -> list[Finding]:
     """Return every completeness finding for one analysis record. Empty
     list = clean. Never raises on a structurally short document — every

@@ -214,3 +214,86 @@ def test_reconcile_survives_a_non_string_site_path(tmp_path: Path) -> None:
 
     block = retrieve.reconcile(harness_dir, repo_root=repo, task_id=TASK_ID, range_spec=f"{base}..{head}", dry_run=True)
     assert block["untouched_sites"] == ["123", "backend/never.py"]
+
+
+# --- review round 3: a malformed analysis is a finding on ITS task, never a crash --
+
+OTHER_ID = "TASK-0089"
+
+
+def _write_raw(harness_dir: Path, task_id: str, doc: Any) -> None:
+    write_yaml_atomic(harness_dir / "tasks" / f"{task_id}.analysis.yaml", doc)
+
+
+def _malformed_doc(task_id: str, **overrides: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
+        "id": task_id,
+        "tier": "full",
+        "kind": "feature",
+        "why": {"statement": "why", "evidence": [], "reproduction": None},
+        "class": "the class",
+        "impact": {"sites": [], "contracts": [], "invariants_affected": [], "adrs": ["ADR-0001"], "sole_instance": False, "sole_instance_reason": None},
+        "strategy": "the strategy",
+        "reviewer_attestation": {"reviewer": None, "head_sha": None, "agreed": None, "notes": None},
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _malformed(findings: list[check.Finding]) -> list[check.Finding]:
+    return [f for f in findings if f.check_id == "analysis.malformed"]
+
+
+def test_a_non_mapping_impact_is_blocking_on_this_task_even_when_predicted_files_is_empty(tmp_path: Path) -> None:
+    """`impact: [1]` used to raise AttributeError out of in_scope_paths.
+    With `predicted_files: []` the derived list is also empty, so the drift
+    rule alone would be silent — the SHAPE defect must be its own blocking
+    finding, not an accident of drift."""
+    harness_dir = _harness(tmp_path)
+    for impact in ([1], 5, "x"):
+        _write_raw(harness_dir, TASK_ID, _malformed_doc(TASK_ID, impact=impact))
+        findings = check.check_predicted_files_drift([_task([])], harness_dir)
+        malformed = _malformed(findings)
+        assert len(malformed) == 1 and malformed[0].blocking and malformed[0].record == TASK_ID, [str(f) for f in findings]
+        assert "impact" in malformed[0].message and "field_not_mapping" in malformed[0].message
+
+
+def test_a_non_mapping_document_is_blocking(tmp_path: Path) -> None:
+    harness_dir = _harness(tmp_path)
+    _write_raw(harness_dir, TASK_ID, ["a", "b"])
+    malformed = _malformed(check.check_predicted_files_drift([_task([])], harness_dir))
+    assert len(malformed) == 1 and malformed[0].blocking and malformed[0].record == TASK_ID
+    assert "document_not_mapping" in malformed[0].message
+
+
+def test_a_malformed_analysis_does_not_hide_another_tasks_drift(tmp_path: Path) -> None:
+    harness_dir = _harness(tmp_path)
+    _write_raw(harness_dir, TASK_ID, _malformed_doc(TASK_ID, impact="x"))
+    _write_raw(harness_dir, OTHER_ID, _malformed_doc(OTHER_ID, impact={"sites": [{"path": "src/b.py", "role": "primary", "in_scope": True}], "adrs": ["ADR-0001"]}))
+
+    findings = check.check_predicted_files_drift([_task([]), _task(["src/a.py"], id=OTHER_ID)], harness_dir)
+    assert [f.record for f in _malformed(findings)] == [TASK_ID]
+    drift = _drift(findings)
+    assert [f.record for f in drift] == [OTHER_ID], [str(f) for f in findings]
+    assert "src/b.py" in drift[0].message and "src/a.py" in drift[0].message
+
+
+def test_reconcile_survives_a_non_mapping_impact(tmp_path: Path) -> None:
+    repo, base, head = _scripted_range(tmp_path)
+    harness_dir = _harness(tmp_path)
+    write_yaml_atomic(harness_dir / "tasks" / f"{TASK_ID}.yaml", {"id": TASK_ID, "predicted_files": [], "contracts_touched": []})
+    _write_raw(harness_dir, TASK_ID, _malformed_doc(TASK_ID, impact=5))
+
+    block = retrieve.reconcile(harness_dir, repo_root=repo, task_id=TASK_ID, range_spec=f"{base}..{head}", dry_run=True)
+    assert block["untouched_sites"] == []
+    assert block["unpredicted_sites"] == ["backend/config.py", "backend/seed.py"]
+
+
+def test_scalar_predicted_files_is_a_finding_not_a_crash(tmp_path: Path) -> None:
+    """Reviewer NB-4: `predicted_files: 7` raised TypeError iterating an int."""
+    harness_dir = _harness(tmp_path)
+    _write_analysis(harness_dir, ["src/a.py"])
+    for predicted in (7, "src/a.py", {"a": 1}):
+        findings = _drift(check.check_predicted_files_drift([_task(predicted)], harness_dir))
+        assert len(findings) == 1 and findings[0].blocking, predicted
+        assert "not a list" in findings[0].message, findings[0].message
