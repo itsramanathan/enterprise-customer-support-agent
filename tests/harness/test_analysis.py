@@ -370,3 +370,18 @@ def test_sync_reports_diff_of_added_and_removed_paths(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "tools/harness/review.py" in out
     assert "tools/harness/old_stale.py" in out
+
+
+def test_lint_never_raises_when_nested_blocks_are_not_mappings():
+    """The docstring promise — "never raises on a structurally short
+    document" — must hold for the WRONG-shaped document too: `why`,
+    `impact`, `reviewer_attestation` given as scalars or lists report as
+    findings, not as AttributeError."""
+    doc = _valid_full_analysis()
+    doc["why"] = "just a string"
+    doc["impact"] = [1]
+    doc["reviewer_attestation"] = "y"
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "empty_block" and "why.statement" in f.message for f in findings)
+    assert any(f.code == "sites_empty" for f in findings)
+    assert analysis.in_scope_paths(doc) == []

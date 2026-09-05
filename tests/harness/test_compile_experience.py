@@ -187,3 +187,30 @@ def test_without_an_analysis_the_root_cause_stays_a_placeholder(tmp_path, monkey
     assert "PLACEHOLDER" in written["root_cause"]
     assert "PLACEHOLDER" in written["correct_rule"]
     assert "PLACEHOLDER" in written["required_check"]
+
+
+def _write_analysis_text(tasks_dir: Path, task_id: str, text: str) -> None:
+    (tasks_dir / f"{task_id}.analysis.yaml").write_text(text, encoding="utf-8")
+
+
+def test_non_mapping_why_leaves_the_why_placeholders_and_still_seeds_the_rest(tmp_path, monkeypatch):
+    """A `kind: defect` analysis whose `why:` is a string or a list cannot be
+    read faithfully for root_cause / required_check — those stay
+    PLACEHOLDER (the documented blank-field rule), while class / strategy
+    still seed. Never a traceback."""
+    for task_id, why_text in (("TASK-0108", "why: just a string"), ("TASK-0109", "why: [a]")):
+        base = tmp_path / task_id
+        base.mkdir()
+        tasks_dir, experiences_dir, candidates_dir = _patch_dirs(monkeypatch, base)
+        _write_task(tasks_dir, task_id, commits=[], gates_fail=False)
+        _write_analysis_text(tasks_dir, task_id, f"kind: defect\n{why_text}\nclass: c\nstrategy: s\n")
+        monkeypatch.setattr(ce, "_diff_files", lambda commits: [])
+
+        result = ce.compile_experience(task_id, tasks_dir=tasks_dir)
+
+        assert result is not None
+        written = yaml.safe_load(result.read_text(encoding="utf-8"))
+        assert "PLACEHOLDER" in written["root_cause"]
+        assert "PLACEHOLDER" in written["required_check"]
+        assert written["correct_rule"] == "s"
+        assert written["trigger"]["when"] == ["c"]

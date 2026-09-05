@@ -377,3 +377,50 @@ def test_run_all_registers_check_analysis_defects(tmp_path: Path, monkeypatch: p
     findings = check.run_all(harness_dir, write=False, repo_root=repo, doc_pointers=())
     assert sentinel in findings
     assert calls == [((TASK,), harness_dir, repo)]
+
+
+# --- malformed analysis content never crashes the check --------------------------
+#
+# load_ledger's contract (check.py `record.unparseable`, fix 03 §3/§6) is that
+# unparseable ledger content is a FINDING, never a traceback. This check
+# re-reads the same file and must honour that contract; and a `why:` that is
+# not a mapping is a shape defect in the record, not a reason to abort run_all.
+
+
+def _write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _fixture_ledger(tmp_path: Path, analysis_text: str) -> tuple[Path, Path]:
+    repo, red, green = _repo_with_red_green(tmp_path)
+    harness_dir = _harness(tmp_path, _task([red, green]), None)
+    _write_text(harness_dir / "tasks" / f"{TASK}.analysis.yaml", analysis_text)
+    _write_yaml(harness_dir / "tasks" / "SCHEMA.yaml", {"vocabularies": {"status": ["complete"], "gate_status": ["pass"]}})
+    _write_yaml(harness_dir / "kickoff.yaml", {"project": "fixture", "phases": []})
+    return harness_dir, repo
+
+
+def test_run_all_survives_a_yaml_parser_error_in_the_analysis_file(tmp_path: Path) -> None:
+    harness_dir, repo = _fixture_ledger(tmp_path, "kind: defect\nwhy: [\n")
+    findings = check.run_all(harness_dir, write=False, repo_root=repo, doc_pointers=())
+    ids = _ids(findings)
+    assert "record.unparseable" in ids  # load_ledger reported it ...
+    assert not any(i.startswith("analysis.") for i in ids)  # ... and the check judged nothing from it
+
+
+def test_run_all_survives_a_non_mapping_why_in_the_analysis_file(tmp_path: Path) -> None:
+    harness_dir, repo = _fixture_ledger(tmp_path, "kind: defect\ntier: full\nwhy: just a string\n")
+    findings = check.run_all(harness_dir, write=False, repo_root=repo, doc_pointers=())
+    mine = [f for f in findings if f.check_id.startswith("analysis.")]
+    assert [(f.check_id, f.blocking, f.record) for f in mine] == [
+        ("analysis.reproduction_missing", True, TASK)
+    ]
+    assert "mapping" in mine[0].message
+
+
+def test_list_valued_why_is_a_reproduction_missing_finding_not_a_crash(tmp_path: Path) -> None:
+    repo, red, green = _repo_with_red_green(tmp_path)
+    harness_dir = _harness(tmp_path, _task([red, green]), None)
+    _write_text(harness_dir / "tasks" / f"{TASK}.analysis.yaml", "kind: defect\ntier: full\nwhy: [a]\n")
+    assert _ids(_run(harness_dir, repo)) == ["analysis.reproduction_missing"]
