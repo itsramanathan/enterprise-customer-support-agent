@@ -114,21 +114,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 0ec829fa88073fa364be6a4cb58d2f2e02627dcb
-    head_sha: 2ac3fcfcc5a7f44267e7531bf4a46a1cafa1368f
+    head_sha: 3a15e65df68863607cb230aae842a73cbee3876e
     tree_clean: true
     command: review.py TASK-0009 --verdict pass --range 
-      0ec829fa88073fa364be6a4cb58d2f2e02627dcb..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      0ec829fa88073fa364be6a4cb58d2f2e02627dcb..2ac3fcfcc5a7f44267e7531bf4a46a1cafa1368f
-    evidence_digest: 3b38c951f905fd7a1ffedf4d4ab597b24b1183a2338fa0305fbf8398e2de626c
-    diff_sha256: 48088cef21efc4269def3e3170c1e5b98dc41bd65c6167ac42ffde0412a1e4f0
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      0ec829fa88073fa364be6a4cb58d2f2e02627dcb..3a15e65df68863607cb230aae842a73cbee3876e
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 3a15e65df68863607cb230aae842a73cbee3876e after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 1e665b9cbaebf4a5e91b73321c6c589256627401dbce4a64c46ffe15a03fb77c
+    diff_sha256: 00107b54db9e9892e7c8037c7e5b04f7f799cbb092c89ae00d757649a5230de1
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: sonnet implementer t9-p2-038 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-31T04:40:08.870679+00:00'
+    ran_at: '2026-09-05T18:10:29.467059+00:00'
   browser_qa:
     status: pass
     base_sha: d5da3a824cc15e4177d24d9cd6453555f200e12f
@@ -291,7 +293,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-31T06:56:09.917461+00:00"
+updated_at: "2026-09-05T18:10:29.467059+00:00"
 reconciliation:
   predicted_files:
   - frontend/src/app/globals.css
