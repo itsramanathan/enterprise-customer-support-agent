@@ -54,6 +54,12 @@ CANONICAL_FORM_TABLE: list[tuple[str, object]] = [
     # --- Rule: IDNA (step 5) ---
     ("http://xn--bcher-kva.example/", "http://xn--bcher-kva.example/"),
     ("http://bücher.example/", "http://xn--bcher-kva.example/"),
+    # §14.6 step 2: "host lowercased and IDNA-encoded" — lowercase comes
+    # FIRST, so an upper-case ACE prefix (`XN--`) is one host with its
+    # lower-case spelling on EVERY Python. (Python <= 3.12's stdlib
+    # `encodings.idna.ToUnicode` matches the ACE prefix case-sensitively;
+    # 3.13+ lowercases first — the codec must not decide policy.)
+    ("http://XN--BCHER-KVA.Example/", "http://xn--bcher-kva.example/"),
     ("http://xn--/path", ("error", "idna")),
     ("http://" + "a" * 64 + ".example/", ("error", "idna")),
     # Follow-up pin: total host length capped at 253 octets after IDNA
@@ -275,3 +281,30 @@ def test_userinfo_is_refused_at_canonicalisation() -> None:
         canonicalise(raw)
     assert exc_info.value.kind == "userinfo"
     assert "trusted.example" not in str(exc_info.value)
+
+
+def test_uppercase_ace_label_is_one_host_under_a_case_sensitive_idna_codec(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Behavioural sibling of the `XN--BCHER-KVA` table row, runnable on
+    any Python: shim the stdlib codec's `ToUnicode` to Python 3.12's
+    case-SENSITIVE ACE-prefix check (an upper-case `XN--` label is passed
+    through undecoded), and require §14.6 step 2's outcome regardless —
+    `canonicalise` must lowercase BEFORE it asks the codec anything, so
+    the policy decision cannot vary with the interpreter's codec."""
+    import encodings.idna as stdlib_idna
+
+    real_to_unicode = stdlib_idna.ToUnicode
+
+    def case_sensitive_to_unicode(label: bytes | str) -> str:
+        if isinstance(label, bytes) and not label.startswith(b"xn--"):
+            return str(label, "ascii")
+        return real_to_unicode(label)
+
+    monkeypatch.setattr(stdlib_idna, "ToUnicode", case_sensitive_to_unicode)
+    assert canonicalise("http://XN--BCHER-KVA.Example/") == "http://xn--bcher-kva.example/"
+    assert canonicalise("http://xn--bcher-kva.example/") == "http://xn--bcher-kva.example/"
+    # The shim is faithful: a genuinely bad ACE label is still refused.
+    with pytest.raises(CanonicalisationError) as exc_info:
+        canonicalise("http://XN--/path")
+    assert exc_info.value.kind == "idna"
