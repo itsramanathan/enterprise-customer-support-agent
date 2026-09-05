@@ -204,21 +204,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 4c911072a24660ace56dfb0de8581ae6be48a386
-    head_sha: 9a8d1785a4c84103589d96e6bf15f8cdb62859d6
+    head_sha: caa35fc579451de4ae00dea4ced3d87c38d4e5bb
     tree_clean: true
     command: review.py TASK-0010 --verdict pass --range 
-      4c911072a24660ace56dfb0de8581ae6be48a386..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      4c911072a24660ace56dfb0de8581ae6be48a386..9a8d1785a4c84103589d96e6bf15f8cdb62859d6
-    evidence_digest: d8ae9e36d211cc0e1bcea89e4da8c8f929e7990f775b62ea2108522d06b2197e
-    diff_sha256: 93e2c364322f661c2c87bf4ead027c87a0c2dbac59b8a9482ee0748ce3a55b90
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      4c911072a24660ace56dfb0de8581ae6be48a386..caa35fc579451de4ae00dea4ced3d87c38d4e5bb
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD caa35fc579451de4ae00dea4ced3d87c38d4e5bb after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: f6f1e25d30ff92f93eeec84508633d8d2481914c638f7b27c6d78b04879f3c7f
+    diff_sha256: 52fa13a1af7b4b981b8849aa9f5c04ffd636159c16326f397e18bcd1ebb41e9c
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: sonnet implementer t10-durable-jobs (session 65e36f28), orchestrated by
       fable-5
-    ran_at: '2026-08-31T04:40:09.093353+00:00'
+    ran_at: '2026-09-05T18:10:29.717618+00:00'
   browser_qa:
     status: pass
     base_sha: ee07b84e007c772ca64bf68b307e362fc95594a8
@@ -446,7 +448,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T16:55:00Z"
-updated_at: "2026-08-31T07:13:38.755700+00:00"
+updated_at: "2026-09-05T18:10:29.717618+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0008_ingestion_jobs_durable.py
