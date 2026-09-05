@@ -95,7 +95,11 @@ change has no ancestor carrying it and is refused; the analysis must be
 committed, then attested, in earlier commits. The analysis is read AT
 the ancestor sha (`git show`), never from the working tree, and lints
 with `attestation_must_be_null=False` (the attestation is, by
-definition, present there). Any qualifying ancestor satisfies the rule.
+definition, present there). The analysis is judged as it stands at
+`first^`, the parent of the first implementation commit — the latest
+state the implementer could have worked from — not at "any qualifying
+ancestor": attest at A, rewrite or delete at B, implement at C fails
+(review round 2, 2026-09-04).
 - "complete" — `compile_experience.py`'s placeholder detection, extended:
   every `>` block non-empty, no `PLACEHOLDER`, `sites` non-empty unless
   `sole_instance: true` with `reason`, every `in_scope: false` has `reason`.

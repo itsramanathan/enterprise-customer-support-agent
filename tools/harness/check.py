@@ -976,8 +976,11 @@ def check_analysis_attested_before_impl(
     `TASK-NNNN.analysis.yaml` exists, lints clean (`analysis.lint_analysis`
     over the authored content), and carries `reviewer_attestation.agreed:
     true` from a reviewer who is not the task's `agent` (fix 14's
-    stripped-string identity rule). Any qualifying ancestor satisfies the
-    rule. Blocking `analysis.unattested_before_impl` otherwise; blocking
+    stripped-string identity rule). The analysis is judged AS IT STANDS at
+    `first^` (the parent of the first implementation commit) — the latest
+    state the implementer could have worked from; an attestation an
+    earlier ancestor once carried does not survive a later rewrite or
+    deletion. Blocking `analysis.unattested_before_impl` otherwise; blocking
     `analysis.no_impl_anchor` when git cannot enumerate a recorded
     commit's files (the anchor is then unknowable — fail closed).
 
@@ -1030,20 +1033,13 @@ def check_analysis_attested_before_impl(
         if first is None:
             continue
 
-        rc, out = _run_shell(f"git log --format=%H {first}^ -- {rel_path}", repo_root)
-        candidates = [line for line in out.splitlines() if line] if rc == 0 else []
-        reasons: list[str] = []
-        qualified = False
-        for sha in candidates:
-            ok, reason = _attested_analysis_at(sha, rel_path, repo_root, task.get("agent"))
-            if ok:
-                qualified = True
-                break
-            reasons.append(reason)
-        if qualified:
-            continue
-
-        if not candidates:
+        # The analysis AS IT STANDS at first^ — the latest state the
+        # implementer could have worked from. Not "any ancestor": attest
+        # at A, rewrite or delete at B, implement at C must fail (review
+        # round 2, 2026-09-04).
+        parent = _resolve_commit(f"{first}^", repo_root)
+        present = parent is not None and _run_shell(f"git cat-file -e {parent}:{rel_path}", repo_root)[0] == 0
+        if not present:
             if rel_path in (_commit_files(first, repo_root) or []):
                 detail = (
                     f"the analysis first appears IN the first implementation commit {first[:12]} itself "
@@ -1052,15 +1048,25 @@ def check_analysis_attested_before_impl(
                 )
             else:
                 detail = (
-                    f"no ancestor of the first implementation commit {first[:12]} carries {rel_path} — "
-                    "the analysis must be committed and reviewer-attested in an earlier commit"
+                    f"{rel_path} is not present at {first[:12]}^, the parent of the first implementation "
+                    "commit — the analysis must be committed and reviewer-attested in an earlier commit "
+                    "and still be there when implementation starts"
                 )
-        else:
-            detail = (
-                f"no ancestor of the first implementation commit {first[:12]} carries a clean, "
-                f"independently agreed analysis: {reasons[0]}"
+            findings.append(Finding(True, "analysis.unattested_before_impl", tid, detail))
+            continue
+        assert parent is not None
+        ok, reason = _attested_analysis_at(parent, rel_path, repo_root, task.get("agent"))
+        if ok:
+            continue
+        findings.append(
+            Finding(
+                True,
+                "analysis.unattested_before_impl",
+                tid,
+                f"the analysis as committed at {first[:12]}^ (the parent of the first implementation "
+                f"commit) is not a clean, independently agreed analysis: {reason}",
             )
-        findings.append(Finding(True, "analysis.unattested_before_impl", tid, detail))
+        )
     return findings
 
 
