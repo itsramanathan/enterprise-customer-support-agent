@@ -491,11 +491,22 @@ TS_OPERAND_END_ANCHORS = [
 
 @pytest.mark.parametrize("label,expr", TS_OPERAND_END_ANCHORS, ids=[r[0] for r in TS_OPERAND_END_ANCHORS])
 def test_ts_every_audited_operand_end_lexes_the_next_slash_as_division(label: str, expr: str) -> None:
+    """Two claims, pinned separately since round 5. (a) The operand HEURISTIC
+    (primary lex, guard not consulted) reads the `/` after each audited
+    token as division — a code token `/` followed by the divisor. (b)
+    `classify` never says ok=True on the hide shape: either the streams
+    differ (the division reading is trusted) or the differential guard
+    refuses the file (the token is heuristic and the regex reading would
+    hide code). Round 5 made every token outside the grammar allowlist
+    heuristic, so (b) is satisfied by the guard for most rows."""
     before = expr + _HIDE if not expr.endswith("\n") else expr
     after = before.replace("go()", "stop()")
+    primary = _cosmetic._Lexer(before, jsx=False).run()
+    values = [t.value for t in primary if t.kind == "code"]
+    assert "/" in values and "go" in values, (label, values)
     v = classify("frontend/src/x.ts", _b(before), _b(after))
     assert v.ok is False, (label, v)
-    assert v.first_difference and "stop" in v.first_difference, (label, v)
+    assert v.first_difference and ("stop" in v.first_difference or "ambiguous regex/division" in v.reason), (label, v)
 
 
 # Review round 3, blocking: two operand-ending tokens that end an operand only
@@ -633,17 +644,148 @@ def test_ts_differential_guard_keeps_a_heuristic_slash_whose_other_reading_canno
 
 
 def test_ts_differential_guard_caps_heuristic_positions_per_file() -> None:
-    """More than 8 heuristic `/` positions in one file: refused with a
-    reason naming the cap and the first position beyond it."""
+    """More than 32 heuristic `/` positions in one file: refused with a
+    reason naming the cap and the first position beyond it. Round 5 raised
+    the cap from 8: with the grammar allowlist inverted (every division is
+    heuristic) the largest tracked file, whiteboard/src/App.tsx, has 15
+    heuristic positions; 32 leaves headroom and stays far below anything
+    that would make the re-lex loop expensive."""
+    assert _cosmetic._HEURISTIC_CAP == 32
     line = "n = (a) / b;\n"
-    ok_src = line * 8
+    ok_src = line * 32
     assert classify("frontend/src/x.ts", _b(ok_src), _b(ok_src + "// c\n")).ok is True
-    too_many = line * 9
+    too_many = line * 33
     v = classify("frontend/src/x.ts", _b(too_many), _b(too_many + "// c\n"))
     assert v.ok is False, v
-    assert "more than 8 heuristic regex/division positions" in v.reason and "line 9" in v.reason, v
+    assert "more than 32 heuristic regex/division positions" in v.reason and "line 33" in v.reason, v
     with pytest.raises(_cosmetic.LexError):
         _cosmetic.tokenize(too_many, jsx=False)
+
+
+# Review round 5: the differential guard only re-lexes positions the lexer
+# marks HEURISTIC, so a token wrongly declared "unambiguous regex" is a hole the
+# guard cannot see. Round 4 found `>`: it closes TS type arguments (`x as
+# Foo<Bar> / 2`), so it CAN end an operand — TypeScript's own scanner never
+# decides this at scan time (`reScanSlashToken` / `reScanGreaterToken`: the
+# parser rescans `/` and `>` once it knows the syntactic position). The fix
+# inverts the burden of proof: the grammar-unambiguous set is an explicit
+# ALLOWLIST of tokens that can never end an operand in ANY TypeScript
+# construct; every other token is heuristic and therefore guarded.
+#
+# Allowlist deviations from the round-5 brief, each with a valid program (all
+# verified with typescript 5.9.3 createSourceFile: 0 diagnostics, BinaryExpression,
+# no RegularExpressionLiteral):
+#   `>>` `>>>` (and the whole `>`-initial family) — `x as Foo<Bar<Baz>> / 2`:
+#       the TS scanner emits `>` alone and the PARSER rescans `>>` only in
+#       operator position, but this lexer lexes `>>` greedily.
+#   `of`     — `const of = 4; n = of / 2` (contextual keyword, valid identifier).
+#   `await`  — `let await = 1; n = await / 2` (identifier outside async / non-module).
+#   `yield`  — identifier in sloppy-mode scripts; same class as `await`.
+#   keyword after `.` / `?.` — `obj.return / 2`, `x?.new / 2` (property names).
+_HIDE5 = _HIDE3
+
+TS_ROUND5_TYPE_ARGUMENT_AND_ALLOWLIST_ROWS = [
+    ("as Foo<Bar> / 2 (round-4 blocking)", "n = x as Foo<Bar> / 2" + _HIDE5),
+    ("satisfies Foo<Bar> / 2 (round-4 blocking)", "n = x satisfies Foo<Bar> / 2" + _HIDE5),
+    ("as Foo<Bar<Baz>> / 2 (nested type args lex as >>)", "n = x as Foo<Bar<Baz>> / 2" + _HIDE5),
+    ("<Foo<T>>x / 2 (angle-bracket cast)", "n = <Foo<T>>x / 2" + _HIDE5),
+    ("generic call f<T>(x) / 2", "n = f<T>(x) / 2" + _HIDE5),
+    ("arrow with type params <T,>(x: T) => x then g(1) / 2", "const g = <T,>(x: T) => x; n = g(1) / 2" + _HIDE5),
+    ("contextual keyword `of` as identifier", "const of = 4; n = of / 2" + _HIDE5),
+    ("`await` as identifier", "let await = 1; n = await / 2" + _HIDE5),
+    ("`yield` as identifier", "let yield = 1; n = yield / 2" + _HIDE5),
+    ("keyword property name obj.return", "n = obj.return / 2" + _HIDE5),
+    ("keyword property name x?.new", "n = x?.new / 2" + _HIDE5),
+    ("keyword property name x.in", "n = x.in / 2" + _HIDE5),
+    ("keyword property name x.typeof", "n = x.typeof / 2" + _HIDE5),
+]
+
+
+@pytest.mark.parametrize("ext", ["ts", "tsx"])
+@pytest.mark.parametrize(
+    "label,before", TS_ROUND5_TYPE_ARGUMENT_AND_ALLOWLIST_ROWS, ids=[r[0] for r in TS_ROUND5_TYPE_ARGUMENT_AND_ALLOWLIST_ROWS]
+)
+def test_ts_type_argument_close_and_allowlist_shapes_never_hide_a_change(label: str, before: str, ext: str) -> None:
+    """Each row is a valid program in which the `/` DIVIDES after a token the
+    round-4 grammar declared 'unambiguous regex' (or a token whose status
+    depends on context). A behaviour change hidden behind `///` on the same
+    line must be classified correctly (streams differ) or REFUSED (the guard's
+    ambiguity reason, or the round-1 `)` refusal) — never ok=True."""
+    after = before.replace("go()", "stop()")
+    v = classify(f"frontend/src/x.{ext}", _b(before), _b(after))
+    assert v.ok is False, (label, ext, v)
+
+
+@pytest.mark.parametrize("ext", ["ts", "tsx"])
+def test_ts_comparison_then_regex_still_tokenizes_and_classifies(ext: str) -> None:
+    """`a > /re/.test(x)`: comparison then a real regex. `>` is heuristic now
+    (it may close type arguments), but the opposite reading (division) lexes
+    to the same ignorable partition — or cannot lex — so the file still
+    tokenizes; a behaviour change is ok=False and a comment-only edit ok=True."""
+    before = "if (a > /re/.test(x)) go(); // c\n"
+    v = classify(f"frontend/src/x.{ext}", _b(before), _b(before.replace("go()", "stop()")))
+    assert v.ok is False and v.first_difference and "stop" in v.first_difference, v
+    assert classify(f"frontend/src/x.{ext}", _b(before), _b(before.replace("// c", "// d"))).ok is True
+    kinds = [(t.kind, t.value) for t in _cosmetic.tokenize(before, jsx=(ext == "tsx"))]
+    assert ("code", "/re/") in kinds, kinds
+
+
+def test_ts_grammar_allowlist_is_conservative() -> None:
+    """Structural anchor for the behavioural rows above: the grammar's
+    'unambiguous regex' set is an allowlist; nothing `>`-initial (type-
+    argument closers rescanned by the parser) and none of the contextual /
+    identifier-capable words are in it, and `_slash_grammar` never answers
+    True (unambiguous division) — every division is guarded."""
+    punct = _cosmetic._REGEX_AFTER_PUNCTUATORS
+    assert not any(p.startswith(">") for p in punct), sorted(punct)
+    assert "!" not in punct and "@" not in punct and "#" not in punct and "?." not in punct, sorted(punct)
+    kws = _cosmetic._REGEX_AFTER_KEYWORDS
+    assert kws.isdisjoint({"of", "await", "yield", "as", "satisfies", "default", "export", "import", "this", "super"}), sorted(kws)
+    for src in ("n = 5 / 2;", "n = 'a' / 2;", "n = a[0] / 2;", "n = x / 2;", "n = this / 2;", "n = (a) / 2;", "n = x! / 2;", "n = x as Foo<Bar> / 2;"):
+        lx = _cosmetic._Lexer(src, jsx=False)
+        lx.run()
+        assert len(lx.heuristic_slashes) == 1, (src, lx.heuristic_slashes)
+    for src in ("n = (/a/);", "n = x, /a/;", "return /a/;", "n = x.return, /a/;"):
+        lx = _cosmetic._Lexer(src, jsx=False)
+        lx.run()
+        assert lx.heuristic_slashes == [], (src, lx.heuristic_slashes)
+
+
+def _worst_case_prev_is_operand(self: "_cosmetic._Lexer") -> bool:
+    """The worst heuristic: nothing is ever an operand, so every `/` the
+    grammar does not settle opens a regex."""
+    return False
+
+
+TS_ALL_ROUNDS_HIDING_SHAPES = [r[1] for r in TS_HISTORICAL_HIDING_SHAPES] + [
+    "n = (x)! / 2" + _HIDE3,
+    "n = (a + b) / 2" + _HIDE3,
+    "if (x) /re/.test(u); // a/b\ngo();\n",
+    "n = 5 / 2" + _HIDE3,
+    "n = 'a' / 2" + _HIDE3,
+    "n = `a` / 2" + _HIDE3,
+    "n = a[0] / 2" + _HIDE3,
+    "n = total / 2" + _HIDE3,
+    "n = this / 2" + _HIDE3,
+    *[r[1] for r in TS_ROUND5_TYPE_ARGUMENT_AND_ALLOWLIST_ROWS],
+]
+
+
+@pytest.mark.parametrize("ext", ["ts", "tsx"])
+@pytest.mark.parametrize("before", TS_ALL_ROUNDS_HIDING_SHAPES, ids=[repr(s[:28]) for s in TS_ALL_ROUNDS_HIDING_SHAPES])
+def test_ts_differential_guard_refuses_every_shape_under_the_worst_case_heuristic(
+    monkeypatch: pytest.MonkeyPatch, before: str, ext: str
+) -> None:
+    """The property that makes future audit gaps non-fatal: with the operand
+    heuristic replaced by the worst possible answer (never an operand), every
+    hiding shape from rounds 1-5 is still REFUSED (ok=False) — by the guard's
+    ambiguity reason, by a cannot-tokenize refusal, or by the streams
+    differing — never ok=True. Mutation: `return` at the top of
+    `_differential_guard` must fail this test."""
+    monkeypatch.setattr(_cosmetic._Lexer, "_prev_is_operand", _worst_case_prev_is_operand)
+    after = before.replace("go()", "stop()")
+    v = classify(f"frontend/src/x.{ext}", _b(before), _b(after))
+    assert v.ok is False, (before, ext, v)
 
 
 def test_ts_raw_u2028_inside_a_string_literal_is_the_accepted_cost_of_normalization() -> None:
