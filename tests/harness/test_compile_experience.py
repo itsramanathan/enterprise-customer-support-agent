@@ -99,3 +99,91 @@ def test_proposed_id_does_not_collide_with_existing_experiences(tmp_path, monkey
 
     assert result is not None
     assert result.name == "EXP-0004.yaml"
+
+
+# --- fix 16 U7: seed judgment fields from a defect analysis ------------------
+
+
+def _write_analysis(tasks_dir: Path, task_id: str, *, kind: str = "defect") -> Path:
+    doc = {
+        "id": task_id,
+        "tier": "full",
+        "kind": kind,
+        "why": {
+            "statement": "the retry loop never backs off",
+            "evidence": ["docs/x.md"],
+            "reproduction": "tests/test_retry.py::test_backoff_grows" if kind == "defect" else None,
+        },
+        "class": "every retry loop that talks to a downed dependency",
+        "impact": {"sites": [], "contracts": [], "invariants_affected": [], "adrs": ["ADR-0001"],
+                   "sole_instance": True, "sole_instance_reason": "one loop"},
+        "strategy": "route every retry through one backoff policy",
+        "reviewer_attestation": {"reviewer": None, "head_sha": None, "agreed": None, "notes": None},
+    }
+    path = tasks_dir / f"{task_id}.analysis.yaml"
+    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def test_defect_analysis_is_a_lesson_signal_and_seeds_root_cause_rule_trigger_and_check(
+    tmp_path, monkeypatch
+):
+    """fix16 §5: a completed defect task with an analysis auto-drafts the
+    EXP from why/class/strategy — no failed gate or `fix` subject needed
+    (TASK-0006..0009's real shape: RED/GREEN subjects, gates all pass, so
+    the pre-U7 trigger wrote NOTHING for any of the four defects)."""
+    tasks_dir, experiences_dir, candidates_dir = _patch_dirs(monkeypatch, tmp_path)
+    _write_task(tasks_dir, "TASK-0104", commits=["abc1234"], gates_fail=False)
+    _write_analysis(tasks_dir, "TASK-0104")
+    monkeypatch.setattr(ce, "_commit_subject", lambda sha: "harness(TASK-0104): GREEN — closed")
+    monkeypatch.setattr(ce, "_diff_files", lambda commits: [])
+
+    result = ce.compile_experience("TASK-0104")
+
+    assert result is not None
+    written = yaml.safe_load(result.read_text(encoding="utf-8"))
+    assert written["root_cause"] == "the retry loop never backs off"
+    assert written["correct_rule"] == "route every retry through one backoff policy"
+    assert written["trigger"]["when"] == ["every retry loop that talks to a downed dependency"]
+    assert written["required_check"] == "tests/test_retry.py::test_backoff_grows"
+    assert "PLACEHOLDER" in written["mistake"]  # still judgment
+
+
+def test_feature_analysis_is_not_a_signal_and_does_not_seed(tmp_path, monkeypatch, capsys):
+    tasks_dir, experiences_dir, candidates_dir = _patch_dirs(monkeypatch, tmp_path)
+    _write_task(tasks_dir, "TASK-0105", commits=["abc1234"], gates_fail=False)
+    _write_analysis(tasks_dir, "TASK-0105", kind="feature")
+    monkeypatch.setattr(ce, "_commit_subject", lambda sha: "feat: something")
+    monkeypatch.setattr(ce, "_diff_files", lambda commits: [])
+
+    assert ce.compile_experience("TASK-0105") is None
+    assert "no lesson detected" in capsys.readouterr().out
+
+
+def test_defect_analysis_seeds_even_when_a_failed_gate_already_triggered(tmp_path, monkeypatch):
+    tasks_dir, experiences_dir, candidates_dir = _patch_dirs(monkeypatch, tmp_path)
+    _write_task(tasks_dir, "TASK-0106", commits=["abc1234"], gates_fail=True)
+    _write_analysis(tasks_dir, "TASK-0106")
+    monkeypatch.setattr(ce, "_diff_files", lambda commits: [])
+
+    result = ce.compile_experience("TASK-0106")
+
+    assert result is not None
+    written = yaml.safe_load(result.read_text(encoding="utf-8"))
+    assert written["root_cause"] == "the retry loop never backs off"
+    assert "PLACEHOLDER" not in written["required_check"]
+
+
+def test_without_an_analysis_the_root_cause_stays_a_placeholder(tmp_path, monkeypatch):
+    """Existing behaviour is untouched when no analysis file exists."""
+    tasks_dir, experiences_dir, candidates_dir = _patch_dirs(monkeypatch, tmp_path)
+    _write_task(tasks_dir, "TASK-0107", commits=["abc1234"], gates_fail=True)
+    monkeypatch.setattr(ce, "_diff_files", lambda commits: [])
+
+    result = ce.compile_experience("TASK-0107")
+
+    assert result is not None
+    written = yaml.safe_load(result.read_text(encoding="utf-8"))
+    assert "PLACEHOLDER" in written["root_cause"]
+    assert "PLACEHOLDER" in written["correct_rule"]
+    assert "PLACEHOLDER" in written["required_check"]
