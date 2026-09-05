@@ -34,6 +34,7 @@ import yaml
 
 from tests.harness.test_reconcile_tier_understated import TASK_ID, _commit_all, _git, _ledger, _write
 from tools.harness import check
+from tools.harness._cosmetic import classify_diff
 
 COMMENT_ONLY_BEFORE = "# before\nVALUE = 1\n"
 COMMENT_ONLY_AFTER = "# after (a typo fixed)\nVALUE = 1\n"
@@ -110,14 +111,22 @@ def test_a_comment_only_change_is_cosmetic(tmp_path: Path) -> None:
     assert _understated(harness_dir, repo) == []
 
 
+def _verdict_for(repo: Path, sha: str, path: str) -> Any:
+    """The classifier's own verdict for `path` over the task range — the
+    expected message text is derived from the public API, never retyped."""
+    (verdict,) = [v for v in classify_diff(repo, f"{sha}^", sha) if v.path == path]
+    return verdict
+
+
 def test_a_literal_change_declared_cosmetic_is_tier_understated(tmp_path: Path) -> None:
-    repo, harness_dir, _ = _cosmetic_fixture(tmp_path, LITERAL_CHANGED)
+    repo, harness_dir, sha = _cosmetic_fixture(tmp_path, LITERAL_CHANGED)
     findings = _understated(harness_dir, repo)
     assert [(f.check_id, f.blocking, f.record) for f in findings] == [("analysis.tier_understated", True, TASK_ID)]
     message = findings[0].message
     assert "cosmetic" in message and "src/pkg/mod.py" in message, message
-    # the first difference, as `_cosmetic._first_ast_difference` names it
-    assert "1 != 2" in message, message
+    verdict = _verdict_for(repo, sha, "src/pkg/mod.py")
+    assert not verdict.ok and verdict.first_difference, verdict
+    assert verdict.first_difference in message, (verdict, message)
 
 
 def test_a_ride_along_ledger_write_on_an_attestation_path_is_not_behaviour(tmp_path: Path) -> None:
@@ -173,7 +182,9 @@ def test_a_never_cosmetic_path_is_named_with_its_rule(tmp_path: Path) -> None:
     _cosmetic_task(harness_dir, [sha])
     findings = _understated(harness_dir, repo)
     assert len(findings) == 1, [str(f) for f in findings]
-    assert "tests/test_x.py" in findings[0].message and "never cosmetic" in findings[0].message, findings[0].message
+    verdict = _verdict_for(repo, sha, "tests/test_x.py")
+    assert not verdict.ok and verdict.first_difference is None, verdict
+    assert "tests/test_x.py" in findings[0].message and verdict.reason in findings[0].message, (verdict, findings[0].message)
 
 
 # --- status, range, disposition, other tiers ----------------------------------------------
