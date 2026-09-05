@@ -9,6 +9,21 @@ evals:
     phase must be reflected in this count, not silently missed.
   location: tests/invariants/test_route_authz.py
   status: passing
+- invariant: INV-API-0002
+  proves: The shared offline double `FakeKnowledgeRepository` 
+    (tests/api/_knowledge_fake_repository.py) exposes EXACTLY the public method set of 
+    the `WorkspaceAgentRepository` Protocol 
+    (src/enterprise_support_agent/api/repository.py), and every shared method agrees on 
+    parameter names, order, kind (positional / keyword-only) and has-a-default, and on 
+    async-ness — checked by `inspect` over the imported classes, never by naming methods
+    by hand. Fake-only helpers are allowed only when `_`-prefixed, so nothing on the 
+    fake can read as repository surface to a route test. Annotations and default VALUES 
+    are out of scope (the Protocol is the only authority for a default's value; most 
+    fake methods are unannotated by design). A Protocol method added, removed, renamed, 
+    or re-parameterised must be mirrored into the fake in the same change, or this proof
+    fails.
+  location: tests/invariants/test_fake_repository_matches_protocol.py
+  status: unverified
 - invariant: INV-AUDIT-0001
   proves: Every mutating workspace-scoped route must write an audit event. The route set
     is discovered from the running app (never named by hand); the action set is 
@@ -199,4 +214,4 @@ evals:
   location: tests/invariants/test_session_token_path.py
   status: passing
 created_at: 2026-08-22
-last_verified: '2026-08-31'
+last_verified: '2026-09-05'

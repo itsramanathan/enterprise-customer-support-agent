@@ -20,8 +20,10 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from enterprise_support_agent.api.repository import (
+    AgentConfigVersionRow,
     AgentRow,
     AgentSyncEnqueueResult,
     BlobNotAvailableError,
@@ -119,9 +121,9 @@ class FakeKnowledgeRepository:
         # (the pipeline's actual work) must never appear here.
         self.calls: list[str] = []
 
-    # --- test seeding (TASK-0013.1) ---------------------------------------
+    # --- test seeding (TASK-0013.1; `_`-prefixed per INV-API-0002: not repository surface) ---------------------------------------
 
-    def seed_source(
+    def _seed_source(
         self,
         *,
         workspace_id: uuid.UUID,
@@ -686,8 +688,13 @@ class FakeKnowledgeRepository:
         return None
 
     async def mark_job_failed(
-        self, job_id, *, error, failure_kind, actor_user_id, request_id, lease_owner
+        self, job_id, *, error, failure_kind, actor_user_id, request_id, lease_owner,
+        extra_audit_events=None,
     ) -> bool:
+        # P-M2 (carry-forward 8a): `extra_audit_events` is the Protocol's
+        # TASK-0012 §13.4 trailing parameter (the malware-flagged branch's
+        # own extra event, same transaction as the failure). The fake had
+        # silently lost it — INV-API-0002 now pins the signature.
         for state in self._sources.values():
             for i, job in enumerate(state.jobs):
                 if job.id == job_id:
@@ -699,6 +706,11 @@ class FakeKnowledgeRepository:
                         inject_failure=job.inject_failure,
                     )
                     self._audit(action="knowledge.train_failed", resource_type="knowledge_source", resource_id=job.source_id, actor_user_id=actor_user_id)
+                    for spec in extra_audit_events or []:
+                        self._audit(
+                            action=spec.action, resource_type="knowledge_source", resource_id=job.source_id,
+                            actor_user_id=actor_user_id,
+                        )
                     return True
         return False
 
@@ -1374,6 +1386,119 @@ class FakeKnowledgeRepository:
             actor_user_id=actor_user_id,
         )
         return job
+
+    # ------------------------------------------------------------------
+    # P-M2 / INV-API-0002 (carry-forward 8a): the Protocol surface this
+    # KNOWLEDGE fake deliberately does not model — agent lifecycle, agent
+    # config, membership listing, the durable worker's claim/heartbeat,
+    # and the sync scheduler's due-set enqueue. Each is declared with the
+    # Protocol's exact signature so a parameter added or renamed on the
+    # real repository fails `test_fake_repository_matches_protocol.py`
+    # here too, and each raises rather than returning a plausible value:
+    # a route test that reaches one of these through this fake is using
+    # the wrong double (the agent-route modules carry their own
+    # `_FakeRepository`), and must say so loudly, not pass by accident.
+    # ------------------------------------------------------------------
+
+    def _not_modelled(self, name: str) -> NotImplementedError:
+        return NotImplementedError(
+            f"FakeKnowledgeRepository does not model {name!r}; agent-lifecycle/config/membership "
+            "surfaces are covered by the per-module _FakeRepository doubles in tests/api "
+            "(e.g. test_agent_config_and_lifecycle.py), the worker claim loop by "
+            "tests/api/test_ingestion_worker.py's double"
+        )
+
+    async def list_memberships_for_user(self, user_id: uuid.UUID) -> list[MembershipRow]:
+        raise self._not_modelled("list_memberships_for_user")
+
+    async def create_agent(
+        self, workspace_id: uuid.UUID, *, name: str, actor_user_id: uuid.UUID, reason: str | None, request_id: str
+    ) -> AgentRow:
+        raise self._not_modelled("create_agent")
+
+    async def rename_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        raise self._not_modelled("rename_agent")
+
+    async def duplicate_agent(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        name: str | None,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow:
+        raise self._not_modelled("duplicate_agent")
+
+    async def set_agent_status(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        expected_current_status: str,
+        new_status: str,
+        action: str,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentRow | None:
+        raise self._not_modelled("set_agent_status")
+
+    async def get_draft_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
+        raise self._not_modelled("get_draft_config")
+
+    async def get_active_config(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> AgentConfigVersionRow | None:
+        raise self._not_modelled("get_active_config")
+
+    async def list_config_versions(self, workspace_id: uuid.UUID, agent_id: uuid.UUID) -> list[AgentConfigVersionRow]:
+        raise self._not_modelled("list_config_versions")
+
+    async def upsert_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        instructions: str,
+        model_id: str,
+        temperature: float,
+        guardrails: dict[str, Any],
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow:
+        raise self._not_modelled("upsert_draft_config")
+
+    async def publish_draft_config(
+        self,
+        workspace_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID,
+        reason: str | None,
+        request_id: str,
+    ) -> AgentConfigVersionRow | None:
+        raise self._not_modelled("publish_draft_config")
+
+    async def claim_next_job(self, *, lease_owner: str, lease_seconds: int, queue: str) -> ClaimedJob | None:
+        raise self._not_modelled("claim_next_job")
+
+    async def heartbeat_job(self, job_id: uuid.UUID, *, lease_owner: str, lease_seconds: int) -> bool:
+        raise self._not_modelled("heartbeat_job")
+
+    async def enqueue_due_source_syncs(
+        self, *, now: datetime, max_attempts: int, queue: str, requested_by: uuid.UUID
+    ) -> int:
+        raise self._not_modelled("enqueue_due_source_syncs")
 
 
 _EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

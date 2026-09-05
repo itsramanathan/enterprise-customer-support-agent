@@ -89,7 +89,7 @@ def _client_for(app: FastAPI, user_id: uuid.UUID) -> TestClient:
 
 
 def _seed_url_source(repo: FakeKnowledgeRepository, title: str) -> uuid.UUID:
-    return repo.seed_source(
+    return repo._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["seed"], source_type="url", title=title
     )
 
@@ -163,15 +163,15 @@ def test_sync_enqueues_one_source_sync_per_enabled_url_source() -> None:
 
     `schedule_enabled` is deliberately NOT asserted here: it gates §15.7's
     nightly sweep, and an admin asking for a sync by hand must still get
-    one on a source whose schedule is off. `seed_source` leaves it at its
+    one on a source whose schedule is off. `_seed_source` leaves it at its
     column default of false, so these two sources prove that directly."""
     app, repo = _app_and_repo()
     url_a = _seed_url_source(repo, "Docs A")
     url_b = _seed_url_source(repo, "Docs B")
-    text = repo.seed_source(
+    text = repo._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["hello"], source_type="text", title="Text"
     )
-    file_source = repo.seed_source(
+    file_source = repo._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["hello"], source_type="file", title="File"
     )
     disabled = _seed_url_source(repo, "Retired")

@@ -155,7 +155,7 @@ def test_put_crawl_config_creates_no_version_and_leaves_the_active_version_live(
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID,
         contents=["snapshot one", "snapshot two"], source_type="url",
         title="Docs", active_index=0, crawl_config=_config(),
@@ -187,7 +187,7 @@ def test_put_crawl_config_records_the_crawl_config_update_audit_event() -> None:
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["snapshot"],
         source_type="url", title="Docs", active_index=0, crawl_config=_config(),
     )
@@ -209,7 +209,7 @@ def test_get_source_returns_url_block_with_crawl_config_and_sync_state() -> None
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["snapshot"],
         source_type="url", title="Docs", active_index=0, crawl_config=_config(),
     )
@@ -243,7 +243,7 @@ def test_non_url_source_carries_a_null_url_block() -> None:
     client = _editor(app)
 
     for source_type in ("text", "qa", "file"):
-        source_id = repository.seed_source(
+        source_id = repository._seed_source(
             workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["body"],
             source_type=source_type, title=f"{source_type} source",
         )
@@ -264,7 +264,7 @@ def test_page_count_and_tombstoned_count_come_from_active_snapshot_membership() 
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["snapshot"],
         source_type="url", title="Docs", active_index=0, crawl_config=_config(),
     )
@@ -445,7 +445,7 @@ def test_job_progress_page_failures_reach_the_wire() -> None:
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["snapshot"],
         source_type="url", title="Docs", active_index=0, crawl_config=_config(),
     )
@@ -469,7 +469,7 @@ def test_a_job_with_no_page_failures_carries_no_progress_key() -> None:
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["body"],
         source_type="text", title="Doc", active_index=0,
     )
