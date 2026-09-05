@@ -101,21 +101,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf
-    head_sha: 6eca59d87ce9a5d5f2748ce51db826af3315820c
+    head_sha: 4378c142441a2501c2d3b395f2a7ecc745427fb9
     tree_clean: true
     command: review.py TASK-0007 --verdict pass --range 
-      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..6eca59d87ce9a5d5f2748ce51db826af3315820c
-    evidence_digest: d5f34bf1fdfdc4a9be40939a5049a0f47e713948034ab29a766435e9d99ed39e
-    diff_sha256: 4c69e9ab7c4bd618830cc62df723df96a3e3a02c9aa473fae2e278b7382c6614
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      cc1dea4cf5f310ba7d11ab895d67d496edeeb0cf..4378c142441a2501c2d3b395f2a7ecc745427fb9
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 4378c142441a2501c2d3b395f2a7ecc745427fb9 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: a5d1894df49d22b80a7b172a49070fe53ffdc2bf48d9b87071262ba22dea9b39
+    diff_sha256: 440e7d77c65c7b1c4c3f5537ddc84f2cd9645181ccf3a5856a7905a45c61b9db
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: sonnet implementer t7-p2-034 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-31T04:40:08.430691+00:00'
+    ran_at: '2026-09-05T18:10:28.976579+00:00'
   browser_qa:
     status: pass
     base_sha: c23eba8183879a495923a3f64ae629e0feb1aafd
@@ -275,7 +277,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-31T06:45:16.591455+00:00"
+updated_at: "2026-09-05T18:10:28.976579+00:00"
 reconciliation:
   predicted_files:
   - docker-compose.yml
