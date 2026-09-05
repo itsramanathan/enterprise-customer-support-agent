@@ -1107,6 +1107,12 @@ def check_analysis_sites_touched(
     return findings
 
 
+def check_predicted_files_drift(tasks: list[dict[str, Any]], harness_dir: Path) -> list[Finding]:
+    """Fix 16 U5 — signature-only stub for the RED commit; the rule lands in
+    the GREEN commit (see tests/harness/test_check_predicted_files_drift.py)."""
+    return []
+
+
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
     """An ACTIVE invariant's recorded proof.command must name its interpreter.
 
