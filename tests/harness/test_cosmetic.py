@@ -553,6 +553,99 @@ def test_tokenizer_postfix_non_null_and_keyword_property_names_are_operands() ->
     assert "/a/" in values, values
 
 
+# Review round 4: close the class structurally. Three rounds each found one more
+# operand-ending token the heuristic mis-answered, so the audit cannot be the
+# guarantee. The differential guard is: every `/` whose regex-vs-division
+# reading was not settled by grammar is re-lexed with the opposite reading; if
+# the two readings disagree on which source spans are IGNORABLE (comment / JSX
+# text), the file is refused (`ambiguous regex/division changes what is
+# ignorable at line N`). The mutation-style test below proves the guard alone
+# catches the historical `/` shapes: `_prev_is_operand` is monkeypatched back
+# to its round-2 body (verbatim from 2428304, before ++/--/regex-end/!/dotted
+# fixes) and the shapes must still be refused. The bare-CR shape is NOT a `/`
+# decision (it was a line-terminator fact, fixed by normalization, which the
+# monkeypatch leaves in place) — it is listed for completeness and is refused
+# by normalization, not by the guard.
+
+
+def _round2_prev_is_operand(self: "_cosmetic._Lexer") -> bool:
+    """`_prev_is_operand` exactly as committed at 2428304 (round-2 GREEN)."""
+    t = self._last_significant()
+    if t is None:
+        return False
+    if t.kind in ("string", "template", "jsx_text"):
+        return t.kind != "jsx_text"
+    v = t.value
+    if v in (")", "]", "}"):
+        return True
+    if _cosmetic._IDENT_RE.fullmatch(v):
+        return v not in _cosmetic._NON_OPERAND_KEYWORDS
+    return bool(_cosmetic._NUMBER_RE.fullmatch(v))
+
+
+TS_HISTORICAL_HIDING_SHAPES = [
+    ("bare CR comment swallow (round 2, M1 — normalization, not the guard)", "// note\rgo();\n", False),
+    ("i++ / 2 (round 2, M2)", "n = i++ / 2" + _HIDE, True),
+    ("regex end / 2 (round 2 sweep)", "n = /a/ / 2" + _HIDE, True),
+    ("x! / 2 (round 3, M3)", "n = x! / 2" + _HIDE3, True),
+    ("cfg.default / 2 (round 3, M4)", "n = cfg.default / 2" + _HIDE3, True),
+    ("a?.in / 2 (round 3, M4)", "n = a?.in / 2" + _HIDE3, True),
+]
+
+
+@pytest.mark.parametrize(
+    "label,before,by_guard", TS_HISTORICAL_HIDING_SHAPES, ids=[r[0] for r in TS_HISTORICAL_HIDING_SHAPES]
+)
+def test_ts_differential_guard_alone_refuses_every_historical_hiding_shape(
+    monkeypatch: pytest.MonkeyPatch, label: str, before: str, by_guard: bool
+) -> None:
+    monkeypatch.setattr(_cosmetic._Lexer, "_prev_is_operand", _round2_prev_is_operand)
+    after = before.replace("go()", "stop()")
+    v = classify("frontend/src/x.ts", _b(before), _b(after))
+    assert v.ok is False, (label, v)
+    if by_guard:
+        assert "ambiguous regex/division changes what is ignorable at line 1" in v.reason, (label, v)
+
+
+def test_ts_differential_guard_refuses_a_heuristic_slash_whose_other_reading_hides_code() -> None:
+    """With the CURRENT heuristic: `(x)! / 2` — `!` after `)` is grammar-
+    undecidable, the heuristic says division, the opposite reading (regex
+    to the first `/` of `///`) turns `//h"; go();` into a comment. The two
+    readings disagree on what is ignorable, so the file is refused with the
+    guard's reason — never a traceback, never ok=True."""
+    before = "n = (x)! / 2" + _HIDE3
+    v = classify("frontend/src/x.ts", _b(before), _b(before.replace("go()", "stop()")))
+    assert v.ok is False, v
+    assert v.reason == "typescript: ambiguous regex/division changes what is ignorable at line 1", v
+    # Same shape, comment-only edit: still refused (the guard is per side, not per diff).
+    v2 = classify("frontend/src/x.ts", _b(before + "// a\n"), _b(before + "// b\n"))
+    assert v2.ok is False and "ambiguous regex/division changes what is ignorable" in v2.reason, v2
+
+
+def test_ts_differential_guard_keeps_a_heuristic_slash_whose_other_reading_cannot_lex() -> None:
+    """`(a) / 2` with no later `/` on the line: the opposite reading is an
+    unterminated regex — impossible for a valid program — so the heuristic's
+    division stands and the file is still classified normally."""
+    src = "n = (a) / 2;\n// note\n"
+    assert classify("frontend/src/x.ts", _b(src), _b(src.replace("note", "remark"))).ok is True
+    v = classify("frontend/src/x.ts", _b(src), _b(src.replace("n =", "m =")))
+    assert v.ok is False and v.first_difference and "'m'" in v.first_difference, v
+
+
+def test_ts_differential_guard_caps_heuristic_positions_per_file() -> None:
+    """More than 8 heuristic `/` positions in one file: refused with a
+    reason naming the cap and the first position beyond it."""
+    line = "n = (a) / b;\n"
+    ok_src = line * 8
+    assert classify("frontend/src/x.ts", _b(ok_src), _b(ok_src + "// c\n")).ok is True
+    too_many = line * 9
+    v = classify("frontend/src/x.ts", _b(too_many), _b(too_many + "// c\n"))
+    assert v.ok is False, v
+    assert "more than 8 heuristic regex/division positions" in v.reason and "line 9" in v.reason, v
+    with pytest.raises(_cosmetic.LexError):
+        _cosmetic.tokenize(too_many, jsx=False)
+
+
 def test_ts_raw_u2028_inside_a_string_literal_is_the_accepted_cost_of_normalization() -> None:
     """A raw U+2028 inside a `'…'` literal is legal ES2019, but after line-
     terminator normalization it is an unterminated string → LexError → not
