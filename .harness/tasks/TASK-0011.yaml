@@ -215,21 +215,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 9b0496efd69fbfd2ba651c5db98f28ef74b093d0
-    head_sha: 75eed3761939a01144b390506d24fae699b82a67
+    head_sha: a217746c6222855bd5d197f0c6271dfe1bafe248
     tree_clean: true
     command: review.py TASK-0011 --verdict pass --range 
-      9b0496efd69fbfd2ba651c5db98f28ef74b093d0..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      9b0496efd69fbfd2ba651c5db98f28ef74b093d0..75eed3761939a01144b390506d24fae699b82a67
-    evidence_digest: 171720ad7c627de845db5477da4367ae0c84fcaf5b67e706c0a6cf62c59585a2
-    diff_sha256: 411792640ca3f14683f98a3de850c180591dd402db32dd1f153853c3e7970301
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      9b0496efd69fbfd2ba651c5db98f28ef74b093d0..a217746c6222855bd5d197f0c6271dfe1bafe248
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD a217746c6222855bd5d197f0c6271dfe1bafe248 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 16a4ef0b94d3b4b02b0e60f927f82fb16f703f06dc5fbb966375a2ad5457ae91
+    diff_sha256: ea4cd9a180c750f6143d6dfd2906cc7bdda2ccfcfbfd7249ea6e38da55970dcd
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by
       fable-5
-    ran_at: '2026-08-31T04:40:09.320786+00:00'
+    ran_at: '2026-09-05T18:10:29.974506+00:00'
   browser_qa:
     status: pass
     base_sha: d3dd1430f12ab035d1a999d5f61a8e0b1d1661eb
@@ -524,7 +526,7 @@ learned:
 - EXP-0013
 - INV-KNOW-0005
 created_at: "2026-08-28T22:05:00Z"
-updated_at: "2026-08-31T07:19:07.589025+00:00"
+updated_at: "2026-09-05T18:10:29.974506+00:00"
 reconciliation:
   predicted_files:
   - migrations/versions/0009_knowledge_files_and_blobs.py
