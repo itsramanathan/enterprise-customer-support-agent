@@ -363,9 +363,27 @@ def test_ts_nested_template_in_hole_is_tokenized_as_code() -> None:
 
 
 def test_ts_division_after_operand_is_not_a_regex() -> None:
+    """The heuristic reads `total / count` as division (the `/` is a code
+    token). Since round 5 that division is HEURISTIC (no token is grammar-
+    division), so the guard re-lexes it as a regex — and a `//` comment later
+    on the SAME line supplies the closing slash (`/ count; /`, then `/ ratio`
+    divides): the two readings disagree on what is ignorable and the file is
+    refused. That is the accepted, disclosed cost of the inverted allowlist:
+    a division with a line comment on the same line is never cosmetic-
+    eligible. With the comment on its own line the regex reading is
+    unterminated (impossible), so the division stands and a comment rewording
+    IS cosmetic."""
     src = "const r = total / count; // ratio\nconst q = (a) / b;\n"
-    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("// ratio", "// mean"))).ok is True
+    values = [t.value for t in _cosmetic._Lexer(src, jsx=False).run() if t.kind == "code"]
+    assert values[:6] == ["const", "r", "=", "total", "/", "count"], values
+    same_line = classify("frontend/lib/t.ts", _b(src), _b(src.replace("// ratio", "// mean")))
+    assert same_line.ok is False, same_line
+    assert same_line.reason == "typescript: ambiguous regex/division changes what is ignorable at line 1", same_line
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("total / count", "total / size"))).ok is False
+    own_line = "const r = total / count;\n// ratio\nconst q = (a) / b;\n"
+    assert classify("frontend/lib/t.ts", _b(own_line), _b(own_line.replace("// ratio", "// mean"))).ok is True
+    v = classify("frontend/lib/t.ts", _b(own_line), _b(own_line.replace("total / count", "total / size")))
+    assert v.ok is False and v.first_difference and "'size'" in v.first_difference, v
 
 
 def test_ts_syntax_pathologies_fail_closed() -> None:
@@ -743,7 +761,10 @@ def test_ts_grammar_allowlist_is_conservative() -> None:
     assert kws.isdisjoint({"of", "await", "yield", "as", "satisfies", "default", "export", "import", "this", "super"}), sorted(kws)
     for src in ("n = 5 / 2;", "n = 'a' / 2;", "n = a[0] / 2;", "n = x / 2;", "n = this / 2;", "n = (a) / 2;", "n = x! / 2;", "n = x as Foo<Bar> / 2;"):
         lx = _cosmetic._Lexer(src, jsx=False)
-        lx.run()
+        try:
+            lx.run()  # the primary lex may itself fail (`> /` read as an unterminated regex) — the position is recorded first
+        except _cosmetic.LexError:
+            pass
         assert len(lx.heuristic_slashes) == 1, (src, lx.heuristic_slashes)
     for src in ("n = (/a/);", "n = x, /a/;", "return /a/;", "n = x.return, /a/;"):
         lx = _cosmetic._Lexer(src, jsx=False)
