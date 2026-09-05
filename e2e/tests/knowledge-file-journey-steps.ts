@@ -426,7 +426,46 @@ export async function storageBarAndSettingsStorageReachable(page: Page, agents: 
     const card = page.locator(".storage-card");
     await expect(card).toBeVisible();
     await expect(page.locator(".storage-bar__track")).toBeVisible();
-    await expect(page.locator(".storage-bar__fill")).toBeVisible();
+
+    // CI wave 2 [CI-G]: the fill assertion follows the DATA, never ambient database state. An
+    // unconditional `toBeVisible()` here failed on CI's fresh database (probe #2, run
+    // 33979660347) and passed locally only because other tests' leftover bytes happened to
+    // push a sub-pixel fill (4096 B of a 1 GiB quota = 0.00038%) over Chromium's 1/64px layout
+    // unit. So: read the same workspace summary the card renders from, prove this journey's
+    // own upload is in it (the journey creates the state it asserts), assert the fill's inline
+    // width IS that fraction, and assert visibility conditionally — a nonzero fraction must be
+    // perceptible (the component's `storage-bar__fill--nonzero` minimum width, the same
+    // "<1%, never look empty" rule `formatPercent` already applies to the label), a zero one
+    // must be attached at exactly 0% and hidden.
+    //
+    // The workspace is shared with every other spec (and, locally, with whatever else drives
+    // the compose stack), so a summary read and a page render are two observations of a moving
+    // figure: the pair is retried until one read and one render agree — on CI's single quiet
+    // worker that is the first iteration. Chromium's CSSOM re-serialises the inline percentage
+    // to 6 significant digits, hence the relative tolerance rather than exact equality.
+    const fill = page.locator(".storage-bar__fill");
+    let storage: { used_bytes: number; quota_bytes: number } = { used_bytes: 0, quota_bytes: 0 };
+    await expect(async () => {
+      const storageResp = await api.get(`/api/v1/workspaces/${WORKSPACE_ID}/storage`);
+      expect(storageResp.ok(), `GET .../storage returned ${storageResp.status()}`).toBeTruthy();
+      storage = await storageResp.json();
+      await page.reload();
+      await expect(fill).toBeAttached();
+      const expectedPercent =
+        (storage.quota_bytes > 0 ? Math.min(storage.used_bytes / storage.quota_bytes, 1) : 0) * 100;
+      const inlineWidth = await fill.evaluate((el) => (el as HTMLElement).style.width);
+      expect(inlineWidth.endsWith("%"), `fill width is not a percentage: "${inlineWidth}"`).toBe(true);
+      expect(Math.abs(parseFloat(inlineWidth) - expectedPercent)).toBeLessThanOrEqual(
+        Math.max(1e-12, 1e-5 * expectedPercent),
+      );
+    }).toPass({ timeout: 20_000 });
+    // The journey created the state it asserts on: its own upload is reserved in used_bytes.
+    expect(storage.used_bytes).toBeGreaterThanOrEqual(bytes.length);
+    if (storage.used_bytes > 0) {
+      await expect(fill).toBeVisible();
+    } else {
+      await expect(fill).toBeHidden();
+    }
     await expect(page.locator("table")).toBeVisible();
     await noHorizontalScroll(page);
     await page.screenshot({ path: shot("07-settings-storage-1280.png") });

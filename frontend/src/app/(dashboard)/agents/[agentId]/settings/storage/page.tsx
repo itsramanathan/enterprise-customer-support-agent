@@ -21,13 +21,20 @@ export default async function SettingsStoragePage() {
   // and the "unavailable"/"<1%" text next to it can never disagree at the extremes — there is
   // no second, separately-formatted read of `quota_bytes` in this file to drift out of sync.
   const { usedLabel, finalizedLabel, percentLabel, fraction } = describeStorage(summary);
+  // The fill obeys the same rule `formatPercent` applies to the label ("<1%", never "0%" — a
+  // workspace that has stored something should never look empty): a nonzero fraction carries a
+  // modifier whose stylesheet rule gives it a minimum perceptible width. Without it a small
+  // workspace (4 KB of a 1 GiB quota is 0.00038%) lays out as a zero-size box — invisible to a
+  // person and, on a fresh database, to the browser suite (CI wave 2 [CI-G]). The inline width
+  // stays the true fraction; only the floor is CSS.
+  const fillClassName = fraction > 0 ? "storage-bar__fill storage-bar__fill--nonzero" : "storage-bar__fill";
 
   return (
     <div className="storage-card">
       <div className="storage-bar">
         <span>{percentLabel} used</span>
         <div className="storage-bar__track">
-          <div className="storage-bar__fill" style={{ width: `${fraction * 100}%` }} />
+          <div className={fillClassName} style={{ width: `${fraction * 100}%` }} />
         </div>
       </div>
       <div className="storage-card__row">

@@ -1,6 +1,6 @@
 import { request as pwRequest } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { signIn } from "./helpers";
+import { signIn, submitRetrievalPreview } from "./helpers";
 
 // TASK-0004 group (f), F3 — the transport-failure-injection journey
 // (docs/specs/phase2-contracts.md §10 "failed-train-leaves-previous-serving via the runner
@@ -39,8 +39,7 @@ test("a transport failure injected mid-train surfaces as a failed job with a vis
   await expect(row.getByTestId("source-job-status")).toHaveText(/Job: succeeded/, { timeout: 15_000 });
   await expect(row.getByTestId("source-active-version")).toContainText("v1");
 
-  await page.getByTestId("retrieval-preview-query").fill("escalation");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "escalation");
   await expect(page.getByTestId("retrieval-preview-result")).toContainText("Escalation policy");
 
   // --- edit so there's a staged v2 to attempt training (never activated by the injected failure) ---
@@ -115,8 +114,7 @@ test("a transport failure injected mid-train surfaces as a failed job with a vis
   await expect(reloadedRow.getByTestId("source-active-version")).toContainText("v1");
 
   // --- previous answers still serving: preview still returns v1's content, not v2's edit ---
-  await page.getByTestId("retrieval-preview-query").fill("escalation");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "escalation");
   const result = page.getByTestId("retrieval-preview-result").first();
   await expect(result).toContainText("Escalation policy");
   await expect(result).toContainText("v1");

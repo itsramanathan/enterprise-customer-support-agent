@@ -1,6 +1,6 @@
 import { request as pwRequest } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { signIn, signInAs, VIEWER_USER_EMAIL } from "./helpers";
+import { signIn, signInAs, submitRetrievalPreview, VIEWER_USER_EMAIL } from "./helpers";
 
 // TASK-0004 group (f), F1 — Build > Data sources (docs/specs/phase2-contracts.md §10):
 // "train-and-preview, edit-then-preview-unchanged-until-retrain, ... role-variant journey
@@ -42,8 +42,7 @@ test("builder: add, train, preview with provenance, edit-then-preview-unchanged-
   await expect(row.getByTestId("source-active-version")).toContainText("v1");
 
   // --- retrieval preview returns the chunk with provenance (title, version 1) ---
-  await page.getByTestId("retrieval-preview-query").fill("refund");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "refund");
   const result = page.getByTestId("retrieval-preview-result").first();
   await expect(result).toBeVisible();
   await expect(result).toContainText("Refund policy");
@@ -80,8 +79,7 @@ test("builder: add, train, preview with provenance, edit-then-preview-unchanged-
   await qaRow.getByTestId("source-train-button").click();
   await expect(qaRow.getByTestId("source-job-status")).toHaveText(/Job: succeeded/, { timeout: 15_000 });
 
-  await page.getByTestId("retrieval-preview-query").fill("shipping");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "shipping");
   await expect(page.getByTestId("retrieval-preview-results")).toContainText("Shipping FAQ");
 });
 
@@ -157,8 +155,7 @@ test("disable confirmation: keyboard-only cancel path leaves the source active, 
   await row.getByTestId("source-train-button").click();
   await expect(row.getByTestId("source-job-status")).toHaveText(/Job: succeeded/, { timeout: 15_000 });
 
-  await page.getByTestId("retrieval-preview-query").fill("warranty");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "warranty");
   await expect(page.getByTestId("retrieval-preview-result")).toContainText("Warranty terms");
 
   // --- Escape cancels: focus the disable button, Enter opens the dialog, Escape cancels ---

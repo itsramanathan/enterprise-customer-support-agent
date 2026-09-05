@@ -1211,6 +1211,13 @@ a.agent-card:focus-visible {
   background: var(--accent-600);
 }
 
+/* A nonzero fraction is always perceptible — the fill's counterpart to the label's "<1%"
+   rule (storage-display.ts formatPercent). The inline width stays the true fraction; this is
+   only the floor. */
+.storage-bar__fill--nonzero {
+  min-width: 4px;
+}
+
 .storage-card {
   border: 1px solid var(--paper-200);
   background: var(--paper-0);

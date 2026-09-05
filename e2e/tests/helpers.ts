@@ -124,6 +124,26 @@ export function multipartUpload(
   return request.post(`${base}/upload`, { multipart });
 }
 
+// CI wave 2 [CI-G] — the ONE way a spec submits a retrieval-preview query. The panel
+// (RetrievalPreviewPanel.tsx) is a client component whose submit is
+// `disabled={isPending || !query.trim()}`: server-rendered `<button disabled>`, cleared only once
+// React has the typed text in state. A `fill` that lands before hydration (observed on the CI
+// runner: harness-gate run 33979660347, knowledge-poisoned-render attempt 1 — `fill` succeeded,
+// the button stayed disabled for the full 30 s test timeout) types into the server HTML and
+// React never sees it. The precondition is therefore the button's OWN enabled state: fill, then
+// require enabled, retrying the pair until React has the text — a pre-hydration fill is simply
+// retyped. Every spec goes through here so no site can regress to the bare fill+click shape.
+export async function submitRetrievalPreview(page: Page, query: string): Promise<void> {
+  const input = page.getByTestId("retrieval-preview-query");
+  const submit = page.getByTestId("retrieval-preview-submit");
+  await expect(input).toBeVisible();
+  await expect(async () => {
+    await input.fill(query);
+    await expect(submit).toBeEnabled({ timeout: 1_000 });
+  }).toPass();
+  await submit.click();
+}
+
 export async function waitForApiHealthy(timeoutMs = 45_000): Promise<void> {
   await expect
     .poll(

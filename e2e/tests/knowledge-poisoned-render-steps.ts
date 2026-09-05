@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Page, APIRequestContext, Request as PwRequest, expect } from "@playwright/test";
 import { RUN_ID } from "../fixtures";
-import { signIn } from "./helpers";
+import { signIn, submitRetrievalPreview } from "./helpers";
 import { apiContextFor, trainSource, waitForJob } from "./knowledge-files-steps";
 
 // TASK-0016.7 Part B (formerly `.6`) — the headed half of plan §8.3 property (2): "no active
@@ -118,8 +118,11 @@ export async function poisonedTextNeverBecomesLiveMarkup(
   }
 
   await page.goto(`${href}/build/data-sources`);
-  await page.getByTestId("retrieval-preview-query").fill(chunkQuery);
-  await page.getByTestId("retrieval-preview-submit").click();
+  // CI wave 2 [CI-G]: this is the one retrieval-preview site with NOTHING between `goto` and
+  // the first keystroke, and the one that hit the pre-hydration fill on CI (harness-gate run
+  // 33979660347, attempt 1: `fill` succeeded, submit stayed `<button disabled>` for 30 s). The
+  // shared helper carries the precondition — see submitRetrievalPreview in ./helpers.
+  await submitRetrievalPreview(page, chunkQuery);
 
   const result = page.getByTestId("retrieval-preview-result").first();
   await expect(result).toBeVisible();

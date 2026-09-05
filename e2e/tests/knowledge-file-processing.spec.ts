@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "../fixtures";
-import { OTHER_AGENT_ID, VIEWER_USER_EMAIL, multipartUpload, signIn, signInAs } from "./helpers";
+import { multipartUpload, OTHER_AGENT_ID, signIn, signInAs, submitRetrievalPreview, VIEWER_USER_EMAIL } from "./helpers";
 import { apiContextFor, previewQuery, trainSource, waitForJob } from "./knowledge-files-steps";
 
 // TASK-0012 (g) — e2e: API-driven upload -> train -> chunks exist -> preview shows extracted
@@ -199,8 +199,7 @@ test("plain-text fixture: API upload -> train -> succeeded -> preview returns ex
     const card = page.getByTestId("source-row").filter({ has: page.getByTestId("source-title").filter({ hasText: title }) });
     await expect(card.getByTestId("source-status")).toHaveText("Active");
 
-    await page.getByTestId("retrieval-preview-query").fill("plain text fixture");
-    await page.getByTestId("retrieval-preview-submit").click();
+    await submitRetrievalPreview(page, "plain text fixture");
     const results = page.getByTestId("retrieval-preview-result");
     await expect(results.first()).toBeVisible();
     const resultText = results.first().locator("p.retrieval-preview__result-text");

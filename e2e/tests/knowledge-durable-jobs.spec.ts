@@ -1,6 +1,6 @@
 import { request as pwRequest, type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { runCompose, signIn, signInAs, VIEWER_USER_EMAIL, waitForApiHealthy } from "./helpers";
+import { runCompose, signIn, signInAs, submitRetrievalPreview, VIEWER_USER_EMAIL, waitForApiHealthy } from "./helpers";
 import { resolveScreenshotDir } from "./screenshot-dir";
 
 // TASK-0010 group (f) — headed e2e for the durable ingestion-job-lease surface
@@ -177,8 +177,7 @@ test("api-restart || running job: a builder's train survives `docker compose res
   // succeeded — proving the job's state lived in Postgres and the worker throughout, never in
   // the API process this test just killed and revived.
 
-  await page.getByTestId("retrieval-preview-query").fill("restart");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "restart");
   const result = page.getByTestId("retrieval-preview-result").first();
   await expect(result).toContainText("Restart survival policy");
   await expect(result).toContainText("v1");
@@ -233,8 +232,7 @@ test("a transport failure injected mid-train, executed by the worker, surfaces a
   await expect(row.getByTestId("source-job-status")).toHaveText(/Job: succeeded/, { timeout: 15_000 });
   await expect(row.getByTestId("source-active-version")).toContainText("v1");
 
-  await page.getByTestId("retrieval-preview-query").fill("escalation");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "escalation");
   await expect(page.getByTestId("retrieval-preview-result")).toContainText("Worker failure policy");
 
   // --- edit so there's a staged v2 to attempt training (never activated by the injected failure) ---
@@ -295,8 +293,7 @@ test("a transport failure injected mid-train, executed by the worker, surfaces a
   // contract the UI already relied on before TASK-0010's inline-runner-to-worker migration.
 
   // --- previous answers still serving: preview still returns v1's content, not v2's edit ---
-  await page.getByTestId("retrieval-preview-query").fill("escalation");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "escalation");
   const result = page.getByTestId("retrieval-preview-result").first();
   await expect(result).toContainText("Worker failure policy");
   await expect(result).toContainText("v1");
