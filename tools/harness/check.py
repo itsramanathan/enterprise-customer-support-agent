@@ -450,6 +450,197 @@ def check_record_id_mismatch(harness_dir: Path) -> list[Finding]:
     return findings
 
 
+# --- [S7] frozen proof-id cross-check ---------------------------------------
+
+CONTRACTS_DOC_REL = Path("docs/specs/phase2-contracts.md")
+
+# A proof id as the ledger and the contracts write them: a path under
+# tests/, e2e/ or frontend/, optionally followed by `::<nodeid or title>`.
+# Anything else on a fenced line (prose, a shell command, a docs path) is
+# not an id and is ignored.
+_PROOF_ID_RE = re.compile(r"^(?:tests|e2e|frontend)/\S+")
+# Only FILE-level lines carry a strippable trailing annotation (§16.8:
+# `frontend/.../x.test.ts   (extended, not rewritten)`). A test-level id's
+# title may legitimately end in a parenthetical (`... (end to end)` in
+# TASK-0013's risk) and is never touched.
+_FILE_LEVEL_ANNOTATION_RE = re.compile(r"\s+\([^()]*\)\s*$")
+_FENCED_BLOCK_RE = re.compile(r"^```[^\n]*\n(.*?)^```", re.S | re.M)
+_PROOFS_HEADING_RE = re.compile(r"^### \d+\.\d+ Proofs this amendment binds", re.M)
+
+
+def _parse_proof_id(value: Any) -> str | None:
+    """`value` as a proof id, or None if it is not one."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not _PROOF_ID_RE.match(text):
+        return None
+    if "::" not in text:
+        text = _FILE_LEVEL_ANNOTATION_RE.sub("", text)
+    return text
+
+
+def _frozen_proof_ids(contracts_text: str, task_id: str) -> set[str] | None:
+    """The ids the contracts doc froze for `task_id`, or None when there is
+    nothing parseable to compare against.
+
+    Located structurally, not by a citation: the amendment is the `## N.
+    Amendment (..., TASK-NNNN): ...` heading naming the task (its body ends
+    at the next `## `), and the frozen list is that body's `### N.M Proofs
+    this amendment binds` subsection (ending at the next `### `/`## `). Only
+    fenced-block lines inside that subsection count — §16.9's addendum and
+    other tasks' sections may carry fences of their own."""
+    heading = re.search(
+        r"^## \d+\. Amendment \([^)]*\b" + re.escape(task_id) + r"\b[^)]*\):.*$", contracts_text, re.M
+    )
+    if heading is None:
+        return None
+    body_end = re.search(r"^## ", contracts_text[heading.end() :], re.M)
+    body = contracts_text[heading.end() : heading.end() + body_end.start() if body_end else len(contracts_text)]
+    sub = _PROOFS_HEADING_RE.search(body)
+    if sub is None:
+        return None
+    sub_end = re.search(r"^##+ ", body[sub.end() :], re.M)
+    section = body[sub.end() : sub.end() + sub_end.start() if sub_end else len(body)]
+    ids: set[str] = set()
+    for block in _FENCED_BLOCK_RE.findall(section):
+        for line in block.splitlines():
+            parsed = _parse_proof_id(line)
+            if parsed is not None:
+                ids.add(parsed)
+    return ids or None
+
+
+def _risk_proof_ids(risk: Any) -> set[str]:
+    ids: set[str] = set()
+    if not isinstance(risk, dict):
+        return ids
+    for surface in risk.get("surfaces") or []:
+        if not isinstance(surface, dict):
+            continue
+        for row in surface.get("evidence") or []:
+            if not isinstance(row, dict):
+                continue
+            proof = row.get("proof")
+            for value in proof if isinstance(proof, list) else [proof]:
+                parsed = _parse_proof_id(value)
+                if parsed is not None:
+                    ids.add(parsed)
+    return ids
+
+
+def _sidecar_proof_ids(sidecar: Any) -> set[str]:
+    ids: set[str] = set()
+    if not isinstance(sidecar, dict):
+        return ids
+    for subtask in sidecar.get("subtasks") or []:
+        if not isinstance(subtask, dict):
+            continue
+        proof = subtask.get("proof")
+        for value in proof if isinstance(proof, list) else [proof]:
+            parsed = _parse_proof_id(value)
+            if parsed is not None:
+                ids.add(parsed)
+    return ids
+
+
+def check_proof_ids_mismatch(harness_dir: Path, repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """[S7] M1: the frozen proof ids a task restates must agree across the
+    restatements that are machine-readable.
+
+    Origin: `.harness/briefs/TASK-0016.endgame-carryforwards.md` item 8.
+    TASK-0016's frozen proof ids were restated in four places and subtask
+    .1 found a real duplicate BY HAND — one claim written as two risk rows
+    under two different Playwright titles, only one of them in contracts
+    §16.8. `risk.py verify` compares risk ↔ CODE (the cited test collects
+    and passes), so a test that exists under an unfrozen title passes
+    verify; nothing compared the restatements to each other. Same class as
+    evals/README drift and record.id_mismatch: duplicated authority with no
+    reconciliation.
+
+    What is compared, derived from the records as they exist (not from a
+    field none of them carry):
+
+    * Scope: tasks with BOTH `TASK-NNNN.risk.yaml` and
+      `TASK-NNNN.subtasks.yaml` sidecars (the unit's scope; the sidecar is
+      what makes a task multi-writer and so most exposed to drift).
+    * The frozen list is the task's amendment in
+      `docs/specs/phase2-contracts.md` — found by the `## N. Amendment
+      (..., TASK-NNNN)` heading, since risk files cite no section — and its
+      `### N.M Proofs this amendment binds` subsection's fenced lines.
+      Only §16.8 is written that way today; §11.5–§15.12 are prose, and a
+      prose-only section means there is NOTHING to compare against, so the
+      rule emits nothing for that task rather than inventing a comparison
+      (a sidecar ↔ risk fallback was rejected: on TASK-0013/0014/0015 the
+      sidecar carries prose, bare files, or extra tests a subtask wrote —
+      none of which is a drifted restatement).
+    * Risk leg, `surfaces[].evidence[].proof` (null on deferred rows is
+      skipped): the test-level (`::`) ids must EQUAL the frozen test-level
+      ids — `risk-only` and `frozen-only` buckets. A frozen FILE-level entry
+      (§16.8 freezes vitest proofs as files, "reported by the developer_loop
+      gate rather than as pytest node ids") binds any `file::title` cited in
+      risk and is itself owed no risk row.
+    * Sidecar leg, `subtasks[].proof`: a mixed evidence log (nodeids, bare
+      files, prose), never a full restatement — it does not list e2e titles
+      (the browser_qa gate record is that evidence) and a subtask may prove
+      more than was frozen (TASK-0016.4's api-client.test.ts). So only its
+      test-level ids are held to the frozen list, as a SUBSET —
+      `sidecar-unfrozen` bucket; bare-file and prose entries are not
+      compared.
+    * The overview brief (§5) is prose and is not compared.
+
+    One blocking finding per task, record = TASK-NNNN, message listing the
+    three buckets sorted. Unreadable sidecars/risk files are skipped here —
+    load_ledger already reported them (fix 03 §6) — and a missing contracts
+    doc yields nothing (doc pointers are check 7's concern)."""
+    findings: list[Finding] = []
+    tasks_dir = harness_dir / "tasks"
+    if not tasks_dir.is_dir():
+        return findings
+    contracts_path = repo_root / CONTRACTS_DOC_REL
+    if not contracts_path.is_file():
+        return findings
+    contracts_text = contracts_path.read_text(encoding="utf-8")
+
+    for sidecar_path in sorted(tasks_dir.glob("TASK-[0-9][0-9][0-9][0-9].subtasks.yaml")):
+        task_id = sidecar_path.name[: -len(".subtasks.yaml")]
+        risk_path = tasks_dir / f"{task_id}.risk.yaml"
+        if not risk_path.is_file():
+            continue
+        try:
+            risk = load_strict_file(risk_path)
+            sidecar = load_strict_file(sidecar_path)
+        except Exception:
+            continue  # reported by load_ledger as record.duplicate_key / record.unparseable
+        frozen = _frozen_proof_ids(contracts_text, task_id)
+        if frozen is None:
+            continue
+        frozen_files = {f for f in frozen if "::" not in f}
+        frozen_tests = frozen - frozen_files
+
+        def bound(proof_id: str) -> bool:
+            return proof_id in frozen or proof_id.split("::", 1)[0] in frozen_files
+
+        risk_tests = {p for p in _risk_proof_ids(risk) if "::" in p}
+        sidecar_tests = {p for p in _sidecar_proof_ids(sidecar) if "::" in p}
+        risk_only = sorted(p for p in risk_tests if not bound(p))
+        frozen_only = sorted(frozen_tests - risk_tests)
+        sidecar_unfrozen = sorted(p for p in sidecar_tests if not bound(p))
+        if not (risk_only or frozen_only or sidecar_unfrozen):
+            continue
+        findings.append(
+            Finding(
+                True,
+                "proof_ids.mismatch",
+                task_id,
+                f"frozen proof ids disagree across {task_id}.risk.yaml, {task_id}.subtasks.yaml and "
+                f"{CONTRACTS_DOC_REL} 'Proofs this amendment binds' — "
+                f"risk-only={risk_only} frozen-only={frozen_only} sidecar-unfrozen={sidecar_unfrozen}",
+            )
+        )
+    return findings
+
+
 def apply_sanctioned_exceptions(
     findings: list[Finding], sanctioned: dict[tuple[str, str], str]
 ) -> list[Finding]:
@@ -1874,6 +2065,7 @@ def run_all(
     findings += check_doc_pointers(repo_root=repo_root, pointers=doc_pointers)
     findings += check_kickoff_consistency(kickoff, tasks)
     findings += check_record_id_mismatch(harness_dir)
+    findings += check_proof_ids_mismatch(harness_dir, repo_root=repo_root)
     # Fix 09: check_sanctioned_exceptions_shape's version/malformed-entry
     # findings are real findings like any other, so they go through
     # apply_sanctioned_exceptions below too (a sanctioned.malformed finding
