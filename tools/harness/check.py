@@ -83,7 +83,7 @@ from tools.harness._store import (
     write_yaml_atomic,
 )
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict, load_strict_file
-from tools.harness.analysis import lint_analysis
+from tools.harness.analysis import in_scope_paths, lint_analysis
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -1025,12 +1025,86 @@ def check_analysis_attested_before_impl(
     return findings
 
 
+# Fix 16 §3: a `light` task may touch at most this many files and none of
+# these paths — a contract, a migration, an ADR, or the task schema is
+# never a light change, whatever its line count.
+LIGHT_TIER_MAX_FILES = 2
+LIGHT_TIER_HEAVY_PREFIXES: tuple[str, ...] = ("docs/specs/", "migrations/", "ADR/")
+LIGHT_TIER_HEAVY_EXACT: tuple[str, ...] = (".harness/tasks/SCHEMA.yaml",)
+
+
+def _light_tier_understatement(diff_files: set[str], analysis: dict[str, Any]) -> str | None:
+    """Why a `light` declaration is understated by this diff/analysis, or
+    None when it holds."""
+    if analysis.get("kind") == "defect":
+        return "analysis kind is defect — every defect is full-tier (fix 16 §3/§5)"
+    heavy = sorted(
+        p
+        for p in diff_files
+        if p in LIGHT_TIER_HEAVY_EXACT or any(p.startswith(prefix) for prefix in LIGHT_TIER_HEAVY_PREFIXES)
+    )
+    if heavy:
+        return "task diff touches contract/migration/ADR/schema path(s): " + ", ".join(heavy)
+    if len(diff_files) > LIGHT_TIER_MAX_FILES:
+        return f"task diff touches {len(diff_files)} files (light allows at most {LIGHT_TIER_MAX_FILES})"
+    return None
+
+
 def check_analysis_sites_touched(
     tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
 ) -> list[Finding]:
-    """Fix 16 U4 — signature-only stub for the RED commit; the rule lands in
-    the GREEN commit (see tests/harness/test_check_analysis_sites.py)."""
-    return []
+    """Fix 16 §2 rule 2 + §3 (U4). For a `verified`/`complete` task that has
+    a `TASK-NNNN.analysis.yaml`:
+
+    - blocking `analysis.site_untouched <TASK>: <path> ...` for every
+      `impact.sites[].in_scope: true` path NOT in the union of files the
+      task's commits touched — fix 04's own range enumeration
+      (`_task_range_files`, `git diff commits[0]^..commits[-1]`), so this
+      rule and `commits.range_disjoint` judge the same set. Exact-string
+      path match: a directory- or fragment-shaped site is not a file the
+      diff can name. `in_scope: false` sites are ignored (they carry a
+      `reason`, which analysis.lint_analysis enforces).
+    - blocking `analysis.tier_understated <TASK>` when the effective tier
+      (`_effective_tier`: task record, else the analysis's own `tier`,
+      else full) is `light` and the diff touches more than
+      LIGHT_TIER_MAX_FILES files, or any path under docs/specs/,
+      migrations/, ADR/, or `.harness/tasks/SCHEMA.yaml`, or the analysis
+      is `kind: defect`.
+
+    `analysis_disposition: predates` skips both (S3 already prints the
+    waiver). A task whose `commits:` fix 04 refuses is left to
+    `check_commit_anchors`."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        if task.get("status") not in ("verified", "complete"):
+            continue
+        tid = task.get("id", "?")
+        analysis = analyses.get(tid)
+        if analysis is None or _analysis_predates(task):
+            continue
+        resolved = _resolve_task_commits(task, repo_root)
+        if not resolved:
+            continue
+        diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
+
+        for path in in_scope_paths(analysis):
+            if path not in diff_files:
+                findings.append(
+                    Finding(
+                        True,
+                        "analysis.site_untouched",
+                        tid,
+                        f"{path} is declared impact.sites in_scope: true but no commit of this task "
+                        f"touches it (git diff {resolved[0][:12]}^..{resolved[-1][:12]})",
+                    )
+                )
+
+        if _effective_tier(task, analysis) == "light":
+            reason = _light_tier_understatement(diff_files, analysis)
+            if reason is not None:
+                findings.append(Finding(True, "analysis.tier_understated", tid, f"declared tier: light, but {reason}"))
+    return findings
 
 
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
@@ -2146,6 +2220,7 @@ def run_all(
     # these rules skip a task whose `commits:` fix 04 already refused, so
     # the anchors findings are the ones that explain the silence.
     findings += check_analysis_attested_before_impl(tasks, harness_dir, repo_root=repo_root)
+    findings += check_analysis_sites_touched(tasks, harness_dir, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)
