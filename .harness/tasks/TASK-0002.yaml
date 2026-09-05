@@ -120,22 +120,24 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 84167cf8f268e66cc2556af020aa173b578b0b0f
-    head_sha: fcc9a67121d8975928885b0fcb67a5240c44febb
+    head_sha: a06ad1d2c46c119e18e80dd8da8db7adcf255d1e
     tree_clean: true
     command: review.py TASK-0002 --verdict pass --range 
-      84167cf8f268e66cc2556af020aa173b578b0b0f..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      84167cf8f268e66cc2556af020aa173b578b0b0f..fcc9a67121d8975928885b0fcb67a5240c44febb
-    evidence_digest: b78188b17aa504bc474d51b07398c2233638c44b61a2a668b795b3528f343894
-    diff_sha256: ae9be4330f74d61a9a11c00226c3ae1eebca9337fd577f15ad72c781f4ebc738
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      84167cf8f268e66cc2556af020aa173b578b0b0f..a06ad1d2c46c119e18e80dd8da8db7adcf255d1e
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD a06ad1d2c46c119e18e80dd8da8db7adcf255d1e after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 86729f1b84db1743c43cfca21867fcf98168aa4afda95cc677528cc599672f50
+    diff_sha256: e6988dcf23a032b38d3761e5bc953b4c5ac64c31404efd1d5f590e9da946341a
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: 'orchestrator (multi-agent Phase 1 build: slice1 identity/tenancy/audit,
       slice2 config versions/publish/lifecycle, slice3 frontend, slice4 browser QA, U9 auth
       body validation)'
-    ran_at: '2026-08-31T04:40:07.513710+00:00'
+    ran_at: '2026-09-05T18:10:27.962356+00:00'
   browser_qa:
     status: pass
     base_sha: 30bd9c9dee1dc9cfb695d5607ab3193d9f5738f7
@@ -319,7 +321,7 @@ commits_disposition:
 pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
-updated_at: '2026-08-31T05:57:27.657946+00:00'
+updated_at: '2026-09-05T18:10:27.962356+00:00'
 analysis_disposition:
   kind: predates
   reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
