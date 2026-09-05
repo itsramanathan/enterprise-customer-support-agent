@@ -1421,7 +1421,10 @@ def _tier_understatement_reasons(
     task diff and apply to `cosmetic` only."""
     reasons: list[str] = []
     if analysis.get("kind") == "defect" and tier != TIER_VOCAB_DEFAULT:
-        reasons.append(f"analysis kind is defect — every defect is full-tier (fix 16 §3/§5), not {tier}")
+        reasons.append(
+            f"analysis kind is defect — every defect is full-tier (fix 16 §3/§5), not {tier} "
+            "(the same cause as analysis.incomplete: defect_tier_not_full on the analysis file)"
+        )
     if tier == "light" and diff_files is not None:
         heavy = sorted(
             p
@@ -2012,7 +2015,12 @@ def check_analysis_completeness(
         disposition = task.get("analysis_disposition")
         if isinstance(disposition, dict) and disposition.get("kind") == "predates":
             continue
-        tier = task.get("tier") or "full"
+        # X1 (batch integration 2026-09-05): the ONE tier reader. Record-level
+        # only — an analysis file's own `tier: cosmetic` cannot exempt the
+        # record from owing the file (the file is what is being exempted);
+        # `Cosmetic`/` exempt ` read as the tier they name (schema.tier owns
+        # the spelling), a non-string reads as full.
+        tier = _effective_tier(task)
         if tier in NO_FILE_TIERS:
             continue
 

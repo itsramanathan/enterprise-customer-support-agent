@@ -28,7 +28,13 @@ from tests.harness.test_reconcile_tier_understated import TASK_ID, _ledger, _rep
 from tools.harness import check
 from tools.harness._yaml import load_strict_file as load_yaml
 
-SCHEMA = {"vocabularies": {"tier": ["exempt", "cosmetic", "light", "full"]}}
+SCHEMA = {
+    "vocabularies": {
+        "status": ["proposed", "in-progress", "gated", "verified", "complete", "abandoned"],
+        "gate_status": ["pending", "pass", "fail", "skipped"],
+        "tier": ["exempt", "cosmetic", "light", "full"],
+    }
+}
 
 
 def _task(tier: Any) -> dict[str, Any]:
