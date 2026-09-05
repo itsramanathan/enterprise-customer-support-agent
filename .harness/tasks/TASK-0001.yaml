@@ -109,20 +109,22 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 37f2bc63c0bb7459803fde57eca2a52485e28374
-    head_sha: ed035f80001591ab976b41530eba5995ca656a12
+    head_sha: c12bbed16c710849883f463b8ab37c5ce092f904
     tree_clean: true
     command: review.py TASK-0001 --verdict pass --range 
-      37f2bc63c0bb7459803fde57eca2a52485e28374..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      37f2bc63c0bb7459803fde57eca2a52485e28374..ed035f80001591ab976b41530eba5995ca656a12
-    evidence_digest: bc26df78964902d5f6c2e4cffc491719d763d925df379df9477e54bd9e43b9d0
-    diff_sha256: 0faada9168b80d4fd0207fba0eb9f10ad5e21273a821d3c62c5ae3446353f9fb
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      37f2bc63c0bb7459803fde57eca2a52485e28374..c12bbed16c710849883f463b8ab37c5ce092f904
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD c12bbed16c710849883f463b8ab37c5ce092f904 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 1380cc73600bb77c81b95be6f97d9c647a06e9d02136210e82ecd72536c3b44a
+    diff_sha256: 179cb38e1be675d0dd5653276f710009be8f04f94eeceb802b051b11157e88f9
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: orchestrator (multi-agent Phase 0 build + background security review)
-    ran_at: '2026-08-31T04:40:07.276167+00:00'
+    ran_at: '2026-09-05T18:10:27.698438+00:00'
   browser_qa:
     status: pass
     base_sha: db0066bba6a9d3c42e46a9b26908be71c322e6ed
@@ -299,7 +301,7 @@ learned:
 - EXP-0004
 - EXP-0005
 created_at: '2026-08-22T08:12:07-07:00'
-updated_at: '2026-08-31T05:46:26.788823+00:00'
+updated_at: '2026-09-05T18:10:27.698438+00:00'
 analysis_disposition:
   kind: predates
   reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
