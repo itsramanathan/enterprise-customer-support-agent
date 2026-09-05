@@ -174,20 +174,22 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8e864c546ec52b65ad24036408d4c6cc10f5d8ae
-    head_sha: a49cdc2db5b17e8b9594996d9367e9010c05a4ca
+    head_sha: 157f639e8347e5d6b143e2f56e50c926770ee431
     tree_clean: true
     command: review.py TASK-0005 --verdict pass --range 
-      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..a49cdc2db5b17e8b9594996d9367e9010c05a4ca
-    evidence_digest: 53d8a908b6d99070bb7a713eeadff621aad4e3aef4da2958281c5d2afa9d1b5e
-    diff_sha256: 832aea1270b6d682726b16ecbe436bdbad2ad464bc73a8273560d369e33e8554
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      8e864c546ec52b65ad24036408d4c6cc10f5d8ae..157f639e8347e5d6b143e2f56e50c926770ee431
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 157f639e8347e5d6b143e2f56e50c926770ee431 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 5829b39bb3e537e3548ab08256740cc3163a797779db5fcea99db416bd256682
+    diff_sha256: 12dc965c3dcd41398ec62b7b283b503bec0608fca5187ef4b69fa8acecc73d04
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: team-lead (opus-5, session d1c5c98a)
-    ran_at: '2026-08-31T04:40:07.984407+00:00'
+    ran_at: '2026-09-05T18:10:28.479548+00:00'
   browser_qa:
     status: pass
     base_sha: 2542b7af71e363d19664b47735b085dd9d0cbed3
@@ -356,7 +358,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-26T00:00:00Z'
-updated_at: '2026-08-31T06:28:46.106788+00:00'
+updated_at: '2026-09-05T18:10:28.479548+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
