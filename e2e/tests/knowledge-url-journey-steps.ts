@@ -2,7 +2,7 @@ import path from "node:path";
 import { Client } from "pg";
 import { Page, APIRequestContext, expect } from "@playwright/test";
 import { databaseUrl, RUN_ID } from "../fixtures";
-import { DEMO_USER_EMAIL, OTHER_AGENT_ID, VIEWER_USER_EMAIL, signIn, signInAs } from "./helpers";
+import { DEMO_USER_EMAIL, OTHER_AGENT_ID, signIn, signInAs, submitRetrievalPreview, VIEWER_USER_EMAIL } from "./helpers";
 import { apiContextFor } from "./knowledge-files-steps";
 import { noHorizontalScroll } from "./knowledge-file-journey-steps";
 import { postSync, seedUrlSourceWithActiveSnapshot } from "./knowledge-url-sync-steps";
@@ -244,8 +244,7 @@ export async function runCorpusJourney(
 
     // 3. See where an answer came from — the `page:` provenance row, canonical URL visible AS
     // TEXT (never a link; the vitest half already proves the source never binds it to href).
-    await page.getByTestId("retrieval-preview-query").fill(snapshot.chunkText.slice(0, 40));
-    await page.getByTestId("retrieval-preview-submit").click();
+    await submitRetrievalPreview(page, snapshot.chunkText.slice(0, 40));
     const result = page.getByTestId("retrieval-preview-result").first();
     await expect(result).toContainText(snapshot.chunkText);
     const provenance = result.getByTestId("retrieval-preview-result-page");

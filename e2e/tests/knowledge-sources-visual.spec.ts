@@ -1,5 +1,5 @@
 import { test, expect } from "../fixtures";
-import { signIn, signInAs, VIEWER_USER_EMAIL } from "./helpers";
+import { signIn, signInAs, submitRetrievalPreview, VIEWER_USER_EMAIL } from "./helpers";
 import { resolveScreenshotDir } from "./screenshot-dir";
 
 // TASK-0009 (P2-038) T9-3 — behaviour-level proof that the Data sources design layer added in
@@ -110,8 +110,7 @@ test("builder: data sources renders styled states with resolved backgrounds, at 
   await page.setViewportSize(DESKTOP);
 
   // --- preview results ---
-  await page.getByTestId("retrieval-preview-query").fill("staged-state");
-  await page.getByTestId("retrieval-preview-submit").click();
+  await submitRetrievalPreview(page, "staged-state");
   const result = page.getByTestId("retrieval-preview-result").first();
   await expect(result).toBeVisible();
   const resultBorder = await result.evaluate((el) => getComputedStyle(el).borderColor);

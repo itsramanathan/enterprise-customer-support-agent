@@ -2,7 +2,7 @@ import path from "node:path";
 import { Client } from "pg";
 import { Page, APIRequestContext, expect } from "@playwright/test";
 import { databaseUrl } from "../fixtures";
-import { DEMO_USER_EMAIL, signIn } from "./helpers";
+import { DEMO_USER_EMAIL, signIn, submitRetrievalPreview } from "./helpers";
 import { apiContextFor, waitForJob, JobBody } from "./knowledge-files-steps";
 import { resolveScreenshotDir } from "./screenshot-dir";
 
@@ -321,8 +321,7 @@ export async function previewApiCarriesPageProvenanceNotYetRenderedInUi(
 
     // Browser-level proof: what the EXISTING UI actually shows today.
     await page.goto(`${href}/build/data-sources`);
-    await page.getByTestId("retrieval-preview-query").fill(queryText);
-    await page.getByTestId("retrieval-preview-submit").click();
+    await submitRetrievalPreview(page, queryText);
     const result = page.getByTestId("retrieval-preview-result").first();
     await expect(result).toContainText(seed.chunkText);
     // The chunk's source title is visible (existing behavior, unaffected by
