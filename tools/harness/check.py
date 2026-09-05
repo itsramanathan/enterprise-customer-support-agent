@@ -460,9 +460,10 @@ CONTRACTS_DOC_REL = Path("docs/specs/phase2-contracts.md")
 # not an id and is ignored.
 _PROOF_ID_RE = re.compile(r"^(?:tests|e2e|frontend)/\S+")
 # Only FILE-level lines carry a strippable trailing annotation (§16.8:
-# `frontend/.../x.test.ts   (extended, not rewritten)`). A test-level id's
-# title may legitimately end in a parenthetical (`... (end to end)` in
-# TASK-0013's risk) and is never touched.
+# `frontend/.../x.test.ts   (extended, not rewritten)`). A Playwright or
+# vitest title may legitimately end in a parenthetical (`... (end to end)`
+# in TASK-0013's risk) and is kept whole; a `.py` node id is cut at its
+# first whitespace instead (see _parse_proof_id).
 _FILE_LEVEL_ANNOTATION_RE = re.compile(r"\s+\([^()]*\)\s*$")
 _FENCED_BLOCK_RE = re.compile(r"^```[^\n]*\n(.*?)^```", re.S | re.M)
 _PROOFS_HEADING_RE = re.compile(r"^### \d+\.\d+ Proofs this amendment binds", re.M)
