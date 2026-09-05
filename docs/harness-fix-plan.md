@@ -172,8 +172,11 @@ so a new or renamed id fails the suite until this table follows). The prose
 column is the only hand-written part.
 
 The batch of 2026-09-04 (fix 16 units, S1, S7, S8 and their integration
-reconciliations) landed sixteen of these ids at once; before this section
-existed none of them was written down anywhere but the code.
+reconciliations) landed nineteen of these ids at once (every `analysis.*`,
+`proof_ids.*`, `proof.delegated`, `commits.chain_unverified`, `schema.tier`,
+`schema.gate_scope`, `schema.analysis_disposition` — the AST diff of check.py
+between `64ef3d8` and the batch tip); before this section existed only the
+three `schema.*` had a line anywhere but the code (SCHEMA.yaml's comments).
 
 | id | severity | emitter(s) | meaning |
 |---|---|---|---|
