@@ -120,8 +120,9 @@ U4/U5 rules, `retrieve.py reconcile` — goes through ONE shape walker
 (`analysis.AnalysisShape`): a non-mapping `why` / `impact` / `impact.sites[i]`
 / `reviewer_attestation`, a non-list `impact.sites` / `contracts` / `adrs`,
 or a list-shaped document is `field_not_mapping <path>` / `field_not_list
-<path>` / `document_not_mapping` from lint, blocking `analysis.malformed
-<TASK>` from U4/U5, and `unattested_before_impl` (lints dirty) from U3 —
+<path>` / `document_not_mapping` (a list-shaped OR empty file) from lint,
+blocking `analysis.malformed <TASK>` from U5 (the one reporter; U4 reads
+the same coerced document), and `unattested_before_impl` (lints dirty) from U3 —
 and the check goes on to the next task. Before this (review round 3,
 2026-09-04) one `impact: 5` aborted `check.py` with an AttributeError and
 hid every other task's findings — fix 03's failure mode.

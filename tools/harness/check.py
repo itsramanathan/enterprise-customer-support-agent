@@ -890,7 +890,9 @@ def _analysis_shape(tid: str, analysis: Any) -> tuple[list[Finding], dict[str, A
     plus the coerced document to keep reading. A malformed file is a
     finding on ITS task; the rules go on to the next task instead of the
     check dying with a traceback and hiding every other finding (review
-    round 3, fix 03's failure mode)."""
+    round 3, fix 03's failure mode). `check_predicted_files_drift` is the
+    one caller that REPORTS the findings; `check_analysis_sites_touched`
+    takes only the document."""
     shape = AnalysisShape(analysis)
     findings = [
         Finding(True, "analysis.malformed", tid, f"{f.code}: {f.message} — .harness/tasks/{tid}.analysis.yaml")
@@ -1165,8 +1167,10 @@ def check_analysis_sites_touched(
         tid = task.get("id", "?")
         if tid not in analyses or _analysis_predates(task):
             continue
-        shape_findings, analysis = _analysis_shape(tid, analyses[tid])
-        findings += shape_findings
+        # The coerced document only: `check_predicted_files_drift` (every
+        # task with an analysis file, not just verified/complete) is the
+        # ONE reporter of `analysis.malformed` — one finding, one owner.
+        _, analysis = _analysis_shape(tid, analyses[tid])
         resolved = _resolve_task_commits(task, repo_root)
         if not resolved:
             continue

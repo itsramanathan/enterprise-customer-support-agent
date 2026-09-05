@@ -177,19 +177,22 @@ def _is_blank(value: Any) -> bool:
 
 class AnalysisShape:
     """One walk over an analysis document: the coerced containers every
-    reader needs, plus a finding per shape defect. `null` is "absent" (the
-    skeleton writes nulls); any other wrong-typed value — including falsy
-    ones such as `0`, `""`, `[]` — is a defect."""
+    reader needs, plus a finding per shape defect. A `null` FIELD is
+    "absent" (the skeleton writes nulls); a null ROOT is an empty file;
+    any other wrong-typed value — including falsy ones such as `0`, `""`,
+    `[]` — is a defect."""
 
     def __init__(self, doc: Any) -> None:
         self.findings: list[Finding] = []
-        if doc is None or isinstance(doc, dict):
-            self.doc: dict[str, Any] = doc or {}
+        if isinstance(doc, dict):
+            self.doc: dict[str, Any] = doc
         else:
+            # Root null is NOT "absent": an empty / whitespace-only file
+            # loads as None, and a file that exists but holds nothing
+            # would otherwise exempt its task from S4/S5 silently.
             self.doc = {}
-            self.findings.append(
-                Finding("document_not_mapping", f"document is {type(doc).__name__}, not a mapping")
-            )
+            what = "empty (loads as null)" if doc is None else f"{type(doc).__name__}, not a mapping"
+            self.findings.append(Finding("document_not_mapping", f"document is {what}"))
         self.why = self._mapping(self.doc.get("why"), "why")
         self.impact = self._mapping(self.doc.get("impact"), "impact")
         self.attestation = self._mapping(self.doc.get("reviewer_attestation"), "reviewer_attestation")
@@ -219,9 +222,9 @@ class AnalysisShape:
 
 def shape_findings(doc: Any) -> list[Finding]:
     """Every shape defect of one analysis document (see `AnalysisShape`). Empty
-    list = every container is the type its readers expect. check.py's
-    S4/S5 rules report these as blocking `analysis.malformed`; S3 sees them
-    through `lint_analysis`."""
+    list = every container is the type its readers expect. check.py's S5
+    rule is the ONE reporter of these as blocking `analysis.malformed` (S4
+    reads the same coerced document); S3 sees them through `lint_analysis`."""
     return AnalysisShape(doc).findings
 
 
