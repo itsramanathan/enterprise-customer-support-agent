@@ -473,10 +473,19 @@ def _parse_proof_id(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not _PROOF_ID_RE.match(text):
+    match = _PROOF_ID_RE.match(text)
+    if match is None:
         return None
     if "::" not in text:
-        text = _FILE_LEVEL_ANNOTATION_RE.sub("", text)
+        return _FILE_LEVEL_ANNOTATION_RE.sub("", text)
+    # A pytest node id never contains whitespace, so on a `.py` path the id
+    # is the first token and anything after it is evidence prose (a sidecar
+    # line `tests/x.py::test_a -> 3 passed` means test_a). Playwright and
+    # vitest titles DO carry spaces and are kept whole; so is a parametrised
+    # pytest id (`[...]`), whose bracketed part may legitimately hold spaces.
+    head = match.group(0)
+    if head.split("::", 1)[0].endswith(".py") and "[" not in head:
+        return head
     return text
 
 
@@ -484,14 +493,25 @@ def _frozen_proof_ids(contracts_text: str, task_id: str) -> set[str] | None:
     """The ids the contracts doc froze for `task_id`, or None when there is
     nothing parseable to compare against.
 
-    Located structurally, not by a citation: the amendment is the `## N.
-    Amendment (..., TASK-NNNN): ...` heading naming the task (its body ends
-    at the next `## `), and the frozen list is that body's `### N.M Proofs
-    this amendment binds` subsection (ending at the next `### `/`## `). Only
+    Located structurally, not by a citation: every amendment is headed `## N.
+    Amendment (YYYY-MM-DD, TASK-NNNN): ...`, so the amendment is the heading
+    whose parenthetical is exactly one prefix (the date) followed by `, TASK-
+    NNNN` — nothing else in it. That shape is what stops an earlier heading
+    of another task that merely mentions this one (`(2026-08-29, TASK-0013,
+    after TASK-0016)`) from being taken as its amendment; a heading naming
+    two tasks matches neither, which is the prose-only silence and not a
+    misattribution. The body ends at the next `## `, and the
+    frozen list is that body's `### N.M Proofs this amendment binds`
+    subsection, ending at the next heading of depth 2 or more. Only
     fenced-block lines inside that subsection count — §16.9's addendum and
-    other tasks' sections may carry fences of their own."""
+    other tasks' sections may carry fences of their own.
+
+    Known silences, by design (A1: the rule may not fire on §11.5–§15.12,
+    which are prose): an `#### ` h4 inside the Proofs subsection ends it
+    early, and an unterminated fence contributes no lines. Both look exactly
+    like a prose-only section and yield None."""
     heading = re.search(
-        r"^## \d+\. Amendment \([^)]*\b" + re.escape(task_id) + r"\b[^)]*\):.*$", contracts_text, re.M
+        r"^## \d+\. Amendment \([^,()]*, " + re.escape(task_id) + r"\):.*$", contracts_text, re.M
     )
     if heading is None:
         return None
@@ -591,17 +611,21 @@ def check_proof_ids_mismatch(harness_dir: Path, repo_root: Path = REPO_ROOT) -> 
 
     One blocking finding per task, record = TASK-NNNN, message listing the
     three buckets sorted. Unreadable sidecars/risk files are skipped here —
-    load_ledger already reported them (fix 03 §6) — and a missing contracts
-    doc yields nothing (doc pointers are check 7's concern)."""
+    load_ledger already reported them (fix 03 §6).
+
+    The contracts doc is this rule's own failure surface. Nothing else in
+    check.py points at it (AUTHORITATIVE_DOC_POINTERS names CLAUDE.md and
+    IMPLEMENTATION_LOOP.md only), so with at least one sidecar+risk task in
+    scope its absence is blocking `proof_ids.contracts_missing` and a file
+    that cannot be decoded is blocking `proof_ids.contracts_unreadable` —
+    record = the doc's path — rather than an exception out of run_all or a
+    silently disabled rule. With no task in scope the doc is not consulted."""
     findings: list[Finding] = []
     tasks_dir = harness_dir / "tasks"
     if not tasks_dir.is_dir():
         return findings
-    contracts_path = repo_root / CONTRACTS_DOC_REL
-    if not contracts_path.is_file():
-        return findings
-    contracts_text = contracts_path.read_text(encoding="utf-8")
 
+    scoped: list[tuple[str, Any, Any]] = []
     for sidecar_path in sorted(tasks_dir.glob("TASK-[0-9][0-9][0-9][0-9].subtasks.yaml")):
         task_id = sidecar_path.name[: -len(".subtasks.yaml")]
         risk_path = tasks_dir / f"{task_id}.risk.yaml"
@@ -612,6 +636,39 @@ def check_proof_ids_mismatch(harness_dir: Path, repo_root: Path = REPO_ROOT) -> 
             sidecar = load_strict_file(sidecar_path)
         except Exception:
             continue  # reported by load_ledger as record.duplicate_key / record.unparseable
+        scoped.append((task_id, risk, sidecar))
+    if not scoped:
+        return findings
+
+    contracts_path = repo_root / CONTRACTS_DOC_REL
+    scoped_ids = ", ".join(t for t, _, _ in scoped)
+    if not contracts_path.is_file():
+        findings.append(
+            Finding(
+                True,
+                "proof_ids.contracts_missing",
+                str(CONTRACTS_DOC_REL),
+                f"{scoped_ids} carry risk and subtasks sidecars whose frozen proof ids are reconciled "
+                f"against this doc, but it does not exist — the proof_ids.mismatch rule cannot run",
+            )
+        )
+        return findings
+    try:
+        contracts_text = contracts_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        findings.append(
+            Finding(
+                True,
+                "proof_ids.contracts_unreadable",
+                str(CONTRACTS_DOC_REL),
+                f"{scoped_ids} carry risk and subtasks sidecars whose frozen proof ids are reconciled "
+                f"against this doc, but it cannot be read as UTF-8 text ({exc}) — the "
+                f"proof_ids.mismatch rule cannot run",
+            )
+        )
+        return findings
+
+    for task_id, risk, sidecar in scoped:
         frozen = _frozen_proof_ids(contracts_text, task_id)
         if frozen is None:
             continue

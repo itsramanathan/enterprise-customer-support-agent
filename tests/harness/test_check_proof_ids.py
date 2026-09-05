@@ -387,3 +387,38 @@ def test_a_pytest_id_followed_by_prose_in_the_sidecar_is_the_id_not_the_prose(tm
         frozen_lines=[PYTEST_A],
     )
     assert _hits(tmp_path, harness_dir) == []
+
+
+def test_a_missing_contracts_doc_without_a_scoped_task_is_silent(tmp_path: Path) -> None:
+    """The doc is consulted only on behalf of a sidecar+risk task. A ledger
+    with no such task (a fixture tree in another test, or a repo before the
+    first multi-writer task) owes the contracts doc nothing."""
+    harness_dir = _make_tree(
+        tmp_path,
+        risk_proofs=[PYTEST_A],
+        sidecar_proofs=[],
+        frozen_lines=[PYTEST_A],
+        with_sidecar=False,
+    )
+    (tmp_path / "docs" / "specs" / "phase2-contracts.md").unlink()
+    findings = check.run_all(harness_dir, write=False, repo_root=tmp_path, doc_pointers=())
+    assert [f for f in findings if f.check_id.startswith("proof_ids.")] == []
+
+
+def test_a_frozen_title_ending_in_a_parenthetical_is_kept_whole(tmp_path: Path) -> None:
+    """Pins the `"::" not in text` guard in _parse_proof_id directly: only
+    FILE-level entries have a strippable trailing annotation. §16.8 froze a
+    title ending in `(end to end)`; a risk row citing that title WITHOUT its
+    parenthetical cites a test that does not exist, and must be reported on
+    both sides. Stripping the frozen side would make the two agree."""
+    truncated = VITEST_TITLE[: VITEST_TITLE.index(" (")]
+    harness_dir = _make_tree(
+        tmp_path,
+        risk_proofs=[PYTEST_A, truncated],
+        sidecar_proofs=[PYTEST_A],
+        frozen_lines=[PYTEST_A, VITEST_TITLE],
+    )
+    hits = _hits(tmp_path, harness_dir)
+    assert len(hits) == 1, hits
+    assert f"risk-only=['{truncated}']" in hits[0].message
+    assert f"frozen-only=['{VITEST_TITLE}']" in hits[0].message
