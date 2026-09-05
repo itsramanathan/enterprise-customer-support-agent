@@ -286,3 +286,34 @@ def test_without_the_flag_the_infra_proof_is_executed_and_nothing_is_delegated(
     assert sorted(recorder.paths) == ["tests/infra/test_db.py", "tests/invariants/test_static.py"]
     assert "proof.delegated" not in out
     assert "0 blocking finding(s), 0 warning(s)" in out
+
+
+# --- batch integration R-D: a repeated flag accumulates, never silently drops ------
+
+
+def test_a_repeated_flag_delegates_the_union_of_every_occurrence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--delegate-proof-kinds infra --delegate-proof-kinds browser` must mean
+    the same as `infra,browser`. With argparse's default `store` action the
+    last occurrence wins and infra is silently UN-delegated — its proof runs
+    (and, in CI, fails for want of a stack) with no signal that the flag was
+    narrowed. The infra recorder here is armed to fail if consulted."""
+    harness_dir = _clean_fixture(tmp_path, [_infra_inv(), _browser_inv(proof_kind="browser"), _static_inv()])
+    recorder = _install(monkeypatch, infra_consultable=False)
+
+    rc, out, err = _run_main(
+        tmp_path,
+        harness_dir,
+        "--delegate-proof-kinds",
+        "infra",
+        "--delegate-proof-kinds",
+        "browser",
+        capsys=capsys,
+    )
+
+    assert rc == 0, (out, err)
+    assert recorder.paths == ["tests/invariants/test_static.py"], recorder.paths
+    assert f"[WARN] proof.delegated INV-TEST-0101: proof_kind=infra not run here — delegated to {INFRA_JOB}" in out
+    assert f"[WARN] proof.delegated INV-TEST-0102: proof_kind=browser not run here — delegated to {BROWSER_JOB}" in out
+    assert "0 blocking finding(s), 2 warning(s)" in out
