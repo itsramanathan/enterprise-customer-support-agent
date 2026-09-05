@@ -291,6 +291,10 @@ TS_NOT_COSMETIC = [
     ("statement added", TS_BASE.replace("  return a >= b", "  a = a + 1;\n  return a >= b")),
     # Positional placeholders, not dropping: adding/removing a literal is behaviour.
     ("statement with only a literal added", TS_BASE.replace("return a >= b ? a : b;", "return a >= b ? a : b;\n  x.init('cfg');")),
+    # One stream a strict prefix of the other: the zip loop sees no difference,
+    # only the length check does (review r1 coverage gap — mutation anchor).
+    ("pure append at end of file", TS_BASE + "export const extra = 1;\n"),
+    ("truncation at end of file", TS_BASE[: TS_BASE.index("export function f")]),
 ]
 
 
@@ -505,9 +509,19 @@ def test_tsx_comparison_operators_are_not_jsx() -> None:
 
 def test_ts_file_does_not_enter_jsx_mode() -> None:
     """In .ts, `<T>expr` is a type assertion — the `>` must not start a JSX
-    text run that would hide the following code."""
-    src = "const v = <number>raw;\nconst w = v + 1;\n"
-    assert classify("frontend/lib/u.ts", _b(src), _b(src.replace("v + 1", "v + 2"))).ok is False
+    text run that would hide the following code. The sample is chosen so
+    that JSX mode lexes it SUCCESSFULLY (the comment supplies a closing
+    tag) and calls the change cosmetic; the same bytes through `classify`
+    on a .ts path must say not cosmetic. Mutating `jsx=(suffix == ".tsx")`
+    to `jsx=True` flips the second assertion (review r1: the old sample
+    LexError'd at EOF under jsx=True, so it could not tell)."""
+    src = "const v = <number>raw;\n// </number>\n"
+    after = src.replace("raw", "cooked")
+    masked = _cosmetic._classify_typescript("frontend/lib/u.ts", _b(src), _b(after), jsx=True)
+    assert masked.ok is True, masked  # what JSX mode would wrongly say
+    v = classify("frontend/lib/u.ts", _b(src), _b(after))
+    assert v.ok is False, v
+    assert v.first_difference and "cooked" in v.first_difference, v
     assert classify("frontend/lib/u.ts", _b(src), _b(src.replace("<number>", "<string>"))).ok is False
 
 
