@@ -75,9 +75,25 @@ after `.` or `?.` is a property name even when the word is a keyword
 elsewhere (`cfg.default / 2` divides). The operand-ending audit
 (identifiers incl. `this`, `true`, `null`; numbers; `)` `]` `}`; string /
 template end; `++` `--`; regex end; postfix `!`; dotted property names —
-`super` cannot precede `/` in valid JS, so it is n/a) is best-effort:
-three review rounds each found one more member, so it is pinned by tests
-but not claimed complete. Line terminators are normalized once before
+`super` cannot precede `/` in valid JS, so it is n/a) is best-effort;
+the DIFFERENTIAL GUARD is the guarantee. Three review rounds each found
+one more member of the class "a heuristic that turns code into an
+ignorable token kind", so the class is closed structurally rather than
+by auditing: every `/` whose regex-vs-division reading the GRAMMAR alone
+does not settle (`_slash_grammar`: unambiguous regex after `(` `,` `=`
+`[` `{` `;` operators and the non-operand keywords; unambiguous division
+after a number, a string / template / regex end, `]`, a property name or
+a plain identifier; everything else — `)` `}` `++` `--` `!`, other
+reserved words — is heuristic, and so is any position where the grammar
+and the heuristic DISAGREE) is re-lexed with the opposite reading. If
+the alternative lexes and partitions the source into ignorable spans
+(comment / JSX text) differently, the file is refused: `ambiguous
+regex/division changes what is ignorable at line N` (fail-closed, never a
+traceback). An alternative that cannot lex at all is impossible for a
+valid program and does not count, so `(a) / 2` on its own line still
+divides; an alternative that hits the `)`/`}` refusal counts. At most
+`_HEURISTIC_CAP` (8) such positions per file — beyond that the file is
+refused with the cap named (tracked files today: max 3). Line terminators are normalized once before
 lexing (`\\r\\n`, bare `\\r`, U+2028, U+2029 → `\\n`) so a `//` comment
 ends where JS ends it, not one bare-CR line later; the accepted cost is a
 raw U+2028 inside a `'…'` string literal, which becomes an unterminated
@@ -257,6 +273,22 @@ class _LexError(Exception):
     pass
 
 
+class _AmbiguousSlash(_LexError):
+    """Round-1 refusal: a `/` after `)` or `}` with another `/` on the line."""
+
+
+class _AmbiguityError(_LexError):
+    """Differential guard: flipping one heuristic regex/division decision
+    changed which source spans are ignorable (comment / JSX text)."""
+
+
+class _HeuristicCapError(_LexError):
+    """Differential guard: more heuristic `/` positions than the cap."""
+
+
+_HEURISTIC_CAP = 8
+
+
 _IDENT_START = re.compile(r"[A-Za-z_$\u0080-\uffff]")
 _IDENT_RE = re.compile(r"[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*")
 _NUMBER_RE = re.compile(r"(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*\.?[\d_]*(?:[eE][+-]?\d+)?|\.\d[\d_]*(?:[eE][+-]?\d+)?)n?")
@@ -279,6 +311,32 @@ _NON_OPERAND_KEYWORDS: frozenset[str] = frozenset(
         "void", "delete", "await", "of", "extends", "export", "default", "import", "as",
     }
 )
+# Words that are themselves a complete operand: a `/` after them can only divide.
+_OPERAND_WORDS: frozenset[str] = frozenset({"this", "true", "false", "null"})
+# Every other JS reserved word and TS contextual keyword. A `/` after one of
+# these is decided by the operand HEURISTIC, not by grammar, so the
+# differential guard re-lexes it (`_slash_grammar`). Any plain identifier not
+# in this set (or in the two sets above) is an operand by grammar.
+_OTHER_WORDS: frozenset[str] = frozenset(
+    {
+        "break", "catch", "class", "const", "continue", "debugger", "enum", "finally", "for",
+        "function", "if", "implements", "interface", "let", "package", "private", "protected",
+        "public", "static", "super", "switch", "try", "var", "while", "with",
+        "abstract", "accessor", "any", "asserts", "async", "bigint", "boolean", "constructor",
+        "declare", "from", "get", "global", "infer", "is", "keyof", "module", "namespace", "never",
+        "number", "object", "out", "override", "readonly", "require", "satisfies", "set", "string",
+        "symbol", "type", "undefined", "unique", "unknown",
+    }
+)
+# Punctuators after which a `/` can only open a regex (an expression must follow).
+_REGEX_AFTER_PUNCTUATORS: frozenset[str] = frozenset(
+    {
+        "(", ",", "=", "[", "{", ";", ":", "?", "+", "-", "*", "%", "&", "|", "^", "~", "<", ">",
+        "=>", "...", "==", "!=", "===", "!==", "<=", ">=", "&&", "||", "??", "+=", "-=", "*=",
+        "/=", "%=", "&=", "|=", "^=", "**", "**=", "<<", ">>", ">>>", "<<=", ">>=", ">>>=",
+        "&&=", "||=", "??=", "${", "?.", "@", "#",
+    }
+)
 
 
 def _normalize_line_terminators(src: str) -> str:
@@ -293,13 +351,21 @@ def _normalize_line_terminators(src: str) -> str:
 
 
 class _Lexer:
-    def __init__(self, src: str, *, jsx: bool) -> None:
+    def __init__(self, src: str, *, jsx: bool, flip: int | None = None) -> None:
         src = _normalize_line_terminators(src)
         self.s = src
         self.n = len(src)
         self.i = 0
         self.jsx = jsx
         self.out: list[Token] = []
+        # Differential guard bookkeeping: source offsets of every `/` whose
+        # regex-vs-division reading was NOT settled by grammar (see
+        # `_slash_grammar`), and the (kind, start, end) of every ignorable
+        # token emitted. `flip` is the offset of one `/` whose decision this
+        # lex must invert (the alternative reading).
+        self.heuristic_slashes: list[int] = []
+        self.ignorable_spans: list[tuple[str, int, int]] = []
+        self.flip = flip
 
     # -- helpers --
     def _line(self, pos: int) -> int:
@@ -307,6 +373,8 @@ class _Lexer:
 
     def _emit(self, kind: str, start: int, end: int) -> None:
         self.out.append(Token(kind, self.s[start:end], self._line(start)))
+        if kind in _IGNORABLE_KINDS:
+            self.ignorable_spans.append((kind, start, end))
 
     def _last_significant(self) -> Token | None:
         return self._significant(0)
@@ -352,6 +420,47 @@ class _Lexer:
                 return True
             return v not in _NON_OPERAND_KEYWORDS
         return bool(_NUMBER_RE.fullmatch(v))
+
+    def _slash_grammar(self) -> bool | None:
+        """What the GRAMMAR says about a `/` here, independently of the
+        operand heuristic: True = can only divide, False = can only open a
+        regex, None = undecidable from the previous token alone (heuristic).
+        Deliberately conservative — anything not listed is None, and this
+        never consults `_prev_is_operand`, so a wrong heuristic answer is
+        caught by the differential re-lex rather than trusted."""
+        return self._grammar_operand_at(0)
+
+    def _grammar_operand_at(self, back: int) -> bool | None:
+        """Grammar-only view of whether the `back`-th last significant token
+        ends an operand (True), cannot (False), or is undecidable (None)."""
+        t = self._significant(back)
+        if t is None:
+            return False
+        if t.kind in ("string", "template"):
+            return True
+        if t.kind == "jsx_text":
+            return None
+        v = t.value
+        if v == "]" or _NUMBER_RE.fullmatch(v) or (v[0] == "/" and len(v) >= 3):
+            return True
+        if v == "!":
+            # Postfix non-null after an operand, prefix `not` after a non-operand;
+            # the grammar answer is whatever the grammar says about what precedes.
+            return self._grammar_operand_at(back + 1)
+        if v in _REGEX_AFTER_PUNCTUATORS:
+            return False
+        if _IDENT_RE.fullmatch(v):
+            prev = self._significant(back + 1)
+            if prev is not None and prev.kind == "code" and prev.value in (".", "?."):
+                return True
+            if v in _NON_OPERAND_KEYWORDS:
+                return False
+            if v in _OPERAND_WORDS:
+                return True
+            if v in _OTHER_WORDS:
+                return None
+            return True
+        return None
 
     # -- lexemes --
     def _line_comment(self) -> None:
@@ -473,8 +582,22 @@ class _Lexer:
                 j += 2
                 continue
             if self.s[j] == "/":
-                raise _LexError(f"ambiguous regex/division after ) or }} at line {self._line(self.i)}")
+                raise _AmbiguousSlash(f"ambiguous regex/division after ) or }} at line {self._line(self.i)}")
             j += 1
+
+    def _slash_divides(self) -> bool:
+        """Decides a `/` that is not `//` or `/*`. The decision is the operand
+        heuristic's; the grammar classification only says whether that
+        decision needed a heuristic at all. A position is recorded for the
+        differential guard when the grammar is undecided OR disagrees with
+        the heuristic — so the guard does not trust the heuristic's audit."""
+        divides = self._prev_is_operand()
+        grammar = self._slash_grammar()
+        if grammar is None or grammar != divides:
+            self.heuristic_slashes.append(self.i)
+            if self.flip == self.i:
+                divides = not divides
+        return divides
 
     def _try_jsx_element(self) -> bool:
         """At a `<` in a .tsx file that is not preceded by an operand: lex a
@@ -604,10 +727,11 @@ class _Lexer:
             if self.s.startswith("/*", self.i):
                 self._block_comment()
                 return
-            if not self._prev_is_operand():
+            if not self._slash_divides():
                 self._regex()
                 return
-            self._refuse_ambiguous_slash()
+            if self.flip != self.i:
+                self._refuse_ambiguous_slash()
         if c in ("'", '"'):
             self._string(c)
             return
@@ -642,12 +766,50 @@ class _Lexer:
         return self.out
 
 
+def _differential_guard(source: str, *, jsx: bool, primary: _Lexer) -> None:
+    """For every `/` the primary lex decided heuristically, re-lex the whole
+    source with that one decision inverted. If the alternative reading
+    lexes and partitions the source into ignorable (comment / JSX text)
+    spans differently, the heuristic could be hiding code in an ignorable
+    kind — refuse the file (`_AmbiguityError`). An alternative reading
+    that cannot be lexed at all (unterminated regex/string/…) is
+    impossible for a valid program, so it does not count; an alternative
+    that hits the round-1 `)`/`}` refusal is itself undecidable and DOES
+    count (fail closed). Capped at `_HEURISTIC_CAP` positions per file."""
+    positions = primary.heuristic_slashes
+    if len(positions) > _HEURISTIC_CAP:
+        raise _HeuristicCapError(
+            f"more than {_HEURISTIC_CAP} heuristic regex/division positions "
+            f"(position {_HEURISTIC_CAP + 1} at line {primary._line(positions[_HEURISTIC_CAP])})"
+        )
+    for pos in positions:
+        alt = _Lexer(source, jsx=jsx, flip=pos)
+        try:
+            alt.run()
+        except _AmbiguousSlash:
+            raise _AmbiguityError(
+                f"ambiguous regex/division changes what is ignorable at line {primary._line(pos)}"
+            ) from None
+        except _LexError:
+            continue
+        if alt.ignorable_spans != primary.ignorable_spans:
+            raise _AmbiguityError(
+                f"ambiguous regex/division changes what is ignorable at line {primary._line(pos)}"
+            )
+
+
 def tokenize(source: str, *, jsx: bool) -> list[Token]:
     """Public for tests and for S9's message rendering. Raises `_LexError`
     (a subclass of Exception; callers catch it as `LexError`) on
-    unterminated strings/templates/comments/regexes/JSX, and on an
-    ambiguous `/` after `)` or `}` (see `_refuse_ambiguous_slash`)."""
-    return _Lexer(source, jsx=jsx).run()
+    unterminated strings/templates/comments/regexes/JSX, on an
+    ambiguous `/` after `)` or `}` (see `_refuse_ambiguous_slash`), and
+    when the differential guard finds a heuristic `/` whose opposite
+    reading changes what is ignorable, or more heuristic `/` positions
+    than `_HEURISTIC_CAP` (see `_differential_guard`)."""
+    primary = _Lexer(source, jsx=jsx)
+    tokens = primary.run()
+    _differential_guard(source, jsx=jsx, primary=primary)
+    return tokens
 
 
 LexError = _LexError
@@ -657,6 +819,10 @@ LexError = _LexError
 # source text, quotes included) — a URL, a key, a user-visible message are
 # behaviour. Comments are dropped.
 _PLACEHOLDER: dict[str, str] = {"jsx_text": "<jsx-text>"}
+# The kinds a change can hide in: dropped (comment) or collapsed (jsx_text).
+# Referenced by the lexer's differential guard; defined once, here, so the
+# guard and the comparison can never disagree about what "ignorable" means.
+_IGNORABLE_KINDS: frozenset[str] = frozenset({"comment", *_PLACEHOLDER})
 
 
 def _comparable(tokens: list[Token]) -> list[Token]:
@@ -686,6 +852,8 @@ def _classify_typescript(path: str, before: bytes, after: bytes, *, jsx: bool) -
             return CosmeticVerdict(path, False, f"typescript: cannot decode {side} side", f"decode {side}: {exc}")
         try:
             streams.append(_comparable(tokenize(text, jsx=jsx)))
+        except (_AmbiguityError, _HeuristicCapError) as exc:
+            return CosmeticVerdict(path, False, f"typescript: {exc}", f"lex {side}: {exc}")
         except _LexError as exc:
             return CosmeticVerdict(path, False, f"typescript: cannot tokenize {side} side", f"lex {side}: {exc}")
     a, b = streams
