@@ -1,6 +1,7 @@
 """Ledger self-check: validate the harness's own records against reality.
 
     python3 -m tools.harness.check [--harness-dir PATH] [--write]
+                                   [--delegate-proof-kinds infra,browser]
 
 This is M1 from docs/harness-fix-plan.md — the mechanism that closes RC1,
 "the ledger believes what it is told." Every check below re-derives a fact
@@ -30,7 +31,14 @@ check closes):
                                requires the compose Postgres service; if
                                it's unreachable this reports
                                SKIPPED-BLOCKING rather than silently
-                               passing.
+                               passing. `--delegate-proof-kinds infra,browser`
+                               (CI's harness-check job, which has neither a
+                               compose Postgres nor Playwright) skips
+                               executing those kinds and emits a non-blocking
+                               `proof.delegated` naming the CI job that
+                               proves each (DELEGATABLE_PROOF_KINDS); only
+                               those two kinds are legal, and the flag is
+                               refused together with --write.
   4. quantification mismatch - `quantification: per-instance` recorded next
                                to a universally-phrased `statement` — the
                                proof is weaker than the claim, and that gap
@@ -1115,6 +1123,44 @@ def _infer_proof_kind(command: str) -> str:
     return "unit"
 
 
+def _effective_proof_kind(inv: dict[str, Any]) -> str:
+    """The ONE resolution of an invariant's proof kind: an explicit
+    `proof_kind` wins, else it is inferred from proof.command. Every
+    consumer in check.py (proof liveness, delegation, stale-memory's
+    restamp caution) goes through here so the inference is never forked."""
+    return str(inv.get("proof_kind") or _infer_proof_kind((inv.get("proof") or {}).get("command") or ""))
+
+
+# Harness batch S1 (batch-plan D2): the proof kinds a caller may DELEGATE to
+# another CI job, mapped to the job that actually proves them. The
+# harness-check job has neither a compose Postgres nor Playwright, so
+# re-running an infra/browser proof there can only be red; python-ci /
+# test-and-typecheck runs the infra suite against a service Postgres and
+# asserts no SKIPPED-BLOCKING, and harness-gate / browser-qa runs the
+# Playwright suite. Fail-closed: this mapping IS the legal set — nothing
+# else can be delegated, and delegation never stamps proof_status (see
+# run_all / main).
+DELEGATABLE_PROOF_KINDS: dict[str, str] = {
+    "infra": "python-ci / test-and-typecheck",
+    "browser": "harness-gate / browser-qa",
+}
+
+
+def parse_delegate_proof_kinds(raw: str) -> frozenset[str]:
+    """argparse `type=` for --delegate-proof-kinds: a comma list whose every
+    token must be a key of DELEGATABLE_PROOF_KINDS. Raises
+    argparse.ArgumentTypeError (→ exit 2) on anything else, empty tokens
+    included — a typo must never silently delegate nothing."""
+    tokens = [t.strip() for t in raw.split(",")]
+    legal = ", ".join(DELEGATABLE_PROOF_KINDS)
+    for token in tokens:
+        if token not in DELEGATABLE_PROOF_KINDS:
+            raise argparse.ArgumentTypeError(
+                f"illegal proof kind {token!r}: only {legal} may be delegated (each has a CI job that proves it)"
+            )
+    return frozenset(tokens)
+
+
 def _infra_available(repo_root: Path) -> bool:
     """True if the compose Postgres service looks reachable. Best-effort: a
     missing docker binary or a stack that isn't up both count as
@@ -1165,6 +1211,7 @@ def check_proof_liveness(
     *,
     write: bool,
     repo_root: Path = REPO_ROOT,
+    delegate_proof_kinds: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     findings: list[Finding] = []
     active_count = 0
@@ -1184,7 +1231,26 @@ def check_proof_liveness(
                 _stamp_invariant(harness_dir, iid, proof_status="broken")
             continue
 
-        proof_kind = inv.get("proof_kind") or _infer_proof_kind(command)
+        proof_kind = _effective_proof_kind(inv)
+
+        if proof_kind in delegate_proof_kinds:
+            # S1 / D2: this caller has declared it cannot host this proof
+            # kind and that another CI job proves it. Hand off EXECUTION
+            # only — dead_path above still fires (a missing proof file is
+            # a ledger defect observable from anywhere), and nothing is
+            # stamped (run_all refuses write+delegation). Placed before the
+            # infra-availability probe so a delegated infra proof does not
+            # even shell out to docker. Non-blocking by design: the finding
+            # is the audit trail that says WHICH job carries the proof.
+            findings.append(
+                Finding(
+                    False,
+                    "proof.delegated",
+                    iid,
+                    f"proof_kind={proof_kind} not run here — delegated to {DELEGATABLE_PROOF_KINDS[proof_kind]}",
+                )
+            )
+            continue
 
         if proof_kind == "infra" and not _infra_available(repo_root):
             findings.append(
@@ -1551,9 +1617,7 @@ def check_stale_memory(
             if write and harness_dir is not None:
                 _stamp_invariant(harness_dir, iid, stale=True, stale_reason=reason)
         elif write and harness_dir is not None and inv.get("stale") is True:
-            proof_kind = inv.get("proof_kind") or _infer_proof_kind(
-                (inv.get("proof") or {}).get("command") or ""
-            )
+            proof_kind = _effective_proof_kind(inv)
             if proof_kind in ("browser", "infra") and inv.get("proof_status") != "passing":
                 continue
             _stamp_invariant(harness_dir, iid, stale=False, stale_reason=None)
@@ -1826,7 +1890,20 @@ def run_all(
     write: bool = False,
     repo_root: Path = REPO_ROOT,
     doc_pointers: tuple[tuple[str, str], ...] = AUTHORITATIVE_DOC_POINTERS,
+    delegate_proof_kinds: frozenset[str] = frozenset(),
 ) -> list[Finding]:
+    if write and delegate_proof_kinds:
+        # Enforced at the engine boundary, not only in argparse:
+        # tools/controlplane and tests call run_all directly. A delegated
+        # proof was not run here, so nothing here may claim to know its
+        # proof_status.
+        raise ValueError(
+            "--delegate-proof-kinds cannot be combined with --write: a delegated proof is not run "
+            "here, so this run must never stamp its proof_status"
+        )
+    unknown = delegate_proof_kinds - DELEGATABLE_PROOF_KINDS.keys()
+    if unknown:
+        raise ValueError(f"illegal delegated proof kind(s) {sorted(unknown)}: only {sorted(DELEGATABLE_PROOF_KINDS)}")
     # Fix 03 §6: one call, per-file error handling — a corrupt file anywhere
     # under .harness/ becomes a finding (below) instead of aborting every
     # other check. Replaces the old load_yaml(SCHEMA.yaml) / load_tasks /
@@ -1853,7 +1930,14 @@ def run_all(
     findings += check_discovery_declaration(harness_dir, repo_root=repo_root)
     findings += check_discovery_coverage(invariants, harness_dir, repo_root=repo_root)
     findings += check_proof_command_hermetic(invariants)
-    findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
+    findings += check_proof_liveness(
+        harness_dir,
+        invariants,
+        current_head,
+        write=write,
+        repo_root=repo_root,
+        delegate_proof_kinds=delegate_proof_kinds,
+    )
 
     if write:
         # Ordering artifact (team-lead finding): check_proof_liveness may
@@ -1942,10 +2026,33 @@ def main(argv: list[str] | None = None) -> int:
         help="Repo root proof.command/doc pointers resolve against (default: this repo). "
         "Exists mainly so tests can point check.py at a fixture tree.",
     )
+    parser.add_argument(
+        "--delegate-proof-kinds",
+        type=parse_delegate_proof_kinds,
+        default=frozenset(),
+        metavar="KINDS",
+        help="Comma list of proof kinds NOT to run here because another CI job proves them "
+        f"({'; '.join(f'{k} -> {v}' for k, v in DELEGATABLE_PROOF_KINDS.items())}). Each delegated "
+        "invariant emits a non-blocking proof.delegated finding naming that job. Only these kinds "
+        "are legal; incompatible with --write.",
+    )
     args = parser.parse_args(argv)
 
+    if args.write and args.delegate_proof_kinds:
+        # parser.error → exit 2, before run_all's own ValueError (which main
+        # would otherwise report as exit 1 — a ledger-load failure code).
+        parser.error(
+            "--delegate-proof-kinds cannot be combined with --write: delegation must never stamp "
+            "proof_status for a proof this run did not execute"
+        )
+
     try:
-        findings = run_all(args.harness_dir, write=args.write, repo_root=args.repo_root)
+        findings = run_all(
+            args.harness_dir,
+            write=args.write,
+            repo_root=args.repo_root,
+            delegate_proof_kinds=args.delegate_proof_kinds,
+        )
     except (FileNotFoundError, ValueError) as exc:
         print(f"check.py: could not load the ledger: {exc}", file=sys.stderr)
         return 1
