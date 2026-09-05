@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 import { Page, APIRequestContext, expect } from "@playwright/test";
@@ -7,17 +6,17 @@ import { DEMO_USER_EMAIL, OTHER_AGENT_ID, VIEWER_USER_EMAIL, signIn, signInAs } 
 import { apiContextFor } from "./knowledge-files-steps";
 import { noHorizontalScroll } from "./knowledge-file-journey-steps";
 import { postSync, seedUrlSourceWithActiveSnapshot } from "./knowledge-url-sync-steps";
+import { resolveScreenshotDir } from "./screenshot-dir";
 
 // TASK-0016.7 Part A — headed Playwright proofs at 1280/390 for the whole URL corpus journey
 // (overview §4e, brief §"The journey to prove"). Every assertion lives here;
 // `knowledge-url-journey.spec.ts` / `knowledge-url-journey-a11y.spec.ts` stay thin `test(...)`
 // wrappers, following the `knowledge-file-journey-steps.ts` split precedent.
 //
-// Screenshots default OUTSIDE the repository (tests/invariants/test_e2e_screenshot_dir_outside_repo.py
-// reads this literal statically) — the gate points E2E_SCREENSHOT_DIR at its own evidence dir;
-// this fallback only applies to a bare `npx playwright test`.
-const SCREENSHOT_DIR = process.env.E2E_SCREENSHOT_DIR ?? "/private/tmp/esa-e2e-screenshots/0016-url-journey";
-fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+// Screenshots resolve through the shared helper (./screenshot-dir.ts): E2E_SCREENSHOT_DIR
+// when set, otherwise os.tmpdir() — OUTSIDE the repository on every platform. Enforced by
+// tests/invariants/test_e2e_screenshot_dir_outside_repo.py.
+const SCREENSHOT_DIR = resolveScreenshotDir("knowledge-url-journey");
 
 function shot(name: string): string {
   return path.join(SCREENSHOT_DIR, name);

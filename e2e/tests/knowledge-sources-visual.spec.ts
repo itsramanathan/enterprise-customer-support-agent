@@ -1,5 +1,6 @@
 import { test, expect } from "../fixtures";
 import { signIn, signInAs, VIEWER_USER_EMAIL } from "./helpers";
+import { resolveScreenshotDir } from "./screenshot-dir";
 
 // TASK-0009 (P2-038) T9-3 — behaviour-level proof that the Data sources design layer added in
 // globals.css actually renders: resolved computed styles exist for the states a builder,
@@ -12,9 +13,9 @@ import { signIn, signInAs, VIEWER_USER_EMAIL } from "./helpers";
 // Uses a fresh agent per test via the `agents` fixture, same convention as
 // knowledge-sources.spec.ts.
 
-const SCREENSHOT_DIR =
-  process.env.E2E_SCREENSHOT_DIR ??
-  "/private/tmp/claude-501/-Users-Ramanathan-1-Projects-AI-Career-Antern-enterprise-customer-support-agent/b237b9c3-6c04-4ab3-91a5-d29f53e2b56a/scratchpad/screenshots-0009";
+// Screenshot routing: E2E_SCREENSHOT_DIR when set, otherwise os.tmpdir() (see
+// ./screenshot-dir.ts; tests/invariants/test_e2e_screenshot_dir_outside_repo.py).
+const SCREENSHOT_DIR = resolveScreenshotDir("knowledge-sources-visual");
 
 const DESKTOP = { width: 1280, height: 900 };
 const NARROW = { width: 390, height: 844 };
