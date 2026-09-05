@@ -161,7 +161,7 @@ def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
 
 
-def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
+def lint_analysis(doc: dict[str, Any], *, attestation_must_be_null: bool = True) -> list[Finding]:
     """Return every completeness finding for one analysis record. Empty
     list = clean. Never raises on a structurally short document — every
     lookup below is defensive (`or {}` / `or []`) so a document missing a
