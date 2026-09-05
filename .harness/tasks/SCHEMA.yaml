@@ -138,8 +138,12 @@ retro_normalized:
 # refuses); `light`/`full` require one, reviewer-attested BEFORE the
 # task's first implementation commit (`analysis.unattested_before_impl`;
 # `analysis.no_impl_anchor` when git cannot enumerate a recorded commit —
-# see `analysis_disposition` below for the only waiver). Omit the key for
-# a plain full-tier task rather than writing `tier: full` by rote.
+# see `analysis_disposition` below for the only waiver). A loadable
+# analysis file of the wrong SHAPE (a scalar `impact`, a list-shaped
+# document, ...) is blocking `analysis.malformed` on its task, never a
+# traceback that hides other tasks' findings. Omit the key for a plain
+# full-tier task rather than writing `tier: full` by rote; a non-string
+# value here is `schema.tier` and read as full by the rules.
 tier:
 
 # Optional (fix 16 §7). Waives the analysis-before-change entailment for a

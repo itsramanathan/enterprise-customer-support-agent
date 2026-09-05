@@ -83,7 +83,7 @@ from tools.harness._store import (
     write_yaml_atomic,
 )
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict, load_strict_file
-from tools.harness.analysis import in_scope_paths, lint_analysis
+from tools.harness.analysis import AnalysisShape, in_scope_paths, lint_analysis
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -823,16 +823,19 @@ def _analysis_predates(task: dict[str, Any]) -> bool:
     return isinstance(disposition, dict) and disposition.get("kind") == "predates"
 
 
-def _declared_tier(value: Any) -> str | None:
+def _declared_tier(value: Any) -> Any:
     """The ONE reading of a `tier` value shared by `check_schema_conformance`
-    and `_effective_tier`: a stripped non-empty string, or None when the
-    key is null/blank (SCHEMA.yaml's bare `tier:` template line writes
-    null) — "absent", which the rules read as `full`. Both readers must
-    agree, or a record can be refused by the schema for a value the rules
-    happily consume (review round 2, 2026-09-04)."""
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return None
+    and `_effective_tier`: a stripped non-empty string; None when the key
+    is null/blank (SCHEMA.yaml's bare `tier:` template line writes null) —
+    "absent", which the rules read as `full`; any OTHER value (`3`,
+    `[light]`, `true`, `{a: 1}`) passed through unchanged so the schema
+    check can refuse it (spec: unknown values are flagged) while
+    `_effective_tier` reads it as `full` — fail closed, never raise. Both
+    readers must agree, or a record can be refused by the schema for a
+    value the rules happily consume (review round 2/3, 2026-09-04)."""
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
 
 
 def _effective_tier(task: dict[str, Any], analysis: dict[str, Any] | None = None) -> str:
@@ -840,13 +843,13 @@ def _effective_tier(task: dict[str, Any], analysis: dict[str, Any] | None = None
     analysis file's own `tier` (written by `analysis.py new`) is the
     fallback for a task record that never declared one; `full` otherwise
     (SCHEMA.yaml: default full when absent — `_declared_tier`)."""
-    tier = _declared_tier(task.get("tier"))
-    if tier is not None:
-        return tier
-    if analysis is not None:
-        tier = _declared_tier(analysis.get("tier"))
-        if tier is not None:
-            return tier
+    for value in (task.get("tier"), (analysis or {}).get("tier")):
+        tier = _declared_tier(value)
+        if tier is None:
+            continue
+        # A non-string declaration is not a tier at all: schema conformance
+        # refuses it; the rules read it as the default, never as a bypass.
+        return tier if isinstance(tier, str) else TIER_VOCAB_DEFAULT
     return TIER_VOCAB_DEFAULT
 
 
@@ -861,22 +864,39 @@ def _analysis_rel_path(harness_dir: Path, repo_root: Path, task_id: str) -> str 
     return (rel / "tasks" / f"{task_id}.analysis.yaml").as_posix()
 
 
-def _load_analysis_docs(harness_dir: Path) -> dict[str, dict[str, Any]]:
+def _load_analysis_docs(harness_dir: Path) -> dict[str, Any]:
     """{task_id: analysis doc} for every loadable `TASK-NNNN.analysis.yaml`.
     Unloadable files are skipped here — `load_ledger` already reports them
-    as `record.duplicate_key` / `record.unparseable`."""
+    as `record.duplicate_key` / `record.unparseable`. A loadable document
+    of the WRONG shape (a list, a scalar) is kept, not dropped: the rules
+    report it as `analysis.malformed` via `_analysis_shape` (review round
+    3) — silently forgetting it would exempt the task."""
     tasks_dir = harness_dir / "tasks"
-    docs: dict[str, dict[str, Any]] = {}
+    docs: dict[str, Any] = {}
     if not tasks_dir.is_dir():
         return docs
     for path in sorted(tasks_dir.glob("TASK-[0-9][0-9][0-9][0-9].analysis.yaml")):
         try:
-            doc = load_strict_file(path)
+            docs[path.name[: -len(".analysis.yaml")]] = load_strict_file(path)
         except Exception:
             continue
-        if isinstance(doc, dict):
-            docs[path.name[: -len(".analysis.yaml")]] = doc
     return docs
+
+
+def _analysis_shape(tid: str, analysis: Any) -> tuple[list[Finding], dict[str, Any]]:
+    """(findings, doc): blocking `analysis.malformed <TASK>` for every
+    container in the analysis that is not the type its readers expect
+    (`analysis.AnalysisShape` — the ONE walker every reader goes through),
+    plus the coerced document to keep reading. A malformed file is a
+    finding on ITS task; the rules go on to the next task instead of the
+    check dying with a traceback and hiding every other finding (review
+    round 3, fix 03's failure mode)."""
+    shape = AnalysisShape(analysis)
+    findings = [
+        Finding(True, "analysis.malformed", tid, f"{f.code}: {f.message} — .harness/tasks/{tid}.analysis.yaml")
+        for f in shape.findings
+    ]
+    return findings, shape.doc
 
 
 def _resolve_task_commits(task: dict[str, Any], repo_root: Path) -> list[str] | None:
@@ -898,8 +918,11 @@ def _resolve_task_commits(task: dict[str, Any], repo_root: Path) -> list[str] | 
 
 def _task_range_files(first: str, last: str, repo_root: Path) -> set[str]:
     """Fix 04's task-diff enumeration — `git diff first^..last --name-only`
-    — in one place, shared by `check_commit_anchors` and the fix 16 rules."""
-    rc, out = _run_shell(f"git diff {first}^..{last} --name-only", repo_root)
+    — in one place, shared by `check_commit_anchors` and the fix 16 rules.
+    `core.quotepath=off` (here and in `_commit_files`): git otherwise
+    octal-escapes and quotes any non-ASCII path, so a touched
+    `src/ünïcode.py` site would never match its declared name."""
+    rc, out = _run_shell(f"git -c core.quotepath=off diff {first}^..{last} --name-only", repo_root)
     return {line for line in out.splitlines() if line} if rc == 0 else set()
 
 
@@ -913,7 +936,8 @@ def _commit_files(sha: str, repo_root: Path) -> list[str] | None:
     of an empty one (fix 04's `_commit_touches_only_attestation_paths`
     rule, review round 2 finding 1)."""
     rc, out = _run_shell(
-        f"git diff-tree --no-commit-id --name-only -r --root --diff-merges=first-parent {sha}", repo_root
+        f"git -c core.quotepath=off diff-tree --no-commit-id --name-only -r --root --diff-merges=first-parent {sha}",
+        repo_root,
     )
     if rc != 0:
         return None
@@ -963,8 +987,10 @@ def _attested_analysis_at(
         return False, f"analysis at {sha[:12]} is not a mapping"
     lint = lint_analysis(doc, attestation_must_be_null=False)
     if lint:
+        # Shape defects (`field_not_mapping reviewer_attestation ...`)
+        # are lint findings too, so a scalar attestation lands here.
         return False, f"analysis at {sha[:12]} lints dirty: " + "; ".join(str(f) for f in lint)
-    attestation = doc.get("reviewer_attestation") or {}
+    attestation = AnalysisShape(doc).attestation
     agreed = attestation.get("agreed")
     if agreed is not True:
         return False, f"analysis at {sha[:12]} has reviewer_attestation.agreed={agreed!r}, not true"
@@ -1137,9 +1163,10 @@ def check_analysis_sites_touched(
         if task.get("status") not in ("verified", "complete"):
             continue
         tid = task.get("id", "?")
-        analysis = analyses.get(tid)
-        if analysis is None or _analysis_predates(task):
+        if tid not in analyses or _analysis_predates(task):
             continue
+        shape_findings, analysis = _analysis_shape(tid, analyses[tid])
+        findings += shape_findings
         resolved = _resolve_task_commits(task, repo_root)
         if not resolved:
             continue
@@ -1177,10 +1204,23 @@ def check_predicted_files_drift(tasks: list[dict[str, Any]], harness_dir: Path) 
     analyses = _load_analysis_docs(harness_dir)
     for task in tasks:
         tid = task.get("id", "?")
-        analysis = analyses.get(tid)
-        if analysis is None or _analysis_predates(task):
+        if tid not in analyses or _analysis_predates(task):
             continue
-        predicted = sorted(str(p) for p in (task.get("predicted_files") or []))
+        shape_findings, analysis = _analysis_shape(tid, analyses[tid])
+        findings += shape_findings
+        raw_predicted = task.get("predicted_files")
+        if raw_predicted is not None and not isinstance(raw_predicted, list):
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.predicted_files_drift",
+                    tid,
+                    f"predicted_files is {type(raw_predicted).__name__}, not a list — it must be the list "
+                    "derived from impact.sites[in_scope: true] (run `analysis.py sync`)",
+                )
+            )
+            continue
+        predicted = sorted(str(p) for p in (raw_predicted or []))
         derived = sorted(in_scope_paths(analysis))
         if predicted == derived:
             continue
@@ -1344,7 +1384,7 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                 if "tier" not in vacuous_reported:
                     vacuous_reported.add("tier")
                     findings.append(_vacuous("tier"))
-            elif declared_tier not in tier_vocab:
+            elif not isinstance(declared_tier, str) or declared_tier not in tier_vocab:
                 findings.append(
                     Finding(
                         True,

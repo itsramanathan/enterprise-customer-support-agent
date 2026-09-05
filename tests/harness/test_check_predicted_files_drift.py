@@ -294,6 +294,6 @@ def test_scalar_predicted_files_is_a_finding_not_a_crash(tmp_path: Path) -> None
     harness_dir = _harness(tmp_path)
     _write_analysis(harness_dir, ["src/a.py"])
     for predicted in (7, "src/a.py", {"a": 1}):
-        findings = _drift(check.check_predicted_files_drift([_task(predicted)], harness_dir))
+        findings = _drift(check.check_predicted_files_drift([_task([], predicted_files=predicted)], harness_dir))
         assert len(findings) == 1 and findings[0].blocking, predicted
         assert "not a list" in findings[0].message, findings[0].message

@@ -408,7 +408,7 @@ def test_an_unenumerable_commit_is_a_blocking_no_impl_anchor(tmp_path: Path, mon
     real = check._run_shell
 
     def failing_diff_tree(cmd: str, cwd: Path) -> tuple[int, str]:
-        if cmd.startswith("git diff-tree"):
+        if " diff-tree " in cmd:
             return 128, ""
         return real(cmd, cwd)
 

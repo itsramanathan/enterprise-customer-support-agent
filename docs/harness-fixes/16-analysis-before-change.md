@@ -88,7 +88,9 @@ merge brought onto the mainline and a root commit's is its whole tree — a
 task that records only its merge commit anchors on that merge rather than
 slipping past the rule (review round 2, 2026-09-04). A commit git cannot
 enumerate is blocking `analysis.no_impl_anchor`, never a silent skip: an
-absent diff is not evidence of an empty one. Consequences the check
+absent diff is not evidence of an empty one (`--diff-merges=first-parent`
+needs git >= 2.31; on an older git every task with commits is loudly
+`no_impl_anchor`, never quietly exempt). Consequences the check
 (`check.py check_analysis_attested_before_impl`, U3) spells out in its
 message: an analysis committed in the SAME commit as the first source
 change has no ancestor carrying it and is refused; the analysis must be
@@ -111,6 +113,18 @@ Second rule, at completion: **the task's commits must touch every
 commits (fix 04 already computes this) ⊇ in-scope paths. Miss one → check.py
 FAIL `analysis.site_untouched`. This is the check that catches "you said the
 class lives in four places, your diff touched one."
+
+**A malformed analysis is a finding on its task, never a traceback.** Every
+reader of an analysis document — `lint_analysis`, `in_scope_paths`, the U3/
+U4/U5 rules, `retrieve.py reconcile` — goes through ONE shape walker
+(`analysis.AnalysisShape`): a non-mapping `why` / `impact` / `impact.sites[i]`
+/ `reviewer_attestation`, a non-list `impact.sites` / `contracts` / `adrs`,
+or a list-shaped document is `field_not_mapping <path>` / `field_not_list
+<path>` / `document_not_mapping` from lint, blocking `analysis.malformed
+<TASK>` from U4/U5, and `unattested_before_impl` (lints dirty) from U3 —
+and the check goes on to the next task. Before this (review round 3,
+2026-09-04) one `impact: 5` aborted `check.py` with an AttributeError and
+hid every other task's findings — fix 03's failure mode.
 
 ### 3. Proportionality tiers (so cost tracks impact, not activity)
 
