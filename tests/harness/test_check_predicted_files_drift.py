@@ -297,3 +297,30 @@ def test_scalar_predicted_files_is_a_finding_not_a_crash(tmp_path: Path) -> None
         findings = _drift(check.check_predicted_files_drift([_task([], predicted_files=predicted)], harness_dir))
         assert len(findings) == 1 and findings[0].blocking, predicted
         assert "not a list" in findings[0].message, findings[0].message
+
+
+def test_an_empty_analysis_file_is_blocking(tmp_path: Path) -> None:
+    harness_dir = _harness(tmp_path)
+    (harness_dir / "tasks" / f"{TASK_ID}.analysis.yaml").write_text("", encoding="utf-8")
+    malformed = _malformed(check.check_predicted_files_drift([_task([])], harness_dir))
+    assert len(malformed) == 1 and malformed[0].blocking and malformed[0].record == TASK_ID
+    assert "document_not_mapping" in malformed[0].message
+
+
+def test_analysis_malformed_is_reported_once_across_s4_and_s5(tmp_path: Path) -> None:
+    """S5 (every task with an analysis file) is the ONE reporter of
+    `analysis.malformed`; S4 (verified/complete only) reads the same
+    coerced document but does not report the shape again — run_all would
+    otherwise print the same finding twice for a complete task (house
+    rule: one finding, one owner)."""
+    repo, base, head = _scripted_range(tmp_path)
+    harness_dir = repo / ".harness"
+    (harness_dir / "tasks").mkdir(parents=True)
+    _write_raw(harness_dir, TASK_ID, _malformed_doc(TASK_ID, impact="x"))
+    task = _task([], status="complete", commits=[head])
+
+    both = check.check_analysis_sites_touched([task], harness_dir, repo_root=repo) + check.check_predicted_files_drift(
+        [task], harness_dir
+    )
+    assert [f.record for f in _malformed(both)] == [TASK_ID], [str(f) for f in both]
+    assert _malformed(check.check_analysis_sites_touched([task], harness_dir, repo_root=repo)) == []

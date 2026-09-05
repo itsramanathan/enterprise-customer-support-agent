@@ -254,26 +254,35 @@ def test_a_non_mapping_impact_is_blocking_and_does_not_hide_another_task(tmp_pat
 
     tasks = [_task([c1]), _task([c1], id=OTHER_ID)]
     findings = check.check_analysis_sites_touched(tasks, repo / ".harness", repo_root=repo)
-    malformed = _by_id(findings, "analysis.malformed")
-    assert [f.record for f in malformed] == [TASK_ID], [str(f) for f in findings]
+    # S5 is the one reporter of the shape defect (same harness dir, same doc);
+    # S4 must survive the malformed file and still judge the next task.
+    malformed = _by_id(check.check_predicted_files_drift(tasks, repo / ".harness"), "analysis.malformed")
+    assert [f.record for f in malformed] == [TASK_ID], [str(f) for f in malformed]
     assert malformed[0].blocking and "impact" in malformed[0].message
+    assert _by_id(findings, "analysis.malformed") == []
     untouched = _by_id(findings, "analysis.site_untouched")
     assert [(f.record, f.message.split(" ", 1)[0]) for f in untouched] == [(OTHER_ID, "src/never.py")]
 
 
-def test_a_non_mapping_document_and_scalar_sites_are_blocking(tmp_path: Path) -> None:
+def test_a_non_mapping_document_and_scalar_sites_do_not_crash_s4(tmp_path: Path) -> None:
+    """S4 reads the coerced document (no sites -> nothing untouched) and
+    leaves the shape report to S5."""
     repo = _init_repo(tmp_path)
     c1 = _commit_files(repo, ["src/a.py"])
     _write_raw_analysis(repo, TASK_ID, ["a"])
-    malformed = _by_id(_run(repo, _task([c1])), "analysis.malformed")
-    assert len(malformed) == 1 and "document_not_mapping" in malformed[0].message
+    assert _run(repo, _task([c1])) == []
+    assert "document_not_mapping" in _by_id(
+        check.check_predicted_files_drift([_task([c1])], repo / ".harness"), "analysis.malformed"
+    )[0].message
 
     _write_analysis(repo, [_site("src/a.py")])
     doc = load_yaml(repo / ".harness" / "tasks" / f"{TASK_ID}.analysis.yaml")
     doc["impact"]["sites"] = "src/a.py"
     _write_raw_analysis(repo, TASK_ID, doc)
-    malformed = _by_id(_run(repo, _task([c1])), "analysis.malformed")
-    assert len(malformed) == 1 and "impact.sites" in malformed[0].message
+    assert _run(repo, _task([c1])) == []
+    assert "impact.sites" in _by_id(
+        check.check_predicted_files_drift([_task([c1])], repo / ".harness"), "analysis.malformed"
+    )[0].message
 
 
 def test_a_unicode_site_path_actually_touched_is_clean(tmp_path: Path) -> None:

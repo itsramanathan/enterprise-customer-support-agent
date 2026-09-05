@@ -458,6 +458,18 @@ def test_shape_findings_and_lint_report_a_non_mapping_document():
     assert "document_not_mapping" in _codes(analysis.lint_analysis(["a"]))
 
 
+def test_an_empty_document_is_a_finding_not_absent():
+    """An empty / whitespace-only analysis file loads as None. At FIELD
+    level null means absent (the skeleton writes nulls); at the ROOT it
+    means a file that exists but holds nothing — a shape defect, or the
+    task would be silently exempt from S4/S5."""
+    shape = analysis.shape_findings(None)
+    assert _codes(shape) == ["document_not_mapping"], [str(f) for f in shape]
+    assert "empty" in shape[0].message
+    assert "document_not_mapping" in _codes(analysis.lint_analysis(None))
+    assert analysis.in_scope_paths(None) == []
+
+
 def test_in_scope_paths_tolerates_every_non_mapping_shape():
     for impact in (5, "x", [1], 0, ""):
         doc = _valid_full_analysis()
