@@ -56,7 +56,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tools.harness import _gate_provenance
-from tools.harness._cli_ids import non_blank_id
+from tools.harness._cli_ids import non_blank_id, normalize_identity, same_identity
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -125,12 +125,16 @@ def _reviewer_independence_refusal(task_id: str, implementer: object, reviewer: 
     those requires an identity system this repo doesn't have; documenting
     the gap here rather than silently accepting the false sense of
     coverage a comment-free check would imply."""
-    if not implementer:
+    # `normalize_identity` / `same_identity` (tools/harness/_cli_ids.py) are
+    # shared with check.py's first-impl-commit entailment, so the two tools
+    # cannot drift on what "the same person" means (case-insensitive since
+    # batch integration R-F; a non-string `agent` establishes nothing).
+    if not normalize_identity(implementer):
         return (
             f"refuse: {task_id}.agent is not set — cannot establish reviewer independence "
             "because the task does not record who implemented it"
         )
-    if reviewer == implementer:
+    if same_identity(reviewer, implementer):
         return f"refuse: reviewer {reviewer!r} is the implementer recorded on {task_id} (self-review)"
     return None
 

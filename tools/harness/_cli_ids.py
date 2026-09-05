@@ -51,3 +51,27 @@ def non_blank_range(value: str) -> str:
     if not base.strip() or not head.strip():
         raise argparse.ArgumentTypeError(f"must look like BASE..HEAD, got {value!r}")
     return stripped
+
+
+# --- identity comparison (batch integration R-F) ----------------------------------
+#
+# Fix 14 compared `--reviewer` to the task's `agent` as stripped strings, in
+# review.py (verdict + attest modes) — and check.py's first-impl-commit rule
+# (fix 16 U3) re-implemented the same compare. Both were case-sensitive, so
+# `agent: Impl-Agent` reviewed by `impl-agent` counted as independent. One
+# helper pair now decides for every tool; identities are free text in this
+# repo, and a case variant of the same handle is the same person.
+
+
+def normalize_identity(value: object) -> str:
+    """The comparable form of an identity field: a stripped string; `""` for
+    anything that is not a non-blank string (null, int, list — SCHEMA.yaml
+    says `agent` is a string, and a non-string can establish nothing)."""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def same_identity(a: object, b: object) -> bool:
+    """True when both are non-blank identities naming the same handle,
+    ignoring surrounding whitespace and case."""
+    left, right = normalize_identity(a), normalize_identity(b)
+    return bool(left) and bool(right) and left.casefold() == right.casefold()

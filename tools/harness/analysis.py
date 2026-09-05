@@ -346,7 +346,20 @@ def lint_analysis(doc: Any) -> list[Finding]:
                     f"site path {path!r} is not a non-empty string — quote numeric-looking paths",
                 )
             )
-        if site.get("in_scope") is False and _is_blank(site.get("reason")):
+        in_scope = site.get("in_scope")
+        if not isinstance(in_scope, bool):
+            # A listed site must SAY whether it is in scope: `in_scope_paths`
+            # reads only `true`, so a missing / null / 0 / "no" value made the
+            # site vanish from S4/S5 with no finding anywhere (S3 round-3
+            # re-review NB1; batch integration R-F).
+            findings.append(
+                Finding(
+                    "site_in_scope_not_bool",
+                    f"site '{site.get('path')}' has in_scope: {in_scope!r} — must be true or false "
+                    "(false requires a reason)",
+                )
+            )
+        elif in_scope is False and _is_blank(site.get("reason")):
             findings.append(
                 Finding(
                     "site_out_of_scope_without_reason",

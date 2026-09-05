@@ -83,6 +83,7 @@ from tools.harness._gate_provenance import (
     gate_is_valid_pass,
     load_attestation_allowlist,
 )
+from tools.harness._cli_ids import normalize_identity, same_identity
 from tools.harness._hermetic_exec import (
     HERMETIC_PYTHON_TOOLS,
     bind_to_interpreter,
@@ -1275,14 +1276,15 @@ def _attested_analysis_at(
     agreed = attestation.get("agreed")
     if agreed is not True:
         return False, f"analysis at {sha[:12]} has reviewer_attestation.agreed={agreed!r}, not true"
-    reviewer = attestation.get("reviewer")
-    reviewer = reviewer.strip() if isinstance(reviewer, str) else ""
+    # Fix 14's identity rule, through the SAME helpers review.py uses
+    # (`_cli_ids.normalize_identity` / `same_identity`: strip + casefold —
+    # batch integration R-F), so the writer and this reader agree.
+    reviewer = normalize_identity(attestation.get("reviewer"))
     if not reviewer:
         return False, f"analysis at {sha[:12]} has a blank reviewer_attestation.reviewer"
-    implementer = agent.strip() if isinstance(agent, str) else ""
-    if not implementer:
+    if not normalize_identity(agent):
         return False, f"analysis at {sha[:12]} is attested but task.agent is unset — independence cannot be established"
-    if reviewer == implementer:
+    if same_identity(reviewer, agent):
         return False, f"analysis at {sha[:12]} is self-attested: reviewer {reviewer!r} is the task's agent"
     return True, ""
 
