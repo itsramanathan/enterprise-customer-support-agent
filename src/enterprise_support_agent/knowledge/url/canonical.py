@@ -27,6 +27,12 @@ passed through unchanged) rather than UTS-46's fuller Unicode fidelity.
 Do not "upgrade" this silently to the third-party `idna` package — that
 would be a `pyproject.toml` change, and `pyproject.toml` is owned by
 TASK-0014.4; report the need rather than making it here.
+The stdlib codec's behaviour is NOT identical across interpreters:
+`ToUnicode` matches the `xn--` ACE prefix case-sensitively on Python
+<= 3.12 and case-insensitively on 3.13+. `_idna_encode_host` therefore
+lowercases every label BEFORE handing it to the codec (the §14.6 step 2
+order), so the admission verdict cannot depend on which Python runs it
+(CI-D, 2026-09-05).
 
 Manual authority/path/query parsing (rather than trusting
 `urllib.parse.urlsplit`'s `.hostname`/`.port` properties) is deliberate:
@@ -289,25 +295,34 @@ def _resolve_dot_segments(path: str) -> str:
 
 def _idna_encode_host(host_literal: str) -> str:
     """Per-label IDNA-2003 processing of a name host (never called for
-    an IPv6 bracket literal). A label already spelled `xn--...` is left
-    as-is but must ROUND-TRIP (`decode("idna").encode("idna")` returns
-    the identical bytes) — encoding an already-punycode label a second
-    time is not the same operation as validating it, and this module
-    fails closed rather than silently re-encoding."""
+    an IPv6 bracket literal). A label already spelled `xn--...` is kept
+    (lower-cased — §14.6 step 2 lowercases BEFORE IDNA) but must
+    ROUND-TRIP (`decode("idna").encode("idna")` returns the identical
+    bytes) — encoding an already-punycode label a second time is not the
+    same operation as validating it, and this module fails closed rather
+    than silently re-encoding.
+
+    The round-trip is run on the LOWER-CASED label, never the original
+    spelling: Python <= 3.12's `encodings.idna.ToUnicode` matches the
+    ACE prefix case-sensitively (an `XN--` label passes through
+    undecoded, so its re-encoding never equals the lower-cased bytes),
+    while 3.13+ lowercases first. Feeding the codec the already-lowered
+    label makes the policy decision identical on every interpreter."""
     labels = host_literal.split(".")
     encoded_labels: list[str] = []
     for label in labels:
         if label == "":
             raise CanonicalisationError("host", "empty label in host")
-        if label.lower().startswith("xn--"):
+        lowered = label.lower()
+        if lowered.startswith("xn--"):
             try:
-                decoded = label.encode("ascii").decode("idna")
+                decoded = lowered.encode("ascii").decode("idna")
                 reencoded = decoded.encode("idna")
             except (UnicodeError, UnicodeDecodeError) as exc:
                 raise CanonicalisationError("idna", "xn-- label does not round-trip") from exc
-            if reencoded != label.lower().encode("ascii"):
+            if reencoded != lowered.encode("ascii"):
                 raise CanonicalisationError("idna", "xn-- label does not round-trip")
-            encoded_labels.append(label.lower())
+            encoded_labels.append(lowered)
         else:
             try:
                 encoded = label.encode("idna")
