@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -73,7 +74,7 @@ from tools.harness._hermetic_exec import (
     bind_to_interpreter,
     interpreter_provenance,
 )
-from tools.harness._proof_runner import Outcome, run_proof
+from tools.harness._proof_runner import Outcome, _proof_file, _proof_nodeid, run_proof
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
@@ -1817,6 +1818,189 @@ def check_kickoff_consistency(
     return findings
 
 
+# --- fix 16 U7: defect analyses — reproduction nodeid + forced full tier -------
+
+# A RED commit, as this repo has actually written them (every defect task's
+# history: `harness(TASK-0006-A): RED — …`, `harness(TASK-0007): RED — …`,
+# `test(frontend): RED — …`, and fix-doc commits `harness(fix04): RED — …`):
+# the word RED opens the subject, after an OPTIONAL conventional-commit
+# prefix `type(scope): `. Nothing else in tools/ classified RED before this
+# (check_commit_anchors orders commits, it does not name them), so this is
+# the single definition — S8's commits-chain derivation should reuse it
+# rather than grow a second regex. `\b` keeps REDIRECT/REDO out; a RED
+# mentioned mid-subject (`GREEN — makes the RED test pass`) is not a RED
+# commit.
+_RED_SUBJECT_RE = re.compile(r"^(?:[\w./-]+(?:\([^)]*\))?:\s*)?RED\b")
+
+
+def _is_red_subject(subject: str) -> bool:
+    return bool(_RED_SUBJECT_RE.match(subject.strip()))
+
+
+def _commit_subject(sha: str, repo_root: Path) -> str:
+    rc, out = _run_shell(f"git log -1 --format=%s {sha}", repo_root)
+    return out.strip() if rc == 0 else ""
+
+
+def _red_commits(task: dict[str, Any], repo_root: Path) -> list[str]:
+    """Every `commits:` entry of the task whose subject is RED-classified,
+    in recorded order, resolved to full shas. Unresolvable entries are
+    skipped here — check_commit_anchors already reports those."""
+    reds: list[str] = []
+    for entry in task.get("commits") or []:
+        full = _resolve_commit(entry, repo_root)
+        if full is not None and _is_red_subject(_commit_subject(full, repo_root)):
+            reds.append(full)
+    return reds
+
+
+# `path::[Class::]test_name[params]` — the last `::` segment, minus any
+# pytest parametrize suffix, is the function whose `def` must exist.
+_NODEID_PARAM_SUFFIX_RE = re.compile(r"\[.*\]$")
+
+
+def _nodeid_def_present_at(sha: str, nodeid: str, repo_root: Path) -> tuple[bool, str]:
+    """Static resolution of a pytest nodeid at one commit: `(True, "")`
+    when `git show <sha>:<path>` succeeds AND the content contains a
+    `def <test_name>(` (sync or async, any indentation — class-based
+    tests qualify), else `(False, <why>)`. Never executes the test:
+    check.py must stay a reader of history, not a runner of it."""
+    path = _proof_file(nodeid)
+    tail = _proof_nodeid(nodeid)
+    if not tail:
+        return False, f"{nodeid!r} carries no `::test_name` segment"
+    test_name = _NODEID_PARAM_SUFFIX_RE.sub("", tail.split("::")[-1]).strip()
+    if not test_name:
+        return False, f"{nodeid!r} carries no `::test_name` segment"
+    rc, content = _run_shell(f"git show {sha}:{shlex.quote(path)}", repo_root)
+    if rc != 0:
+        return False, f"{path} does not exist at {sha[:12]}"
+    if not re.search(rf"^\s*(?:async\s+)?def\s+{re.escape(test_name)}\s*\(", content, re.MULTILINE):
+        return False, f"{path} at {sha[:12]} defines no `def {test_name}`"
+    return True, ""
+
+
+def _effective_tier(task: dict[str, Any], analysis: dict[str, Any]) -> str:
+    """The task record's `tier` (S3's field) wins; an analysis's own `tier`
+    is the declaration when the record carries none; absent everywhere the
+    SCHEMA default is `full`."""
+    for value in (task.get("tier"), analysis.get("tier")):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "full"
+
+
+def check_analysis_defects(
+    tasks: list[dict[str, Any]], harness_dir: Path, *, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 U7 (docs/harness-fixes/16-analysis-before-change.md §5): a
+    `kind: defect` analysis is only evidence that the defect was
+    REPRODUCED before it was fixed if `why.reproduction` names a test that
+    really existed at a RED commit of the task. Two findings, both
+    blocking:
+
+      analysis.reproduction_missing  - `why.reproduction` absent/blank; or
+                                       the task has commits but none is
+                                       RED-classified (`_is_red_subject`);
+                                       or the nodeid does not resolve
+                                       (`_nodeid_def_present_at`) at ANY
+                                       RED commit of the task. "Any",
+                                       deliberately: a multi-slice defect
+                                       (TASK-0006: three RED/GREEN pairs)
+                                       has no single "the RED sha", and
+                                       the reproduction legitimately lives
+                                       in whichever slice reproduced it.
+      analysis.tier_understated      - effective tier `light` on a defect
+                                       (defects are unconditionally full).
+                                       Same id S4 uses for its size-based
+                                       rule; the defect case is decided
+                                       here. Silenced by
+                                       `analysis_disposition.kind:
+                                       predates` like S4's — the
+                                       reproduction rule is NOT: it is a
+                                       static fact about the commits, not
+                                       about attestation timing.
+
+    Tasks without an analysis file, or whose analysis is not `kind:
+    defect`, are not checked. A task with no commits yet (proposed) gets
+    only the blank-field check — there is nothing to resolve against."""
+    findings: list[Finding] = []
+    tasks_dir = harness_dir / "tasks"
+    for task in tasks:
+        tid = str(task.get("id", "?"))
+        analysis_path = tasks_dir / f"{tid}.analysis.yaml"
+        if not analysis_path.exists():
+            continue
+        try:
+            analysis = load_yaml(analysis_path)
+        except (DuplicateKeyError, ValueError):
+            # load_ledger already reported this file as unparseable /
+            # duplicate-keyed; nothing further can be judged from it.
+            continue
+        if analysis.get("kind") != "defect":
+            continue
+
+        disposition = task.get("analysis_disposition")
+        predates = isinstance(disposition, dict) and disposition.get("kind") == "predates"
+        if not predates and _effective_tier(task, analysis) == "light":
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.tier_understated",
+                    tid,
+                    "kind: defect declared at tier: light — a defect is unconditionally full-tier "
+                    "(ANALYSIS-SCHEMA.yaml Applicability)",
+                )
+            )
+
+        reproduction = (analysis.get("why") or {}).get("reproduction")
+        if not isinstance(reproduction, str) or not reproduction.strip():
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.reproduction_missing",
+                    tid,
+                    "kind: defect but why.reproduction is absent/blank — the RED test nodeid that "
+                    "reproduced the defect must be recorded",
+                )
+            )
+            continue
+        nodeid = reproduction.strip()
+
+        if not (task.get("commits") or []):
+            continue
+        reds = _red_commits(task, repo_root)
+        if not reds:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.reproduction_missing",
+                    tid,
+                    f"why.reproduction={nodeid!r} but no RED-classified commit among the task's "
+                    "commits (subject must open with `RED` after an optional `type(scope):` prefix) "
+                    "— nothing to resolve the reproduction against",
+                )
+            )
+            continue
+        reasons: list[str] = []
+        for sha in reds:
+            ok, why = _nodeid_def_present_at(sha, nodeid, repo_root)
+            if ok:
+                break
+            reasons.append(why)
+        else:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.reproduction_missing",
+                    tid,
+                    f"why.reproduction={nodeid!r} does not resolve at any RED commit of the task: "
+                    + "; ".join(reasons),
+                )
+            )
+    return findings
+
+
 # --- orchestration -------------------------------------------------------------
 
 
@@ -1847,6 +2031,7 @@ def run_all(
     findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
     findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
+    findings += check_analysis_defects(tasks, harness_dir, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)

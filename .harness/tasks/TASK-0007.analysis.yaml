@@ -16,7 +16,7 @@ why:
     :82 `${APP_PORT:-8000}:8000`, :112 `${FRONTEND_PORT:-3000}:3000`"
   - "tests/invariants/test_e2e_fixture_disposal.py parses compose for POSTGRES_PORT only;
     no test inspects host interfaces"
-  reproduction: "tests/invariants/test_compose_ports_bind_loopback.py::test_every_published_port_names_a_host_interface"
+  reproduction: "tests/invariants/test_compose_ports_bind_loopback.py::test_every_published_port_names_a_host_interface_defaulting_to_loopback"
 class: "A network boundary decided by a tool's default instead of by the repository: any `ports:`
   publish (present and future services) that omits the host interface widens exposure silently.
   The instance is the four current services; the class is every published port, which is why
