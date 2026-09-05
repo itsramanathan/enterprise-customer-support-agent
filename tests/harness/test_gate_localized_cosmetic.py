@@ -148,7 +148,7 @@ def _setup(
     sha = _git(["rev-parse", "HEAD"], repo)
     _write_task(tasks_dir, tier=tier, commits=[sha] if record_commits else [], risk=risk)
     _git(["add", "."], repo)
-    _git(["commit", "-q", "-m", "ledger: record commit"], repo)
+    _git(["commit", "-q", "--allow-empty", "-m", "ledger: record commit"], repo)
 
     recorder = _Recorder()
     monkeypatch.setattr(gate, "REPO_ROOT", repo)

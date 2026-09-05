@@ -15,6 +15,12 @@ Gates, per .harness/tasks/SCHEMA.yaml:
                      test (compose Postgres unreachable) fails this gate
                      even though pytest exits 0 — an untested claim is not
                      a passing gate.
+                     Fix 16 U10: for a `tier: cosmetic` task the loop is
+                     LOCALIZED — typecheck + frontend lint/typecheck + only
+                     the task's own risk-sidecar proofs whose path lies in
+                     the task diff — and the block records
+                     `scope: localized` so the ledger shows the narrower
+                     run (see run_developer_loop / _localized_plan).
   agentic_loop    - NOT automatable by this script. A human or a reviewing
                     agent has to actually read the diff and judge it; this
                     script cannot fake that judgment. `review.py` is the sole
@@ -60,7 +66,14 @@ from enterprise_support_agent.api.database_identity import fetch_database_identi
 from tools.harness import _gate_provenance
 from tools.harness._cli_ids import non_blank_id
 from tools.harness._hermetic_exec import interpreter_provenance
-from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
+from tools.harness._proof_runner import (
+    OUTCOME_FOR_REASON,
+    SKIPPED_BLOCKING_MARKER,
+    Outcome,
+    ReasonCode,
+    _proof_file,
+    run_proof,
+)
 from tools.harness._store import load_yaml, write_text_atomic
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
@@ -160,6 +173,152 @@ class GateResult:
     # and for every other gate (developer_loop, agentic_loop) — this field
     # means nothing there.
     evidence_artifacts: dict[str, Any] | None = None
+    # Fix 16 U10: how wide developer_loop actually ran. `None` (the default,
+    # and the only value for every other gate) means the full loop and is
+    # written as NO key; `"localized"` (SCHEMA.yaml `vocabularies.gate_scope`)
+    # is written onto the developer_loop block ONLY when a `tier: cosmetic`
+    # task's loop genuinely ran narrower. Never hand-written.
+    scope: str | None = None
+
+
+# Fix 16 U10: the one tier value that narrows the gate. Compared EXACTLY —
+# `Cosmetic` is `schema.tier` in check.py, and narrowing the gate on a
+# declaration check.py rejects would be fail-open. Deliberately NOT
+# check.py's `_effective_tier` (gate.py must not import the ledger reader —
+# tests/harness/test_gate_does_not_read_the_ledger.py's layering rule).
+COSMETIC_TIER = "cosmetic"
+LOCALIZED_SCOPE = "localized"
+
+
+@dataclass(frozen=True)
+class _LocalizedPlan:
+    """What a `tier: cosmetic` developer_loop will run instead of the full
+    loop: the shell commands (typecheck + frontend lint/typecheck) and the
+    proofs (`path[::nodeid]`, executed through `_proof_runner.run_proof`)
+    whose file lies in the task diff. `diff_files` is kept for evidence."""
+
+    commands: list[list[str]]
+    proofs: list[str]
+    diff_files: list[str]
+
+
+def _task_diff_files(task: dict[str, Any], repo_root: Path) -> set[str] | None:
+    """Files the task's recorded `commits:` change — fix 04's enumeration
+    (`git diff-tree --root --diff-merges=first-parent` per commit, the same
+    side of history check.py's `_commit_files` reads). `None` when the diff
+    cannot be enumerated: no commits recorded, an entry that does not
+    resolve to a commit, or a diff-tree failure. An absent diff is not
+    evidence of an empty one — the caller must fall back to the FULL loop,
+    never to "localized with nothing to run". List-form subprocess, never a
+    shell string (a `commits:` token is ledger text, not trusted input)."""
+    commits = task.get("commits")
+    if not isinstance(commits, list) or not commits:
+        return None
+    files: set[str] = set()
+    for entry in commits:
+        parts = str(entry).split()
+        if not parts:
+            return None
+        token = parts[0]
+        rc, out = _run(["git", "rev-parse", "--verify", "--quiet", f"{token}^{{commit}}"], repo_root)
+        if rc != 0 or not out.strip():
+            return None
+        sha = out.strip().splitlines()[0]
+        rc, out = _run(
+            [
+                "git",
+                "-c",
+                "core.quotepath=off",
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "--root",
+                "--diff-merges=first-parent",
+                sha,
+            ],
+            repo_root,
+        )
+        if rc != 0:
+            return None
+        files.update(line for line in out.splitlines() if line)
+    return files
+
+
+class _SidecarUnloadable(Exception):
+    """The task's `risk:` names a sidecar this tool cannot load faithfully
+    (missing, unparseable, duplicate key, not a mapping)."""
+
+
+def _sidecar_proofs(task: dict[str, Any], tasks_dir: Path) -> list[str]:
+    """Every `proof:` string declared in the task's OWN risk sidecar
+    (`.harness/tasks/TASK-NNNN.risk.yaml`, RISK-SCHEMA.yaml
+    `surfaces[].evidence[].proof`), in declaration order, de-duplicated.
+
+    The sidecar is part of the task's own record set (`.harness/tasks/
+    TASK-NNNN.*`, the same boundary check.py's `_first_impl_commit` and
+    `_gate_provenance`'s freshness rule draw) — it is the ONLY proof source
+    gate.py may read: `.harness/learned/invariants/` is the ledger, and a
+    gate whose outcome depends on ledger state is the deadlock
+    test_gate_does_not_read_the_ledger.py documents.
+
+    `risk:` absent, null, or the literal `retro` (SCHEMA.yaml: a task that
+    predates risk.py) declares no proofs — `[]`, honestly. `risk:` naming a
+    path that cannot be loaded raises `_SidecarUnloadable`: the claim
+    "every declared proof touching the diff ran" is then unverifiable and
+    the caller must not narrow the gate."""
+    risk_ref = task.get("risk")
+    if risk_ref in (None, "", "retro"):
+        return []
+    if not isinstance(risk_ref, str):
+        raise _SidecarUnloadable(f"risk: {risk_ref!r} is not a sidecar path")
+    sidecar = tasks_dir / risk_ref
+    if not sidecar.exists():
+        raise _SidecarUnloadable(f"{sidecar} does not exist")
+    try:
+        risk = load_yaml(sidecar)
+    except (DuplicateKeyError, ValueError, OSError) as exc:
+        raise _SidecarUnloadable(f"{sidecar}: {exc}") from exc
+    proofs: list[str] = []
+    surfaces = risk.get("surfaces")
+    for surface in surfaces if isinstance(surfaces, list) else []:
+        if not isinstance(surface, dict):
+            continue
+        evidence = surface.get("evidence")
+        for row in evidence if isinstance(evidence, list) else []:
+            if not isinstance(row, dict):
+                continue
+            proof = row.get("proof")
+            if isinstance(proof, str) and proof.strip() and proof.strip() not in proofs:
+                proofs.append(proof.strip())
+    return proofs
+
+
+def _localized_plan(
+    task: dict[str, Any] | None, tasks_dir: Path, frontend_dir: Path
+) -> tuple[_LocalizedPlan | None, str | None]:
+    """(plan, reason_not_localized). `(None, None)` for a task that is not
+    `tier: cosmetic` (or no task at all) — the full loop, silently. `(None,
+    reason)` for a cosmetic task whose diff or sidecar cannot be trusted —
+    the full loop, with the reason written into evidence so the ledger
+    says why a cosmetic task got the wide gate. `(plan, None)` otherwise."""
+    if not isinstance(task, dict) or task.get("tier") != COSMETIC_TIER:
+        return None, None
+    diff_files = _task_diff_files(task, REPO_ROOT)
+    if diff_files is None:
+        return None, (
+            "task diff could not be enumerated from `commits:` (none recorded, or an entry "
+            "does not resolve) — an absent diff is not an empty one"
+        )
+    try:
+        declared = _sidecar_proofs(task, tasks_dir)
+    except _SidecarUnloadable as exc:
+        return None, f"risk sidecar could not be loaded ({exc}) — declared proofs are unverifiable"
+    proofs = [proof for proof in declared if _proof_file(proof) in diff_files]
+    commands: list[list[str]] = [cmd for cmd in BACKEND_DEV_LOOP_COMMANDS if "mypy" in cmd]
+    if (frontend_dir / "package.json").exists():
+        commands += [["npm", "run", "lint"], ["npm", "run", "typecheck"]]
+    return _LocalizedPlan(commands=commands, proofs=proofs, diff_files=sorted(diff_files)), None
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
@@ -202,27 +361,58 @@ def _truncate(text: str, limit: int = EVIDENCE_LIMIT) -> str:
     )
 
 
-def run_developer_loop(dry_run: bool) -> GateResult:
-    commands: list[list[str]] = list(BACKEND_DEV_LOOP_COMMANDS)
+def run_developer_loop(
+    dry_run: bool, *, task: dict[str, Any] | None = None, tasks_dir: Path | None = None
+) -> GateResult:
+    """`task` is the loaded task record (fix 16 U10: its `tier`, `commits`
+    and `risk` decide whether the loop is localized — see `_localized_plan`);
+    `None` (the default, and every pre-U10 caller) always means the full
+    loop. `tasks_dir` locates the task's risk sidecar (default: TASKS_DIR)."""
     frontend_dir = REPO_ROOT / "frontend"
     has_frontend = (frontend_dir / "package.json").exists()
-    if has_frontend:
-        commands += [
-            ["npm", "run", "lint"],
-            ["npm", "run", "typecheck"],
-            ["npm", "run", "test"],
-        ]
+    plan, not_localized_reason = _localized_plan(task, tasks_dir or TASKS_DIR, frontend_dir)
 
-    command_desc = "; ".join(" ".join(cmd) for cmd in commands)
+    proofs: list[str] = []
+    scope: str | None = None
+    preamble: list[str] = []
+    if plan is not None:
+        # Fix 16 U10: typecheck + lint + only the proofs whose path lies in
+        # the task diff. The full suite is the tier's OWN definition of
+        # "not required" (fix16 §3), and the ledger says so via `scope`.
+        commands: list[list[str]] = list(plan.commands)
+        proofs = list(plan.proofs)
+        scope = LOCALIZED_SCOPE
+        preamble.append(
+            f"[scope] {LOCALIZED_SCOPE}: tier: {COSMETIC_TIER} — typecheck + lint + the "
+            f"{len(proofs)} declared proof(s) whose path lies in the task diff "
+            f"({len(plan.diff_files)} file(s): {', '.join(plan.diff_files)}). The full suite "
+            "is not required for this tier (fix 16 §3)."
+        )
+    else:
+        commands = list(BACKEND_DEV_LOOP_COMMANDS)
+        if has_frontend:
+            commands += [
+                ["npm", "run", "lint"],
+                ["npm", "run", "typecheck"],
+                ["npm", "run", "test"],
+            ]
+        if not_localized_reason:
+            preamble.append(
+                f"[scope] not localized despite tier: {COSMETIC_TIER}: {not_localized_reason}. "
+                "Running the FULL loop (fail-closed: wider, never narrower)."
+            )
+
+    command_desc = "; ".join([" ".join(cmd) for cmd in commands] + [f"proof {proof}" for proof in proofs])
 
     if dry_run:
-        plan = "\n".join(
+        plan_lines = [
             " ".join(cmd) + (f"  (cwd={frontend_dir})" if cmd[0] == "npm" else "")
             for cmd in commands
-        )
-        return GateResult(status="pending", evidence=f"[dry-run] would run:\n{plan}", command=command_desc)
+        ] + [f"proof {proof}  (via _proof_runner.run_proof)" for proof in proofs]
+        plan_text = "\n".join(preamble + ["[dry-run] would run:"] + plan_lines)
+        return GateResult(status="pending", evidence=plan_text, command=command_desc, scope=scope)
 
-    evidence_parts: list[str] = []
+    evidence_parts: list[str] = list(preamble)
     all_passed = True
     skipped_blocking = False
     command_reason_codes: list[str] = []
@@ -247,6 +437,21 @@ def run_developer_loop(dry_run: bool) -> GateResult:
         evidence_parts.append(
             f"$ {' '.join(cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
             f"exit={returncode}\n{_truncate(output)}"
+        )
+    for proof in proofs:
+        # Fix 16 U10: proofs go through fix 05's single entry point, whose
+        # ReasonCode IS the per-command reason code (no second
+        # classification of the same output). `require_narrow=False`: a
+        # whole-file proof is a legitimate declaration here, as in check.py.
+        run = run_proof(proof, REPO_ROOT, require_narrow=False)
+        passed = run.outcome is Outcome.PASS
+        all_passed = all_passed and passed
+        if run.reason is ReasonCode.infrastructure_unavailable or SKIPPED_BLOCKING_MARKER in run.output_tail:
+            skipped_blocking = True
+        command_reason_codes.append(run.reason.value)
+        evidence_parts.append(
+            f"$ proof {run.target} (runner={run.runner})\n"
+            f"outcome={run.outcome.value} reason={run.reason.value} — {run.detail}\n{_truncate(run.output_tail)}"
         )
     # HAR-005 provenance: BACKEND_DEV_LOOP_COMMANDS is already bound to
     # sys.executable at the source (no separate binding step needed — see
@@ -280,9 +485,10 @@ def run_developer_loop(dry_run: bool) -> GateResult:
     status = "pass" if all_passed else "fail"
     return GateResult(
         status=status,
-        evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * len(commands)),
+        evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * max(1, len(commands) + len(proofs))),
         command=command_desc,
         reason_code=_worst_reason_code(command_reason_codes),
+        scope=scope,
     )
 
 
@@ -609,8 +815,14 @@ def run_gates_for_task(
     dev/agentic/browser-qa gates themselves still run against THIS repo's
     actual code (REPO_ROOT) regardless — a fixture harness relocates the
     LEDGER, not the codebase being gated."""
+    # Fix 16 U10: the task's OWN record (tier / commits / risk) decides
+    # whether developer_loop is localized. Read only if it exists — a
+    # missing record keeps its existing failure mode (FileNotFoundError
+    # from _write_results, non-dry-run only) and gates the full loop.
+    task_path = (tasks_dir or TASKS_DIR) / f"{task_id}.yaml"
+    task: dict[str, Any] | None = load_yaml(task_path) if task_path.exists() else None
     results = {
-        "developer_loop": run_developer_loop(dry_run),
+        "developer_loop": run_developer_loop(dry_run, task=task, tasks_dir=tasks_dir or TASKS_DIR),
         "agentic_loop": run_agentic_loop(dry_run),
         "browser_qa": run_browser_qa(dry_run, task_id=task_id),
     }
@@ -711,6 +923,13 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
             # an always-None key there would just be schema noise for a
             # field the schema doesn't put on that block).
             task["gates"][gate_name]["reason_code"] = result.reason_code
+            if result.scope is not None:
+                # Fix 16 U10: `scope` is written ONLY when the loop actually
+                # ran narrower (SCHEMA.yaml: absent means full; never
+                # hand-written). A full run writes no key — not `full`, not
+                # null — so a pre-U10 block and a full-scope block read the
+                # same.
+                task["gates"][gate_name]["scope"] = result.scope
     task["updated_at"] = now
     dump_roundtrip(task_path, task)
 
