@@ -2153,6 +2153,24 @@ DELEGATABLE_PROOF_KINDS: dict[str, str] = {
 }
 
 
+class _AccumulateProofKinds(argparse.Action):
+    """`--delegate-proof-kinds` may be repeated; every occurrence is UNIONED
+    (argparse's `store` would keep only the last one, so
+    `--delegate-proof-kinds infra --delegate-proof-kinds browser` silently
+    un-delegated infra — batch integration R-D, S1 review NB-3). The
+    `type=` function has already validated each token."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        current = getattr(namespace, self.dest, None) or frozenset()
+        setattr(namespace, self.dest, frozenset(current) | frozenset(values))
+
+
 def parse_delegate_proof_kinds(raw: str) -> frozenset[str]:
     """argparse `type=` for --delegate-proof-kinds: a comma list whose every
     token must be a key of DELEGATABLE_PROOF_KINDS. Raises
@@ -3216,12 +3234,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--delegate-proof-kinds",
         type=parse_delegate_proof_kinds,
+        action=_AccumulateProofKinds,
         default=frozenset(),
         metavar="KINDS",
         help="Comma list of proof kinds NOT to run here because another CI job proves them "
         f"({'; '.join(f'{k} -> {v}' for k, v in DELEGATABLE_PROOF_KINDS.items())}). Each delegated "
         "invariant emits a non-blocking proof.delegated finding naming that job. Only these kinds "
-        "are legal; incompatible with --write.",
+        "are legal; may be repeated (occurrences accumulate); incompatible with --write.",
     )
     args = parser.parse_args(argv)
 

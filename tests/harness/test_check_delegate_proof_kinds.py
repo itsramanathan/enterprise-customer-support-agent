@@ -317,3 +317,22 @@ def test_a_repeated_flag_delegates_the_union_of_every_occurrence(
     assert f"[WARN] proof.delegated INV-TEST-0101: proof_kind=infra not run here — delegated to {INFRA_JOB}" in out
     assert f"[WARN] proof.delegated INV-TEST-0102: proof_kind=browser not run here — delegated to {BROWSER_JOB}" in out
     assert "0 blocking finding(s), 2 warning(s)" in out
+
+
+def test_run_all_itself_refuses_an_unknown_delegated_kind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The engine-boundary twin of the argparse rejection: a direct caller
+    (tools/controlplane, a test) passing a kind that is not in
+    DELEGATABLE_PROOF_KINDS gets a ValueError naming the legal set, before
+    any ledger I/O (S1 review NB-4; landed with batch integration R-D)."""
+    harness_dir = _clean_fixture(tmp_path, [_infra_inv()])
+    recorder = _install(monkeypatch, infra_consultable=False)
+
+    raised: BaseException | None = None
+    try:
+        check.run_all(harness_dir, write=False, repo_root=tmp_path, delegate_proof_kinds=frozenset({"static"}))
+    except BaseException as exc:  # noqa: BLE001 — the assertion below names what was raised
+        raised = exc
+
+    assert isinstance(raised, ValueError), f"raised {raised!r}"
+    assert "static" in str(raised) and "infra" in str(raised) and "browser" in str(raised), str(raised)
+    assert recorder.paths == []
