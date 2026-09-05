@@ -1025,6 +1025,14 @@ def check_analysis_attested_before_impl(
     return findings
 
 
+def check_analysis_sites_touched(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 U4 — signature-only stub for the RED commit; the rule lands in
+    the GREEN commit (see tests/harness/test_check_analysis_sites.py)."""
+    return []
+
+
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
     """An ACTIVE invariant's recorded proof.command must name its interpreter.
 
