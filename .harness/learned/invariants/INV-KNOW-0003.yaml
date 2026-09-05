@@ -44,6 +44,6 @@ created_at: 2026-08-28
 last_verified: 2026-08-28
 superseded_by:
 state: ACTIVE
-last_verified_sha: 18db460acaf766cdf2c97d66f64dc3c0244f29a8
+last_verified_sha: 37588e4b2c489b0b691fb8e3985244e99c3b8502
 interpreter: /opt/anaconda3/bin/python3
 python_version: 3.14.6

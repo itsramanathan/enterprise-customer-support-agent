@@ -6,9 +6,15 @@
 # on it — it never writes it.
 
 project: enterprise-customer-support-agent
-updated: "2026-08-29"
+updated: "2026-09-05"
 
 git:
+  # 2026-09-05: harness batch (fix16 U2–U10, CI proof delegation, M1–M3
+  # mechanisms, R3, e2e run cleanup, CI hardening) merged into phase-2.
+  # A batch re-gate of all 15 live tasks follows this commit; the re-gated
+  # sha is recorded in .harness/checkpoints.md (checkpoint 006), NOT here —
+  # writing this file after a re-gate stales every gate (kickoff.yaml is a
+  # forbidden attestation path; that is what cc6b44b did).
   # 2026-08-29: all Phase 2 work lands on `phase-2` (dev stays the baseline
   # at ab5d8a0; publish is an owner decision). TASK-0004..0014 are `complete`
   # on this branch; re-gated at 3b9e9a5 (2026-08-30); the batch re-gate of all 15 live
@@ -172,8 +178,10 @@ active_tasks:
 - .harness/tasks/TASK-0013.yaml
 - .harness/tasks/TASK-0014.yaml
   # 2026-08-30: TASK-0015 (URL snapshot model and synchronisation) merged at
-  # b7044de. TASK-0016 (URL corpus UI) is the active task for this session
-  # per docs/phase2-close-plan.md step 2.
+  # b7044de. TASK-0016 (URL corpus UI) merged 2026-08-31 (18db460); Phase 2
+  # is complete. 2026-09-05: no task is active — the harness batch is
+  # between-tasks work; the next task is Phase 3 entry (TASK-0017+), gated
+  # on PR #1 phase-2 → dev being merged (fast-forward only).
 - .harness/tasks/TASK-0016.yaml
 
 last_checkpoint: .harness/checkpoints.md

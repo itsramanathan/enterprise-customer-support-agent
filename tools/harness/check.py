@@ -2001,8 +2001,10 @@ def check_analysis_completeness(
         ANALYSIS-SCHEMA.yaml "Applicability"; `analysis new` refuses to
         write one). `tier` absent means `full` (SCHEMA default), so every
         pre-fix-16 record is held to the rule, not silently excused.
-        Any OTHER tier value is treated as owing a file (fail-closed;
-        `check_schema_conformance` names the vocabulary).
+        The tier is read through `_effective_tier` (record level only),
+        which casefolds and strips, so ` Cosmetic ` is cosmetic; a value
+        outside the vocabulary is `schema.tier`'s finding (spelling is
+        owned there) and is read here as `full` — still owing a file.
       - `analysis_disposition: {kind: predates, ...}` — the grandfather
         disposition for tasks that landed before fix 16 U3 (the field is
         optional and its shape is SCHEMA.yaml's business; only that exact

@@ -33,5 +33,6 @@ projects:
   root: .
   default_branch: dev
   ledger: .harness
-  worktrees:
-  - {path: ../wt/TASK-0016, branch: task/0016-url-ui}
+  # 2026-09-05: TASK-0016's worktree was removed after its merge (18db460);
+  # no task worktree is active between Phase 2 close and Phase 3 entry.
+  worktrees: []

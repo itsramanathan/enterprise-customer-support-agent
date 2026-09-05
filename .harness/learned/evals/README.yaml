@@ -23,7 +23,7 @@ evals:
     or re-parameterised must be mirrored into the fake in the same change, or this proof
     fails.
   location: tests/invariants/test_fake_repository_matches_protocol.py
-  status: unverified
+  status: passing
 - invariant: INV-AUDIT-0001
   proves: Every mutating workspace-scoped route must write an audit event. The route set
     is discovered from the running app (never named by hand); the action set is 
