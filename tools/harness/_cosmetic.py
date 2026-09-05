@@ -76,24 +76,40 @@ elsewhere (`cfg.default / 2` divides). The operand-ending audit
 (identifiers incl. `this`, `true`, `null`; numbers; `)` `]` `}`; string /
 template end; `++` `--`; regex end; postfix `!`; dotted property names —
 `super` cannot precede `/` in valid JS, so it is n/a) is best-effort;
-the DIFFERENTIAL GUARD is the guarantee. Three review rounds each found
+the DIFFERENTIAL GUARD is the guarantee. Four review rounds each found
 one more member of the class "a heuristic that turns code into an
 ignorable token kind", so the class is closed structurally rather than
 by auditing: every `/` whose regex-vs-division reading the GRAMMAR alone
-does not settle (`_slash_grammar`: unambiguous regex after `(` `,` `=`
-`[` `{` `;` operators and the non-operand keywords; unambiguous division
-after a number, a string / template / regex end, `]`, a property name or
-a plain identifier; everything else — `)` `}` `++` `--` `!`, other
-reserved words — is heuristic, and so is any position where the grammar
-and the heuristic DISAGREE) is re-lexed with the opposite reading. If
-the alternative lexes and partitions the source into ignorable spans
-(comment / JSX text) differently, the file is refused: `ambiguous
-regex/division changes what is ignorable at line N` (fail-closed, never a
-traceback). An alternative that cannot lex at all is impossible for a
-valid program and does not count, so `(a) / 2` on its own line still
-divides; an alternative that hits the `)`/`}` refusal counts. At most
-`_HEURISTIC_CAP` (8) such positions per file — beyond that the file is
-refused with the cap named (tracked files today: max 3). Line terminators are normalized once before
+does not settle is re-lexed with the opposite reading. Since round 5 the
+grammar is an explicit ALLOWLIST of "can only open a regex" tokens
+(`_REGEX_AFTER_PUNCTUATORS`, `_REGEX_AFTER_KEYWORDS`, start of file) and
+never says "can only divide": EVERY division — after an identifier, a
+number, a string / template / regex end, `]` `)` `}` `!` `++` `--`, and
+after `>` — is heuristic and guarded. `>` is the round-4 lesson: it
+closes type arguments (`x as Foo<Bar> / 2` divides; nested `Foo<Bar<Baz>>
+/ 2` lexes as `>>`), and TypeScript's own scanner leaves `/` and `>` to
+the parser (`reScanSlashToken`, `reScanGreaterToken`), so no `>`-initial
+punctuator is allowlisted. Likewise `of`, `await`, `yield` are valid
+identifiers in some goal and a keyword after `.`/`?.` is a property name,
+so they are heuristic too. The guard: if the alternative reading lexes
+and partitions the source into ignorable spans (comment / JSX text)
+differently, the file is refused: `ambiguous regex/division changes what
+is ignorable at line N` (fail-closed, never a traceback). An alternative
+that cannot lex at all is impossible for a valid program and does not
+count, so `(a) / 2` on its own line still divides; an alternative that
+hits the `)`/`}` refusal counts. The accepted cost: a valid division
+followed by a `//` line comment on the SAME line (`a / b; // note`) is
+refused — the `//` itself supplies the closing slash for the misread
+regex (`/ b; /`, then `/ note` divides), so the two readings disagree on
+what is ignorable. A comment on its own line is unaffected (the regex
+reading is unterminated, hence impossible). Measured on the 162 tracked
+files: 25 heuristic positions, 22 whose regex reading cannot lex, 3 whose
+regex reading lexes to the same partition, 0 refused. At most
+`_HEURISTIC_CAP` (32) such positions per file — beyond that the file is
+refused with the cap named (tracked files today: max 15,
+whiteboard/src/App.tsx). The guard flips ONE
+position at a time, so a hiding that needs two heuristic errors in
+sequence is not proven refused (residual, no shape found). Line terminators are normalized once before
 lexing (`\\r\\n`, bare `\\r`, U+2028, U+2029 → `\\n`) so a `//` comment
 ends where JS ends it, not one bare-CR line later; the accepted cost is a
 raw U+2028 inside a `'…'` string literal, which becomes an unterminated
@@ -286,7 +302,9 @@ class _HeuristicCapError(_LexError):
     """Differential guard: more heuristic `/` positions than the cap."""
 
 
-_HEURISTIC_CAP = 8
+# Round 5 (allowlist inverted, every division heuristic): the largest tracked file,
+# whiteboard/src/App.tsx, has 15 heuristic positions; 32 leaves headroom.
+_HEURISTIC_CAP = 32
 
 
 _IDENT_START = re.compile(r"[A-Za-z_$\u0080-\uffff]")
@@ -311,31 +329,41 @@ _NON_OPERAND_KEYWORDS: frozenset[str] = frozenset(
         "void", "delete", "await", "of", "extends", "export", "default", "import", "as",
     }
 )
-# Words that are themselves a complete operand: a `/` after them can only divide.
-_OPERAND_WORDS: frozenset[str] = frozenset({"this", "true", "false", "null"})
-# Every other JS reserved word and TS contextual keyword. A `/` after one of
-# these is decided by the operand HEURISTIC, not by grammar, so the
-# differential guard re-lexes it (`_slash_grammar`). Any plain identifier not
-# in this set (or in the two sets above) is an operand by grammar.
-_OTHER_WORDS: frozenset[str] = frozenset(
-    {
-        "break", "catch", "class", "const", "continue", "debugger", "enum", "finally", "for",
-        "function", "if", "implements", "interface", "let", "package", "private", "protected",
-        "public", "static", "super", "switch", "try", "var", "while", "with",
-        "abstract", "accessor", "any", "asserts", "async", "bigint", "boolean", "constructor",
-        "declare", "from", "get", "global", "infer", "is", "keyof", "module", "namespace", "never",
-        "number", "object", "out", "override", "readonly", "require", "satisfies", "set", "string",
-        "symbol", "type", "undefined", "unique", "unknown",
-    }
-)
-# Punctuators after which a `/` can only open a regex (an expression must follow).
+# --- the grammar ALLOWLIST (review round 5) -----------------------------------------
+# The differential guard only re-lexes `/` positions the lexer marks HEURISTIC, so a
+# token wrongly declared "unambiguous regex" is a hole the guard cannot see (round 4:
+# `>`). The burden of proof is therefore inverted: `_slash_grammar` answers
+# "unambiguous regex" ONLY for the tokens below — each one can never end an operand
+# in ANY TypeScript construct (expressions, types, JSX, decorators, enum members,
+# labels) — and NEVER answers "unambiguous division". Everything else — `>` and every
+# `>`-initial punctuator, `)` `]` `}` `!` `++` `--`, all identifiers and keywords not
+# listed, numbers, string / template / regex ends, jsx_text — is heuristic and guarded.
+#
+# Why `>` (and `>>`, `>>>`, `>=`, `>>=`, `>>>=`) is NOT here: TypeScript's scanner does
+# not decide `/` or `>` at scan time — the parser calls `reScanSlashToken` /
+# `reScanGreaterToken` once it knows the syntactic position. `>` closes type arguments
+# (`x as Foo<Bar> / 2`, `x satisfies Foo<Bar> / 2`, `<Foo<T>>x / 2`), so it CAN end an
+# operand, and the parser only rescans `>>` into a shift operator in operator position:
+# `x as Foo<Bar<Baz>> / 2` is two type-argument closers then a division, while this
+# lexer lexes `>>` greedily. Verified with typescript 5.9.3 `createSourceFile`: 0
+# diagnostics, BinaryExpression, no RegularExpressionLiteral.
 _REGEX_AFTER_PUNCTUATORS: frozenset[str] = frozenset(
     {
-        "(", ",", "=", "[", "{", ";", ":", "?", "+", "-", "*", "%", "&", "|", "^", "~", "<", ">",
-        "=>", "...", "==", "!=", "===", "!==", "<=", ">=", "&&", "||", "??", "+=", "-=", "*=",
-        "/=", "%=", "&=", "|=", "^=", "**", "**=", "<<", ">>", ">>>", "<<=", ">>=", ">>>=",
-        "&&=", "||=", "??=", "${", "?.", "@", "#",
+        "(", ",", ";", "{", "[", "=", ":", "?", "=>", "...",
+        "+", "-", "*", "%", "**", "&", "|", "^", "~", "<<", "&&", "||", "??",
+        "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", "**=", "&&=", "||=", "??=",
+        "==", "!=", "===", "!==", "<", "<=",
     }
+)
+# Reserved words after which a `/` can only open a regex — an expression (or, for
+# `case`/`do`/`else`, a statement) must follow, and none of them is a valid identifier
+# in any TypeScript goal. A keyword right after `.` / `?.` is a PROPERTY NAME
+# (`obj.return / 2` divides) and is heuristic, not allowlisted (`_grammar_operand_at`).
+# Deliberately absent: `of` (`const of = 4; of / 2` is valid), `await` and `yield`
+# (identifiers outside async / generator bodies in non-module code), `as`,
+# `satisfies`, `default`, `export`, `import` (contextual or position-dependent).
+_REGEX_AFTER_KEYWORDS: frozenset[str] = frozenset(
+    {"return", "typeof", "void", "delete", "new", "in", "instanceof", "throw", "case", "do", "else", "extends"}
 )
 
 
@@ -431,35 +459,25 @@ class _Lexer:
         return self._grammar_operand_at(0)
 
     def _grammar_operand_at(self, back: int) -> bool | None:
-        """Grammar-only view of whether the `back`-th last significant token
-        ends an operand (True), cannot (False), or is undecidable (None)."""
+        """Grammar-only view of the `back`-th last significant token: False =
+        it can never end an operand (the ALLOWLIST: `_REGEX_AFTER_PUNCTUATORS`,
+        `_REGEX_AFTER_KEYWORDS` not used as a property name, start of file),
+        None = heuristic. This never returns True: since round 5 no token is
+        "unambiguous division" — a wrong heuristic there is exactly what the
+        guard exists to catch, so every division is re-lexed."""
         t = self._significant(back)
         if t is None:
             return False
-        if t.kind in ("string", "template"):
-            return True
-        if t.kind == "jsx_text":
+        if t.kind != "code":
             return None
         v = t.value
-        if v == "]" or _NUMBER_RE.fullmatch(v) or (v[0] == "/" and len(v) >= 3):
-            return True
-        if v == "!":
-            # Postfix non-null after an operand, prefix `not` after a non-operand;
-            # the grammar answer is whatever the grammar says about what precedes.
-            return self._grammar_operand_at(back + 1)
         if v in _REGEX_AFTER_PUNCTUATORS:
             return False
-        if _IDENT_RE.fullmatch(v):
+        if v in _REGEX_AFTER_KEYWORDS:
             prev = self._significant(back + 1)
             if prev is not None and prev.kind == "code" and prev.value in (".", "?."):
-                return True
-            if v in _NON_OPERAND_KEYWORDS:
-                return False
-            if v in _OPERAND_WORDS:
-                return True
-            if v in _OTHER_WORDS:
-                return None
-            return True
+                return None  # property name (`obj.return`), an operand
+            return False
         return None
 
     # -- lexemes --
