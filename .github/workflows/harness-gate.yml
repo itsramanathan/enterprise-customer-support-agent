@@ -32,8 +32,17 @@ jobs:
     needs: harness-check
     runs-on: ubuntu-latest
     steps:
+      # Full history at the PR head, the same shape as harness-check.yml's
+      # checkout (see its header) — pinned across every caller workflow by
+      # tests/harness/test_python_ci_stack_parity.py (CI wave [CI-A]).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      # These two stack-up steps are the canonical recipe: python-ci.yml's
+      # test-and-typecheck carries byte-identical copies, and
+      # tests/harness/test_python_ci_stack_parity.py fails if they drift.
       - name: Start the compose stack
         run: docker compose up -d --build
 

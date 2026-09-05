@@ -26,7 +26,13 @@ jobs:
       run:
         working-directory: frontend
     steps:
+      # Full history at the PR head, the same shape as harness-check.yml's
+      # checkout (see its header) — pinned across every caller workflow by
+      # tests/harness/test_python_ci_stack_parity.py (CI wave [CI-A]).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: actions/setup-node@v4
         with:

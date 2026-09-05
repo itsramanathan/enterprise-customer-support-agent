@@ -26,7 +26,7 @@
 # `proof_kind: infra` or `proof_kind: browser` proof — re-running them here
 # could only be red. check.py's DELEGATABLE_PROOF_KINDS maps each kind to the
 # CI job that actually proves it: infra -> python-ci / test-and-typecheck
-# (the infra suite against a service Postgres, no SKIPPED-BLOCKING), browser
+# (the infra suite against the compose stack, no SKIPPED-BLOCKING), browser
 # -> harness-gate / browser-qa (the Playwright suite). Every delegated
 # invariant still emits a non-blocking `proof.delegated` finding naming that
 # job, a missing proof file still fails (`proof.dead_path`), and the flag is
