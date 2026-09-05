@@ -797,6 +797,111 @@ def check_commit_anchors(
     return findings
 
 
+def _first_parent_files(sha: str, repo_root: Path) -> set[str]:
+    """Paths a commit changes against its FIRST parent (a merge commit
+    therefore reports what the merge brought in; a root commit reports
+    everything it created)."""
+    rc, out = _run_shell(f"git diff --name-only {sha}^ {sha}", repo_root)
+    if rc != 0:
+        rc, out = _run_shell(f"git diff-tree --no-commit-id --name-only -r --root {sha}", repo_root)
+    return {line for line in out.splitlines() if line} if rc == 0 else set()
+
+
+def check_commit_chain(tasks: list[dict[str, Any]], repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """S8 / M3 — `commits:` is hand-maintained; report, never enforce, the
+    commits a task's own span holds that its list omits.
+
+    WHY THIS IS A WARN, NOT A FAIL (the derivation, 2026-09-04 at 64ef3d8,
+    over the 15 live task records; repeated here because the finding's
+    message cannot carry it): the unit's precondition for a blocking
+    `commits.chain_mismatch` was ONE mechanical rule reproducing every
+    historical list. None does —
+      * `rev-list [--first-parent] agentic_loop.base_sha..head_sha` never
+        matches: head_sha is the 2026-08-31 re-gate HEAD for every task and
+        base_sha is commits[0]^ for only 6 of 13, so the gate range is the
+        re-gate span, not the task's;
+      * the task's own span `rev-list commits[0]^..commits[-1]` reproduces
+        exactly the six contiguous lists (0001, 0005-0009) and none of the
+        other seven;
+      * no filter over that span works either: 0004 and 0010-0015 OMIT
+        ledger-only commits while 0005/0014 INCLUDE a ledger-only proposal
+        commit and 0016 INCLUDES sixteen sidecar commits plus nine merges;
+        0013-0015 record side-branch RED/GREEN commits directly where 0016
+        records the merges instead; "subject names TASK-NNNN" holds for
+        0013 only (0001/0004/0005 have zero such subjects); "touches the
+        declared file set" over-includes on every non-contiguous task.
+    A rule that cannot reproduce history would either fail eight closed
+    tasks or, as a writer, invent it. So: no blocking finding, no
+    `--sync-commits`. What CAN be said mechanically is which commits sit
+    inside the task's own span and are not recorded — that is this WARN,
+    with the non-ledger omissions (the actionable ones) named first.
+
+    Scope mirrors fix 04: `verified`/`complete` tasks with a non-empty
+    list and no `commits_disposition`. Entries that do not resolve or are
+    out of order are left to `check_commit_anchors`' blocking findings —
+    no span can be derived from them and a second finding would be noise.
+    A list equal to its own span produces nothing."""
+    findings: list[Finding] = []
+    for task in tasks:
+        if task.get("status") not in ("verified", "complete"):
+            continue
+        commits = task.get("commits") or []
+        if not commits or task.get("commits_disposition") is not None:
+            continue
+        tid = task.get("id", "?")
+
+        resolved: list[str] = []
+        for entry in commits:
+            full = _resolve_commit(entry, repo_root)
+            if full is None:
+                break
+            resolved.append(full)
+        if len(resolved) != len(commits):
+            continue
+        first, last = resolved[0], resolved[-1]
+        if first != last and not _is_ancestor(first, last, repo_root):
+            continue
+
+        rc, out = _run_shell(f"git rev-list --reverse {first}^..{last}", repo_root)
+        if rc != 0:  # commits[0] is a root commit: its span is everything up to commits[-1]
+            rc, out = _run_shell(f"git rev-list --reverse {last}", repo_root)
+        if rc != 0:
+            continue
+        span = [line for line in out.splitlines() if line]
+        recorded = set(resolved)
+        omitted = [sha for sha in span if sha not in recorded]
+        if not omitted:
+            continue
+
+        ledger_only: list[str] = []
+        non_ledger: list[str] = []
+        for sha in omitted:
+            files = _first_parent_files(sha, repo_root)
+            (ledger_only if files and all(f.startswith(".harness/") for f in files) else non_ledger).append(sha)
+
+        def _name(shas: list[str], cap: int = 5) -> str:
+            shown = ", ".join(s[:12] for s in shas[:cap])
+            return shown + (f", …and {len(shas) - cap} more" if len(shas) > cap else "")
+
+        parts = []
+        if non_ledger:
+            parts.append(f"{len(non_ledger)} non-ledger: {_name(non_ledger)}")
+        if ledger_only:
+            parts.append(f"{len(ledger_only)} ledger-only: {_name(ledger_only)}")
+        findings.append(
+            Finding(
+                False,
+                "commits.chain_unverified",
+                tid,
+                f"{len(omitted)} of {len(span)} commits in the list's own span "
+                f"{first[:12]}^..{last[:12]} are not recorded ({'; '.join(parts)}) — "
+                "commits: is hand-maintained and no mechanical rule reproduces the ledger's "
+                "historical lists (see check_commit_chain), so the chain is reported, not enforced",
+            )
+        )
+    return findings
+
+
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
     """An ACTIVE invariant's recorded proof.command must name its interpreter.
 
@@ -1847,6 +1952,7 @@ def run_all(
     findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
     findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
+    findings += check_commit_chain(tasks, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)
