@@ -22,12 +22,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tools.harness._placeholder import is_placeholder
 from tools.harness._store import load_records, load_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPERIENCES_DIR = REPO_ROOT / ".harness" / "learned" / "experiences"
 
-_PLACEHOLDER_RE = re.compile(r"PLACEHOLDER", re.IGNORECASE)
+# Placeholder detection is the shared `is_placeholder` (tools/harness/
+# _placeholder.py, fix 16 U2) — the same predicate analysis.py's lint and
+# check.py use, case-sensitive on the literal mark compile_experience writes.
 # A required_check is only "runnable" if it names something that looks like a
 # real path to a test/command, not prose. This is intentionally narrow: a
 # vague promise ("add tests for this") must not pass as runnable.
@@ -36,9 +39,9 @@ _PATH_RE = re.compile(r"[\w./\-]+\.(?:py|ts|tsx|js|sh)\b")
 
 def _placeholder_fields(candidate: dict[str, Any]) -> list[str]:
     fields = ["mistake", "root_cause", "correct_rule", "required_check"]
-    incomplete = [f for f in fields if _PLACEHOLDER_RE.search(str(candidate.get(f, "")))]
+    incomplete = [f for f in fields if is_placeholder(str(candidate.get(f, "")))]
     trigger_when = (candidate.get("trigger") or {}).get("when") or []
-    if any(_PLACEHOLDER_RE.search(str(item)) for item in trigger_when):
+    if any(is_placeholder(str(item)) for item in trigger_when):
         incomplete.append("trigger.when")
     return incomplete
 
@@ -92,7 +95,7 @@ def _trigger_keywords(experience: dict[str, Any]) -> set[str]:
 
 def _has_runnable_check(candidate: dict[str, Any], repo_root: Path) -> tuple[bool, str]:
     required_check = str(candidate.get("required_check") or "")
-    if _PLACEHOLDER_RE.search(required_check):
+    if is_placeholder(required_check):
         return False, "required_check is still a placeholder — no check named at all"
     match = _PATH_RE.search(required_check)
     if not match:

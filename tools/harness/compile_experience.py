@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.harness._placeholder import PLACEHOLDER_MARK
 from tools.harness._store import load_yaml, write_yaml_atomic
 from tools.harness._yaml import DuplicateKeyError
 
@@ -131,21 +132,21 @@ def compile_experience(task_id: str, *, tasks_dir: Path | None = None) -> Path |
         "_prepared_by": "compile_experience.py — evidence only, not insight",
         "scope": {
             "repo": REPO_ROOT.name,
-            "area": "PLACEHOLDER — name the subsystem (e.g. frontend-auth)",
+            "area": f"{PLACEHOLDER_MARK} — name the subsystem (e.g. frontend-auth)",
             "files": files,
         },
         "trigger": {
             "when": [
-                "PLACEHOLDER — describe the recurring situation that should "
+                f"{PLACEHOLDER_MARK} — describe the recurring situation that should "
                 "surface this experience, not just this one incident",
             ],
         },
-        "mistake": "PLACEHOLDER — requires human/reviewing-agent judgment: what went wrong?",
-        "root_cause": "PLACEHOLDER — requires human/reviewing-agent judgment: why did it go wrong?",
-        "correct_rule": "PLACEHOLDER — requires human/reviewing-agent judgment: what rule prevents recurrence?",
-        "required_check": "PLACEHOLDER — name a check that could actually be run to enforce correct_rule",
+        "mistake": f"{PLACEHOLDER_MARK} — requires human/reviewing-agent judgment: what went wrong?",
+        "root_cause": f"{PLACEHOLDER_MARK} — requires human/reviewing-agent judgment: why did it go wrong?",
+        "correct_rule": f"{PLACEHOLDER_MARK} — requires human/reviewing-agent judgment: what rule prevents recurrence?",
+        "required_check": f"{PLACEHOLDER_MARK} — name a check that could actually be run to enforce correct_rule",
         "example_fix": f"task {task_id}, commits: {', '.join(c.split()[0] for c in commits) or 'none'}",
-        "confidence": "PLACEHOLDER — low until a human confirms this generalizes",
+        "confidence": f"{PLACEHOLDER_MARK} — low until a human confirms this generalizes",
         "times_prevented": 0,
         "created_at": now,
         "last_verified": now,
