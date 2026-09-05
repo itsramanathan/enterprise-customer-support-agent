@@ -132,7 +132,7 @@ hid every other task's findings — fix 03's failure mode.
 | Tier | Applies to | Required |
 |---|---|---|
 | `exempt` | attestation-only commits (ledger, dreams, docs under allowlist) | nothing — fix 01 already exempts them |
-| `cosmetic` | typos, spelling, comments, docstrings, wording in markdown / UI copy strings; **no behaviour change** | no analysis file. Task record carries `tier: cosmetic`. Testing is localized: gate runs only the proofs whose `path` is in the diff (plus lint/typecheck); the full suite is not required. |
+| `cosmetic` | typos, spelling, comments, docstrings, wording in markdown / JSX text nodes (not string literals — R-H); **no behaviour change** | no analysis file. Task record carries `tier: cosmetic`. Testing is localized: gate runs only the proofs whose `path` is in the diff (plus lint/typecheck); the full suite is not required. |
 | `light` | ≤ 2 files, no contract/ADR/migration/schema touched, no `defect` kind | `why.statement`, `class`, `sole_instance` or ≥1 sibling, reviewer attestation. No `strategy`, no ADR list. |
 | `full` | everything else; every `kind: defect` regardless of size | all fields |
 
@@ -145,9 +145,13 @@ amendment 2026-08-27 — "we don't want to waste time unnecessarily"):
 - Python files: `ast.dump` of before and after, with docstrings stripped,
   must be identical (comments and docstrings are not in the AST; any
   identifier, literal, or structure change breaks equality).
-- `.ts`/`.tsx`: diff must be confined to comment lines, JSX/string-literal
-  text, or whitespace — checked by tokenizing both sides and comparing the
-  non-comment, non-string-literal token stream.
+- `.ts`/`.tsx`: diff must be confined to comments, whitespace, or JSX text
+  nodes — checked by tokenizing both sides and comparing the token stream
+  with comments dropped and JSX text collapsed. A change INSIDE a string or
+  template literal is NOT cosmetic (owner decision R-H, 2026-09-04,
+  fail-closed: a URL, a key, a user-visible message are behaviour; literal
+  tokens are compared verbatim, so a quote-style change is not cosmetic
+  either). A JSX attribute value is a string literal, not a text node.
 - `.md`/`.yaml` under docs, `frontend/**/*.md`, `ADR/`: always cosmetic-eligible,
   EXCEPT `.harness/**/SCHEMA*.yaml`, `.harness/attestation-paths.yaml`,
   `.harness/sanctioned-exceptions.yaml`, `docker-compose*.yml`, `pyproject.toml`,
