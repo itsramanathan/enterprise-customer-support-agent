@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -662,20 +663,21 @@ def test_ts_differential_guard_keeps_a_heuristic_slash_whose_other_reading_canno
 
 
 def test_ts_differential_guard_caps_heuristic_positions_per_file() -> None:
-    """More than 32 heuristic `/` positions in one file: refused with a
-    reason naming the cap and the first position beyond it. Round 5 raised
-    the cap from 8: with the grammar allowlist inverted (every division is
-    heuristic) the largest tracked file, whiteboard/src/App.tsx, has 15
-    heuristic positions; 32 leaves headroom and stays far below anything
+    """More than 64 heuristic `/` positions in one file: refused with a
+    reason naming the cap and the first position beyond it. Round 6 raised
+    the cap from 32: with no grammar classification at all EVERY `/` that
+    is not `//` or `/*` is heuristic (regex literals included), and the
+    largest tracked count is 20 (frontend/src/lib/knowledge-chunk-text-
+    rendering.test.ts); 64 leaves headroom and stays far below anything
     that would make the re-lex loop expensive."""
-    assert _cosmetic._HEURISTIC_CAP == 32
+    assert _cosmetic._HEURISTIC_CAP == 64
     line = "n = (a) / b;\n"
-    ok_src = line * 32
+    ok_src = line * 64
     assert classify("frontend/src/x.ts", _b(ok_src), _b(ok_src + "// c\n")).ok is True
-    too_many = line * 33
+    too_many = line * 65
     v = classify("frontend/src/x.ts", _b(too_many), _b(too_many + "// c\n"))
     assert v.ok is False, v
-    assert "more than 32 heuristic regex/division positions" in v.reason and "line 33" in v.reason, v
+    assert "more than 64 heuristic regex/division positions" in v.reason and "line 65" in v.reason, v
     with pytest.raises(_cosmetic.LexError):
         _cosmetic.tokenize(too_many, jsx=False)
 
@@ -772,9 +774,106 @@ def test_ts_grammar_allowlist_is_conservative() -> None:
         assert lx.heuristic_slashes == [], (src, lx.heuristic_slashes)
 
 
-def _worst_case_prev_is_operand(self: "_cosmetic._Lexer") -> bool:
-    """The worst heuristic: nothing is ever an operand, so every `/` the
-    grammar does not settle opens a regex."""
+# Review round 6 (owner decision, 2026-09-05): NO grammar classification at all.
+# Round 5 found the sixth member of the class "a token declared unambiguous that
+# is not": a PrivateIdentifier spelled with a reserved word (`this.#return`,
+# `this.#new` — ECMAScript allows any IdentifierName after `#`). The lexer
+# emitted `#` and `return` separately, the allowlist said `return` "can only
+# open a regex", the heuristic agreed, the position was never recorded, and
+# `/ 2; u = "/` was read as a regex with `//h"; go();` a comment: ok=True on a
+# behaviour change (typescript 5.9.3: 0 diagnostics, BinaryExpression). The
+# class is the EXISTENCE of a grammar classification, so it is removed: the only
+# unambiguous slashes are `//` and `/*` (an empty regex is not valid JS); every
+# other `/` is heuristic and re-lexed with the opposite reading. `#`+IdentifierName
+# is lexed as ONE token (as TypeScript's scanner emits PrivateIdentifier) and is
+# an operand, so the primary lex is right and real files are not refused.
+_HIDE6 = _HIDE3
+
+TS_ROUND6_PRIVATE_NAME_ROWS = [
+    ("this.#return / 2 (round-5 blocking)", "class A { #return = 1; f() { return this.#return / 2" + _HIDE6 + "} }\n"),
+    ("this.#new / 2 (round-5 blocking)", "class A { #new = 1; f() { return this.#new / 2" + _HIDE6 + "} }\n"),
+    ("this.#in / 2", "class A { #in = 1; f() { return this.#in / 2" + _HIDE6 + "} }\n"),
+    ("this?.#typeof / 2", "class A { #typeof = 1; f() { return this?.#typeof / 2" + _HIDE6 + "} }\n"),
+    ("static A.#delete / 2", "class A { static #delete = 1; static f() { return A.#delete / 2" + _HIDE6 + "} }\n"),
+]
+
+
+@pytest.mark.parametrize("ext", ["ts", "tsx"])
+@pytest.mark.parametrize("label,before", TS_ROUND6_PRIVATE_NAME_ROWS, ids=[r[0] for r in TS_ROUND6_PRIVATE_NAME_ROWS])
+def test_ts_reserved_word_private_names_never_hide_a_change(label: str, before: str, ext: str) -> None:
+    """Each row is a valid program in which `/` DIVIDES after a private name
+    spelled with a reserved word. A behaviour change hidden behind `///` on
+    the same line is classified correctly (streams differ) or REFUSED —
+    never ok=True."""
+    after = before.replace("go()", "stop()")
+    v = classify(f"frontend/src/x.{ext}", _b(before), _b(after))
+    assert v.ok is False, (label, ext, v)
+
+
+@pytest.mark.parametrize("name", ["#return", "#new", "#v"])
+def test_tokenizer_private_name_is_one_operand_token(name: str) -> None:
+    """`#`+IdentifierName is one code token and ends an operand, whatever the
+    word after `#`: the `/` after it divides in the PRIMARY lex (so a real
+    file is not refused), and with the comment on its own line the regex
+    reading is unterminated, so the division stands: a comment reword is
+    cosmetic and a code edit is not."""
+    src = f"n = this.{name} / 2;\n// c\n"
+    toks = _cosmetic.tokenize(src, jsx=False)
+    code = [t.value for t in toks if t.kind == "code"]
+    assert code == ["n", "=", "this", ".", name, "/", "2", ";"], code
+    assert classify("frontend/src/x.ts", _b(src), _b(src.replace("// c", "// d"))).ok is True
+    v = classify("frontend/src/x.ts", _b(src), _b(src.replace("n =", "m =")))
+    assert v.ok is False and v.first_difference and "'m'" in v.first_difference, v
+
+
+def test_ts_no_grammar_classification_every_non_comment_slash_is_heuristic() -> None:
+    """Structural anchor for the rows above (behavioural sibling: the two-
+    sided property test below). Since round 6 the lexer has no grammar
+    classification of `/` at all — no lexer method or module constant is
+    named for one — and EVERY `/` outside a comment (division, `/=`, and the
+    opening of a regex literal, after ANY token or at start of file) is
+    recorded as a heuristic position for the differential guard."""
+    assert not [n for n in dir(_cosmetic._Lexer) if "grammar" in n.lower()], dir(_cosmetic._Lexer)
+    assert not [n for n in dir(_cosmetic) if "REGEX_AFTER" in n or "grammar" in n.lower()], dir(_cosmetic)
+    sources = [
+        "/a/.test(s); n = (/b/); m = x, /c/; return /d/; k = x.return / 2; a /= 3;\n",
+        "n = 5 / 2;\nm = (a) / b;\nif (x) /re/.test(u);\n",
+        "const r = s.replace(/\\//g, '-');\n",
+        "// comment / not counted\n/* block / neither */\nn = a / b;\n",
+    ]
+    for src in sources:
+        lx = _cosmetic._Lexer(src, jsx=False)
+        lx.run()
+        slash_tokens = [t for t in lx.out if t.kind == "code" and t.value.startswith("/")]
+        assert len(lx.heuristic_slashes) == len(slash_tokens), (src, lx.heuristic_slashes, slash_tokens)
+
+
+def test_lexer_line_lookup_is_constant_time() -> None:
+    """Round-5 NB: `_line()` counted newlines from offset 0 on every emitted
+    token, so lexing was quadratic (6000 x ~100-char lines: 5.1 s). It must be
+    O(1) per lookup (precomputed newline offsets + bisect) with the exact
+    `count('\\n', 0, pos) + 1` semantics kept — a position ON a newline is
+    still on the line that newline ends. Budget: 6000 generated lines in
+    under 0.5 s for one primary lex."""
+    lx = _cosmetic._Lexer("a\nb\n\nc", jsx=False)
+    assert [lx._line(p) for p in range(7)] == [1, 1, 2, 2, 3, 4, 4]
+    line = "export const value{0} = compute(alpha{0}, beta{0}) + gamma[{0}] * delta.epsilon({0}, 'zeta{0}');\n"
+    src = "".join(line.format(i) for i in range(6000))
+    started = time.perf_counter()
+    toks = _cosmetic._Lexer(src, jsx=False).run()
+    elapsed = time.perf_counter() - started
+    assert toks[-1].line == 6000, toks[-1]
+    assert elapsed < 0.5, f"lexing 6000 lines took {elapsed:.2f}s"
+
+
+def _always_operand(self: "_cosmetic._Lexer") -> bool:
+    """One worst heuristic: everything is an operand, so every `/` divides."""
+    return True
+
+
+def _never_operand(self: "_cosmetic._Lexer") -> bool:
+    """The other worst heuristic: nothing is an operand, so every `/` opens
+    a regex."""
     return False
 
 
@@ -788,22 +887,26 @@ TS_ALL_ROUNDS_HIDING_SHAPES = [r[1] for r in TS_HISTORICAL_HIDING_SHAPES] + [
     "n = a[0] / 2" + _HIDE3,
     "n = total / 2" + _HIDE3,
     "n = this / 2" + _HIDE3,
+    "if (a > /re/.test(x)) go(); // c\n",
     *[r[1] for r in TS_ROUND5_TYPE_ARGUMENT_AND_ALLOWLIST_ROWS],
+    *[r[1] for r in TS_ROUND6_PRIVATE_NAME_ROWS],
 ]
 
 
 @pytest.mark.parametrize("ext", ["ts", "tsx"])
+@pytest.mark.parametrize("heuristic", [_always_operand, _never_operand], ids=["always-division", "always-regex"])
 @pytest.mark.parametrize("before", TS_ALL_ROUNDS_HIDING_SHAPES, ids=[repr(s[:28]) for s in TS_ALL_ROUNDS_HIDING_SHAPES])
-def test_ts_differential_guard_refuses_every_shape_under_the_worst_case_heuristic(
-    monkeypatch: pytest.MonkeyPatch, before: str, ext: str
+def test_ts_differential_guard_refuses_every_shape_under_both_worst_case_heuristics(
+    monkeypatch: pytest.MonkeyPatch, before: str, heuristic: object, ext: str
 ) -> None:
-    """The property that makes future audit gaps non-fatal: with the operand
-    heuristic replaced by the worst possible answer (never an operand), every
-    hiding shape from rounds 1-5 is still REFUSED (ok=False) — by the guard's
+    """The two-sided property (round 6): with `_prev_is_operand` replaced by
+    EITHER constant answer — always division, always regex — every hiding
+    shape from rounds 1-6 is still REFUSED (ok=False): by the guard's
     ambiguity reason, by a cannot-tokenize refusal, or by the streams
-    differing — never ok=True. Mutation: `return` at the top of
-    `_differential_guard` must fail this test."""
-    monkeypatch.setattr(_cosmetic._Lexer, "_prev_is_operand", _worst_case_prev_is_operand)
+    differing — never ok=True. There is no grammar answer left to be wrong,
+    so the guard alone carries the property. Mutation: `return` at the top
+    of `_differential_guard` must fail this test."""
+    monkeypatch.setattr(_cosmetic._Lexer, "_prev_is_operand", heuristic)
     after = before.replace("go()", "stop()")
     v = classify(f"frontend/src/x.{ext}", _b(before), _b(after))
     assert v.ok is False, (before, ext, v)
@@ -996,12 +1099,21 @@ def test_every_tracked_ts_and_tsx_file_in_this_repo_tokenizes() -> None:
     out = subprocess.run(["git", "ls-files", "--", "*.ts", "*.tsx"], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
     files = [f for f in out.stdout.split("\n") if f and "node_modules" not in f]
     assert len(files) > 50, files
+    counts: list[tuple[int, str]] = []
     for rel in files:
         blob = (REPO_ROOT / rel).read_bytes()
         jsx = rel.endswith(".tsx")
         _cosmetic.tokenize(blob.decode("utf-8"), jsx=jsx)  # must not raise
         v = _cosmetic._classify_typescript(rel, blob, blob.replace(b"\n", b"\r\n"), jsx=jsx)
         assert v.ok is True, (rel, v)
+        primary = _cosmetic._Lexer(blob.decode("utf-8"), jsx=jsx)
+        primary.run()
+        counts.append((len(primary.heuristic_slashes), rel))
+    # Round 6 cap measurement: with every non-comment `/` heuristic, the
+    # largest tracked file has 20 positions; the cap (64) must keep headroom.
+    counts.sort(reverse=True)
+    assert counts[0][0] <= _cosmetic._HEURISTIC_CAP // 2, counts[:5]
+    assert not [c for c in counts if c[0] > _cosmetic._HEURISTIC_CAP], counts[:5]
 
 
 # --- classify_diff over a throwaway git repo ----------------------------------
