@@ -56,7 +56,8 @@ from tools.harness._store import (
     load_invariants,
     load_yaml,
 )
-from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
+from tools.harness.analysis import in_scope_paths
 
 _TASK_ID_RE = re.compile(r"^TASK-\d{4}$")
 
@@ -486,15 +487,32 @@ def reconcile(
     actual_contracts = _contract_stems(actual_files)
     unpredicted_contracts = sorted(set(actual_contracts) - set(predicted_contracts))
 
-    block = {
+    block: dict[str, Any] = {
         "predicted_files": predicted_files,
         "actual_files": actual_files,
         "unpredicted": unpredicted,
         "predicted_contracts": predicted_contracts,
         "actual_contracts": actual_contracts,
         "unpredicted_contracts": unpredicted_contracts,
-        "ran_at": datetime.now(timezone.utc).isoformat(),
     }
+
+    # Fix 16 §4 (U5): `impact.sites` is authoritative, so reconcile against
+    # it too — `unpredicted_sites` are actual files no in-scope site
+    # covers (the "was this a sibling I missed?" question, asked while it
+    # can still be answered), `untouched_sites` are in-scope sites the
+    # range never touched. Only when an analysis file exists; the block
+    # keeps its pre-fix-16 shape otherwise. Loaded BEFORE the single write
+    # below, via the strict loader: a `DuplicateKeyError` here propagates
+    # exactly like the task record's own (fix 03 §5 / fix 06) — refuse,
+    # write nothing.
+    analysis_path = harness_dir / "tasks" / f"{task_id}.analysis.yaml"
+    if analysis_path.exists():
+        analysis_doc = load_strict_file(analysis_path)
+        sites = set(in_scope_paths(analysis_doc if isinstance(analysis_doc, dict) else {}))
+        block["unpredicted_sites"] = sorted(set(actual_files) - sites)
+        block["untouched_sites"] = sorted(sites - set(actual_files))
+
+    block["ran_at"] = datetime.now(timezone.utc).isoformat()
 
     if not dry_run:
         task["reconciliation"] = block

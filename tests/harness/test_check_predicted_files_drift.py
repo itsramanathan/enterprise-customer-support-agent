@@ -32,7 +32,7 @@ def _harness(tmp_path: Path) -> Path:
     return harness_dir
 
 
-def _write_analysis(harness_dir: Path, in_scope: list[str], out_of_scope: list[str] = ()) -> None:
+def _write_analysis(harness_dir: Path, in_scope: list[str], out_of_scope: tuple[str, ...] = ()) -> None:
     sites: list[dict[str, Any]] = [{"path": p, "role": "primary", "in_scope": True} for p in in_scope]
     sites += [{"path": p, "role": "sibling", "in_scope": False, "reason": "not this task"} for p in out_of_scope]
     doc = {
@@ -70,7 +70,7 @@ def _drift(findings: list[check.Finding]) -> list[check.Finding]:
 
 def test_predicted_files_equal_to_in_scope_sites_is_clean_regardless_of_order(tmp_path: Path) -> None:
     harness_dir = _harness(tmp_path)
-    _write_analysis(harness_dir, ["src/b.py", "src/a.py"], out_of_scope=["src/z.py"])
+    _write_analysis(harness_dir, ["src/b.py", "src/a.py"], out_of_scope=("src/z.py",))
 
     assert _drift(check.check_predicted_files_drift([_task(["src/a.py", "src/b.py"])], harness_dir)) == []
 
@@ -87,7 +87,7 @@ def test_predicted_files_missing_a_site_or_carrying_an_extra_is_blocking(tmp_pat
 
 def test_out_of_scope_sites_do_not_belong_in_predicted_files(tmp_path: Path) -> None:
     harness_dir = _harness(tmp_path)
-    _write_analysis(harness_dir, ["src/a.py"], out_of_scope=["src/z.py"])
+    _write_analysis(harness_dir, ["src/a.py"], out_of_scope=("src/z.py",))
 
     assert len(_drift(check.check_predicted_files_drift([_task(["src/a.py", "src/z.py"])], harness_dir))) == 1
 
@@ -132,7 +132,7 @@ def test_reconcile_reports_unpredicted_and_untouched_sites_when_an_analysis_exis
     harness_dir = _harness(tmp_path)
     task_path = harness_dir / "tasks" / f"{TASK_ID}.yaml"
     write_yaml_atomic(task_path, {"id": TASK_ID, "predicted_files": ["backend/seed.py"], "contracts_touched": []})
-    _write_analysis(harness_dir, ["backend/seed.py", "backend/never_touched.py"], out_of_scope=["backend/config.py"])
+    _write_analysis(harness_dir, ["backend/seed.py", "backend/never_touched.py"], out_of_scope=("backend/config.py",))
 
     block = retrieve.reconcile(harness_dir, repo_root=repo, task_id=TASK_ID, range_spec=f"{base}..{head}")
 

@@ -1108,9 +1108,43 @@ def check_analysis_sites_touched(
 
 
 def check_predicted_files_drift(tasks: list[dict[str, Any]], harness_dir: Path) -> list[Finding]:
-    """Fix 16 U5 — signature-only stub for the RED commit; the rule lands in
-    the GREEN commit (see tests/harness/test_check_predicted_files_drift.py)."""
-    return []
+    """Fix 16 §4 (U5): `impact.sites` is authoritative and `predicted_files`
+    is DERIVED from it (`analysis.py sync`). For any task that has a
+    `TASK-NNNN.analysis.yaml`, blocking `analysis.predicted_files_drift`
+    when `sorted(predicted_files) != sorted(in_scope_paths(analysis))` —
+    the message lists what the task predicts that no in-scope site
+    declares, and which in-scope sites it fails to predict. Order does
+    not matter; duplicates do. `analysis_disposition: predates` skips
+    (the historical lists were hand-written before sites existed)."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        tid = task.get("id", "?")
+        analysis = analyses.get(tid)
+        if analysis is None or _analysis_predates(task):
+            continue
+        predicted = sorted(str(p) for p in (task.get("predicted_files") or []))
+        derived = sorted(in_scope_paths(analysis))
+        if predicted == derived:
+            continue
+        extra = sorted(set(predicted) - set(derived))
+        missing = sorted(set(derived) - set(predicted))
+        parts: list[str] = []
+        if extra:
+            parts.append("predicted but no in-scope site: " + ", ".join(extra))
+        if missing:
+            parts.append("in-scope site not predicted: " + ", ".join(missing))
+        if not parts:
+            parts.append("same set, different multiplicity (duplicate entries)")
+        findings.append(
+            Finding(
+                True,
+                "analysis.predicted_files_drift",
+                tid,
+                "predicted_files != impact.sites[in_scope: true] — " + "; ".join(parts) + " (run `analysis.py sync`)",
+            )
+        )
+    return findings
 
 
 def check_proof_command_hermetic(invariants: list[dict[str, Any]]) -> list[Finding]:
@@ -2227,6 +2261,7 @@ def run_all(
     # the anchors findings are the ones that explain the silence.
     findings += check_analysis_attested_before_impl(tasks, harness_dir, repo_root=repo_root)
     findings += check_analysis_sites_touched(tasks, harness_dir, repo_root=repo_root)
+    findings += check_predicted_files_drift(tasks, harness_dir)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)
