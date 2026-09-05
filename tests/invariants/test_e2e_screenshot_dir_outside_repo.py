@@ -227,16 +227,38 @@ _PLATFORM_TMPDIR_DEFAULT_RE = re.compile(
 
 
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_LINE_COMMENT_RE = re.compile(r"^\s*//.*$", re.MULTILINE)
+
+
+def _cut_line_comment(line: str) -> str:
+    """`line` up to its first `//` that is outside a string literal — so
+    `"http://..."` survives while `x; // path.join(os.tmpdir(), ...)` loses
+    the comment. Tracks `'`, `"` and backtick quotes with backslash escapes
+    on a single line; a template literal spanning lines is not tracked (the
+    helper has none, and one would only make the strip MORE aggressive)."""
+    quote: str | None = None
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "'\"`":
+            quote = char
+        elif line.startswith("//", index):
+            return line[:index]
+        index += 1
+    return line
 
 
 def _strip_ts_comments(source: str) -> str:
-    """Drop `/* ... */` blocks and full-line `//` comments. Trailing `//`
-    after code is left alone on purpose: a naive strip would eat `//` inside
-    string literals (`"http://..."`), and a trailing comment cannot hold a
-    whole `path.join(...)` fallback anyway — the header comment that quotes
-    the expected expression is a full-line comment."""
-    return _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", source))
+    """Drop `/* ... */` blocks, then every `//` comment (full-line or
+    trailing) that is outside a string literal. The header comment that
+    quotes the expected fallback is a full-line comment; a trailing one on
+    the fallback line itself is the same evasion one column over."""
+    return "\n".join(_cut_line_comment(line) for line in _BLOCK_COMMENT_RE.sub("", source).split("\n"))
 
 
 def _exported_function_body(source: str, name: str) -> str:
