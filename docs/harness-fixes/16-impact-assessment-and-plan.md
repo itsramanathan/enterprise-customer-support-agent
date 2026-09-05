@@ -162,7 +162,7 @@ changed; list them in the review note as touched / not-needed-because.
 |---|---|---|---|
 | U1 | schema + `analysis.py new/lint/sync` | — (RED landed) | `pytest tests/harness/test_analysis.py`; `lint` on a hand-broken file names every finding; `sync --dry-run` on scratch copy of TASK-0004 shows correct `predicted_files`; full suite + mypy clean |
 | U2 | check.py `analysis.incomplete` + placeholder detection; `check_record_id_mismatch` stem fix | U1 | real ledger: check.py exit 0 (no task has an analysis yet, so no findings); scratch ledger with a PLACEHOLDER analysis → FAIL |
-| U3 | R1 `analysis.missing_before_impl`; attestation pattern; forbidden-probe test | U2 | scratch repo: task with impl commit before analysis → FAIL; analysis commit then impl → pass; analysis-only commit is not `metadata_only` under fix 04 |
+| U3 | R1 `analysis.unattested_before_impl` (planned here as `analysis.missing_before_impl`); attestation pattern; forbidden-probe test | U2 | scratch repo: task with impl commit before analysis → FAIL; analysis commit then impl → pass; analysis-only commit is not `metadata_only` under fix 04 |
 | U4 | R2 `site_untouched` + R3 light-tier `tier_understated` | U3 | scratch repo: 3 sites declared, 2 touched → FAIL naming the third |
 | U5 | R4 drift + reconcile against sites + `invariants_affected` → retrieve | U1 | `retrieve reconcile --dry-run` on scratch task lists unpredicted file and demands a site role; drift → FAIL |
 | U6 | `review.py --attest-analysis` | U1 | reviewer == implementer refused; empty reviewer refused (fix 14); writes provenance; second attest after analysis edit is refused as stale (diff_sha256 mismatch) |

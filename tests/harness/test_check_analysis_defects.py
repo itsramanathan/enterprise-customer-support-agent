@@ -421,11 +421,12 @@ def test_run_all_survives_a_yaml_parser_error_in_the_analysis_file(tmp_path: Pat
     findings = check.run_all(harness_dir, write=False, repo_root=repo, doc_pointers=())
     ids = _ids(findings)
     assert "record.unparseable" in ids  # load_ledger reported it ...
-    # ... and THIS rule judged nothing from it. Sibling fix-16 rules (S2's
-    # analysis.incomplete "no analysis file", S3's non-blocking
-    # analysis.unaddressable on this fixture's out-of-repo harness dir)
-    # legitimately still speak about the task — they are not what this
-    # test guards.
+    # ... and THIS rule judged nothing from it. A sibling fix-16 rule (S3's
+    # non-blocking analysis.unaddressable on this fixture's out-of-repo
+    # harness dir) legitimately still speaks about the task — not what this
+    # test guards. S2's "no analysis file" does NOT fire here: since
+    # integration R-E an on-disk file that failed to load is load_ledger's
+    # record.unparseable, not a second "no analysis file" line.
     assert not any(i in _S6_IDS for i in ids), ids
 
 

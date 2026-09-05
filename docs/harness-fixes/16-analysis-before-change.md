@@ -96,8 +96,15 @@ message: an analysis committed in the SAME commit as the first source
 change has no ancestor carrying it and is refused; the analysis must be
 committed, then attested, in earlier commits. The analysis is read AT
 the ancestor sha (`git show`), never from the working tree, and lints
-with `attestation_must_be_null=False` (the attestation is, by
-definition, present there). The analysis is judged as it stands at
+with the one shape rule (`attestation.hand_written`, batch integration
+R-A): a `reviewer_attestation` block is clean when it is null (the
+skeleton) or in exactly the shape `review.py --attest-analysis` writes —
+non-blank reviewer, full 40/64-hex `head_sha`, bool `agreed`, str-or-null
+`notes`, exactly those four keys; anything else is hand-typed. There is no
+longer a `attestation_must_be_null` switch — the same lint judges the
+file at every point of its life. (A block hand-typed in exactly the
+writer's shape is undetectable by design; that is what identity-binding
+and the git history are for.) The analysis is judged as it stands at
 `first^`, the parent of the first implementation commit — the latest
 state the implementer could have worked from — not at "any qualifying
 ancestor": attest at A, rewrite or delete at B, implement at C fails
@@ -189,11 +196,17 @@ and risk claims. A fourth file list would drift. Resolution:
 
 ### 6. Loop change (IMPLEMENTATION_LOOP.md)
 
-Step 1 Propose → **new step 1b Analyse** (`analysis.py new TASK-NNNN`,
-author fills, `analysis.py lint`) → **new step 1c Attest** (`review.py
-TASK-NNNN --attest-analysis --reviewer X`) → step 2 Retrieve (now reads
+Step 1 Propose → **new step 1b Analyse** (`python3 -m tools.harness.analysis
+new TASK-NNNN --tier light|full --kind feature|defect|design_change`, author
+fills, `analysis lint`, `analysis sync`) → **new step 1c Attest** (`python3
+-m tools.harness.review TASK-NNNN --attest-analysis --reviewer <id>
+[--agreed | --disagree --notes "..."]`) → step 2 Retrieve (now reads
 `impact`) → step 3 Risk → step 4 RED/GREEN (gated by §2) → … → step 8
 Reconcile (now against sites) → step 10 Learn (auto-drafted for defects).
+Landed in IMPLEMENTATION_LOOP.md by U8 (batch S10, 2026-09-04) with the
+flags as argparse actually spells them;
+`tests/harness/test_docs_track_check_finding_ids_and_cli_flags.py` holds
+every flag that document names to the CLIs' `--help`.
 
 ### 7. Grandfathering (widened 2026-09-04, batch-plan D3)
 
@@ -220,7 +233,12 @@ appears in the first implementation commit itself. The disposition waives
 U3's entailment plus U4's `site_untouched`/`tier_understated` and U5's
 `predicted_files_drift` for those records; check.py prints a non-blocking
 `analysis.predates` for each, every run. No task proposed after U3 may
-carry it — U3 bites on every future task.
+carry it — U3 bites on every future task. Stated limit (integration
+review, 2026-09-04): because every fix-16 rule skips a `predates` task, a
+grandfathered analysis file's CONTENT is never shape-checked by check.py —
+a list-root or empty `TASK-NNNN.analysis.yaml` under the disposition
+produces only the WARN. `analysis.py lint TASK-NNNN` still judges it on
+demand; the twelve grandfathered files lint clean at the batch's tip.
 
 TASK-0003 (tombstone, `abandoned`, `commits: []`) carries no disposition:
 the rule already exempts a task with no commits, and "landed before" would
@@ -259,15 +277,15 @@ Fable plans and reviews, Sonnet implements, one implementer at a time.
 | Unit | Status | Where |
 |---|---|---|
 | U1 | done | `fccd49c` — `analysis.py` new/lint/sync, `ANALYSIS-SCHEMA.yaml` |
-| U2 | in batch 2026-09-04 | unit S2 (`analysis.incomplete`, `analysis.placeholder`) |
-| U3 | done | batch unit S3 (branch `batch/S3-S4-S5`, GREEN commit "harness(S3): GREEN") — `check_analysis_attested_before_impl`, SCHEMA `tier`/`analysis_disposition`/gate `scope` vocab, §7 dispositions |
-| U4 | in batch 2026-09-04 | unit S4 (`analysis.site_untouched`, `analysis.tier_understated` for light) |
-| U5 | in batch 2026-09-04 | unit S5 (`analysis.predicted_files_drift`, reconcile against sites) |
-| U6 | in batch 2026-09-04 | unit P-U6 (`review.py --attest-analysis`) |
-| U7 | in batch 2026-09-04 | unit S6 (`analysis.reproduction_missing`, EXP auto-draft) |
-| U8 | in batch 2026-09-04 | schema + dispositions in S3 (done); IMPLEMENTATION_LOOP.md + cross-refs in S10 (wave 2) |
-| U9 | in batch 2026-09-04 | unit P-U9 (`_cosmetic.py`), wiring in S9 (wave 2) |
-| U10 | in batch 2026-09-04 | unit P-U10 (gate.py localized developer_loop, `scope: localized`) |
+| U2 | done | batch unit S2, merged to `batch/integration` (`harness(S2): GREEN — check.py analysis.incomplete / analysis.placeholder; one shared placeholder predicate`); R-E narrowed "no analysis file" to tasks with commits or a work-claiming status |
+| U3 | done | batch unit S3 (branch `batch/S3-S4-S5`, `harness(S3): GREEN — analysis.unattested_before_impl rule, SCHEMA tier/analysis_disposition/scope vocab, 15 predates dispositions`; first-parent enumeration + `analysis.no_impl_anchor`; judged at `first^`) |
+| U4 | done | batch unit S4 (`harness(S4): GREEN — analysis.site_untouched per in-scope path outside the task diff; analysis.tier_understated for light`); R-B made `check_analysis_tier_understated` the ONE emitter (light bounds, defect below full, cosmetic verdict) |
+| U5 | done | batch unit S5 (`harness(S5): GREEN — analysis.predicted_files_drift; reconcile reports unpredicted_sites / untouched_sites`); the one reporter of `analysis.malformed` via `AnalysisShape` |
+| U6 | done | batch unit P-U6 (`harness(P-U6): GREEN — review.py --attest-analysis mode writes reviewer_attestation via round-trip; one independence helper for both modes`); R-A replaced the null-switch with the shape rule |
+| U7 | done | batch unit S6 (`harness(S6): GREEN — check_analysis_defects (reproduction nodeid at a RED sha, defect tier forced full); compile_experience seeds from the defect analysis`) |
+| U8 | done | schema vocab + §7 dispositions in S3; IMPLEMENTATION_LOOP.md steps 1b/1c + real flags, SCHEMA.yaml cross-references, `docs/harness-fix-plan.md` §8 finding-id table (66 ids, held to check.py's AST by test), this table — batch unit S10 (wave 2) |
+| U9 | wave 2, in flight | classifier `tools/harness/_cosmetic.py` on branch `batch/P-U9` (round 5); check.py wiring of the cosmetic verdict into `check_analysis_tier_understated` is unit S9 |
+| U10 | wave 2, in flight | unit P-U10 — gate.py localized developer_loop for `tier: cosmetic`, writing gate `scope: localized` (SCHEMA vocab landed with S3) |
 
 Plus a per-unit **sibling sweep** step in my review: before accepting a
 unit, grep for every other call site of the class it touches. This is the
