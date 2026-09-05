@@ -108,21 +108,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82
-    head_sha: 80d1dcdb33e5c552920004e7002c3893ef0a2cd9
+    head_sha: 6a070bfcc7df575b7b0287d4eb88ed838d54899d
     tree_clean: true
     command: review.py TASK-0008 --verdict pass --range 
-      c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..80d1dcdb33e5c552920004e7002c3893ef0a2cd9
-    evidence_digest: d000a0cb3e2ffd6f3e607e30985ffa6231e21f82271816b401af60cbdb36e256
-    diff_sha256: 2e961589e074ae458620f03a6865fb5dc3a3a1cd74bad1b2f0b95cdad92a4449
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      c8fb5bfe909d0bca6d69e2f6bed0f57b89acad82..6a070bfcc7df575b7b0287d4eb88ed838d54899d
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 6a070bfcc7df575b7b0287d4eb88ed838d54899d after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: b3cc5175a306085f8a3588d8d9b8c86c0011c71c23105f409ffb997b6e427ea9
+    diff_sha256: b0bfdbaeef0e16d0cc91ff4567261d66cdc6d997c109f9b37ed1df66bfd41aa5
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: sonnet implementer t8-p2-037 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-31T04:40:08.651483+00:00'
+    ran_at: '2026-09-05T18:10:29.221493+00:00'
   browser_qa:
     status: pass
     base_sha: 11e79ccc7b4504d5ebc35e0823cf0cdf8b7de17e
@@ -286,7 +288,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:30:00Z"
-updated_at: "2026-08-31T06:50:44.396337+00:00"
+updated_at: "2026-09-05T18:10:29.221493+00:00"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
