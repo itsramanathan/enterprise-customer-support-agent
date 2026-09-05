@@ -298,6 +298,9 @@ def test_the_helper_default_check_accepts_the_live_helper_text() -> None:
         '    path.join(__dirname, "shots", specName);\n',
         '    "/private/tmp/x/" + specName;\n',
         '    path.join(os.homedir(), "esa-e2e-screenshots", specName);\n',
+        # trailing comment INSIDE the function body quoting the expected expression
+        '    path.join(__dirname, "shots", specName); '
+        '// path.join(os.tmpdir(), "esa-e2e-screenshots", specName)\n',
     ],
 )
 def test_the_helper_default_check_is_not_satisfied_by_the_helpers_own_comment(
