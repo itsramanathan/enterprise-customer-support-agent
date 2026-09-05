@@ -472,7 +472,9 @@ itself).
 **Choice.** `check.py` runs `discovery.vacuous` *first* — zero tasks, zero invariants, zero active
 invariants, an empty doc-pointer registry, or zero proof executions all fail before anything else
 can hide behind an empty ledger. Every ambiguous state is a failure: `proof.dead_path`,
-`proof.skipped_blocking`, `proof.blocked`, a `browser_qa` pass is *downgraded* to fail if the
+`proof.skipped_blocking`, `proof.blocked` (the one deliberate non-failure is `proof.delegated`:
+under `--delegate-proof-kinds infra,browser` the CI harness-check job does not re-run a proof
+another CI job proves, and says so by name rather than going quiet), a `browser_qa` pass is *downgraded* to fail if the
 database row counts could not be observed before and after ("an unobserved condition is not a
 passing one"), and a `SKIPPED-BLOCKING` marker in pytest output fails the developer loop even
 though pytest exited 0.

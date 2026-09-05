@@ -1986,11 +1986,14 @@ def check_analysis_completeness(
         that claims work happened, and the file is owed (batch
         integration R-E; S3's entailment exempts the same no-commit
         tasks, so the two rules agree on "changed nothing, owes nothing").
-      - the file EXISTS but did not load (`harness_dir` given and the
-        path is on disk while `analyses` lacks it): `load_ledger` has
-        already reported it as `record.unparseable` / `record.
-        duplicate_key`; claiming "no analysis file" about a file that is
-        right there would be a second, false line.
+      - the file EXISTS but is not in `analyses` (`harness_dir` given
+        and the path is on disk): either it did not parse — `load_ledger`
+        has already reported `record.unparseable` / `record.duplicate_key`
+        — or it parsed to a non-mapping (a list root, an empty file),
+        which `load_ledger` drops silently and `_analysis_shape` reports
+        as blocking `analysis.malformed`. Either way a file is right
+        there, and claiming "no analysis file" would be a second, false
+        line.
       - `tier: exempt` or `tier: cosmetic` (no file by design —
         ANALYSIS-SCHEMA.yaml "Applicability"; `analysis new` refuses to
         write one). `tier` absent means `full` (SCHEMA default), so every

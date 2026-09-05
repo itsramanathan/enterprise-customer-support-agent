@@ -178,6 +178,11 @@ contracts_touched: []
 # experiences, invariants, and skills against — it must exist before retrieval
 # runs, not be back-filled after coding. Confirmed against reality at
 # completion in `reconciliation.actual_files`.
+# Fix 16 U5: for a task that carries TASK-NNNN.analysis.yaml this list is
+# DERIVED — `python3 -m tools.harness.analysis sync TASK-NNNN` writes the
+# paths of every `impact.sites[].in_scope: true` entry here; check.py flags
+# a disagreement between the two as blocking `analysis.predicted_files_drift`
+# (waived only by `analysis_disposition: predates`, below).
 predicted_files: []
 
 # Path to this task's risk YAML, relative to .harness/tasks/, e.g.
@@ -337,6 +342,14 @@ gates:
 # which downgrades that one condition to a non-blocking `commits.
 # retro_unanchored` finding, printed every run. Short shas are accepted;
 # the check resolves and compares full shas.
+#
+# Fix 16 U3 (16-analysis-before-change.md §2): the FIRST entry here whose
+# first-parent diff touches anything outside `.harness/tasks/TASK-NNNN.*`
+# is the task's first implementation commit; at its parent a complete,
+# reviewer-attested TASK-NNNN.analysis.yaml must already be in history
+# (blocking `analysis.unattested_before_impl`; `analysis.no_impl_anchor`
+# when git cannot enumerate an entry). Commit the analysis and its
+# attestation BEFORE the first code commit, or the entailment cannot hold.
 commits: []
 
 # Optional. Exempts ONLY `commits.empty` (an otherwise-blocking finding
