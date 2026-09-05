@@ -843,22 +843,19 @@ def test_ts_no_grammar_classification_every_non_comment_slash_is_heuristic() -> 
         assert len(lx.heuristic_slashes) == len(slash_tokens), (src, lx.heuristic_slashes, slash_tokens)
 
 
-def test_lexer_line_lookup_is_constant_time() -> None:
+def test_lexer_line_lookup_keeps_count_semantics() -> None:
     """Round-5 NB: `_line()` counted newlines from offset 0 on every emitted
-    token, so lexing was quadratic (6000 x ~100-char lines: 5.1 s). It must be
-    O(1) per lookup (precomputed newline offsets + bisect) with the exact
-    `count('\\n', 0, pos) + 1` semantics kept — a position ON a newline is
-    still on the line that newline ends. Budget: 6000 generated lines in
-    under 0.5 s for one primary lex."""
+    token, so lexing was quadratic (6000 x ~100-char lines: 5.1 s). It is now
+    O(1) per lookup (precomputed newline offsets + bisect) and must keep the
+    exact `count('\\n', 0, pos) + 1` semantics — a position ON a newline is
+    still on the line that newline ends. The complexity itself is asserted by
+    `test_lexer_scales_linearly_in_input_size` below as a 2N/N ratio; this
+    test used to carry an absolute 0.5 s budget, which measured the host's CPU
+    rather than the algorithm (CI-E)."""
     lx = _cosmetic._Lexer("a\nb\n\nc", jsx=False)
     assert [lx._line(p) for p in range(7)] == [1, 1, 2, 2, 3, 4, 4]
-    line = "export const value{0} = compute(alpha{0}, beta{0}) + gamma[{0}] * delta.epsilon({0}, 'zeta{0}');\n"
-    src = "".join(line.format(i) for i in range(6000))
-    started = time.perf_counter()
-    toks = _cosmetic._Lexer(src, jsx=False).run()
-    elapsed = time.perf_counter() - started
+    toks = _cosmetic._Lexer("".join(_SCALING_LINE.format(i) for i in range(6000)), jsx=False).run()
     assert toks[-1].line == 6000, toks[-1]
-    assert elapsed < 0.5, f"lexing 6000 lines took {elapsed:.2f}s"
 
 
 _SCALING_LINE = "export const value{0} = compute(alpha{0}, beta{0}) + gamma[{0}] * delta.epsilon({0}, 'zeta{0}');\n"
