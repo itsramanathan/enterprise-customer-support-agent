@@ -87,14 +87,25 @@ _ABSOLUTE_PATH_ROOT_RE = re.compile(
 )
 
 
-def _e2e_source_files() -> list[Path]:
+def _e2e_source_files(root: Path = E2E_ROOT) -> list[Path]:
+    """Every hand-written script source under `root`, generated directories
+    excluded."""
     files: list[Path] = []
-    for ts_file in sorted(E2E_ROOT.rglob("*.ts")):
-        rel_parts = ts_file.relative_to(E2E_ROOT).parts
+    for ts_file in sorted(root.rglob("*.ts")):
+        rel_parts = ts_file.relative_to(root).parts
         if any(part in _E2E_GENERATED_DIRS for part in rel_parts):
             continue
         files.append(ts_file)
     return files
+
+
+def _declarations_in(text: str) -> list[tuple[str, str]]:
+    """(const name, whitespace-normalised right-hand expression) for every
+    `*SCREENSHOT_DIR*` declaration in one module's source."""
+    return [
+        (match.group(1), " ".join(match.group(2).split()))
+        for match in _SCREENSHOT_DIR_RE.finditer(text)
+    ]
 
 
 def _declarations() -> list[tuple[Path, str, str]]:
@@ -102,14 +113,56 @@ def _declarations() -> list[tuple[Path, str, str]]:
     directory declaration under `e2e/tests/`, the helper module excluded
     (it is the one place allowed to compute the directory)."""
     found: list[tuple[Path, str, str]] = []
-    for ts_file in sorted(E2E_TESTS.rglob("*.ts")):
+    for ts_file in _e2e_source_files(E2E_TESTS):
         if ts_file == HELPER:
             continue
-        text = ts_file.read_text(encoding="utf-8")
-        for match in _SCREENSHOT_DIR_RE.finditer(text):
-            name, expression = match.group(1), match.group(2)
-            found.append((ts_file, name, " ".join(expression.split())))
+        for name, expression in _declarations_in(ts_file.read_text(encoding="utf-8")):
+            found.append((ts_file, name, expression))
     return found
+
+
+def test_an_indented_screenshot_directory_declaration_inside_a_describe_block_is_still_found() -> None:
+    """Review round 1 of [CI-B] (pre-existing evasion): a `const
+    SCREENSHOT_DIR = ...` nested inside `test.describe(() => { ... })` is
+    indented, and a column-0 `^const` anchor never sees it — so a spec could
+    point its screenshots at `__dirname` from inside a describe block and
+    pass every static check. The declaration regex must match at any
+    indentation."""
+    source = (
+        'import { test } from "@playwright/test";\n'
+        'test.describe("visual", () => {\n'
+        '  const SCREENSHOT_DIR = path.join(__dirname, "shots");\n'
+        "  test(\"x\", async ({ page }) => {});\n"
+        "});\n"
+    )
+    assert _declarations_in(source) == [
+        ("SCREENSHOT_DIR", 'path.join(__dirname, "shots")')
+    ], (
+        "an indented `const SCREENSHOT_DIR = ...` (inside a describe block) was not found — the "
+        "declaration regex is anchored at column 0 and every nested declaration escapes the "
+        "helper-only rule"
+    )
+
+
+def test_the_source_scan_for_the_screenshot_directory_covers_js_and_tsx_files_and_skips_generated_dirs(
+    tmp_path: Path,
+) -> None:
+    """Review round 1 of [CI-B]: the raw-text absolute-path scan read
+    `*.ts` only. Playwright happily loads `.js`/`.mjs`/`.cjs`/`.tsx` specs
+    and config, so a host-pinned literal in any of those would pass. The
+    scan must cover every script source under e2e/ and still skip the
+    generated directories."""
+    wanted = {"a.ts", "b.tsx", "c.js", "d.mjs", "e.cjs", "tests/f.ts"}
+    unwanted = {"node_modules/x.ts", "playwright-report/y.js", "test-results/z.ts", "readme.md"}
+    for rel in wanted | unwanted:
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("// fixture\n", encoding="utf-8")
+    found = {str(path.relative_to(tmp_path)) for path in _e2e_source_files(tmp_path)}
+    assert found == wanted, (
+        f"source scan covered {sorted(found)}; expected exactly {sorted(wanted)} — every "
+        ".ts/.tsx/.js/.mjs/.cjs under e2e/, none of the generated directories"
+    )
 
 
 def test_at_least_one_screenshot_dir_declaration_is_found() -> None:
@@ -329,6 +382,27 @@ def test_harness_gate_workflow_routes_screenshots_to_the_runner_temp_directory()
 
 def _pngs_under(directory: Path) -> set[Path]:
     return set(directory.rglob("*.png")) if directory.is_dir() else set()
+
+
+def test_the_png_diff_covers_the_whole_repository_but_skips_node_modules(tmp_path: Path) -> None:
+    """Review round 1 of [CI-B]: the behavioural run diffed PNGs under
+    `e2e/` only, while the module docstring promised "anywhere in the
+    working tree" — and a pathological TMPDIR (the ctx sandbox pins it to
+    the checkout root) really did land PNGs at the repo root unnoticed. The
+    diff walks the whole working tree, skipping only dependency/VCS trees
+    (a Next.js `node_modules` ships thousands of PNGs that are not evidence
+    of anything)."""
+    for rel in ("e2e/shot.png", "esa-e2e-screenshots/spec/01.png", "frontend/public/logo.png"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"")
+    for rel in ("frontend/node_modules/pkg/icon.png", ".git/objects/not-really.png", ".venv/x.png"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"")
+    found = {str(path.relative_to(tmp_path)) for path in _pngs_under(tmp_path)}
+    assert found == {"e2e/shot.png", "esa-e2e-screenshots/spec/01.png", "frontend/public/logo.png"}, (
+        f"PNG diff found {sorted(found)} — it must see every PNG in the working tree and none "
+        "under node_modules/.git/.venv"
+    )
 
 
 def _node_tmpdir() -> Path:
