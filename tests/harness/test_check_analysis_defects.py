@@ -424,3 +424,39 @@ def test_list_valued_why_is_a_reproduction_missing_finding_not_a_crash(tmp_path:
     harness_dir = _harness(tmp_path, _task([red, green]), None)
     _write_text(harness_dir / "tasks" / f"{TASK}.analysis.yaml", "kind: defect\ntier: full\nwhy: [a]\n")
     assert _ids(_run(harness_dir, repo)) == ["analysis.reproduction_missing"]
+
+
+# --- hardening: exotic-but-legal nodeids, non-UTF-8 history, tier case -----------
+
+
+def test_parametrize_id_containing_double_colon_still_resolves(tmp_path: Path) -> None:
+    """`test_ok[a::b]` is a legal pytest nodeid; the param suffix must be
+    stripped BEFORE the `::` split, or the function name resolves to `b]`
+    and a real reproduction is reported missing (false blocking)."""
+    repo, red, green = _repo_with_red_green(tmp_path)
+    harness_dir = _harness(tmp_path, _task([red, green]), _analysis(reproduction=f"{REPRO}[a::b]"))
+    assert _run(harness_dir, repo) == []
+
+
+def test_non_utf8_bytes_in_the_reproduction_file_do_not_crash_resolution(tmp_path: Path) -> None:
+    """`git show` output is piped through _run_shell(text=True); a stray
+    latin-1 byte in the file at the RED sha must not surface as a
+    UnicodeDecodeError traceback — the def is still there."""
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    _write(repo, "README.md", "seed\n")
+    _commit_all(repo, "seed")
+    path = repo / REPRO_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"# caf\xe9\ndef test_the_defect_reproduces():\n    assert False\n")
+    red = _commit_all(repo, f"harness({TASK}): RED — the defect reproduces")
+    _write(repo, "src/a.py", "x = 1\n")
+    green = _commit_all(repo, f"harness({TASK}): GREEN — fixed")
+    harness_dir = _harness(tmp_path, _task([red, green]), _analysis())
+    assert _run(harness_dir, repo) == []
+
+
+def test_tier_comparison_is_case_insensitive(tmp_path: Path) -> None:
+    repo, red, green = _repo_with_red_green(tmp_path)
+    harness_dir = _harness(tmp_path, _task([red, green]), _analysis(tier="Light"))
+    assert _ids(_run(harness_dir, repo)) == ["analysis.tier_understated"]
