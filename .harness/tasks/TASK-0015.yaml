@@ -226,21 +226,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 921e69c291edf588ffe08783d80accc825d4bbc8
-    head_sha: 330df9c78394df5e9d3a5d4c68c62c2d0ff7db16
+    head_sha: 5f184e57f0f701b89030aa8a2293e87178e1286b
     tree_clean: true
     command: review.py TASK-0015 --verdict pass --range 
-      921e69c291edf588ffe08783d80accc825d4bbc8..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      921e69c291edf588ffe08783d80accc825d4bbc8..330df9c78394df5e9d3a5d4c68c62c2d0ff7db16
-    evidence_digest: e01bf3aef53438db8e0cb53ea6f060a79d9da655285e71f93a3c0fdc1a5c1921
-    diff_sha256: c7dee91acb7ce979f45cb77f70a0371852fdee19b313cab75df2be7f87680907
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      921e69c291edf588ffe08783d80accc825d4bbc8..5f184e57f0f701b89030aa8a2293e87178e1286b
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 5f184e57f0f701b89030aa8a2293e87178e1286b after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 0ca1e6a8eb3551b1be42b14f8d9d5006e5db9d6e5eb4dbefe91323cf64f71afc
+    diff_sha256: ab4c84514db422619aebe1c14f50dd3bc605e8926d13a3e8880ef2755abc564b
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: fable-5 orchestrator (session 01DMTqPnJn2kAFXHynetMvxm); subtask agents
       per TASK-0015.subtasks.yaml (opus st-0015-1..8, endgame opus endgame-0015)
-    ran_at: '2026-08-31T04:40:10.183096+00:00'
+    ran_at: '2026-09-05T18:10:30.933201+00:00'
   browser_qa:
     status: pass
     base_sha: ca7d8c04becec77a4a9b9efc20778a2f64a2b981
@@ -437,7 +439,7 @@ commits:
 pr:
 learned: []
 created_at: '2026-08-30T06:08:56.102005+00:00'
-updated_at: '2026-08-31T07:57:44.074760+00:00'
+updated_at: '2026-09-05T18:10:30.933201+00:00'
 reconciliation:
   predicted_files:
   - docs/specs/phase2-contracts.md
