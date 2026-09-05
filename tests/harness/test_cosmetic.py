@@ -5,8 +5,9 @@ wiring (that is S9).
 
 Table-driven per rule, with the adversarial pairs the spec names: a
 Python change hidden in a docstring vs in a string literal; a TS change
-inside a template literal vs inside a comment vs inside a `${}` hole; JSX
-text vs attribute change; CRLF-only changes; a renamed file. The
+inside a template literal vs inside a comment vs inside a `${}` hole
+(owner decision R-H: only the comment is cosmetic); JSX text vs attribute
+change; CRLF-only changes; a renamed file. The
 tokenizer's quote tracking, `${}` holes, regex heuristic, positional
 placeholders and JSX bail-out each have a row that fails if that piece is
 removed (mutation-proved at GREEN; see the unit report).
@@ -261,22 +262,30 @@ TS_COSMETIC = [
     ("block comment", TS_BASE.replace("block\n   comment", "different\n   block")),
     ("trailing comment removed", TS_BASE.replace(" // trailing", "")),
     ("comment added", TS_BASE.replace("  return a", "  // new comment\n  return a")),
-    ("string literal text", TS_BASE.replace("localhost:8000", "localhost:9000")),
-    ("string with // inside changed", TS_BASE.replace("http://localhost", "https://localhost")),
-    ("template literal text", TS_BASE.replace("hello ${x.name} world", "hi ${x.name} there")),
     ("whitespace / indentation", TS_BASE.replace("  return", "\treturn").replace("a >= b", "a>=b")),
     ("crlf", TS_BASE.replace("\n", "\r\n")),
-    ("quote style", TS_BASE.replace("'./x'", '"./x"')),
+    ("blank line added", TS_BASE.replace("}\n", "\n}\n")),
 ]
 
 
 @pytest.mark.parametrize("label,after", TS_COSMETIC, ids=[r[0] for r in TS_COSMETIC])
-def test_ts_comment_string_template_and_whitespace_changes_are_cosmetic(label: str, after: str) -> None:
+def test_ts_comment_and_whitespace_changes_are_cosmetic(label: str, after: str) -> None:
     v = classify("frontend/lib/x.ts", _b(TS_BASE), _b(after))
     assert v.ok is True, (label, v)
 
 
 TS_NOT_COSMETIC = [
+    # Owner decision R-H (INTEGRATION.md, 2026-09-04, fail-closed): in .ts/.tsx a
+    # change INSIDE a string or template literal is NOT cosmetic — a URL, a key,
+    # a message users see, a `${}`-free SQL fragment are all behaviour. Only
+    # comments, whitespace and JSX text nodes are. Raw literal text is compared,
+    # so a quote-style change is not cosmetic either (no unescaper; fail-closed).
+    ("string literal text (R-H)", TS_BASE.replace("localhost:8000", "localhost:9000")),
+    ("string with // inside changed (R-H)", TS_BASE.replace("http://localhost", "https://localhost")),
+    ("template literal text (R-H)", TS_BASE.replace("hello ${x.name} world", "hi ${x.name} there")),
+    ("whitespace inside a string literal (R-H)", TS_BASE.replace("localhost:8000", "localhost: 8000")),
+    ("whitespace inside a template literal (R-H)", TS_BASE.replace("hello ${x.name}", "hello  ${x.name}")),
+    ("quote style (R-H fail-closed consequence, not a lexer bug)", TS_BASE.replace("'./x'", '"./x"')),
     ("identifier", TS_BASE.replace("const msg", "const message")),
     ("operator", TS_BASE.replace("a >= b", "a > b")),
     ("operator split", TS_BASE.replace("a >= b", "a > = b")),
@@ -305,33 +314,40 @@ def test_ts_code_changes_are_not_cosmetic_and_name_the_first_token(label: str, a
     assert v.first_difference, (label, v)
 
 
-def test_ts_adding_or_removing_a_literal_is_not_cosmetic_even_when_no_code_token_changes() -> None:
-    """Placeholders are positional: `foo()` → `foo('x')` adds an argument
-    and changes nothing else in the code stream. Dropping literals from the
-    compared stream would call this cosmetic."""
+def test_ts_adding_removing_or_editing_a_literal_is_not_cosmetic_even_when_no_code_token_changes() -> None:
+    """`foo()` → `foo('x')` adds an argument and changes nothing else in the
+    code stream; under R-H the literal's own text is behaviour too, so
+    emptying `` `x` `` is not cosmetic either. Only a comment on the same
+    line stays cosmetic."""
     src = "foo();\nbar('a');\nconst t = `x`;\n"
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("foo()", "foo('x')"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("bar('a')", "bar()"))).ok is False
-    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const t = `x`;", "const t = ``;"))).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const t = `x`;", "const t = ``;"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const t = `x`;", "const t = `x` + `y`;"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const t = `x`;", "const t = `x`; // t"))).ok is True
 
 
 def test_ts_regex_containing_a_double_slash_is_not_a_comment() -> None:
     """`/\\//g` contains `//`; without the regex heuristic the rest of the
     line (flags, later statements) reads as a comment and a change in it
-    would be hidden."""
+    would be hidden. The replacement string is a literal → R-H: behaviour."""
     src = "const a = s.replace(/\\//g, '-'); const b = 1;\n"
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const b = 1", "const b = 2"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("/\\//g", "/\\//gi"))).ok is False
-    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("'-'", "'_'"))).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("'-'", "'_'"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const b = 1;", "const b = 1; // b"))).ok is True
 
 
 def test_ts_template_literal_vs_comment_vs_hole_adversarial_triple() -> None:
+    """R-H: only the comment change is cosmetic; template text and the
+    `${}` hole are both behaviour, and each names its own token."""
     src = "const s = `count: ${n} items`; // count\n"
     in_template = "const s = `total: ${n} items`; // count\n"
     in_comment = "const s = `count: ${n} items`; // total\n"
     in_hole = "const s = `count: ${m} items`; // count\n"
-    assert classify("frontend/lib/t.ts", _b(src), _b(in_template)).ok is True
+    vt = classify("frontend/lib/t.ts", _b(src), _b(in_template))
+    assert vt.ok is False, vt
+    assert vt.first_difference and "total" in vt.first_difference, vt
     assert classify("frontend/lib/t.ts", _b(src), _b(in_comment)).ok is True
     v = classify("frontend/lib/t.ts", _b(src), _b(in_hole))
     assert v.ok is False
@@ -340,9 +356,10 @@ def test_ts_template_literal_vs_comment_vs_hole_adversarial_triple() -> None:
 
 def test_ts_nested_template_in_hole_is_tokenized_as_code() -> None:
     src = "const s = `a ${cond ? `x${y}` : 'z'} b`;\n"
-    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("a ${", "A ${"))).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("a ${", "A ${"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("x${y}", "x${z}"))).ok is False
     assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("cond ?", "!cond ?"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace(" b`;", " b`; // s"))).ok is True
 
 
 def test_ts_division_after_operand_is_not_a_regex() -> None:
@@ -487,18 +504,20 @@ TSX_COSMETIC = [
     ("jsx text multiline", TSX_BASE.replace("Some copy here.", "Different copy, still text.")),
     ("jsx text around hole", TSX_BASE.replace("{n} items", "{n} things")),
     ("jsx text whitespace", TSX_BASE.replace("      <p>\n        Some copy here.\n      </p>\n", "      <p>Some copy here.</p>\n")),
-    ("attribute string value", TSX_BASE.replace('title="heading"', 'title="header"')),
     ("comment in jsx expression container", TSX_BASE.replace("{n > 0 ?", "{/* count */ n > 0 ?")),
 ]
 
 
 @pytest.mark.parametrize("label,after", TSX_COSMETIC, ids=[r[0] for r in TSX_COSMETIC])
-def test_tsx_text_and_attribute_string_changes_are_cosmetic(label: str, after: str) -> None:
+def test_tsx_text_changes_are_cosmetic(label: str, after: str) -> None:
     v = classify("frontend/app/card.tsx", _b(TSX_BASE), _b(after))
     assert v.ok is True, (label, v)
 
 
 TSX_NOT_COSMETIC = [
+    # R-H: a JSX attribute value is a StringLiteral and `{'a'}` is a string in a
+    # container — both are literals, not JSX text nodes → behaviour.
+    ("attribute string value (R-H)", TSX_BASE.replace('title="heading"', 'title="header"')),
     ("attribute renamed", TSX_BASE.replace('title="heading"', 'aria-label="heading"')),
     ("attribute added", TSX_BASE.replace('title="heading"', 'title="heading" hidden')),
     ("attribute removed", TSX_BASE.replace(' title="heading"', "")),
@@ -523,6 +542,22 @@ def test_tsx_structural_and_expression_changes_are_not_cosmetic(label: str, afte
     v = classify("frontend/app/card.tsx", _b(TSX_BASE), _b(after))
     assert v.ok is False, (label, v)
     assert v.first_difference, (label, v)
+
+
+def test_tsx_string_inside_a_container_is_a_literal_not_jsx_text() -> None:
+    """R-H boundary inside JSX: `<em>none</em>` → `<em>nothing</em>` is a
+    text node (cosmetic); `<em>{'none'}</em>` → `<em>{'nothing'}</em>` and
+    `` {`none`} `` → `` {`nothing`} `` are string / template literals inside
+    an expression container (behaviour). Same rendered output, different
+    rule — the tokenizer, not the author, decides."""
+    text = "const e = <em>none</em>;\n"
+    assert classify("frontend/app/u.tsx", _b(text), _b(text.replace("none", "nothing"))).ok is True
+    quoted = "const e = <em>{'none'}</em>;\n"
+    v = classify("frontend/app/u.tsx", _b(quoted), _b(quoted.replace("none", "nothing")))
+    assert v.ok is False, v
+    assert v.first_difference and "nothing" in v.first_difference, v
+    templ = "const e = <em>{`none`}</em>;\n"
+    assert classify("frontend/app/u.tsx", _b(templ), _b(templ.replace("none", "nothing"))).ok is False
 
 
 def test_tsx_generic_arrow_is_not_mistaken_for_a_jsx_tag() -> None:
