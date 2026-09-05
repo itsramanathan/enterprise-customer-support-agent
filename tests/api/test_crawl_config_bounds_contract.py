@@ -24,7 +24,13 @@ Two kinds of test, deliberately paired:
   asserts the bound is enforced fail-closed (refused, nothing stored, never
   trimmed) at exactly the contract's number, inclusive at both ends. These
   prove the pinned number is the number the route actually applies; a pin
-  alone would happily agree with a constant nothing reads.
+  alone would happily agree with a constant nothing reads. They spell the
+  bounds as LITERALS (`PORTS_MAX = 10`, ...) rather than reading the module
+  constant: read from the constant, a test proves only "the route enforces
+  whatever the constant is", and bumping the constant to 11 leaves it green
+  — the mutation run that found this is in the RED commit history. With
+  literals, contract, code and route test are three copies of one number
+  and any one drifting fails a test.
 
 The count for `allowed_ports` is taken **before** de-duplication — eleven
 copies of `80` are eleven entries and are refused — and duplicates collapse
@@ -55,6 +61,12 @@ PATH_RULES_RE = re.compile(
     r"`path_rules\.allow` and `path_rules\.deny` each hold at most (\d+) rules"
 )
 
+# The contract's numbers, spelled here on purpose (see module docstring).
+PORTS_MAX = 10
+PORT_RANGE = (1, 65535)
+DOMAINS_MAX = 50
+PATH_RULES_MAX = 50
+
 
 def _section_16_10() -> str:
     """§16.10's text, heading to end of file, whitespace-normalised so a
@@ -76,16 +88,16 @@ def test_contract_bounds_equal_the_code_constants() -> None:
     ports = PORTS_RE.findall(section)
     assert len(ports) == 1, f"expected exactly one allowed_ports bound line in §16.10, found {ports!r}"
     (ports_max, port_lo, port_hi) = ports[0]
-    assert int(ports_max) == crawl_config_module._ALLOWED_PORTS_MAX
-    assert (int(port_lo), int(port_hi)) == (1, 65535)
+    assert int(ports_max) == PORTS_MAX == crawl_config_module._ALLOWED_PORTS_MAX
+    assert (int(port_lo), int(port_hi)) == PORT_RANGE
 
     domains = DOMAINS_RE.findall(section)
     assert len(domains) == 1, f"expected exactly one allowed_domains bound line, found {domains!r}"
-    assert int(domains[0]) == crawl_config_module._ALLOWED_DOMAINS_MAX
+    assert int(domains[0]) == DOMAINS_MAX == crawl_config_module._ALLOWED_DOMAINS_MAX
 
     rules = PATH_RULES_RE.findall(section)
     assert len(rules) == 1, f"expected exactly one path_rules bound line, found {rules!r}"
-    assert int(rules[0]) == crawl_config_module._PATH_RULES_MAX
+    assert int(rules[0]) == PATH_RULES_MAX == crawl_config_module._PATH_RULES_MAX
 
 
 def _ports(count: int, *, start: int = 8000) -> list[int]:
@@ -93,7 +105,7 @@ def _ports(count: int, *, start: int = 8000) -> list[int]:
 
 
 def test_allowed_ports_above_the_bound_are_refused_not_trimmed() -> None:
-    bound = crawl_config_module._ALLOWED_PORTS_MAX
+    bound = PORTS_MAX
     app, repository = _app_and_repo()
     client = _editor(app)
 
@@ -114,7 +126,7 @@ def test_allowed_ports_duplicates_count_toward_the_bound() -> None:
     """The count is taken as submitted — before de-duplication. Eleven
     copies of one port are eleven entries and are refused; two copies of
     one port are admitted and collapse to one."""
-    bound = crawl_config_module._ALLOWED_PORTS_MAX
+    bound = PORTS_MAX
     app, repository = _app_and_repo()
     client = _editor(app)
 
@@ -134,22 +146,23 @@ def test_allowed_ports_outside_1_to_65535_are_refused_at_their_index() -> None:
     app, repository = _app_and_repo()
     client = _editor(app)
 
-    for bad in (0, 65536, -1):
+    low, high = PORT_RANGE
+    for bad in (low - 1, high + 1, -1):
         response = _post(client, _config(allowed_ports=[443, bad]))
         assert response.status_code == 422, f"port {bad}: {response.text}"
         assert _locs(response) == [["body", "crawl_config", "allowed_ports", 1]], response.text
     assert repository._sources == {}
 
     # Inclusive at both ends of the range.
-    edges = _post(client, _config(allowed_ports=[1, 65535]))
+    edges = _post(client, _config(allowed_ports=[low, high]))
     assert edges.status_code == 201, edges.text
     stored = next(iter(repository._sources.values())).crawl_config
     assert stored is not None
-    assert stored["allowed_ports"] == [1, 65535]
+    assert stored["allowed_ports"] == [low, high]
 
 
 def test_allowed_domains_above_the_bound_are_refused_not_trimmed() -> None:
-    bound = crawl_config_module._ALLOWED_DOMAINS_MAX
+    bound = DOMAINS_MAX
     app, repository = _app_and_repo()
     client = _editor(app)
 
@@ -167,7 +180,7 @@ def test_allowed_domains_above_the_bound_are_refused_not_trimmed() -> None:
 
 
 def test_path_rules_above_the_bound_are_refused_per_list_not_trimmed() -> None:
-    bound = crawl_config_module._PATH_RULES_MAX
+    bound = PATH_RULES_MAX
     app, repository = _app_and_repo()
     client = _editor(app)
 
