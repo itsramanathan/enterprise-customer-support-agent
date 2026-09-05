@@ -359,6 +359,70 @@ def test_ts_non_utf8_fails_closed() -> None:
     assert classify("frontend/lib/t.ts", _b("const a = 1;\n"), b"const a = '\xff';\n").ok is False
 
 
+# Review round 1, blocking: a `/` after `)` or `}` was lexed as division. When it
+# is really a regex, a body containing `//`, a quote or a backtick re-lexes the
+# rest of the line as a COMMENT (dropped) or a STRING (placeholder) — the
+# ignorable kinds — so a behaviour change there classified ok=True. Division vs
+# regex after `)`/`}` needs a parser; the lexer fails closed instead.
+TS_REGEX_AFTER_OPERAND_PAIRS = [
+    (
+        "regex body with // after ) hides the rest of the line as a comment",
+        "if (x) /[//]/.test(u) && go();\n",
+        "if (x) /[//]/.test(u) && stop();\n",
+    ),
+    (
+        "regex body with a quote after ) reads as a string placeholder",
+        "if (x) /'a'/.test(s);\n",
+        "if (x) /'b'/.test(s);\n",
+    ),
+    (
+        "regex body with a quote after } (block close) reads as a string placeholder",
+        "function f() {}\n/'a'/.test(s);\n",
+        "function f() {}\n/'b'/.test(s);\n",
+    ),
+    (
+        "regex body with a backtick after ) reads as template text",
+        "if (x) /`a`/.test(s);\n",
+        "if (x) /`b`/.test(s);\n",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "label,before,after", TS_REGEX_AFTER_OPERAND_PAIRS, ids=[r[0] for r in TS_REGEX_AFTER_OPERAND_PAIRS]
+)
+def test_ts_regex_after_paren_or_brace_never_hides_a_change(label: str, before: str, after: str) -> None:
+    v = classify("frontend/src/x.ts", _b(before), _b(after))
+    assert v.ok is False, (label, v)
+    assert v.first_difference, (label, v)
+
+
+def test_ts_ambiguous_slash_after_paren_fails_closed_even_when_it_is_division() -> None:
+    """The accepted cost of the rule: `(a + b) / 2; // average` has a second
+    `/` on the line, so it is refused on both sides (LexError → not
+    cosmetic) rather than guessed. Visible here so S9 knows the shape; a
+    parser-free refinement (remember whether the `(` followed if/while/for)
+    is deferred because no tracked file currently hits it."""
+    src = "const r = (a + b) / 2; // average\n"
+    v = classify("frontend/lib/t.ts", _b(src), _b(src.replace("// average", "// mean")))
+    assert v.ok is False, v
+    assert v.first_difference and "ambiguous" in v.first_difference, v
+    with pytest.raises(_cosmetic.LexError):
+        _cosmetic.tokenize(src, jsx=False)
+    # No second `/` on the line: still plain division, still cosmetic-eligible.
+    plain = "const r = (a + b) / 2;\n// average\n"
+    assert classify("frontend/lib/t.ts", _b(plain), _b(plain.replace("// average", "// mean"))).ok is True
+
+
+def test_ts_leading_bom_is_cosmetic_like_the_python_side() -> None:
+    """`ast.parse` honours a UTF-8 BOM, so adding one to a .py is cosmetic;
+    the TS side must not glue U+FEFF onto the first identifier."""
+    src = "const a = 1;\n"
+    assert classify("frontend/lib/t.ts", _b(src), b"\xef\xbb\xbf" + _b(src)).ok is True
+    assert classify("frontend/lib/t.ts", b"\xef\xbb\xbf" + _b(src), _b(src)).ok is True
+    assert classify("src/pkg/m.py", _b(src.replace("const ", "")), b"\xef\xbb\xbf" + _b(src.replace("const ", ""))).ok is True
+
+
 TSX_BASE = (
     "import React from 'react';\n"
     "export function Card({ title, n }: { title: string; n: number }) {\n"
