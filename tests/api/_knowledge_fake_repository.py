@@ -1404,8 +1404,10 @@ class FakeKnowledgeRepository:
         return NotImplementedError(
             f"FakeKnowledgeRepository does not model {name!r}; agent-lifecycle/config/membership "
             "surfaces are covered by the per-module _FakeRepository doubles in tests/api "
-            "(e.g. test_agent_config_and_lifecycle.py), the worker claim loop by "
-            "tests/api/test_ingestion_worker.py's double"
+            "(e.g. test_agent_config_and_lifecycle.py); the worker claim/heartbeat loop and the "
+            "sync due-set have no offline double at all — they are proven against the compose "
+            "Postgres (@pytest.mark.infra: tests/api/test_ingestion_worker.py, "
+            "test_ingestion_jobs_durable.py, test_sync_backoff_and_due_set.py)"
         )
 
     async def list_memberships_for_user(self, user_id: uuid.UUID) -> list[MembershipRow]:
