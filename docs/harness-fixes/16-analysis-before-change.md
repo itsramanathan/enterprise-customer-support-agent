@@ -1,6 +1,7 @@
 # Fix 16 — Analysis before change (root cause + impact, for every task)
 
-Status: PLAN, awaiting owner approval. Nothing implemented.
+Status: APPROVED 2026-08-27; building in the harness batch of 2026-09-04 — see
+the Status table at the end.
 
 ## Problem in one sentence
 
@@ -69,6 +70,26 @@ reviewer-attested analysis exists at an ancestor sha.**
 Everything needed already exists:
 - "non-attestation commit" — fix 01's classifier (`attestation-paths.yaml`).
 - "ancestor sha" / ordering — fix 04's commit anchors.
+
+**Definition — "first implementation commit" (batch-plan A3, 2026-09-04).**
+`.harness/tasks/TASK-NNNN.analysis.yaml` is deliberately NOT on the
+attestation allowlist, so committing the analysis is itself a
+non-attestation change — read literally, fix 01's classifier would make
+the analysis commit the commit that needs a prior attested analysis
+(self-refusal). The rule therefore anchors on the task's own record set
+instead: the first implementation commit is **the first entry in the
+task's `commits:` list (fix 04's order) whose touched files include
+anything outside `.harness/tasks/TASK-NNNN.*`** — the task record, its
+`.risk.yaml`, `.analysis.yaml`, `.subtasks.yaml` sidecars are the only
+paths that do not count. A merge commit lists no files under plain
+`git diff-tree`, so it is never the anchor. Consequences the check
+(`check.py check_analysis_attested_before_impl`, U3) spells out in its
+message: an analysis committed in the SAME commit as the first source
+change has no ancestor carrying it and is refused; the analysis must be
+committed, then attested, in earlier commits. The analysis is read AT
+the ancestor sha (`git show`), never from the working tree, and lints
+with `attestation_must_be_null=False` (the attestation is, by
+definition, present there). Any qualifying ancestor satisfies the rule.
 - "complete" — `compile_experience.py`'s placeholder detection, extended:
   every `>` block non-empty, no `PLACEHOLDER`, `sites` non-empty unless
   `sole_instance: true` with `reason`, every `in_scope: false` has `reason`.
@@ -149,11 +170,37 @@ TASK-NNNN --attest-analysis --reviewer X`) → step 2 Retrieve (now reads
 `impact`) → step 3 Risk → step 4 RED/GREEN (gated by §2) → … → step 8
 Reconcile (now against sites) → step 10 Learn (auto-drafted for defects).
 
-### 7. Grandfathering
+### 7. Grandfathering (widened 2026-09-04, batch-plan D3)
 
-TASK-0001/0002/0005 get `analysis_disposition: {kind: predates}` on the task
-record (fix 04's `commits_disposition` pattern). Not retrofitted. TASK-0004 is
-the first task under the new cycle; TASK-0003 tombstone is exempt.
+Every task that landed before U3 existed — **TASK-0001, 0002, 0004..0016** —
+carries on its task record:
+
+```yaml
+analysis_disposition:
+  kind: predates
+  reason: "landed before fix16 U3 (2026-09-04); analysis exists but retroactive
+    attestation at an ancestor of the first impl commit is impossible by construction"
+```
+
+(fix 04's `commits_disposition` pattern; SCHEMA.yaml `vocabularies.
+analysis_disposition_kind`). The original plan grandfathered only
+0001/0002/0005 and named TASK-0004 the first task under the new cycle; the
+cliff that made that impossible: twelve analyses (0004, 0006–0016) were
+written, but `reviewer_attestation` is null on all of them and the attesting
+writer (`review.py --attest-analysis`, U6) did not exist when their first
+implementation commits landed — an attestation at an ANCESTOR of a commit
+already in history cannot be produced after the fact, by construction. Two
+of them (TASK-0014, TASK-0016) are also live A3 cases: their analysis first
+appears in the first implementation commit itself. The disposition waives
+U3's entailment plus U4's `site_untouched`/`tier_understated` and U5's
+`predicted_files_drift` for those records; check.py prints a non-blocking
+`analysis.predates` for each, every run. No task proposed after U3 may
+carry it — U3 bites on every future task.
+
+TASK-0003 (tombstone, `abandoned`, `commits: []`) carries no disposition:
+the rule already exempts a task with no commits, and "landed before" would
+be false — it never landed. U2's "no analysis file" rule must account for
+it (abandoned tasks have nothing to analyse).
 
 ### 8. What this cannot do — stated plainly
 
@@ -180,6 +227,22 @@ identity-bound and refusable. Same limit as every other gate in this harness.
 
 Status: APPROVED by owner 2026-08-27 with the cosmetic amendment. Roles:
 Fable plans and reviews, Sonnet implements, one implementer at a time.
+(Amended 2026-09-04: Fable in every seat for the harness batch.)
+
+### Status (per unit)
+
+| Unit | Status | Where |
+|---|---|---|
+| U1 | done | `fccd49c` — `analysis.py` new/lint/sync, `ANALYSIS-SCHEMA.yaml` |
+| U2 | in batch 2026-09-04 | unit S2 (`analysis.incomplete`, `analysis.placeholder`) |
+| U3 | done | batch unit S3 (branch `batch/S3-S4-S5`, GREEN commit "harness(S3): GREEN") — `check_analysis_attested_before_impl`, SCHEMA `tier`/`analysis_disposition`/gate `scope` vocab, §7 dispositions |
+| U4 | in batch 2026-09-04 | unit S4 (`analysis.site_untouched`, `analysis.tier_understated` for light) |
+| U5 | in batch 2026-09-04 | unit S5 (`analysis.predicted_files_drift`, reconcile against sites) |
+| U6 | in batch 2026-09-04 | unit P-U6 (`review.py --attest-analysis`) |
+| U7 | in batch 2026-09-04 | unit S6 (`analysis.reproduction_missing`, EXP auto-draft) |
+| U8 | in batch 2026-09-04 | schema + dispositions in S3 (done); IMPLEMENTATION_LOOP.md + cross-refs in S10 (wave 2) |
+| U9 | in batch 2026-09-04 | unit P-U9 (`_cosmetic.py`), wiring in S9 (wave 2) |
+| U10 | in batch 2026-09-04 | unit P-U10 (gate.py localized developer_loop, `scope: localized`) |
 
 Plus a per-unit **sibling sweep** step in my review: before accepting a
 unit, grep for every other call site of the class it touches. This is the

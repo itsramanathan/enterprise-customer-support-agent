@@ -320,3 +320,7 @@ pr:
 learned: []
 created_at: '2026-08-22T09:30:00-07:00'
 updated_at: '2026-08-31T05:57:27.657946+00:00'
+analysis_disposition:
+  kind: predates
+  reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
+    attestation at an ancestor of the first impl commit is impossible by construction

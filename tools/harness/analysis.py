@@ -166,7 +166,16 @@ def lint_analysis(doc: dict[str, Any], *, attestation_must_be_null: bool = True)
     list = clean. Never raises on a structurally short document — every
     lookup below is defensive (`or {}` / `or []`) so a document missing a
     whole section reports as findings, not a crash; `analysis.py` is meant
-    to be run against an incomplete, in-progress file."""
+    to be run against an incomplete, in-progress file.
+
+    `attestation_must_be_null` (fix 16 U3): the default (True) is the
+    author-time rule — `reviewer_attestation` must still be null because
+    only `review.py --attest-analysis` may write it. A reader judging an
+    ALREADY-ATTESTED document (check.py's first-impl-commit rule reads the
+    analysis at an ancestor sha where the attestation is, by definition,
+    present) passes False to lint the authored content under the same rule
+    set without the attestation itself counting as a defect. One switch,
+    shared by every caller, rather than each caller stripping the field."""
     findings: list[Finding] = []
 
     tier = doc.get("tier")
@@ -241,7 +250,7 @@ def lint_analysis(doc: dict[str, Any], *, attestation_must_be_null: bool = True)
 
     # --- reviewer attestation: must be null at lint time ------------------------
     attestation = doc.get("reviewer_attestation") or {}
-    if any(v is not None for v in attestation.values()):
+    if attestation_must_be_null and any(v is not None for v in attestation.values()):
         findings.append(
             Finding(
                 "attestation.hand_written",

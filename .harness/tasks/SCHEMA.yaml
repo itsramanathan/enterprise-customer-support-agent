@@ -47,6 +47,24 @@ vocabularies:
   - pass
   - fail
   - skipped
+  # Fix 16 (docs/harness-fixes/16-analysis-before-change.md §3): the
+  # proportionality tier a task DECLARES (top-level `tier` below). Absent
+  # means `full`. check.py flags any other value (`schema.tier`).
+  tier:
+  - exempt         # attestation-only work (ledger, dreams, allowlisted docs)
+  - cosmetic       # no behaviour change; no analysis file; localized gate
+  - light          # <= 2 files, no contract/ADR/migration/SCHEMA, not a defect
+  - full           # everything else; every `kind: defect`
+  # Fix 16 §3 / U10: how wide a gate's developer_loop actually ran. Absent
+  # means `full`. `localized` is written ONLY by gate.py for a
+  # `tier: cosmetic` task (lint + typecheck + proofs whose path is in the
+  # task diff). check.py flags any other value (`schema.gate_scope`).
+  gate_scope:
+  - full
+  - localized
+  # Fix 16 §7: the only defined `analysis_disposition.kind` (see below).
+  analysis_disposition_kind:
+  - predates
   # reason_code (fix 05, docs/harness-fixes/05-proof-runner-outcomes.md §5)
   # — NOT part of `status` above; a separate, optional field on the
   # developer_loop gate block only, set by gate.py's run_developer_loop.
@@ -108,6 +126,36 @@ retro_normalized:
   from:           # the illegal/incorrect prior value, e.g. "done"
   by:             # agent-or-human id who performed the correction
   date:           # ISO-8601 date of the correction
+
+# Optional (fix 16 §3). One of `vocabularies.tier` above; ABSENT MEANS
+# `full`. Declared by the author at proposal time and CHECKED by check.py
+# against the task's real diff at verified/complete: a `light` task whose
+# commits touch >2 files, anything under docs/specs/, migrations/, ADR/, or
+# this SCHEMA.yaml, or whose analysis is `kind: defect`, is blocking
+# `analysis.tier_understated`; a `cosmetic` task whose diff is not
+# behaviour-preserving (tools/harness/_cosmetic.py) is the same finding.
+# `exempt`/`cosmetic` carry no `TASK-NNNN.analysis.yaml` (analysis.py new
+# refuses); `light`/`full` require one, reviewer-attested BEFORE the
+# task's first implementation commit (`analysis.unattested_before_impl`,
+# see `analysis_disposition` below for the only waiver). Omit the key for
+# a plain full-tier task rather than writing `tier: full` by rote.
+tier:
+
+# Optional (fix 16 §7). Waives the analysis-before-change entailment for a
+# task that landed before fix 16 U3 existed (2026-09-04): its analysis may
+# exist, but a reviewer attestation at an ANCESTOR of its first
+# implementation commit is impossible by construction after the fact.
+# Mirrors `commits_disposition` (fix 04): `kind` must be in
+# `vocabularies.analysis_disposition_kind` (`predates` is the only value),
+# `reason` non-empty; malformed is blocking (`schema.analysis_disposition`);
+# check.py prints a non-blocking `analysis.predates` finding for every
+# task carrying it, every run — a waiver never goes quiet. Also skips
+# `analysis.site_untouched`, `analysis.tier_understated`, and
+# `analysis.predicted_files_drift` for that task. Omit entirely for any
+# task proposed after fix 16 U3 — no new task may carry it. Shape:
+#   analysis_disposition:
+#     kind: predates
+#     reason: "landed before fix16 U3 (2026-09-04); ..."
 
 # Plain language: the thing a person can do after this task lands. Not "files
 # exist" — per §8, a phase/task is only done when this outcome is true in the
@@ -190,6 +238,12 @@ agent:
 #                       ran, so a stale/forged `agent` field later doesn't
 #                       silently break the reviewer != implementer check.
 #   ran_at           - ISO-8601 timestamp, as today.
+#   scope            - OPTIONAL, developer_loop only (fix 16 §3 / U10). One
+#                       of `vocabularies.gate_scope`; absent means `full`.
+#                       gate.py writes `localized` when a `tier: cosmetic`
+#                       task's developer_loop ran lint + typecheck + only
+#                       the proofs whose path lies in the task diff, so the
+#                       ledger shows the narrower run. Never hand-written.
 #
 # diff_sha256 — agentic_loop ONLY, sibling of the block above, not inside it.
 #   sha256 of `git diff base_sha..head_sha`. Computed and written ONLY by
@@ -322,6 +376,14 @@ learned: []
 #                        retrieval over these files, per M6.
 #   predicted_contracts / actual_contracts / unpredicted_contracts - same
 #                        idea, applied to `contracts_touched`.
+#   unpredicted_sites / untouched_sites - fix 16 §4 (U5); present ONLY
+#                        when a TASK-NNNN.analysis.yaml exists. actual_files
+#                        not covered by any `impact.sites[].in_scope: true`
+#                        path, and in-scope site paths not in actual_files.
+#                        A non-empty `unpredicted_sites` is the "was this a
+#                        sibling I missed?" question, asked while it can
+#                        still be answered — add the file as a site with a
+#                        role, or explain why not.
 #   ran_at              - ISO-8601 timestamp.
 # Omit this key entirely until reconciliation actually runs (do not write it
 # as null) — check.py's presence check on `complete` is what makes that omission
@@ -333,6 +395,8 @@ reconciliation:
   predicted_contracts: []
   actual_contracts: []
   unpredicted_contracts: []
+  unpredicted_sites: []    # only when an analysis file exists (fix 16 U5)
+  untouched_sites: []      # only when an analysis file exists (fix 16 U5)
   ran_at:
 
 # ISO-8601 timestamp. Written once, at proposal time, never changed.

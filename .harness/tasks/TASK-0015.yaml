@@ -641,3 +641,7 @@ reconciliation:
   actual_contracts: []
   unpredicted_contracts: []
   ran_at: '2026-08-30T09:16:03.057832+00:00'
+analysis_disposition:
+  kind: predates
+  reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
+    attestation at an ancestor of the first impl commit is impossible by construction

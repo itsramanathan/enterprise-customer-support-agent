@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from tools.harness import analysis, check
 from tools.harness._store import write_yaml_atomic
@@ -287,14 +288,14 @@ def test_schema_flags_unknown_tier() -> None:
 
 def test_schema_accepts_every_tier_value_and_absence() -> None:
     for tier in ("exempt", "cosmetic", "light", "full"):
-        task = {"id": "TASK-0001", "status": "proposed", "tier": tier, "gates": {}}
+        task: dict[str, Any] = {"id": "TASK-0001", "status": "proposed", "tier": tier, "gates": {}}
         assert "schema.tier" not in _ids(check.check_schema_conformance(SCHEMA, [task]))
     task = {"id": "TASK-0001", "status": "proposed", "gates": {}}
     assert "schema.tier" not in _ids(check.check_schema_conformance(SCHEMA, [task]))
 
 
 def test_schema_flags_unknown_gate_scope() -> None:
-    task = {
+    task: dict[str, Any] = {
         "id": "TASK-0001",
         "status": "proposed",
         "gates": {"developer_loop": {"status": "pending", "scope": "partial"}},
