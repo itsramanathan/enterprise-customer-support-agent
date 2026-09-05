@@ -1,36 +1,668 @@
-"""fix16 §3 `tier: cosmetic` — behaviour-preserving diff classifier.
+"""fix16 §3 `tier: cosmetic` — the mechanical "no behaviour change" oracle.
 
-RED stub: signatures only. Every verdict is the fail-OPEN placeholder so
-the fail-closed rows in tests/harness/test_cosmetic.py fail on their own
-assertion rather than on ImportError.
+A `cosmetic` task (typos, comments, docstrings, wording in markdown / UI
+copy) declares that its diff changes no behaviour, and in exchange gets no
+analysis file and a localized gate run. A declared-but-unchecked tier is
+exactly the class fix16 exists to close, so the declaration needs an
+oracle that decides from the bytes, not from the author's word. This
+module is that oracle and nothing else: pure functions over (path, before,
+after); no ledger reads, no findings. check.py wires `classify_diff` into
+`analysis.tier_understated` (fix16 U9 wiring, unit S9); gate.py's
+localized developer_loop is U10.
+
+Rules, in the order they are applied by `classify`:
+
+1. Never-cosmetic PATHS, checked before content, so even a byte-identical
+   or comment-only edit to one of these fails: `.harness/**/SCHEMA*.yaml`,
+   `.harness/attestation-paths.yaml`, `.harness/sanctioned-exceptions.yaml`,
+   `docker-compose*.yml|yaml`, `pyproject.toml`, `package.json`,
+   `*.config.*`, anything with a `migrations/`, `e2e/` or `tests/` path
+   segment, and `src/contracts/` anywhere. These files define what
+   "pass" means, what runs, or what the schema is — a "cosmetic" edit to
+   them is a category error.
+2. Added / deleted files are never cosmetic. A rename shows up through
+   `classify_diff` (`--no-renames`) as a deletion plus an addition.
+3. By extension:
+   - `.py`: `ast.dump` of both sides with docstrings stripped (the first
+     statement of a module/class/function when it is a plain `str`
+     constant — a leading `b"..."` is not a docstring) must be identical.
+     Comments and formatting are not in the AST; any identifier, literal
+     or structure change breaks equality and the first differing node is
+     named with its line. A `SyntaxError` or undecodable bytes on EITHER
+     side is not cosmetic (before-broken / after-fixed is behaviour).
+   - `.ts` / `.tsx`: both sides are tokenized (`tokenize`, below) and the
+     streams compared after dropping comments and collapsing every string
+     literal, template-literal text chunk and JSX text run to a positional
+     placeholder. CHANGING the text of a literal is therefore cosmetic,
+     but adding or removing one, or turning code into text (or text into
+     code), is not — `foo()` → `foo("x")` adds an argument. `${…}` holes
+     inside template literals and `{…}` containers inside JSX are lexed as
+     code, so a change inside them is behaviour.
+   - `.md` / `.yaml` / `.yml` under `docs/` or `ADR/`, and `.md` under
+     `frontend/`: always cosmetic-eligible (any content change).
+   - Anything else — `.js`, `.json`, `.css`, root `README.md`, shell,
+     workflows — is NOT cosmetic. Fail-closed: an unclassifiable file type
+     never earns the tier by default.
+4. Byte-identical content (after 1–2) is trivially cosmetic.
+
+The TS tokenizer is a small hand-rolled lexer, not a parser (no
+dependency added, per the U9 brief). Honest limits, all in the fail-CLOSED
+direction where they bite: regex literals are recognised by the usual
+heuristic ("`/` not preceded by an operand starts a regex") so `//`
+inside one is not a comment; `}` counts as an operand, so a regex
+directly after a block closes reads as division (an unchanged line lexes
+identically on both sides either way; a change inside it can only ever
+add a difference, never hide one, because misread text still lands in the
+compared code stream). JSX mode is entered only in `.tsx` files, only on
+a `<` that is not preceded by an operand, and only if what follows lexes
+as a tag (name / attributes / `{…}` / strings / `/>`); a `,` `(` `:` `;`
+or `=` outside an attribute inside the would-be tag (generic arrows like
+`<T,>(x: T) => x`) bails back to operator lexing so the arrow body is
+never mistaken for ignorable JSX text.
 """
 from __future__ import annotations
 
+import ast
+import re
+import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
 
-
-@dataclass(frozen=True)
-class Token:
-    kind: str  # code | string | template | jsx_text | comment
-    value: str
-
-
-def tokenize(source: str, *, jsx: bool) -> list[Token]:
-    return []
+# --- verdict ------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class CosmeticVerdict:
+    """One file's verdict. `ok` is True only when every rule above passed;
+    `reason` is a short machine-stable tag plus prose; `first_difference`
+    names the first behavioural difference (node/token + line) when
+    `ok` is False for a content reason, and is None otherwise."""
+
     path: str
     ok: bool
     reason: str
     first_difference: str | None = None
 
 
+# --- 1. never-cosmetic paths ------------------------------------------------------
+
+_NEVER_COSMETIC_BASENAME_GLOBS: tuple[str, ...] = (
+    "docker-compose*.yml",
+    "docker-compose*.yaml",
+    "pyproject.toml",
+    "package.json",
+    "*.config.*",
+)
+_NEVER_COSMETIC_SEGMENTS: frozenset[str] = frozenset({"migrations", "e2e", "tests"})
+_NEVER_COSMETIC_EXACT: frozenset[str] = frozenset(
+    {".harness/attestation-paths.yaml", ".harness/sanctioned-exceptions.yaml"}
+)
+
+
+def never_cosmetic_reason(path: str) -> str | None:
+    """Returns the matching rule's description, or None if the path is not
+    on the never-cosmetic list. Public so S9/U10 can explain a verdict
+    without re-deriving the list."""
+    p = PurePosixPath(path)
+    parts = p.parts
+    if path in _NEVER_COSMETIC_EXACT:
+        return f"never cosmetic: {path} is a harness policy file"
+    if parts and parts[0] == ".harness" and fnmatch(p.name, "*SCHEMA*.yaml"):
+        # Superset of the brief's `SCHEMA*.yaml`: `.harness/tasks/ANALYSIS-SCHEMA.yaml`
+        # (fix16 U1) is a ledger schema too, and the rule's point is "a file that
+        # defines the rules can never be a cosmetic edit".
+        return f"never cosmetic: {path} is a ledger schema (.harness/**/*SCHEMA*.yaml)"
+    for glob in _NEVER_COSMETIC_BASENAME_GLOBS:
+        if fnmatch(p.name, glob):
+            return f"never cosmetic: basename matches {glob}"
+    for seg in parts[:-1]:
+        if seg in _NEVER_COSMETIC_SEGMENTS:
+            return f"never cosmetic: path segment {seg}/"
+    for i in range(len(parts) - 2):
+        if parts[i] == "src" and parts[i + 1] == "contracts":
+            return "never cosmetic: under src/contracts/"
+    return None
+
+
+# --- 3c. allowlisted documentation ---------------------------------------------------
+
+_DOC_SUFFIXES: frozenset[str] = frozenset({".md", ".yaml", ".yml"})
+
+
+def _is_allowlisted_doc(path: str) -> bool:
+    p = PurePosixPath(path)
+    parts = p.parts
+    if len(parts) < 2:
+        return False
+    if parts[0] in ("docs", "ADR") and p.suffix in _DOC_SUFFIXES:
+        return True
+    return parts[0] == "frontend" and p.suffix == ".md"
+
+
+# --- 3a. Python: AST minus docstrings -----------------------------------------------
+
+
+def _strip_docstrings(tree: ast.Module) -> ast.Module:
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = node.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            del body[0]
+    return tree
+
+
+def _node_label(node: ast.AST) -> str:
+    line = getattr(node, "lineno", None)
+    where = f" at line {line}" if line is not None else ""
+    return f"{type(node).__name__}{where}"
+
+
+def _first_ast_difference(a: ast.AST, b: ast.AST, *, parent: ast.AST | None) -> str:
+    """Walks both trees in lockstep and names the first differing node.
+    Called only when `ast.dump(a) != ast.dump(b)` is already known."""
+    if type(a) is not type(b):
+        return f"{_node_label(a)} became {_node_label(b)}"
+    for name, va in ast.iter_fields(a):
+        vb = getattr(b, name, None)
+        if isinstance(va, ast.AST) and isinstance(vb, ast.AST):
+            if ast.dump(va) != ast.dump(vb):
+                return _first_ast_difference(va, vb, parent=a)
+        elif isinstance(va, list) and isinstance(vb, list):
+            for ia, ib in zip(va, vb):
+                if isinstance(ia, ast.AST) and isinstance(ib, ast.AST):
+                    if ast.dump(ia) != ast.dump(ib):
+                        return _first_ast_difference(ia, ib, parent=a)
+                elif ia != ib:
+                    return f"{_node_label(a)}.{name}: {ia!r} != {ib!r}"
+            if len(va) != len(vb):
+                extra = va[len(vb) :] if len(va) > len(vb) else vb[len(va) :]
+                verb = "removed" if len(va) > len(vb) else "added"
+                first = extra[0]
+                label = _node_label(first) if isinstance(first, ast.AST) else repr(first)
+                return f"{_node_label(a)}.{name}: {label} {verb}"
+        elif va != vb:
+            return f"{_node_label(a)}.{name}: {va!r} != {vb!r}"
+    return f"{_node_label(a)} differs"
+
+
+def _classify_python(path: str, before: bytes, after: bytes) -> CosmeticVerdict:
+    trees: list[ast.Module] = []
+    for side, blob in (("before", before), ("after", after)):
+        try:
+            blob.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return CosmeticVerdict(path, False, f"python: cannot decode {side} side", f"decode {side}: {exc}")
+        try:
+            # bytes, not the decoded str: ast.parse honours a coding cookie / BOM itself.
+            trees.append(ast.parse(blob, filename=f"{path}@{side}"))
+        except SyntaxError as exc:
+            return CosmeticVerdict(
+                path, False, f"python: SyntaxError on {side} side", f"SyntaxError {side}: {exc.msg} (line {exc.lineno})"
+            )
+        except ValueError as exc:  # null bytes / undecodable source
+            return CosmeticVerdict(path, False, f"python: cannot decode {side} side", f"decode {side}: {exc}")
+    a, b = (_strip_docstrings(t) for t in trees)
+    if ast.dump(a) == ast.dump(b):
+        return CosmeticVerdict(path, True, "python: AST identical after stripping docstrings")
+    return CosmeticVerdict(path, False, "python: AST differs", _first_ast_difference(a, b, parent=None))
+
+
+# --- 3b. TypeScript / TSX tokenizer --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Token:
+    kind: str  # code | string | template | jsx_text | comment
+    value: str
+    line: int = 0
+
+
+class _LexError(Exception):
+    pass
+
+
+_IDENT_START = re.compile(r"[A-Za-z_$\u0080-\uffff]")
+_IDENT_RE = re.compile(r"[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*")
+_NUMBER_RE = re.compile(r"(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*\.?[\d_]*(?:[eE][+-]?\d+)?|\.\d[\d_]*(?:[eE][+-]?\d+)?)n?")
+_JSX_NAME_RE = re.compile(r"[A-Za-z_$][\w$.:-]*")
+_PUNCTUATORS: tuple[str, ...] = tuple(
+    sorted(
+        (
+            ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=",
+            "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=",
+            "/=", "%=", "&=", "|=", "^=", "**", "<<", ">>",
+        ),
+        key=len,
+        reverse=True,
+    )
+)
+# Keywords after which a `/` or `<` is a regex / JSX start, not an operator.
+_NON_OPERAND_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "return", "yield", "typeof", "case", "do", "else", "in", "instanceof", "new", "throw",
+        "void", "delete", "await", "of", "extends", "export", "default", "import", "as",
+    }
+)
+
+
+class _Lexer:
+    def __init__(self, src: str, *, jsx: bool) -> None:
+        self.s = src
+        self.n = len(src)
+        self.i = 0
+        self.jsx = jsx
+        self.out: list[Token] = []
+
+    # -- helpers --
+    def _line(self, pos: int) -> int:
+        return self.s.count("\n", 0, pos) + 1
+
+    def _emit(self, kind: str, start: int, end: int) -> None:
+        self.out.append(Token(kind, self.s[start:end], self._line(start)))
+
+    def _last_significant(self) -> Token | None:
+        for t in reversed(self.out):
+            if t.kind != "comment":
+                return t
+        return None
+
+    def _prev_is_operand(self) -> bool:
+        t = self._last_significant()
+        if t is None:
+            return False
+        if t.kind in ("string", "template", "jsx_text"):
+            return t.kind != "jsx_text"
+        v = t.value
+        if v in (")", "]", "}"):
+            return True
+        if _IDENT_RE.fullmatch(v):
+            return v not in _NON_OPERAND_KEYWORDS
+        return bool(_NUMBER_RE.fullmatch(v))
+
+    # -- lexemes --
+    def _line_comment(self) -> None:
+        start = self.i
+        end = self.s.find("\n", start)
+        end = self.n if end == -1 else end
+        self._emit("comment", start, end)
+        self.i = end
+
+    def _block_comment(self) -> None:
+        start = self.i
+        end = self.s.find("*/", start + 2)
+        if end == -1:
+            raise _LexError(f"unterminated block comment at line {self._line(start)}")
+        self._emit("comment", start, end + 2)
+        self.i = end + 2
+
+    def _string(self, quote: str) -> None:
+        start = self.i
+        j = start + 1
+        while j < self.n:
+            c = self.s[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == quote:
+                self._emit("string", start, j + 1)
+                self.i = j + 1
+                return
+            if c == "\n":
+                break
+            j += 1
+        raise _LexError(f"unterminated string literal at line {self._line(start)}")
+
+    def _template(self) -> None:
+        """Emits text chunks as `template` tokens and lexes each `${…}` hole
+        as code (recursively — a hole may contain another template)."""
+        start = self.i
+        self.i += 1  # opening backtick
+        chunk_start = self.i
+        while self.i < self.n:
+            c = self.s[self.i]
+            if c == "\\":
+                self.i += 2
+                continue
+            if c == "`":
+                self._emit("template", chunk_start, self.i)
+                self.i += 1
+                return
+            if c == "$" and self.i + 1 < self.n and self.s[self.i + 1] == "{":
+                self._emit("template", chunk_start, self.i)
+                self._emit("code", self.i, self.i + 2)  # "${"
+                self.i += 2
+                self._code_until_closing_brace()
+                chunk_start = self.i
+                continue
+            self.i += 1
+        raise _LexError(f"unterminated template literal at line {self._line(start)}")
+
+    def _code_until_closing_brace(self) -> None:
+        """Lexes code up to and including the `}` matching an already-
+        consumed `{` / `${`; the closing brace is emitted as code."""
+        depth = 1
+        while self.i < self.n:
+            c = self.s[self.i]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    self._emit("code", self.i, self.i + 1)
+                    self.i += 1
+                    return
+            self._step_code()
+        raise _LexError("unterminated `{` expression")
+
+    def _regex(self) -> None:
+        start = self.i
+        j = start + 1
+        in_class = False
+        while j < self.n:
+            c = self.s[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "\n":
+                break
+            if in_class:
+                if c == "]":
+                    in_class = False
+            elif c == "[":
+                in_class = True
+            elif c == "/":
+                j += 1
+                while j < self.n and self.s[j].isalpha():
+                    j += 1
+                self._emit("code", start, j)
+                self.i = j
+                return
+            j += 1
+        raise _LexError(f"unterminated regex literal at line {self._line(start)}")
+
+    def _try_jsx_element(self) -> bool:
+        """At a `<` in a .tsx file that is not preceded by an operand: lex a
+        whole JSX element (tag, children, closing tag) if what follows
+        looks like one. Returns False (having emitted nothing and moved
+        nothing) if it does not, so the caller lexes `<` as an operator."""
+        saved_i, saved_len = self.i, len(self.out)
+        try:
+            self._jsx_element()
+            return True
+        except _LexError:
+            self.i = saved_i
+            del self.out[saved_len:]
+            return False
+
+    def _jsx_tag(self) -> tuple[str, bool]:
+        """Consumes `<name attrs… >` or `<name attrs… />` or `<>`; returns
+        (name, self_closing). Raises _LexError on anything that cannot be a
+        JSX tag."""
+        self._emit("code", self.i, self.i + 1)  # "<"
+        self.i += 1
+        self._skip_ws()
+        m = _JSX_NAME_RE.match(self.s, self.i)
+        name = ""
+        if m:
+            name = m.group(0)
+            self._emit("code", self.i, m.end())
+            self.i = m.end()
+        while True:
+            self._skip_ws()
+            if self.i >= self.n:
+                raise _LexError("unterminated JSX tag")
+            c = self.s[self.i]
+            if c == ">":
+                self._emit("code", self.i, self.i + 1)
+                self.i += 1
+                return name, False
+            if c == "/" and self.i + 1 < self.n and self.s[self.i + 1] == ">":
+                self._emit("code", self.i, self.i + 2)
+                self.i += 2
+                return name, True
+            if c == "{":
+                self._emit("code", self.i, self.i + 1)
+                self.i += 1
+                self._code_until_closing_brace()
+                continue
+            if c in ("'", '"'):
+                self._string(c)
+                continue
+            if c == "=":
+                self._emit("code", self.i, self.i + 1)
+                self.i += 1
+                continue
+            if c == "/" and self.s.startswith("//", self.i):
+                self._line_comment()
+                continue
+            if c == "/" and self.s.startswith("/*", self.i):
+                self._block_comment()
+                continue
+            m = _JSX_NAME_RE.match(self.s, self.i)
+            if m and not name:
+                raise _LexError("attributes on a fragment")
+            if m:
+                self._emit("code", self.i, m.end())
+                self.i = m.end()
+                continue
+            raise _LexError(f"not a JSX tag: {c!r}")
+
+    def _jsx_element(self) -> None:
+        name, self_closing = self._jsx_tag()
+        if self_closing:
+            return
+        text_start = self.i
+        while self.i < self.n:
+            c = self.s[self.i]
+            if c == "{":
+                self._emit_jsx_text(text_start, self.i)
+                self._emit("code", self.i, self.i + 1)
+                self.i += 1
+                self._code_until_closing_brace()
+                text_start = self.i
+                continue
+            if c == "<":
+                self._emit_jsx_text(text_start, self.i)
+                if self.s.startswith("</", self.i):
+                    self._emit("code", self.i, self.i + 2)
+                    self.i += 2
+                    self._skip_ws()
+                    m = _JSX_NAME_RE.match(self.s, self.i)
+                    close_name = ""
+                    if m:
+                        close_name = m.group(0)
+                        self._emit("code", self.i, m.end())
+                        self.i = m.end()
+                    self._skip_ws()
+                    if self.i >= self.n or self.s[self.i] != ">":
+                        raise _LexError("malformed JSX closing tag")
+                    if close_name != name:
+                        raise _LexError(f"JSX closing tag </{close_name}> does not match <{name}>")
+                    self._emit("code", self.i, self.i + 1)
+                    self.i += 1
+                    return
+                self._jsx_element()
+                text_start = self.i
+                continue
+            self.i += 1
+        raise _LexError(f"unterminated JSX element <{name}>")
+
+    def _emit_jsx_text(self, start: int, end: int) -> None:
+        if end > start and self.s[start:end].strip():
+            self._emit("jsx_text", start, end)
+
+    def _skip_ws(self) -> None:
+        while self.i < self.n and self.s[self.i].isspace():
+            self.i += 1
+
+    def _step_code(self) -> None:
+        """Lexes exactly one code-mode lexeme (or skips whitespace)."""
+        c = self.s[self.i]
+        if c.isspace():
+            self.i += 1
+            return
+        if c == "/":
+            if self.s.startswith("//", self.i):
+                self._line_comment()
+                return
+            if self.s.startswith("/*", self.i):
+                self._block_comment()
+                return
+            if not self._prev_is_operand():
+                self._regex()
+                return
+        if c in ("'", '"'):
+            self._string(c)
+            return
+        if c == "`":
+            self._template()
+            return
+        if c == "<" and self.jsx and not self._prev_is_operand() and self._try_jsx_element():
+            return
+        if _IDENT_START.match(c):
+            m = _IDENT_RE.match(self.s, self.i)
+            assert m is not None
+            self._emit("code", self.i, m.end())
+            self.i = m.end()
+            return
+        if c.isdigit() or (c == "." and self.i + 1 < self.n and self.s[self.i + 1].isdigit()):
+            m = _NUMBER_RE.match(self.s, self.i)
+            if m and m.end() > self.i:
+                self._emit("code", self.i, m.end())
+                self.i = m.end()
+                return
+        for p in _PUNCTUATORS:
+            if self.s.startswith(p, self.i):
+                self._emit("code", self.i, self.i + len(p))
+                self.i += len(p)
+                return
+        self._emit("code", self.i, self.i + 1)
+        self.i += 1
+
+    def run(self) -> list[Token]:
+        while self.i < self.n:
+            self._step_code()
+        return self.out
+
+
+def tokenize(source: str, *, jsx: bool) -> list[Token]:
+    """Public for tests and for S9's message rendering. Raises `_LexError`
+    (a subclass of Exception; callers catch it as `LexError`) on
+    unterminated strings/templates/comments/regexes/JSX."""
+    return _Lexer(source, jsx=jsx).run()
+
+
+LexError = _LexError
+
+_PLACEHOLDER: dict[str, str] = {"string": "<string>", "template": "<template-text>", "jsx_text": "<jsx-text>"}
+
+
+def _comparable(tokens: list[Token]) -> list[Token]:
+    out: list[Token] = []
+    for t in tokens:
+        if t.kind == "comment":
+            continue
+        if t.kind in _PLACEHOLDER:
+            out.append(Token(t.kind, _PLACEHOLDER[t.kind], t.line))
+        else:
+            out.append(t)
+    return out
+
+
+def _describe(t: Token) -> str:
+    shown = t.value if len(t.value) <= 40 else t.value[:37] + "..."
+    return f"{t.kind} {shown!r} (line {t.line})"
+
+
+def _classify_typescript(path: str, before: bytes, after: bytes, *, jsx: bool) -> CosmeticVerdict:
+    streams: list[list[Token]] = []
+    for side, blob in (("before", before), ("after", after)):
+        try:
+            text = blob.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            return CosmeticVerdict(path, False, f"typescript: cannot decode {side} side", f"decode {side}: {exc}")
+        try:
+            streams.append(_comparable(tokenize(text, jsx=jsx)))
+        except _LexError as exc:
+            return CosmeticVerdict(path, False, f"typescript: cannot tokenize {side} side", f"lex {side}: {exc}")
+    a, b = streams
+    for ta, tb in zip(a, b):
+        if ta.kind != tb.kind or ta.value != tb.value:
+            return CosmeticVerdict(
+                path, False, "typescript: token stream differs", f"{_describe(ta)} became {_describe(tb)}"
+            )
+    if len(a) != len(b):
+        longer, verb = (a, "removed") if len(a) > len(b) else (b, "added")
+        extra = longer[min(len(a), len(b))]
+        return CosmeticVerdict(path, False, "typescript: token stream differs", f"{_describe(extra)} {verb}")
+    return CosmeticVerdict(path, True, "typescript: token stream identical outside comments and literal text")
+
+
+# --- classify -----------------------------------------------------------------------
+
+
 def classify(path: str, before: bytes | None, after: bytes | None) -> CosmeticVerdict:
-    return CosmeticVerdict(path, True, "stub", None)
+    """Decides whether the change from `before` to `after` at `path` is
+    behaviour-preserving per the rules in the module docstring. `None` on a
+    side means the file does not exist on that side."""
+    never = never_cosmetic_reason(path)
+    if never is not None:
+        return CosmeticVerdict(path, False, never)
+    if before is None and after is None:
+        return CosmeticVerdict(path, False, "no content on either side")
+    if before is None:
+        return CosmeticVerdict(path, False, "added file is never cosmetic")
+    if after is None:
+        return CosmeticVerdict(path, False, "deleted file is never cosmetic")
+
+    suffix = PurePosixPath(path).suffix
+    if suffix == ".py":
+        return _classify_python(path, before, after)
+    if suffix in (".ts", ".tsx"):
+        return _classify_typescript(path, before, after, jsx=(suffix == ".tsx"))
+    if _is_allowlisted_doc(path):
+        return CosmeticVerdict(path, True, "documentation path: always cosmetic-eligible")
+    return CosmeticVerdict(path, False, f"unknown file type {suffix or '(none)'}: not cosmetic (fail-closed)")
+
+
+# --- classify_diff ---------------------------------------------------------------------
+
+
+def _git_bytes(repo_root: Path, *args: str) -> bytes:
+    proc = subprocess.run(["git", "-C", str(repo_root), *args], capture_output=True, timeout=120)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed ({proc.returncode}): {proc.stderr.decode('utf-8', 'replace').strip()}")
+    return proc.stdout
 
 
 def classify_diff(repo_root: Path, base_sha: str, head_sha: str) -> list[CosmeticVerdict]:
-    return []
+    """One verdict per path in `git diff base_sha head_sha`, sorted by path.
+    `--no-renames` so a rename is a deletion plus an addition (both non-
+    cosmetic) rather than a 'modification' of the new name. Any git failure
+    raises — it must never read as 'nothing non-cosmetic'."""
+    out = _git_bytes(repo_root, "diff", "--name-status", "--no-renames", "-z", base_sha, head_sha)
+    fields = [f for f in out.decode("utf-8", "surrogateescape").split("\0") if f != ""]
+    verdicts: list[CosmeticVerdict] = []
+    i = 0
+    while i < len(fields):
+        status, path = fields[i], fields[i + 1]
+        i += 2
+        code = status[0]
+        before: bytes | None = None
+        after: bytes | None = None
+        if code in ("M", "T", "D"):
+            before = _git_bytes(repo_root, "show", f"{base_sha}:{path}")
+        if code in ("M", "T", "A"):
+            after = _git_bytes(repo_root, "show", f"{head_sha}:{path}")
+        if code not in ("M", "T", "A", "D"):
+            verdicts.append(CosmeticVerdict(path, False, f"git status {status!r}: not cosmetic (fail-closed)"))
+            continue
+        verdicts.append(classify(path, before, after))
+    return sorted(verdicts, key=lambda v: v.path)

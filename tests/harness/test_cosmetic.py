@@ -289,6 +289,8 @@ TS_NOT_COSMETIC = [
     ("string turned into identifier", TS_BASE.replace("'http://localhost:8000'", "DEFAULT_URL")),
     ("number literal", TS_BASE.replace("b: number): number {", "b: number = 0): number {")),
     ("statement added", TS_BASE.replace("  return a >= b", "  a = a + 1;\n  return a >= b")),
+    # Positional placeholders, not dropping: adding/removing a literal is behaviour.
+    ("statement with only a literal added", TS_BASE.replace("return a >= b ? a : b;", "return a >= b ? a : b;\n  x.init('cfg');")),
 ]
 
 
@@ -297,6 +299,27 @@ def test_ts_code_changes_are_not_cosmetic_and_name_the_first_token(label: str, a
     v = classify("frontend/lib/x.ts", _b(TS_BASE), _b(after))
     assert v.ok is False, (label, v)
     assert v.first_difference, (label, v)
+
+
+def test_ts_adding_or_removing_a_literal_is_not_cosmetic_even_when_no_code_token_changes() -> None:
+    """Placeholders are positional: `foo()` → `foo('x')` adds an argument
+    and changes nothing else in the code stream. Dropping literals from the
+    compared stream would call this cosmetic."""
+    src = "foo();\nbar('a');\nconst t = `x`;\n"
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("foo()", "foo('x')"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("bar('a')", "bar()"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const t = `x`;", "const t = ``;"))).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const t = `x`;", "const t = `x` + `y`;"))).ok is False
+
+
+def test_ts_regex_containing_a_double_slash_is_not_a_comment() -> None:
+    """`/\\//g` contains `//`; without the regex heuristic the rest of the
+    line (flags, later statements) reads as a comment and a change in it
+    would be hidden."""
+    src = "const a = s.replace(/\\//g, '-'); const b = 1;\n"
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("const b = 1", "const b = 2"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("/\\//g", "/\\//gi"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("'-'", "'_'"))).ok is True
 
 
 def test_ts_template_literal_vs_comment_vs_hole_adversarial_triple() -> None:
@@ -380,6 +403,10 @@ TSX_NOT_COSMETIC = [
     ("text replaced by expression", TSX_BASE.replace("Welcome to the dashboard", "{greeting}")),
     ("expression replaced by text", TSX_BASE.replace("{n} items", "n items")),
     ("text where there was none", TSX_BASE.replace("<span>{n} items</span>", "<span>{n} items</span>extra")),
+    # Placeholders are positional for JSX text too: adding copy to an empty element
+    # or emptying one is a change in what renders, not a rewording.
+    ("jsx text added where there was only whitespace", TSX_BASE.replace('data-n={n}>\n', 'data-n={n}>Header\n')),
+    ("jsx text removed", TSX_BASE.replace("<em>none</em>", "<em></em>")),
 ]
 
 
@@ -393,7 +420,10 @@ def test_tsx_structural_and_expression_changes_are_not_cosmetic(label: str, afte
 def test_tsx_generic_arrow_is_not_mistaken_for_a_jsx_tag() -> None:
     """`<T,>(x: T) => x` in a .tsx file: a `,` inside what looked like a tag
     bails back to operator lexing, so a change in the arrow body is code,
-    not ignorable JSX text."""
+    not ignorable JSX text. (Two lines of defence: the illegal-character
+    bail-out, and the unterminated/mismatched-element bail-out at EOF —
+    removing only the first still passes this test because the second
+    catches it; the first exists to fail fast and keep the diagnosis local.)"""
     src = "const id = <T,>(x: T): T => x;\nconst g = <T extends object>(v: T) => v;\n"
     assert classify("frontend/app/u.tsx", _b(src), _b(src.replace("=> x;", "=> x; // id"))).ok is True
     v = classify("frontend/app/u.tsx", _b(src), _b(src.replace("=> x;", "=> null;")))
@@ -430,7 +460,8 @@ def test_tokenizer_keeps_double_slash_inside_string_as_string() -> None:
 def test_tokenizer_lexes_template_holes_as_code() -> None:
     toks = _cosmetic.tokenize("`a ${x + 1} b ${`n${y}`}`", jsx=False)
     code = [t.value for t in toks if t.kind == "code"]
-    assert code == ["x", "+", "1", "y"], code
+    # `${` / `}` are structure (a hole boundary) and stay in the compared stream.
+    assert code == ["${", "x", "+", "1", "}", "${", "${", "y", "}", "}"], code
     assert sum(1 for t in toks if t.kind == "template") >= 3
 
 
@@ -440,7 +471,23 @@ def test_tokenizer_jsx_text_and_attributes() -> None:
     assert ("jsx_text", "Hi ") in kinds_values, kinds_values
     assert ("string", '"a"') in kinds_values
     code = [v for k, v in kinds_values if k == "code"]
-    assert code == ["<", "p", "className", "=", ">", "{", "n", "}", "<", "/", "p", ">"], code
+    assert code == ["<", "p", "className", "=", ">", "{", "n", "}", "</", "p", ">"], code
+
+
+def test_every_tracked_ts_and_tsx_file_in_this_repo_tokenizes() -> None:
+    """The lexer's heuristics (regex, template holes, JSX) against every
+    real .ts/.tsx the repo tracks: no LexError, and a CRLF-only rewrite of
+    each file classifies as cosmetic. Reads source files only — never the
+    ledger."""
+    out = subprocess.run(["git", "ls-files", "--", "*.ts", "*.tsx"], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    files = [f for f in out.stdout.split("\n") if f and "node_modules" not in f]
+    assert len(files) > 50, files
+    for rel in files:
+        blob = (REPO_ROOT / rel).read_bytes()
+        jsx = rel.endswith(".tsx")
+        _cosmetic.tokenize(blob.decode("utf-8"), jsx=jsx)  # must not raise
+        v = _cosmetic._classify_typescript(rel, blob, blob.replace(b"\n", b"\r\n"), jsx=jsx)
+        assert v.ok is True, (rel, v)
 
 
 # --- classify_diff over a throwaway git repo ----------------------------------
