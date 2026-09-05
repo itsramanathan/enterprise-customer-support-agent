@@ -853,7 +853,13 @@ def _run_shell(command: str, cwd: Path, timeout: int = 600) -> tuple[int, str]:
     implicit here)."""
     try:
         proc = subprocess.run(
-            command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout
+            command,
+            shell=True,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            errors="replace",  # `git show <sha>:<path>` may pipe non-UTF-8 file bytes
+            timeout=timeout,
         )
         return proc.returncode, proc.stdout + proc.stderr
     except subprocess.TimeoutExpired as exc:
@@ -1869,7 +1875,10 @@ def _nodeid_def_present_at(sha: str, nodeid: str, repo_root: Path) -> tuple[bool
     tail = _proof_nodeid(nodeid)
     if not tail:
         return False, f"{nodeid!r} carries no `::test_name` segment"
-    test_name = _NODEID_PARAM_SUFFIX_RE.sub("", tail.split("::")[-1]).strip()
+    # Strip the parametrize suffix BEFORE splitting on `::` — a param id may
+    # itself contain `::` (`test_ok[a::b]`), which would otherwise resolve
+    # to the function name `b]`.
+    test_name = _NODEID_PARAM_SUFFIX_RE.sub("", tail).split("::")[-1].strip()
     if not test_name:
         return False, f"{nodeid!r} carries no `::test_name` segment"
     rc, content = _run_shell(f"git show {sha}:{shlex.quote(path)}", repo_root)
@@ -1886,7 +1895,7 @@ def _effective_tier(task: dict[str, Any], analysis: dict[str, Any]) -> str:
     SCHEMA default is `full`."""
     for value in (task.get("tier"), analysis.get("tier")):
         if isinstance(value, str) and value.strip():
-            return value.strip()
+            return value.strip().lower()  # `Light` is still light — fail closed
     return "full"
 
 
