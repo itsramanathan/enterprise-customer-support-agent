@@ -167,21 +167,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 91f4facbdbaf1ddb85bb02cf6d7cd35031c88129
-    head_sha: afbf61d15c4adbcc3a0868b6672583d5f764b4f2
+    head_sha: 8ed880dde73a0bee6b1212d5169586989a6ec7eb
     tree_clean: true
     command: review.py TASK-0013 --verdict pass --range 
-      91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..afbf61d15c4adbcc3a0868b6672583d5f764b4f2
-    evidence_digest: b572d965d1d799b98a6294499be8f8c796bd2ece29b2a187816a1882c8a85ba3
-    diff_sha256: 5cfdc948c08c6b634ec125e6b32835f1abc6b66765620caef29b2a8fe30956ca
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      91f4facbdbaf1ddb85bb02cf6d7cd35031c88129..8ed880dde73a0bee6b1212d5169586989a6ec7eb
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 8ed880dde73a0bee6b1212d5169586989a6ec7eb after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 98894eec7b12e41e9609fb2421598bff6259113c5b78e21e47d0cc435724cd39
+    diff_sha256: 776372555b7480f086318f49216607972d04c9f28672b239b5dcf041b3867731
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: fable-5 orchestrator (session 011ysyjm); subtask agents per 
       TASK-0013.subtasks.yaml
-    ran_at: '2026-08-31T04:40:09.768559+00:00'
+    ran_at: '2026-09-05T18:10:30.468213+00:00'
   browser_qa:
     status: pass
     base_sha: d5aa8745b6860c89c427d471713f9f526340199c
@@ -372,7 +374,7 @@ commits:
 - 384cade8b33278fd48d843f8dbf792cc4be4ba96
 - 88498f70126bf736a435466fe6584adf82cade09
 created_at: '2026-08-29T15:40:00+00:00'
-updated_at: '2026-08-31T07:29:56.974430+00:00'
+updated_at: '2026-09-05T18:10:30.468213+00:00'
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/routes/knowledge.py
