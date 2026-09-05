@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.harness._cli_ids import non_blank_id
+from tools.harness._placeholder import PLACEHOLDER_MARK, is_placeholder
 from tools.harness._store import DEFAULT_HARNESS_DIR, load_yaml, write_yaml_atomic
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
 
@@ -38,7 +39,9 @@ TIERS = ("exempt", "cosmetic", "light", "full")
 NO_FILE_TIERS = ("exempt", "cosmetic")
 KINDS = ("defect", "design_change", "feature")
 
-_PLACEHOLDER_MARK = "PLACEHOLDER"
+# `is_placeholder` / `PLACEHOLDER_MARK` come from tools/harness/_placeholder.py
+# (fix 16 U2): one predicate shared with check.py, verify_experience.py and
+# compile_experience.py, so lint and check never disagree on what is filled in.
 
 
 def _tasks_dir(harness_dir: Path) -> Path:
@@ -71,15 +74,15 @@ def build_skeleton(task_id: str, *, tier: str, kind: str) -> dict[str, Any]:
         "tier": tier,
         "kind": kind,
         "why": {
-            "statement": f"{_PLACEHOLDER_MARK} — root cause (defect) or motivation (feature/design_change)",
+            "statement": f"{PLACEHOLDER_MARK} — root cause (defect) or motivation (feature/design_change)",
             "evidence": [],
             "reproduction": (
-                f"{_PLACEHOLDER_MARK} — RED test nodeid that reproduces the defect"
+                f"{PLACEHOLDER_MARK} — RED test nodeid that reproduces the defect"
                 if kind == "defect"
                 else None
             ),
         },
-        "class": f"{_PLACEHOLDER_MARK} — the general pattern this change belongs to, not the instance",
+        "class": f"{PLACEHOLDER_MARK} — the general pattern this change belongs to, not the instance",
         "impact": {
             "sites": [],
             "contracts": [],
@@ -89,7 +92,7 @@ def build_skeleton(task_id: str, *, tier: str, kind: str) -> dict[str, Any]:
             "sole_instance_reason": None,
         },
         "strategy": (
-            f"{_PLACEHOLDER_MARK} — how the class is closed, not the instance" if tier == "full" else None
+            f"{PLACEHOLDER_MARK} — how the class is closed, not the instance" if tier == "full" else None
         ),
         "reviewer_attestation": {
             "reviewer": None,
@@ -153,10 +156,6 @@ class Finding:
         return f"{self.code}: {self.message}"
 
 
-def _is_placeholder(value: Any) -> bool:
-    return isinstance(value, str) and _PLACEHOLDER_MARK in value
-
-
 def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
 
@@ -175,13 +174,13 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
     # --- placeholder / empty prose fields ----------------------------------
     why = doc.get("why") or {}
     statement = why.get("statement")
-    if _is_placeholder(statement):
+    if is_placeholder(statement):
         findings.append(Finding("placeholder_field", "why.statement still contains PLACEHOLDER"))
     elif _is_blank(statement):
         findings.append(Finding("empty_block", "why.statement is empty"))
 
     cls = doc.get("class")
-    if _is_placeholder(cls):
+    if is_placeholder(cls):
         findings.append(Finding("placeholder_field", "class still contains PLACEHOLDER"))
     elif _is_blank(cls):
         findings.append(Finding("empty_block", "class is empty"))
@@ -222,7 +221,7 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
     # --- tier-gated requirements ---------------------------------------------
     if tier == "full":
         strategy = doc.get("strategy")
-        if _is_placeholder(strategy) or _is_blank(strategy):
+        if is_placeholder(strategy) or _is_blank(strategy):
             findings.append(Finding("full_missing_strategy", "tier: full requires a non-empty strategy"))
         if not (impact.get("adrs") or []):
             findings.append(Finding("full_missing_adrs", "tier: full requires a non-empty impact.adrs"))
@@ -234,7 +233,7 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
                 Finding("defect_tier_not_full", f"kind: defect requires tier: full, got tier: {tier!r}")
             )
         reproduction = why.get("reproduction")
-        if _is_placeholder(reproduction) or _is_blank(reproduction):
+        if is_placeholder(reproduction) or _is_blank(reproduction):
             findings.append(
                 Finding("defect_missing_reproduction", "kind: defect requires a non-empty why.reproduction")
             )

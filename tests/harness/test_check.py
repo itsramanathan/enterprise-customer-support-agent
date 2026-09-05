@@ -1600,9 +1600,12 @@ def test_kickoff_main_exits_nonzero_on_ledger_contradiction(
 def test_run_all_is_clean_on_a_fully_consistent_fixture(tmp_path: Path) -> None:
     harness_dir = tmp_path / ".harness"
     _write_yaml(harness_dir / "tasks" / "SCHEMA.yaml", SCHEMA_FIXTURE)
+    # Fix 16 U2: a task owes an analysis file unless its tier says otherwise
+    # — `tier: exempt` is the consistent record for a fixture task that
+    # carries none (see tests/harness/test_check_analysis_completeness.py).
     _write_yaml(
         harness_dir / "tasks" / "TASK-0001.yaml",
-        {"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}},
+        {"id": "TASK-0001", "phase": 0, "status": "proposed", "tier": "exempt", "gates": {"developer_loop": _gate()}},
     )
     _write_yaml(
         harness_dir / "kickoff.yaml",
@@ -1650,7 +1653,9 @@ def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     fixture carries one real task and one real, passing invariant proof."""
     harness_dir = _make_harness(
         tmp_path,
-        tasks=[{"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}}],
+        # tier: exempt — fix 16 U2 otherwise (correctly) reports the missing
+        # analysis file as blocking `analysis.incomplete`.
+        tasks=[{"id": "TASK-0001", "phase": 0, "status": "proposed", "tier": "exempt", "gates": {"developer_loop": _gate()}}],
     )
     test_file = tmp_path / "tests" / "test_ok.py"
     test_file.parent.mkdir(parents=True)

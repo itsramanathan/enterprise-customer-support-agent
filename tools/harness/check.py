@@ -56,6 +56,12 @@ check closes):
   8. kickoff/ledger contradiction - kickoff.yaml marks a phase `next` (not
                                started) while a task in that phase already
                                has a passing gate.
+  9. analysis completeness   - (fix 16 U2) a task owing a
+                               `TASK-NNNN.analysis.yaml` (tier light/full,
+                               no `predates` disposition) has none, or has
+                               one that `analysis.py lint` finds incomplete,
+                               or one with a skeleton PLACEHOLDER left in
+                               any field.
 """
 
 from __future__ import annotations
@@ -81,6 +87,7 @@ from tools.harness._hermetic_exec import (
     bind_to_interpreter,
     interpreter_provenance,
 )
+from tools.harness._placeholder import PLACEHOLDER_MARK, placeholder_paths
 from tools.harness._proof_runner import Outcome, run_proof
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
@@ -91,6 +98,7 @@ from tools.harness._store import (
     write_yaml_atomic,
 )
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
+from tools.harness.analysis import NO_FILE_TIERS, lint_analysis
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -580,6 +588,17 @@ def load_ledger(harness_dir: Path) -> tuple[dict[str, Any], list[Finding]]:
         "invariants": _records(harness_dir / "learned" / "invariants", "INV-*.yaml"),
         "experiences": _records(harness_dir / "learned" / "experiences", "EXP-*.yaml"),
         "kickoff": _dict_or_default(harness_dir / "kickoff.yaml", {}),
+        # Fix 16 U2: `TASK-NNNN.analysis.yaml` keyed by task id (the filename
+        # before its first '.', the same key tools/controlplane/ledger.py
+        # uses). Only files loading as a mapping are present — an
+        # unparseable one is already a `record.*` finding above.
+        "analyses": {
+            path.name.split(".", 1)[0]: loaded[path]
+            for path in sorted((harness_dir / "tasks").glob("TASK-[0-9][0-9][0-9][0-9].analysis.yaml"))
+            if isinstance(loaded.get(path), dict)
+        }
+        if (harness_dir / "tasks").is_dir()
+        else {},
     }
     return records, findings
 
@@ -953,6 +972,78 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
 
 
 # --- 2. status-gate entailment ----------------------------------------------
+
+
+def check_analysis_completeness(
+    tasks: list[dict[str, Any]], analyses: dict[str, dict[str, Any]]
+) -> list[Finding]:
+    """Fix 16 U2 (docs/harness-fixes/16-analysis-before-change.md §2
+    "complete"): every task that must carry a `TASK-NNNN.analysis.yaml`
+    carries a COMPLETE one. Until this check, `analysis.py lint` was the
+    only reader of that record and nothing ran it — a skeleton left
+    untouched, or a task with no analysis at all, was invisible to the
+    ledger self-check.
+
+    The rules are `analysis.lint_analysis`'s, not re-implemented here:
+    each lint finding is wrapped as blocking `analysis.incomplete
+    <TASK>: <code>: <message>`. On top of lint (which reads only the
+    prose fields it knows), every string leaf anywhere in the document
+    still holding the skeleton mark (`_placeholder.placeholder_paths`) is
+    blocking `analysis.placeholder <TASK>: <dotted.path> ...` — a
+    site's `reason`, an evidence entry, a note.
+
+    A task with NO analysis file is `analysis.incomplete <TASK>: no
+    analysis file` unless its record says one is not owed:
+      - `tier: exempt` or `tier: cosmetic` (no file by design —
+        ANALYSIS-SCHEMA.yaml "Applicability"; `analysis new` refuses to
+        write one). `tier` absent means `full` (SCHEMA default), so every
+        pre-fix-16 record is held to the rule, not silently excused.
+        Any OTHER tier value is treated as owing a file (fail-closed;
+        `check_schema_conformance` names the vocabulary).
+      - `analysis_disposition: {kind: predates, ...}` — the grandfather
+        disposition for tasks that landed before fix 16 U3 (the field is
+        optional and its shape is SCHEMA.yaml's business; only that exact
+        kind exempts, any other kind does not).
+    Both exemptions skip the task entirely, file or no file.
+    """
+    findings: list[Finding] = []
+    for task in tasks:
+        task_id = str(task.get("id") or "")
+        disposition = task.get("analysis_disposition")
+        if isinstance(disposition, dict) and disposition.get("kind") == "predates":
+            continue
+        tier = task.get("tier") or "full"
+        if tier in NO_FILE_TIERS:
+            continue
+
+        doc = analyses.get(task_id)
+        if doc is None:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.incomplete",
+                    task_id,
+                    f"no analysis file (.harness/tasks/{task_id}.analysis.yaml) — tier {tier!r} "
+                    "requires one; write it with `python3 -m tools.harness.analysis new "
+                    f"{task_id} --tier {tier}` (or set tier: exempt|cosmetic if no analysis is owed)",
+                )
+            )
+            continue
+
+        for lint_finding in lint_analysis(doc):
+            findings.append(
+                Finding(True, "analysis.incomplete", task_id, f"{lint_finding.code}: {lint_finding.message}")
+            )
+        for path in placeholder_paths(doc):
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.placeholder",
+                    task_id,
+                    f"{path} still holds the skeleton {PLACEHOLDER_MARK} text — fill it in or remove it",
+                )
+            )
+    return findings
 
 
 def check_status_gate_entailment(
@@ -1923,6 +2014,7 @@ def run_all(
     # block has already been discarded.
     findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
+    findings += check_analysis_completeness(tasks, ledger["analyses"])
     findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
