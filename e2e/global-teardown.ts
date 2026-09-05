@@ -1,5 +1,6 @@
 import { Client } from "pg";
-import { databaseUrl, RUN_ID, SEEDS } from "./fixtures";
+import { databaseUrl, RUN_ID, SEEDS, WORKSPACE_ID } from "./fixtures";
+import { runCompose } from "./tests/helpers";
 
 // Fix 11 (docs/harness-fixes/11-browser-state-ownership.md) — process-level
 // sweep, wired into playwright.config.ts's `globalTeardown`. The per-test
@@ -91,7 +92,91 @@ export async function sweepRunNamespace(runId: string = RUN_ID): Promise<SweepRe
   }
 }
 
+// Harness batch unit [P-E2E] — the SECOND leak class fix 11's namespace sweep
+// above cannot reach. knowledge-files-steps.ts uploads under the SEEDED Demo
+// Agent (`e2e file upload <RUN_ID>`, `e2e storage summary <RUN_ID>`): those
+// rows are not in `e2e-<run>-*`, the product's DELETE route is a tombstone
+// (contracts §1), and so every gate run left ~4 sources + finalized blob rows
+// + objects on the `blobs` volume + `workspace_storage.used_bytes` behind,
+// forever (755 rows / 2.6 MB before the manual prune of 2026-09-04).
+//
+// The prune is `python -m enterprise_support_agent.maintenance.prune_e2e`,
+// run INSIDE the compose `app` container: it goes through the repository
+// (one transaction across the version<->blob FK cycle) and the BlobStore
+// port, and the `blobs` named volume is mounted only there — a host-side run
+// could delete rows but never objects. `--workspace-id` narrows it to this
+// suite's workspace; `--run-id` to THIS run's titles, never a blanket `e2e `.
+//
+// Only when `E2E_RUN_ID` is set (gate.py always sets it): a bare
+// `npx playwright test` gives each worker process its own random RUN_ID, so
+// this teardown process's id names no run's rows and the prune is a no-op.
+export interface PruneResult {
+  runId: string;
+  skipped: boolean;
+  summary: string;
+  remaining: number;
+}
+
+const PRUNE_MODULE = "enterprise_support_agent.maintenance.prune_e2e";
+
+async function countSourcesTitledWithRunId(runId: string): Promise<number> {
+  const client = new Client({ connectionString: databaseUrl() });
+  await client.connect();
+  try {
+    const result = await client.query<{ n: string }>(
+      "SELECT count(*)::text AS n FROM knowledge_sources WHERE workspace_id = $1 AND right(title, length($2)) = $2",
+      [WORKSPACE_ID, runId],
+    );
+    return Number(result.rows[0]?.n ?? "0");
+  } finally {
+    await client.end();
+  }
+}
+
+export async function pruneRunKnowledge(runId: string | undefined = process.env.E2E_RUN_ID): Promise<PruneResult> {
+  if (!runId) {
+    return { runId: "", skipped: true, summary: "E2E_RUN_ID unset — nothing to prune", remaining: 0 };
+  }
+  let summary: string;
+  try {
+    summary = runCompose(["exec", "-T", "app", "python", "-m", PRUNE_MODULE, "--run-id", runId, "--workspace-id", WORKSPACE_ID]).trim();
+  } catch (err) {
+    const stderr = (err as { stderr?: string | Buffer }).stderr?.toString() ?? "";
+    throw new Error(
+      `e2e teardown: pruning run ${runId}'s knowledge sources failed — the rows this run created under ` +
+        `the seeded Demo Agent (and their blob objects / storage accounting) are still there.\n\n` +
+        `Command: docker compose exec -T app python -m ${PRUNE_MODULE} --run-id ${runId} --workspace-id ${WORKSPACE_ID}\n` +
+        (stderr.includes("No module named") || stderr.includes("maintenance")
+          ? "The running app image predates the maintenance module — rebuild it with " +
+            "`docker compose up -d --build app` and re-run the prune by hand with the command above.\n\n"
+          : "") +
+        `Underlying error: ${err}\n${stderr}`,
+    );
+  }
+  // Verified through the SAME resolver the rest of this suite uses for the
+  // database, not trusted from the module's own summary line: zero rows of
+  // this run may remain under this workspace.
+  const remaining = await countSourcesTitledWithRunId(runId);
+  return { runId, skipped: false, summary, remaining };
+}
+
 export default async function globalTeardown(): Promise<void> {
+  // [P-E2E] first: the seeded-agent rows this run created, through the
+  // app's own repository + blob store; then fix 11's namespace sweep.
+  const prune = await pruneRunKnowledge();
+  if (prune.skipped) {
+    console.log(`e2e teardown: knowledge prune skipped (${prune.summary})`);
+  } else {
+    console.log(`e2e teardown: ${prune.summary}`);
+    if (prune.remaining > 0) {
+      throw new Error(
+        `e2e teardown: ${prune.remaining} knowledge source(s) titled with run ${prune.runId} remain under ` +
+          `workspace ${WORKSPACE_ID} after the prune — the module reported "${prune.summary}"`,
+      );
+    }
+    console.log(`e2e teardown: run ${prune.runId} left 0 knowledge sources behind under the seeded workspace`);
+  }
+
   const result = await sweepRunNamespace();
 
   if (result.leaked > 0) {

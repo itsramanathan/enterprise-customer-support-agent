@@ -274,7 +274,12 @@ def test_main_refuses_outside_development_or_test(monkeypatch: pytest.MonkeyPatc
     process must refuse before it opens a connection."""
     prune_e2e = _prune_module()
     for environment in (Environment.staging, Environment.production):
-        settings = Settings(session_secret="a" * 32, environment=environment)
+        # `model_copy` past validation: Settings itself refuses several
+        # dev defaults outside development|test (inline job execution, the
+        # `none` scanner, ...), so a directly-constructed staging Settings
+        # would fail for ITS reasons, not the prune's. The refusal under
+        # test here must be the prune's own.
+        settings = Settings(session_secret="a" * 32).model_copy(update={"environment": environment})
         monkeypatch.setattr(prune_e2e, "Settings", lambda _s=settings: _s)
         assert prune_e2e.main(["--run-id", RUN_ID]) == 2
         assert environment.value in capsys.readouterr().err
@@ -409,5 +414,5 @@ def test_module_path_matches_the_documented_cli() -> None:
     under exactly that dotted path and expose `main`."""
     prune_e2e = _prune_module()
     assert callable(prune_e2e.main)
-    assert os.path.basename(prune_e2e.__file__) == "prune_e2e.py"
+    assert os.path.basename(prune_e2e.__file__ or "") == "prune_e2e.py"
 

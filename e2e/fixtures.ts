@@ -111,7 +111,9 @@ export function databaseFingerprint(): string {
 // to /agents itself. (Moved here from tests/helpers.ts — this is now the only place in the
 // repo allowed to touch these selectors; see CREATION_MARKERS in
 // tests/invariants/test_e2e_fixture_disposal.py.)
-const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
+// Exported for global-teardown.ts's knowledge prune ([P-E2E]), which scopes
+// its hard delete to this one workspace by id, never by name.
+export const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
 export const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
 
 // Ask the API which agent this name belongs to, rather than reading an id off a
