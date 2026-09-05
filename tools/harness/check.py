@@ -825,7 +825,8 @@ def check_commit_chain(tasks: list[dict[str, Any]], repo_root: Path = REPO_ROOT)
         other seven;
       * no filter over that span works either: 0004 and 0010-0015 OMIT
         ledger-only commits while 0005/0014 INCLUDE a ledger-only proposal
-        commit and 0016 INCLUDES sixteen sidecar commits plus nine merges;
+        commit and 0016 INCLUDES nine merge commits and seven further
+        sidecar/ledger-only commits;
         0013-0015 record side-branch RED/GREEN commits directly where 0016
         records the merges instead; "subject names TASK-NNNN" holds for
         0013 only (0001/0004/0005 have zero such subjects); "touches the
