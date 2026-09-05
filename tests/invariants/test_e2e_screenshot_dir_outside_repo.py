@@ -160,6 +160,62 @@ def test_every_spec_resolves_its_screenshot_directory_through_the_shared_helper(
     )
 
 
+_PLATFORM_TMPDIR_DEFAULT_RE = re.compile(
+    r'path\.join\(\s*os\.tmpdir\(\)\s*,\s*"esa-e2e-screenshots"\s*,\s*specName\s*\)'
+)
+
+
+def _helper_default_is_platform_tmpdir(helper_source: str) -> bool:
+    """True when the helper's CODE falls back to
+    `path.join(os.tmpdir(), "esa-e2e-screenshots", specName)`."""
+    return _PLATFORM_TMPDIR_DEFAULT_RE.search(helper_source) is not None
+
+
+# The exact code line the helper's fallback lives on. The meta-tests below
+# rewrite ONLY this line in the live helper text, so they prove the check
+# reads the code and not the prose around it.
+_HELPER_FALLBACK_CODE_LINE = '    path.join(os.tmpdir(), "esa-e2e-screenshots", specName);\n'
+
+
+def _live_helper_with_fallback_replaced(replacement_code_line: str) -> str:
+    text = HELPER.read_text(encoding="utf-8")
+    assert text.count(_HELPER_FALLBACK_CODE_LINE) == 1, (
+        f"{HELPER.relative_to(REPO_ROOT)} no longer contains exactly one "
+        f"{_HELPER_FALLBACK_CODE_LINE!r} line — update _HELPER_FALLBACK_CODE_LINE alongside the helper"
+    )
+    return text.replace(_HELPER_FALLBACK_CODE_LINE, replacement_code_line)
+
+
+def test_the_helper_default_check_accepts_the_live_helper_text() -> None:
+    """Control for the mutation meta-tests below: the unmodified helper
+    satisfies the check (otherwise a False from a mutation proves nothing)."""
+    assert _helper_default_is_platform_tmpdir(HELPER.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "mutated_code_line",
+    [
+        '    path.join(__dirname, "shots", specName);\n',
+        '    "/private/tmp/x/" + specName;\n',
+        '    path.join(os.homedir(), "esa-e2e-screenshots", specName);\n',
+    ],
+)
+def test_the_helper_default_check_is_not_satisfied_by_the_helpers_own_comment(
+    mutated_code_line: str,
+) -> None:
+    """Review round 1 of [CI-B]: the helper's header comment QUOTES the
+    fallback expression (`//   3. path.join(os.tmpdir(), ...)`), so a regex
+    over the whole file was satisfied by the prose no matter what the code
+    did — a code-only mutation (comment intact) passed. The check must read
+    the code: with only the fallback line rewritten it returns False."""
+    mutated = _live_helper_with_fallback_replaced(mutated_code_line)
+    assert not _helper_default_is_platform_tmpdir(mutated), (
+        "the helper-default check is fail-open: with the fallback CODE replaced by "
+        f"{mutated_code_line.strip()!r} and the header comment left intact it still passed — "
+        "it is matching the comment that quotes the expected expression, not the code"
+    )
+
+
 def test_the_shared_helper_defaults_to_the_platform_temp_directory() -> None:
     """The helper exists, exports the function by name, and its fallback is
     `path.join(os.tmpdir(), "esa-e2e-screenshots", <specName>)` — not a
@@ -173,9 +229,7 @@ def test_the_shared_helper_defaults_to_the_platform_temp_directory() -> None:
     assert re.search(rf"^export\s+function\s+{HELPER_FUNCTION}\s*\(", text, re.MULTILINE), (
         f"{HELPER.relative_to(REPO_ROOT)} must `export function {HELPER_FUNCTION}(...)`"
     )
-    assert re.search(
-        r'path\.join\(\s*os\.tmpdir\(\)\s*,\s*"esa-e2e-screenshots"\s*,\s*specName\s*\)', text
-    ), (
+    assert _helper_default_is_platform_tmpdir(text), (
         f"{HELPER.relative_to(REPO_ROOT)} must fall back to "
         'path.join(os.tmpdir(), "esa-e2e-screenshots", specName) — the platform temp directory '
         "is the only default that exists and is writable on every host and is outside the "
