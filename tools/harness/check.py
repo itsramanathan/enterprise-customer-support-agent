@@ -2178,6 +2178,11 @@ DELEGATABLE_PROOF_KINDS: dict[str, str] = {
     "browser": "harness-gate / browser-qa",
 }
 
+# The `proof.delegated` message, `.format(proof_kind=..., job=...)`. One
+# definition so the CI parity test (P-CI) and any other consumer import the
+# shape rather than retype it.
+PROOF_DELEGATED_MESSAGE = "proof_kind={proof_kind} not run here — delegated to {job}"
+
 
 class _AccumulateProofKinds(argparse.Action):
     """`--delegate-proof-kinds` may be repeated; every occurrence is UNIONED
@@ -2298,7 +2303,7 @@ def check_proof_liveness(
                     False,
                     "proof.delegated",
                     iid,
-                    f"proof_kind={proof_kind} not run here — delegated to {DELEGATABLE_PROOF_KINDS[proof_kind]}",
+                    PROOF_DELEGATED_MESSAGE.format(proof_kind=proof_kind, job=DELEGATABLE_PROOF_KINDS[proof_kind]),
                 )
             )
             continue
