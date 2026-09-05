@@ -823,18 +823,30 @@ def _analysis_predates(task: dict[str, Any]) -> bool:
     return isinstance(disposition, dict) and disposition.get("kind") == "predates"
 
 
+def _declared_tier(value: Any) -> str | None:
+    """The ONE reading of a `tier` value shared by `check_schema_conformance`
+    and `_effective_tier`: a stripped non-empty string, or None when the
+    key is null/blank (SCHEMA.yaml's bare `tier:` template line writes
+    null) — "absent", which the rules read as `full`. Both readers must
+    agree, or a record can be refused by the schema for a value the rules
+    happily consume (review round 2, 2026-09-04)."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
 def _effective_tier(task: dict[str, Any], analysis: dict[str, Any] | None = None) -> str:
     """Task-record `tier` (SCHEMA.yaml, the vocabulary owner) wins; an
     analysis file's own `tier` (written by `analysis.py new`) is the
     fallback for a task record that never declared one; `full` otherwise
-    (SCHEMA.yaml: default full when absent)."""
-    tier = task.get("tier")
-    if isinstance(tier, str) and tier.strip():
-        return tier.strip()
+    (SCHEMA.yaml: default full when absent — `_declared_tier`)."""
+    tier = _declared_tier(task.get("tier"))
+    if tier is not None:
+        return tier
     if analysis is not None:
-        tier = analysis.get("tier")
-        if isinstance(tier, str) and tier.strip():
-            return tier.strip()
+        tier = _declared_tier(analysis.get("tier"))
+        if tier is not None:
+            return tier
     return TIER_VOCAB_DEFAULT
 
 
@@ -1324,12 +1336,15 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                     f"status={status!r} is not in SCHEMA.yaml vocabularies.status {sorted(status_vocab)}",
                 )
             )
-        if "tier" in task:
+        # `_declared_tier`: null/blank is "absent" (-> full), exactly as
+        # `_effective_tier` reads it; a padded value is compared stripped.
+        declared_tier = _declared_tier(task.get("tier"))
+        if declared_tier is not None:
             if not tier_vocab:
                 if "tier" not in vacuous_reported:
                     vacuous_reported.add("tier")
                     findings.append(_vacuous("tier"))
-            elif task.get("tier") not in tier_vocab:
+            elif declared_tier not in tier_vocab:
                 findings.append(
                     Finding(
                         True,
