@@ -66,7 +66,7 @@ def test_no_test_creates_a_temp_dir_or_file_outside_tmp_path() -> None:
     )
 
 
-def test_running_the_limits_ledger_module_leaves_nothing_in_tmpdir(tmp_path: Path) -> None:
+def test_running_the_leaking_module_under_a_scratch_tmpdir_creates_nothing_outside_tmp_path(tmp_path: Path) -> None:
     """Behavioural sibling: the module that leaked. Run it under a scratch
     TMPDIR (and an explicit pytest basetemp elsewhere) — whatever it
     creates must be under basetemp, never under TMPDIR."""
