@@ -643,6 +643,24 @@ equal its filename stem (tasks, invariants, experiences) — confirmed
 missing during fix 06b, which made the filename (not `id:`) the source of
 truth every tool loads a record by.
 
+**Bundled small check: `proof_ids.mismatch` (batch S7).** A task that carries
+both a `TASK-NNNN.risk.yaml` and a `TASK-NNNN.subtasks.yaml` sidecar restates
+its frozen proof ids in several hand-written places; `risk.py verify` only
+compares risk ↔ code, so a test that exists under a never-frozen title passes
+verify (TASK-0016.1 found exactly that by hand). The check locates the task's
+`## N. Amendment (YYYY-MM-DD, TASK-NNNN):` section in
+`docs/specs/phase2-contracts.md` and its `### N.M Proofs this amendment
+binds` fenced ids, then requires risk test-level ids to EQUAL the frozen
+test-level ids (a frozen file-level entry binds any `file::title`) and the
+sidecar's test-level ids to be a SUBSET of them; one blocking finding per task
+listing `risk-only` / `frozen-only` / `sidecar-unfrozen`. A prose-only Proofs
+subsection (§11.5–§15.12 today) is nothing to compare against and is silent.
+The contracts doc is the rule's own failure surface: with a task in scope, a
+missing doc is blocking `proof_ids.contracts_missing` and a doc that does not
+decode as UTF-8 is blocking `proof_ids.contracts_unreadable` (record = the
+doc path), never an exception out of `run_all` and never a silently disabled
+rule.
+
 ---
 
 ## 9c. Browser-state ownership (fix 11)
