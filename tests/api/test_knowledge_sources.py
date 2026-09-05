@@ -25,7 +25,13 @@ Surface 1 (knowledge-source-write):
     -> test_a_disabled_source_rejects_a_second_disable_with_409
   "missing content or missing source_type fails 422; ... a source_type
    the UI does not offer is rejected"
-    -> test_missing_content_missing_source_type_and_unsupported_source_type_422
+    -> test_missing_content_missing_source_type_and_unknown_source_type_422
+       (the unknown-type leg posts `rss`; it used to post `url`, which
+       TASK-0016 §16.1 made a SUPPORTED type -- see the next entry)
+  TASK-0016 §16.1, NOT a TASK-0004 claim: "a url source without a
+   crawl_config is refused 422" -- carried here because it is the split-off
+   url leg of the test above, kept next to its siblings
+    -> test_url_source_without_crawl_config_is_refused_422_because_crawl_config_is_required
   "content above the documented size limit is rejected at the API"
     -> test_oversized_content_is_rejected_422_below_ui_shape
   "qa on a text source / missing qa for a qa source" (§6 422 rules)
@@ -259,7 +265,13 @@ def test_a_disabled_source_rejects_a_second_disable_with_409() -> None:
     assert second.json()["code"] == "conflict"
 
 
-def test_missing_content_missing_source_type_and_unsupported_source_type_422() -> None:
+def test_missing_content_missing_source_type_and_unknown_source_type_422() -> None:
+    """The third leg posts a source_type NO version of the UI has ever
+    offered. It used to post `url`, which was unsupported when TASK-0004
+    wrote this test and became a supported type in TASK-0016 (§16.1); from
+    then on that leg was refused for a different reason (no `crawl_config`)
+    and proved nothing about unknown types. The url leg now lives in
+    `test_url_source_without_crawl_config_is_refused_422_because_crawl_config_is_required`."""
     app, _ = _app_and_repo()
     client = _editor(app)
 
@@ -269,10 +281,57 @@ def test_missing_content_missing_source_type_and_unsupported_source_type_422() -
     missing_type = client.post(f"{_BASE}/sources", json={"title": "x", "content": "hello"})
     assert missing_type.status_code == 422
 
-    unsupported_type = client.post(
-        f"{_BASE}/sources", json={"source_type": "url", "title": "x", "content": "hello"}
+    unknown_type = client.post(
+        f"{_BASE}/sources", json={"source_type": "rss", "title": "x", "content": "hello"}
     )
-    assert unsupported_type.status_code == 422
+    assert unknown_type.status_code == 422, unknown_type.text
+    assert any(
+        "source_type" in " ".join(str(part) for part in err["loc"]) or "source_type" in err["msg"]
+        for err in unknown_type.json()["details"]["errors"]
+    ), unknown_type.text
+
+
+# A crawl_config valid in every field (§16.1) -- the same shape
+# tests/api/test_crawl_config_validation.py's `_config()` builds. Inlined
+# rather than imported: test modules do not import each other here.
+_VALID_CRAWL_CONFIG: dict[str, object] = {
+    "seed_urls": ["https://example.com/docs"],
+    "sitemap_urls": [],
+    "allowed_domains": ["example.com"],
+    "path_rules": {"allow": [], "deny": []},
+    "max_pages": 50,
+    "max_depth": 2,
+    "allowed_ports": [],
+    "schedule_enabled": True,
+    "schedule_hours": 24,
+}
+
+
+def test_url_source_without_crawl_config_is_refused_422_because_crawl_config_is_required() -> None:
+    """TASK-0016 §16.1 -- the split-off url leg of the test above.
+
+    `url` IS a supported source_type, so a url body is not refused for
+    being unknown. It is refused because a url source's content arrives from
+    a SYNC, never from the request body, and the crawl that produces it
+    needs a `crawl_config`: `CreateSourceBody._validate` requires one. The
+    test asserts the REASON (the 422's `msg` names `crawl_config`), and then
+    proves the type itself is accepted by posting the same body with a valid
+    crawl_config and reading a 201 -- without that second half this test
+    could pass against a route that still refused `url` outright."""
+    app, _ = _app_and_repo()
+    client = _editor(app)
+
+    without_config = client.post(f"{_BASE}/sources", json={"source_type": "url", "title": "x"})
+    assert without_config.status_code == 422, without_config.text
+    messages = [err["msg"] for err in without_config.json()["details"]["errors"]]
+    assert any("crawl_config is required for a url source" in msg for msg in messages), messages
+
+    with_config = client.post(
+        f"{_BASE}/sources",
+        json={"source_type": "url", "title": "x", "crawl_config": _VALID_CRAWL_CONFIG},
+    )
+    assert with_config.status_code == 201, with_config.text
+    assert with_config.json()["source"]["source_type"] == "url"
 
 
 def test_oversized_content_is_rejected_422_below_ui_shape() -> None:

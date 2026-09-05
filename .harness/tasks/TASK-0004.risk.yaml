@@ -155,11 +155,21 @@ surfaces:
       cookie fails 401 including malformed user_id, never a 500; a source_type the UI does
       not offer is rejected"
     proof: 
-      tests/api/test_knowledge_sources.py::test_missing_content_missing_source_type_and_unsupported_source_type_422
+      tests/api/test_knowledge_sources.py::test_missing_content_missing_source_type_and_unknown_source_type_422
     kind: api
     disposition: blocking
     required_by: production
     verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
+    proof_amended:
+      reason: harness batch P-HK (TASK-0016 carry-forward item 7) renamed the proof from
+        ..._and_unsupported_source_type_422 and replaced its third leg. That leg posted 
+        source_type=url, which TASK-0016 §16.1 made a SUPPORTED type, so it was being 
+        refused for a missing crawl_config and no longer proved "a source_type the UI 
+        does not offer is rejected". The leg now posts a genuinely unknown type (rss) 
+        and asserts the 422 names source_type; the url case moved to its own test 
+        (test_url_source_without_crawl_config_is_refused_422_because_crawl_config_is_required,
+        a §16.1 claim, not this one). Strengthened - no assertion removed, one added.
+      direction: strengthened
   - claim: "content above the documented size limit is rejected at the API even though the
       UI textarea never produces it (below-UI shape)"
     proof: 
