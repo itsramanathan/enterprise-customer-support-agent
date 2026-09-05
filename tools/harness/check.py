@@ -84,6 +84,7 @@ from tools.harness._gate_provenance import (
     load_attestation_allowlist,
 )
 from tools.harness._cli_ids import normalize_identity, same_identity
+from tools.harness._cosmetic import classify_diff
 from tools.harness._hermetic_exec import (
     HERMETIC_PYTHON_TOOLS,
     bind_to_interpreter,
@@ -896,13 +897,19 @@ def _commit_touches_only_attestation_paths(sha: str, repo_root: Path, allowlist_
     files = [line for line in out.splitlines() if line]
     if not files:
         return False
-    for path in files:
-        if LEDGER_TASK_RECORD_RE.match(path):
-            continue
-        if any(pattern.match(path) for pattern in allowlist_patterns):
-            continue
-        return False
-    return True
+    return all(_is_attestation_path(path, allowlist_patterns) for path in files)
+
+
+def _is_attestation_path(path: str, allowlist_patterns: tuple) -> bool:
+    """The ONE reading of "this path is a ledger write, not evidence": the
+    fix 01 floor (`LEDGER_TASK_RECORD_RE`) or a pattern of the loaded
+    attestation allowlist. Shared by fix 04's per-commit rule above and the
+    cosmetic-tier verdict (`_cosmetic_understatement_reasons`, S9), so the
+    two can never disagree about which ride-along files a task commit may
+    carry. An unloadable allowlist has no patterns — the floor alone."""
+    if LEDGER_TASK_RECORD_RE.match(path):
+        return True
+    return any(pattern.match(path) for pattern in allowlist_patterns)
 
 
 def _validate_commits_disposition(disposition: Any) -> tuple[bool, str]:
@@ -1399,12 +1406,19 @@ LIGHT_TIER_HEAVY_PREFIXES: tuple[str, ...] = ("docs/specs/", "migrations/", "ADR
 LIGHT_TIER_HEAVY_EXACT: tuple[str, ...] = (".harness/tasks/SCHEMA.yaml",)
 
 
-def _tier_understatement_reasons(tier: str, analysis: dict[str, Any], diff_files: set[str] | None) -> list[str]:
+def _tier_understatement_reasons(
+    tier: str,
+    analysis: dict[str, Any],
+    diff_files: set[str] | None,
+    cosmetic_reasons: list[str] | None = None,
+) -> list[str]:
     """Every reason `tier` understates this analysis/diff (empty = it holds).
     A defect is full-tier unconditionally (fix 16 §3/§5), so ANY lower tier
     — light, cosmetic, exempt — is understated; the size/path bounds apply
     to `light` only and need the task diff (None when the task has no
-    resolvable commits yet)."""
+    resolvable commits yet); `cosmetic_reasons` (S9,
+    `_cosmetic_understatement_reasons`) are the non-cosmetic verdicts of the
+    task diff and apply to `cosmetic` only."""
     reasons: list[str] = []
     if analysis.get("kind") == "defect" and tier != TIER_VOCAB_DEFAULT:
         reasons.append(f"analysis kind is defect — every defect is full-tier (fix 16 §3/§5), not {tier}")
@@ -1418,6 +1432,38 @@ def _tier_understatement_reasons(tier: str, analysis: dict[str, Any], diff_files
             reasons.append("task diff touches contract/migration/ADR/schema path(s): " + ", ".join(heavy))
         if len(diff_files) > LIGHT_TIER_MAX_FILES:
             reasons.append(f"task diff touches {len(diff_files)} files (light allows at most {LIGHT_TIER_MAX_FILES})")
+    if tier == "cosmetic" and cosmetic_reasons:
+        reasons.extend(cosmetic_reasons)
+    return reasons
+
+
+def _cosmetic_understatement_reasons(resolved: list[str], repo_root: Path, allowlist_patterns: tuple) -> list[str]:
+    """Fix 16 §3 (U9, wired by S9): `cosmetic` promises NO behaviour change,
+    checked mechanically — every path fix 04's task range
+    (`commits[0]^..commits[-1]`, the same span `_task_range_files` reads)
+    touches must be behaviour-preserving per `_cosmetic.classify_diff` (AST
+    minus docstrings for .py, comment/whitespace/JSX-text-only token streams
+    for .ts/.tsx, doc paths always, migrations/tests/contracts/config never,
+    unknown types never). One reason per non-cosmetic path:
+    `<path>: <first differing token, else the rule that refused it>`.
+
+    Exempt: paths `_is_attestation_path` accepts — the task's own record
+    (`LEDGER_TASK_RECORD_RE`) and the attestation allowlist — because
+    `classify` fails closed on `.harness/**` and every task commit carries
+    its gate stamp; fix 04 already calls exactly that set "not evidence".
+    Fail closed: a range git cannot enumerate (`classify_diff` raises — a
+    root commit has no `^`, a sha may be unreachable) is a reason, never
+    silence — an absent diff is not evidence of an empty one."""
+    try:
+        verdicts = classify_diff(repo_root, f"{resolved[0]}^", resolved[-1])
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        return [f"task diff {resolved[0][:12]}^..{resolved[-1][:12]} could not be enumerated for the cosmetic verdict: {exc}"]
+    reasons: list[str] = []
+    for verdict in verdicts:
+        if verdict.ok or _is_attestation_path(verdict.path, allowlist_patterns):
+            continue
+        detail = verdict.reason if verdict.first_difference is None else f"{verdict.reason} — {verdict.first_difference}"
+        reasons.append(f"{verdict.path}: {detail}")
     return reasons
 
 
@@ -1437,24 +1483,37 @@ def check_analysis_tier_understated(
       with resolvable commits, the task diff (fix 04's range enumeration,
       `_task_range_files`) touches more than LIGHT_TIER_MAX_FILES files or
       any path under docs/specs/, migrations/, ADR/, or
-      `.harness/tasks/SCHEMA.yaml`.
+      `.harness/tasks/SCHEMA.yaml`;
+    - the effective tier is `cosmetic` and, at ANY status with resolvable
+      commits, the same range has a path `_cosmetic.classify_diff` refuses
+      (`_cosmetic_understatement_reasons`, S9) — a non-cosmetic verdict is
+      monotone (it never becomes cosmetic as the diff grows), so unlike the
+      light bounds it need not wait for `verified`.
 
-    `analysis_disposition: predates` skips the task (S3 prints the waiver).
-    A task whose `commits:` fix 04 refuses gets only the defect reason."""
+    Every task is visited, with or without an analysis file — `cosmetic` and
+    `exempt` owe none (NO_ANALYSIS_TIERS), and the cosmetic verdict is
+    exactly the check that replaces the file. `analysis_disposition:
+    predates` skips the task (S3 prints the waiver). A task whose
+    `commits:` fix 04 refuses gets only the defect reason."""
     findings: list[Finding] = []
     analyses = _load_analysis_docs(harness_dir)
+    allowlist = load_attestation_allowlist(repo_root)
     for task in tasks:
         tid = task.get("id", "?")
-        if tid not in analyses or _analysis_predates(task):
+        if _analysis_predates(task):
             continue
-        _, analysis = _analysis_shape(tid, analyses[tid])
+        analysis: dict[str, Any] = {}
+        if tid in analyses:
+            _, analysis = _analysis_shape(tid, analyses[tid])
         tier = _effective_tier(task, analysis)
+        resolved = _resolve_task_commits(task, repo_root) or []
         diff_files: set[str] | None = None
-        if task.get("status") in ("verified", "complete"):
-            resolved = _resolve_task_commits(task, repo_root)
-            if resolved:
-                diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
-        reasons = _tier_understatement_reasons(tier, analysis, diff_files)
+        if resolved and task.get("status") in ("verified", "complete"):
+            diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
+        cosmetic_reasons: list[str] | None = None
+        if resolved and tier == "cosmetic":
+            cosmetic_reasons = _cosmetic_understatement_reasons(resolved, repo_root, allowlist.patterns)
+        reasons = _tier_understatement_reasons(tier, analysis, diff_files, cosmetic_reasons)
         if reasons:
             findings.append(
                 Finding(True, "analysis.tier_understated", tid, f"declared tier: {tier}, but " + "; ".join(reasons))
