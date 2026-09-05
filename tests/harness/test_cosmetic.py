@@ -418,6 +418,46 @@ def test_ts_ambiguous_slash_after_paren_fails_closed_even_when_it_is_division() 
     assert classify("frontend/lib/t.ts", _b(plain), _b(plain.replace("// average", "// mean"))).ok is True
 
 
+# Review round 2, blocking: two more members of the round-1 class ("a lexer
+# decision that turns code into an ignorable token kind").
+#  (M1) the lexer treated only '\n' as a line terminator; JS also ends a line at
+#       a bare CR, U+2028 and U+2029, so `// note<CR>go();` swallowed `go();`
+#       into the COMMENT token and a change there classified ok=True.
+#  (M2) `_prev_is_operand` said False after `++`, `--` and after a regex literal,
+#       so the following division `/` opened a "regex" that ran to the next `/`
+#       (inside a string) and the lexer resumed MID-STRING: real code landed in a
+#       STRING placeholder. `++ /re/`, `-- /re/` and `/a/ /b/` are never valid
+#       JS, so treating these as operands is correct, not heuristic.
+_HIDE = "; s = '/'; go(); // it's\n"  # a later `/` inside a string, then a quote, then real code
+TS_TERMINATOR_AND_OPERAND_PAIRS = [
+    ("bare CR after // comment ends the comment", "// note\rgo();\n", "// note\rstop();\n"),
+    ("U+2028 after // comment ends the comment", "// note go();\n", "// note stop();\n"),
+    ("U+2029 after // comment ends the comment", "// note go();\n", "// note stop();\n"),
+    ("division after postfix ++", "n = i++ / 2" + _HIDE, ("n = i++ / 2" + _HIDE).replace("go()", "stop()")),
+    ("division after postfix --", "n = i-- / 2" + _HIDE, ("n = i-- / 2" + _HIDE).replace("go()", "stop()")),
+    ("division after a regex literal", "n = /a/ / 2" + _HIDE, ("n = /a/ / 2" + _HIDE).replace("go()", "stop()")),
+    ("division after a regex literal with flags", "n = /a/g / 2" + _HIDE, ("n = /a/g / 2" + _HIDE).replace("go()", "stop()")),
+]
+
+
+@pytest.mark.parametrize(
+    "label,before,after", TS_TERMINATOR_AND_OPERAND_PAIRS, ids=[r[0] for r in TS_TERMINATOR_AND_OPERAND_PAIRS]
+)
+def test_ts_line_terminators_and_operand_ends_never_hide_a_change(label: str, before: str, after: str) -> None:
+    v = classify("frontend/src/x.ts", _b(before), _b(after))
+    assert v.ok is False, (label, v)
+    assert v.first_difference, (label, v)
+
+
+def test_tokenizer_regex_end_is_an_operand_but_slash_punctuators_are_not() -> None:
+    """`/=/` (a regex matching `=`) ends an operand; `/=` (compound assign)
+    and `/` (division) do not. Pinned at tokenizer level so a punctuator-
+    table change cannot silently regress the regex-end rule."""
+    toks = _cosmetic.tokenize("a = /=/ / 2;\nb /= /x/.source.length;\n", jsx=False)
+    code = [t.value for t in toks if t.kind == "code"]
+    assert code == ["a", "=", "/=/", "/", "2", ";", "b", "/=", "/x/", ".", "source", ".", "length", ";"], code
+
+
 def test_ts_leading_bom_is_cosmetic_like_the_python_side() -> None:
     """`ast.parse` honours a UTF-8 BOM, so adding one to a .py is cosmetic;
     the TS side must not glue U+FEFF onto the first identifier."""
