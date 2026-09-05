@@ -448,8 +448,8 @@ def test_ts_ambiguous_slash_after_paren_fails_closed_even_when_it_is_division() 
 _HIDE = "; s = '/'; go(); // it's\n"  # a later `/` inside a string, then a quote, then real code
 TS_TERMINATOR_AND_OPERAND_PAIRS = [
     ("bare CR after // comment ends the comment", "// note\rgo();\n", "// note\rstop();\n"),
-    ("U+2028 after // comment ends the comment", "// note go();\n", "// note stop();\n"),
-    ("U+2029 after // comment ends the comment", "// note go();\n", "// note stop();\n"),
+    ("U+2028 after // comment ends the comment", "// note\u2028go();\n", "// note\u2028stop();\n"),
+    ("U+2029 after // comment ends the comment", "// note\u2029go();\n", "// note\u2029stop();\n"),
     ("division after postfix ++", "n = i++ / 2" + _HIDE, ("n = i++ / 2" + _HIDE).replace("go()", "stop()")),
     ("division after postfix --", "n = i-- / 2" + _HIDE, ("n = i-- / 2" + _HIDE).replace("go()", "stop()")),
     ("division after a regex literal", "n = /a/ / 2" + _HIDE, ("n = /a/ / 2" + _HIDE).replace("go()", "stop()")),
@@ -464,6 +464,54 @@ def test_ts_line_terminators_and_operand_ends_never_hide_a_change(label: str, be
     v = classify("frontend/src/x.ts", _b(before), _b(after))
     assert v.ok is False, (label, v)
     assert v.first_difference, (label, v)
+
+
+# Sibling-sweep anchors (review r2): every OTHER token kind that can end an
+# operand was audited and already answered "operand" — pinned here so a future
+# _prev_is_operand edit cannot regress one silently. Same hiding shape as above.
+TS_OPERAND_END_ANCHORS = [
+    ("identifier", "n = total / 2"),
+    ("keyword this", "n = this / 2"),
+    ("keyword super (property access)", "n = super.n / 2"),
+    ("literal true", "n = true / 2"),
+    ("literal null", "n = null / 2"),
+    ("decimal number", "n = 10 / 2"),
+    ("float number", "n = 1.5 / 2"),
+    ("exponent number", "n = 1e3 / 2"),
+    ("bigint number", "n = 10n / 2n"),
+    ("hex number", "n = 0x10 / 2"),
+    ("closing bracket", "n = a[0] / 2"),
+    ("string end", "n = 'a' / 2"),
+    ("template end", "n = `a` / 2"),
+    ("closing paren, only slash on its line", "n = (a) / 2\n s = '/'; go(); // it's\n"),
+]
+
+
+@pytest.mark.parametrize("label,expr", TS_OPERAND_END_ANCHORS, ids=[r[0] for r in TS_OPERAND_END_ANCHORS])
+def test_ts_every_audited_operand_end_lexes_the_next_slash_as_division(label: str, expr: str) -> None:
+    before = expr + _HIDE if not expr.endswith("\n") else expr
+    after = before.replace("go()", "stop()")
+    v = classify("frontend/src/x.ts", _b(before), _b(after))
+    assert v.ok is False, (label, v)
+    assert v.first_difference and "stop" in v.first_difference, (label, v)
+
+
+def test_ts_raw_u2028_inside_a_string_literal_is_the_accepted_cost_of_normalization() -> None:
+    """A raw U+2028 inside a `'…'` literal is legal ES2019, but after line-
+    terminator normalization it is an unterminated string → LexError → not
+    cosmetic on either side (fail-closed). Visible here so S9 knows the
+    shape; the every-tracked-file test measures that no tracked file hits
+    it. A raw CR inside a string is a JS SyntaxError anyway."""
+    for ch in ("\u2028", "\u2029", "\r"):
+        src = f"const s = 'a{ch}b';\n"
+        v = classify("frontend/lib/t.ts", _b(src), _b(src + "// c\n"))
+        assert v.ok is False, (repr(ch), v)
+        assert v.first_difference and "unterminated string" in v.first_difference, (repr(ch), v)
+        assert classify("frontend/lib/t.ts", _b(src + "// c\n"), _b(src)).ok is False
+    # Inside a template literal a line terminator is legal and normalized text is compared.
+    src = "const s = `a\u2028b`;\n"
+    assert classify("frontend/lib/t.ts", _b(src), _b(src + "// c\n")).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("\u2028", "\r\n"))).ok is True
 
 
 def test_tokenizer_regex_end_is_an_operand_but_slash_punctuators_are_not() -> None:
