@@ -146,9 +146,15 @@ export async function pruneRunKnowledge(runId: string | undefined = process.env.
       `e2e teardown: pruning run ${runId}'s knowledge sources failed — the rows this run created under ` +
         `the seeded Demo Agent (and their blob objects / storage accounting) are still there.\n\n` +
         `Command: docker compose exec -T app python -m ${PRUNE_MODULE} --run-id ${runId} --workspace-id ${WORKSPACE_ID}\n` +
-        (stderr.includes("No module named") || stderr.includes("maintenance")
+        (stderr.includes("No module named")
           ? "The running app image predates the maintenance module — rebuild it with " +
             "`docker compose up -d --build app` and re-run the prune by hand with the command above.\n\n"
+          : "") +
+        (stderr.includes("is not running")
+          ? "No `app` service in the compose project named after THIS checkout's directory — running " +
+            "from a git worktree? compose derives the project name from the directory, so export " +
+            "COMPOSE_PROJECT_NAME=<the running project, see `docker compose ls`> (never start a second " +
+            "stack) and re-run.\n\n"
           : "") +
         `Underlying error: ${err}\n${stderr}`,
     );
