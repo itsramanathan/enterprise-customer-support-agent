@@ -408,3 +408,46 @@ batch re-gate after TASK-0016 merges.
   `last_verified_commit` update + EXP records (that doc batch re-stales
   gates by design — `04eab00` stays the point-in-time proof), then push +
   PR `phase-2 → dev`.
+
+## Checkpoint 006 — 2026-09-05 — harness batch (Sessions A+B) landed, phase-wide re-gate green
+
+- Batch re-gate of all 15 live tasks complete at `79176ac`: `python3 -m
+  tools.harness.check` exits 0 — **0 blocking findings, 34 warnings**
+  (9 accepted LIM records, 15 `analysis.predates` grandfather dispositions,
+  8 `commits.chain_unverified` reports, 2 pre-existing `commits.*`).
+  Evidence in `.harness/evidence/regate-2026-09-05/` (gitignored).
+- What the batch landed (phase-2 `64ef3d8` → `37588e4`, then ledger-only
+  commits): fix 16 U2–U10 (analysis completeness/placeholder, first-impl-
+  commit attestation entailment with `analysis_disposition: predates` on
+  all 16 tasks, sites-touched, tier understated, predicted_files drift,
+  defect reproduction + EXP auto-draft, `review.py --attest-analysis`,
+  `_cosmetic.py` behaviour-preserving classifier with a differential
+  slash guard, `gate.py` localized developer_loop); `check.py
+  --delegate-proof-kinds infra,browser` for CI; M1 frozen-proof-id
+  cross-check, M2 fake↔Protocol invariant (INV-API-0002), M3 `commits:`
+  chain report; R3 `allowed_ports` bound (§16.10); e2e run cleanup
+  (`maintenance.prune_e2e`, Playwright globalTeardown); P-HK test renames;
+  CI hardening from three probe runs: python-ci runs against the compose
+  stack with full history, `defaults.run.shell: bash` (the old
+  `pytest | tee` step was fail-open), screenshot dirs resolve via one helper
+  (macOS-only literals removed), parser-sandbox platform pin, Python ≤3.12
+  IDNA case bug in `url/canonical.py`, relative perf assertion, storage-bar
+  sub-pixel fill (`storage-bar__fill--nonzero`), retrieval-preview hydration
+  race. Every unit: RED→GREEN separate commits, independent Fable review.
+- CI evidence at `37588e4` (probe #3, throwaway branch, deleted):
+  harness-gate/browser-qa 69/69 green (first ever), frontend-ci green,
+  python-ci 2760 passed with the harness-check job red only on the
+  then-stale gates — this re-gate clears that.
+- Flake tax this roll: TASK-0004 attempt 1 (browser_qa), TASK-0015 attempt 1
+  (CAS-activation infra test + url-journey 390) — both recorded
+  LIM-live-stack-test-races shapes; every task passed on the next attempt.
+  Background driver chunks are killed for low memory on this host; the
+  batch ran one task per foreground call.
+- `kickoff.yaml` was written BEFORE this re-gate (commit `c12bbed`) and
+  must not be touched now: the re-gated proof sha is `79176ac` and lives
+  here, not there (cc6b44b's mistake, not repeated).
+- Next: push `phase-2`, PR #1 checks; owner merges with
+  `git checkout dev && git merge --ff-only phase-2 && git push origin dev`
+  (a GitHub squash/merge/rebase mints a new sha and stales every gate).
+  Then Phase 3 entry (TASK-0017+, HARNESSED_LOOP design) — see
+  docs/phase2-close-plan.md §5 session C.
