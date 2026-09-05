@@ -97,8 +97,8 @@ from tools.harness._store import (
     load_yaml,
     write_yaml_atomic,
 )
-from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
-from tools.harness.analysis import NO_FILE_TIERS, lint_analysis
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict, load_strict_file
+from tools.harness.analysis import NO_FILE_TIERS, AnalysisShape, in_scope_paths, lint_analysis
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -788,8 +788,7 @@ def check_commit_anchors(
 
         declared = _declared_file_set(task)
         if declared:
-            rc, out = _run_shell(f"git diff {resolved[0]}^..{resolved[-1]} --name-only", repo_root)
-            diff_files = set(out.splitlines()) if rc == 0 else set()
+            diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
             if not (diff_files & declared):
                 findings.append(
                     Finding(
@@ -821,6 +820,457 @@ def check_commit_anchors(
                 )
             )
 
+    return findings
+
+
+# --- fix 16: analysis-before-change (U3 entailment, U4 sites, U5 drift) -------
+
+TIER_VOCAB_DEFAULT = "full"
+NO_ANALYSIS_TIERS = ("exempt", "cosmetic")
+ANALYSIS_DISPOSITION_KINDS = ("predates",)
+
+
+def _validate_analysis_disposition(disposition: Any, kinds: set[str]) -> tuple[bool, str]:
+    """Mirror of `_validate_commits_disposition` (fix 04) for fix 16's
+    `analysis_disposition: {kind: predates, reason}`."""
+    if not isinstance(disposition, dict):
+        return False, "analysis_disposition is not a mapping"
+    kind = disposition.get("kind")
+    if kind not in kinds:
+        return False, f"analysis_disposition.kind={kind!r} is not in SCHEMA.yaml vocabularies.analysis_disposition_kind {sorted(kinds)}"
+    reason = disposition.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return False, "analysis_disposition.reason is missing or empty"
+    return True, ""
+
+
+def _analysis_predates(task: dict[str, Any]) -> bool:
+    disposition = task.get("analysis_disposition")
+    return isinstance(disposition, dict) and disposition.get("kind") == "predates"
+
+
+def _declared_tier(value: Any) -> Any:
+    """The ONE reading of a `tier` value shared by `check_schema_conformance`
+    and `_effective_tier`: a stripped non-empty string; None when the key
+    is null/blank (SCHEMA.yaml's bare `tier:` template line writes null) —
+    "absent", which the rules read as `full`; any OTHER value (`3`,
+    `[light]`, `true`, `{a: 1}`) passed through unchanged so the schema
+    check can refuse it (spec: unknown values are flagged) while
+    `_effective_tier` reads it as `full` — fail closed, never raise. Both
+    readers must agree, or a record can be refused by the schema for a
+    value the rules happily consume (review round 2/3, 2026-09-04)."""
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+def _effective_tier(task: dict[str, Any], analysis: dict[str, Any] | None = None) -> str:
+    """Task-record `tier` (SCHEMA.yaml, the vocabulary owner) wins; an
+    analysis file's own `tier` (written by `analysis.py new`) is the
+    fallback for a task record that never declared one; `full` otherwise
+    (SCHEMA.yaml: default full when absent — `_declared_tier`)."""
+    for value in (task.get("tier"), (analysis or {}).get("tier")):
+        tier = _declared_tier(value)
+        if tier is None:
+            continue
+        # A non-string declaration is not a tier at all: schema conformance
+        # refuses it; the rules read it as the default, never as a bypass.
+        return tier if isinstance(tier, str) else TIER_VOCAB_DEFAULT
+    return TIER_VOCAB_DEFAULT
+
+
+def _analysis_rel_path(harness_dir: Path, repo_root: Path, task_id: str) -> str | None:
+    """Repo-relative POSIX path of the task's analysis file, for `git show
+    <sha>:<path>` / `git log -- <path>`. None when harness_dir is not
+    under repo_root (a fixture layout git cannot address)."""
+    try:
+        rel = harness_dir.resolve().relative_to(repo_root.resolve())
+    except ValueError:
+        return None
+    return (rel / "tasks" / f"{task_id}.analysis.yaml").as_posix()
+
+
+def _load_analysis_docs(harness_dir: Path) -> dict[str, Any]:
+    """{task_id: analysis doc} for every loadable `TASK-NNNN.analysis.yaml`.
+    Unloadable files are skipped here — `load_ledger` already reports them
+    as `record.duplicate_key` / `record.unparseable`. A loadable document
+    of the WRONG shape (a list, a scalar) is kept, not dropped: the rules
+    report it as `analysis.malformed` via `_analysis_shape` (review round
+    3) — silently forgetting it would exempt the task."""
+    tasks_dir = harness_dir / "tasks"
+    docs: dict[str, Any] = {}
+    if not tasks_dir.is_dir():
+        return docs
+    for path in sorted(tasks_dir.glob("TASK-[0-9][0-9][0-9][0-9].analysis.yaml")):
+        try:
+            docs[path.name[: -len(".analysis.yaml")]] = load_strict_file(path)
+        except Exception:
+            continue
+    return docs
+
+
+def _analysis_shape(tid: str, analysis: Any) -> tuple[list[Finding], dict[str, Any]]:
+    """(findings, doc): blocking `analysis.malformed <TASK>` for every
+    container in the analysis that is not the type its readers expect
+    (`analysis.AnalysisShape` — the ONE walker every reader goes through),
+    plus the coerced document to keep reading. A malformed file is a
+    finding on ITS task; the rules go on to the next task instead of the
+    check dying with a traceback and hiding every other finding (review
+    round 3, fix 03's failure mode). `check_predicted_files_drift` is the
+    one caller that REPORTS the findings; `check_analysis_sites_touched`
+    takes only the document."""
+    shape = AnalysisShape(analysis)
+    findings = [
+        Finding(True, "analysis.malformed", tid, f"{f.code}: {f.message} — .harness/tasks/{tid}.analysis.yaml")
+        for f in shape.findings
+    ]
+    return findings, shape.doc
+
+
+def _resolve_task_commits(task: dict[str, Any], repo_root: Path) -> list[str] | None:
+    """The task's `commits:` as full shas in recorded order, or None when any
+    entry fails to resolve or the list is out of topological order — those
+    are fix 04's findings (`check_commit_anchors`), reported there once, so
+    the fix 16 rules skip such a task rather than double-report it."""
+    resolved: list[str] = []
+    for entry in task.get("commits") or []:
+        full = _resolve_commit(entry, repo_root)
+        if full is None:
+            return None
+        resolved.append(full)
+    for i in range(len(resolved) - 1):
+        if resolved[i] == resolved[i + 1] or not _is_ancestor(resolved[i], resolved[i + 1], repo_root):
+            return None
+    return resolved
+
+
+def _task_range_files(first: str, last: str, repo_root: Path) -> set[str]:
+    """Fix 04's task-diff enumeration — `git diff first^..last --name-only`
+    — in one place, shared by `check_commit_anchors` and the fix 16 rules.
+    `core.quotepath=off` (here and in `_commit_files`): git otherwise
+    octal-escapes and quotes any non-ASCII path, so a touched
+    `src/ünïcode.py` site would never match its declared name."""
+    rc, out = _run_shell(f"git -c core.quotepath=off diff {first}^..{last} --name-only", repo_root)
+    return {line for line in out.splitlines() if line} if rc == 0 else set()
+
+
+def _commit_files(sha: str, repo_root: Path) -> list[str] | None:
+    """Files one commit changes against its FIRST parent (`--diff-merges=
+    first-parent`, git >= 2.31) — the same side of history fix 04's
+    `first^..last` range reads, so a merge commit's diff is what the merge
+    brought onto the mainline, not nothing. `--root` makes a root commit
+    list its whole tree instead of nothing. None when git cannot enumerate
+    (rc != 0): the caller must fail closed — an absent diff is not evidence
+    of an empty one (fix 04's `_commit_touches_only_attestation_paths`
+    rule, review round 2 finding 1)."""
+    rc, out = _run_shell(
+        f"git -c core.quotepath=off diff-tree --no-commit-id --name-only -r --root --diff-merges=first-parent {sha}",
+        repo_root,
+    )
+    if rc != 0:
+        return None
+    return [line for line in out.splitlines() if line]
+
+
+class _UnenumerableCommit(Exception):
+    """`git diff-tree` failed for a resolved commit — see `_commit_files`."""
+
+    def __init__(self, sha: str) -> None:
+        super().__init__(sha)
+        self.sha = sha
+
+
+def _first_impl_commit(task_id: str, resolved: list[str], repo_root: Path) -> str | None:
+    """Batch-plan A3: the first `commits:` entry touching anything OUTSIDE
+    `.harness/tasks/TASK-NNNN.*` (the task's own record and sidecars —
+    including its analysis file, which is NOT an attestation path). Merge
+    and root commits are enumerated against the first parent / the empty
+    tree (`_commit_files`), so a task that records only its merge commit
+    anchors on that merge. Raises `_UnenumerableCommit` when git cannot
+    list a commit's files — the rule reports that, never skips."""
+    own = re.compile(rf"^\.harness/tasks/{re.escape(task_id)}\.")
+    for sha in resolved:
+        files = _commit_files(sha, repo_root)
+        if files is None:
+            raise _UnenumerableCommit(sha)
+        if any(not own.match(path) for path in files):
+            return sha
+    return None
+
+
+def _attested_analysis_at(
+    sha: str, rel_path: str, repo_root: Path, agent: str | None
+) -> tuple[bool, str]:
+    """(qualifies, reason): does the analysis AS COMMITTED at `sha` lint
+    clean and carry an independent `agreed: true` attestation? Reads via
+    `git show`, never the working tree."""
+    rc, text = _run_shell(f"git show {sha}:{rel_path}", repo_root)
+    if rc != 0:
+        return False, f"analysis not present at {sha[:12]}"
+    try:
+        doc = load_strict(text)
+    except Exception as exc:
+        return False, f"analysis at {sha[:12]} does not parse: {exc}"
+    if not isinstance(doc, dict):
+        return False, f"analysis at {sha[:12]} is not a mapping"
+    lint = lint_analysis(doc, attestation_must_be_null=False)
+    if lint:
+        # Shape defects (`field_not_mapping reviewer_attestation ...`)
+        # are lint findings too, so a scalar attestation lands here.
+        return False, f"analysis at {sha[:12]} lints dirty: " + "; ".join(str(f) for f in lint)
+    attestation = AnalysisShape(doc).attestation
+    agreed = attestation.get("agreed")
+    if agreed is not True:
+        return False, f"analysis at {sha[:12]} has reviewer_attestation.agreed={agreed!r}, not true"
+    reviewer = attestation.get("reviewer")
+    reviewer = reviewer.strip() if isinstance(reviewer, str) else ""
+    if not reviewer:
+        return False, f"analysis at {sha[:12]} has a blank reviewer_attestation.reviewer"
+    implementer = agent.strip() if isinstance(agent, str) else ""
+    if not implementer:
+        return False, f"analysis at {sha[:12]} is attested but task.agent is unset — independence cannot be established"
+    if reviewer == implementer:
+        return False, f"analysis at {sha[:12]} is self-attested: reviewer {reviewer!r} is the task's agent"
+    return True, ""
+
+
+def check_analysis_attested_before_impl(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 §2 rule 1 (U3): a task's first implementation commit (A3,
+    `_first_impl_commit`) must be preceded by an ANCESTOR commit at which
+    `TASK-NNNN.analysis.yaml` exists, lints clean (`analysis.lint_analysis`
+    over the authored content), and carries `reviewer_attestation.agreed:
+    true` from a reviewer who is not the task's `agent` (fix 14's
+    stripped-string identity rule). The analysis is judged AS IT STANDS at
+    `first^` (the parent of the first implementation commit) — the latest
+    state the implementer could have worked from; an attestation an
+    earlier ancestor once carried does not survive a later rewrite or
+    deletion. Blocking `analysis.unattested_before_impl` otherwise; blocking
+    `analysis.no_impl_anchor` when git cannot enumerate a recorded
+    commit's files (the anchor is then unknowable — fail closed).
+
+    Exempt: `analysis_disposition.kind: predates` (non-blocking
+    `analysis.predates` printed every run, mirroring `commits.migrated` —
+    a disposition never goes quiet); task `tier` exempt/cosmetic (no
+    analysis file by design); tasks with no commits yet. A task whose
+    `commits:` fail fix 04's resolution/ordering is left to
+    `check_commit_anchors` — not double-reported here."""
+    findings: list[Finding] = []
+    for task in tasks:
+        tid = task.get("id", "?")
+        if _analysis_predates(task):
+            findings.append(
+                Finding(
+                    False,
+                    "analysis.predates",
+                    tid,
+                    "analysis-before-change entailment waived via analysis_disposition "
+                    f"(kind='predates'): {(task.get('analysis_disposition') or {}).get('reason')}",
+                )
+            )
+            continue
+        if _effective_tier(task) in NO_ANALYSIS_TIERS:
+            continue
+        if not (task.get("commits") or []):
+            continue
+        resolved = _resolve_task_commits(task, repo_root)
+        if not resolved:
+            continue
+        rel_path = _analysis_rel_path(harness_dir, repo_root, tid)
+        if rel_path is None:
+            findings.append(
+                Finding(False, "analysis.unaddressable", tid, "harness dir is not under the repo root; cannot read the analysis at an ancestor sha")
+            )
+            continue
+        try:
+            first = _first_impl_commit(tid, resolved, repo_root)
+        except _UnenumerableCommit as exc:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.no_impl_anchor",
+                    tid,
+                    f"git cannot enumerate the files of recorded commit {exc.sha[:12]} — the first "
+                    "implementation commit cannot be established, so the analysis entailment cannot be proven",
+                )
+            )
+            continue
+        if first is None:
+            continue
+
+        # The analysis AS IT STANDS at first^ — the latest state the
+        # implementer could have worked from. Not "any ancestor": attest
+        # at A, rewrite or delete at B, implement at C must fail (review
+        # round 2, 2026-09-04).
+        parent = _resolve_commit(f"{first}^", repo_root)
+        present = parent is not None and _run_shell(f"git cat-file -e {parent}:{rel_path}", repo_root)[0] == 0
+        if not present:
+            if rel_path in (_commit_files(first, repo_root) or []):
+                detail = (
+                    f"the analysis first appears IN the first implementation commit {first[:12]} itself "
+                    "(A3: committing the analysis is itself a non-attestation change) — it must be "
+                    "committed and reviewer-attested in an earlier commit"
+                )
+            else:
+                detail = (
+                    f"{rel_path} is not present at {first[:12]}^, the parent of the first implementation "
+                    "commit — the analysis must be committed and reviewer-attested in an earlier commit "
+                    "and still be there when implementation starts"
+                )
+            findings.append(Finding(True, "analysis.unattested_before_impl", tid, detail))
+            continue
+        assert parent is not None
+        ok, reason = _attested_analysis_at(parent, rel_path, repo_root, task.get("agent"))
+        if ok:
+            continue
+        findings.append(
+            Finding(
+                True,
+                "analysis.unattested_before_impl",
+                tid,
+                f"the analysis as committed at {first[:12]}^ (the parent of the first implementation "
+                f"commit) is not a clean, independently agreed analysis: {reason}",
+            )
+        )
+    return findings
+
+
+# Fix 16 §3: a `light` task may touch at most this many files and none of
+# these paths — a contract, a migration, an ADR, or the task schema is
+# never a light change, whatever its line count.
+LIGHT_TIER_MAX_FILES = 2
+LIGHT_TIER_HEAVY_PREFIXES: tuple[str, ...] = ("docs/specs/", "migrations/", "ADR/")
+LIGHT_TIER_HEAVY_EXACT: tuple[str, ...] = (".harness/tasks/SCHEMA.yaml",)
+
+
+def _light_tier_understatement(diff_files: set[str], analysis: dict[str, Any]) -> str | None:
+    """Why a `light` declaration is understated by this diff/analysis, or
+    None when it holds."""
+    if analysis.get("kind") == "defect":
+        return "analysis kind is defect — every defect is full-tier (fix 16 §3/§5)"
+    heavy = sorted(
+        p
+        for p in diff_files
+        if p in LIGHT_TIER_HEAVY_EXACT or any(p.startswith(prefix) for prefix in LIGHT_TIER_HEAVY_PREFIXES)
+    )
+    if heavy:
+        return "task diff touches contract/migration/ADR/schema path(s): " + ", ".join(heavy)
+    if len(diff_files) > LIGHT_TIER_MAX_FILES:
+        return f"task diff touches {len(diff_files)} files (light allows at most {LIGHT_TIER_MAX_FILES})"
+    return None
+
+
+def check_analysis_sites_touched(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 §2 rule 2 + §3 (U4). For a `verified`/`complete` task that has
+    a `TASK-NNNN.analysis.yaml`:
+
+    - blocking `analysis.site_untouched <TASK>: <path> ...` for every
+      `impact.sites[].in_scope: true` path NOT in the union of files the
+      task's commits touched — fix 04's own range enumeration
+      (`_task_range_files`, `git diff commits[0]^..commits[-1]`), so this
+      rule and `commits.range_disjoint` judge the same set. Exact-string
+      path match: a directory- or fragment-shaped site is not a file the
+      diff can name. `in_scope: false` sites are ignored (they carry a
+      `reason`, which analysis.lint_analysis enforces).
+    - blocking `analysis.tier_understated <TASK>` when the effective tier
+      (`_effective_tier`: task record, else the analysis's own `tier`,
+      else full) is `light` and the diff touches more than
+      LIGHT_TIER_MAX_FILES files, or any path under docs/specs/,
+      migrations/, ADR/, or `.harness/tasks/SCHEMA.yaml`, or the analysis
+      is `kind: defect`.
+
+    `analysis_disposition: predates` skips both (S3 already prints the
+    waiver). A task whose `commits:` fix 04 refuses is left to
+    `check_commit_anchors`."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        if task.get("status") not in ("verified", "complete"):
+            continue
+        tid = task.get("id", "?")
+        if tid not in analyses or _analysis_predates(task):
+            continue
+        # The coerced document only: `check_predicted_files_drift` (every
+        # task with an analysis file, not just verified/complete) is the
+        # ONE reporter of `analysis.malformed` — one finding, one owner.
+        _, analysis = _analysis_shape(tid, analyses[tid])
+        resolved = _resolve_task_commits(task, repo_root)
+        if not resolved:
+            continue
+        diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
+
+        for path in in_scope_paths(analysis):
+            if path not in diff_files:
+                findings.append(
+                    Finding(
+                        True,
+                        "analysis.site_untouched",
+                        tid,
+                        f"{path} is declared impact.sites in_scope: true but no commit of this task "
+                        f"touches it (git diff {resolved[0][:12]}^..{resolved[-1][:12]})",
+                    )
+                )
+
+        if _effective_tier(task, analysis) == "light":
+            reason = _light_tier_understatement(diff_files, analysis)
+            if reason is not None:
+                findings.append(Finding(True, "analysis.tier_understated", tid, f"declared tier: light, but {reason}"))
+    return findings
+
+
+def check_predicted_files_drift(tasks: list[dict[str, Any]], harness_dir: Path) -> list[Finding]:
+    """Fix 16 §4 (U5): `impact.sites` is authoritative and `predicted_files`
+    is DERIVED from it (`analysis.py sync`). For any task that has a
+    `TASK-NNNN.analysis.yaml`, blocking `analysis.predicted_files_drift`
+    when `sorted(predicted_files) != sorted(in_scope_paths(analysis))` —
+    the message lists what the task predicts that no in-scope site
+    declares, and which in-scope sites it fails to predict. Order does
+    not matter; duplicates do. `analysis_disposition: predates` skips
+    (the historical lists were hand-written before sites existed)."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        tid = task.get("id", "?")
+        if tid not in analyses or _analysis_predates(task):
+            continue
+        shape_findings, analysis = _analysis_shape(tid, analyses[tid])
+        findings += shape_findings
+        raw_predicted = task.get("predicted_files")
+        if raw_predicted is not None and not isinstance(raw_predicted, list):
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.predicted_files_drift",
+                    tid,
+                    f"predicted_files is {type(raw_predicted).__name__}, not a list — it must be the list "
+                    "derived from impact.sites[in_scope: true] (run `analysis.py sync`)",
+                )
+            )
+            continue
+        predicted = sorted(str(p) for p in (raw_predicted or []))
+        derived = sorted(in_scope_paths(analysis))
+        if predicted == derived:
+            continue
+        extra = sorted(set(predicted) - set(derived))
+        missing = sorted(set(derived) - set(predicted))
+        parts: list[str] = []
+        if extra:
+            parts.append("predicted but no in-scope site: " + ", ".join(extra))
+        if missing:
+            parts.append("in-scope site not predicted: " + ", ".join(missing))
+        if not parts:
+            parts.append("same set, different multiplicity (duplicate entries)")
+        findings.append(
+            Finding(
+                True,
+                "analysis.predicted_files_drift",
+                tid,
+                "predicted_files != impact.sites[in_scope: true] — " + "; ".join(parts) + " (run `analysis.py sync`)",
+            )
+        )
     return findings
 
 
@@ -923,6 +1373,27 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
         )
         return findings
 
+    # Fix 16 (U3/U8 schema): three more vocabularies — task `tier`, gate
+    # provenance `scope`, `analysis_disposition.kind`. All three fields are
+    # OPTIONAL on a record (absent tier = full, absent scope = full, no
+    # disposition = rule applies), so an absent vocabulary is only vacuous
+    # once some record actually uses the field — then it is flagged the
+    # same way as an empty status vocabulary above, rather than the field
+    # silently passing against nothing.
+    tier_vocab = set(vocab.get("tier") or [])
+    gate_scope_vocab = set(vocab.get("gate_scope") or [])
+    disposition_kinds = set(vocab.get("analysis_disposition_kind") or [])
+
+    def _vacuous(name: str) -> Finding:
+        return Finding(
+            True,
+            "discovery.vacuous",
+            "SCHEMA.yaml",
+            f"vocabularies.{name} is empty or missing while a task record uses the field it governs",
+        )
+
+    vacuous_reported: set[str] = set()
+
     for task in tasks:
         tid = task.get("id", "?")
         status = task.get("status")
@@ -935,6 +1406,32 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                     f"status={status!r} is not in SCHEMA.yaml vocabularies.status {sorted(status_vocab)}",
                 )
             )
+        # `_declared_tier`: null/blank is "absent" (-> full), exactly as
+        # `_effective_tier` reads it; a padded value is compared stripped.
+        declared_tier = _declared_tier(task.get("tier"))
+        if declared_tier is not None:
+            if not tier_vocab:
+                if "tier" not in vacuous_reported:
+                    vacuous_reported.add("tier")
+                    findings.append(_vacuous("tier"))
+            elif not isinstance(declared_tier, str) or declared_tier not in tier_vocab:
+                findings.append(
+                    Finding(
+                        True,
+                        "schema.tier",
+                        tid,
+                        f"tier={task.get('tier')!r} is not in SCHEMA.yaml vocabularies.tier {sorted(tier_vocab)}",
+                    )
+                )
+        if "analysis_disposition" in task:
+            if not disposition_kinds:
+                if "analysis_disposition_kind" not in vacuous_reported:
+                    vacuous_reported.add("analysis_disposition_kind")
+                    findings.append(_vacuous("analysis_disposition_kind"))
+            else:
+                ok, reason = _validate_analysis_disposition(task.get("analysis_disposition"), disposition_kinds)
+                if not ok:
+                    findings.append(Finding(True, "schema.analysis_disposition", tid, reason))
         for gate_name, gate in (task.get("gates") or {}).items():
             gstatus = (gate or {}).get("status")
             if gstatus not in gate_status_vocab:
@@ -947,6 +1444,21 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                         f"{sorted(gate_status_vocab)}",
                     )
                 )
+            if isinstance(gate, dict) and "scope" in gate:
+                if not gate_scope_vocab:
+                    if "gate_scope" not in vacuous_reported:
+                        vacuous_reported.add("gate_scope")
+                        findings.append(_vacuous("gate_scope"))
+                elif gate.get("scope") not in gate_scope_vocab:
+                    findings.append(
+                        Finding(
+                            True,
+                            "schema.gate_scope",
+                            f"{tid}.{gate_name}",
+                            f"scope={gate.get('scope')!r} is not in SCHEMA.yaml vocabularies.gate_scope "
+                            f"{sorted(gate_scope_vocab)}",
+                        )
+                    )
         # Fix 18-B: SCHEMA.yaml declares contracts_touched as a list of
         # strings. An unquoted "- key: value" list item parses as a
         # one-key YAML mapping, not a string — exactly the shape that
@@ -2016,6 +2528,12 @@ def run_all(
     findings += check_schema_conformance(schema, tasks)
     findings += check_analysis_completeness(tasks, ledger["analyses"])
     findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
+    # Fix 16 (analysis-before-change) — after commit anchors, deliberately:
+    # these rules skip a task whose `commits:` fix 04 already refused, so
+    # the anchors findings are the ones that explain the silence.
+    findings += check_analysis_attested_before_impl(tasks, harness_dir, repo_root=repo_root)
+    findings += check_analysis_sites_touched(tasks, harness_dir, repo_root=repo_root)
+    findings += check_predicted_files_drift(tasks, harness_dir)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)

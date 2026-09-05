@@ -160,19 +160,97 @@ def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
 
 
-def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
+# --- document shape: the ONE place a container's type is trusted ---------------
+#
+# Review round 3 (2026-09-04): `impact: 5`, `reviewer_attestation: yes`, a
+# list-shaped document — every reader assumed mapping/list shapes (`doc.get(
+# "impact") or {}` tolerates null, not a scalar) and raised AttributeError;
+# under check.py's run_all that traceback aborted the whole check and hid
+# every other task's findings (fix 03's failure mode). Round 2 closed the
+# class for `sites[].path`'s TYPE only. Now no reader touches a raw
+# container: `AnalysisShape` walks the document once, coerces every container to
+# its expected type (empty when wrong) and records a finding per defect;
+# `lint_analysis`, `in_scope_paths`, check.py's S3/S4/S5 rules and
+# retrieve.reconcile all read through it.
+
+
+class AnalysisShape:
+    """One walk over an analysis document: the coerced containers every
+    reader needs, plus a finding per shape defect. A `null` FIELD is
+    "absent" (the skeleton writes nulls); a null ROOT is an empty file;
+    any other wrong-typed value — including falsy ones such as `0`, `""`,
+    `[]` — is a defect."""
+
+    def __init__(self, doc: Any) -> None:
+        self.findings: list[Finding] = []
+        if isinstance(doc, dict):
+            self.doc: dict[str, Any] = doc
+        else:
+            # Root null is NOT "absent": an empty / whitespace-only file
+            # loads as None, and a file that exists but holds nothing
+            # would otherwise exempt its task from S4/S5 silently.
+            self.doc = {}
+            what = "empty (loads as null)" if doc is None else f"{type(doc).__name__}, not a mapping"
+            self.findings.append(Finding("document_not_mapping", f"document is {what}"))
+        self.why = self._mapping(self.doc.get("why"), "why")
+        self.impact = self._mapping(self.doc.get("impact"), "impact")
+        self.attestation = self._mapping(self.doc.get("reviewer_attestation"), "reviewer_attestation")
+        raw_sites = self._list(self.impact.get("sites"), "impact.sites")
+        self.sites: list[dict[str, Any]] = [
+            site for i, site in enumerate(raw_sites) if self._mapping(site, f"impact.sites[{i}]", absent_ok=False)
+        ]
+        self.contracts = self._list(self.impact.get("contracts"), "impact.contracts")
+        self.adrs = self._list(self.impact.get("adrs"), "impact.adrs")
+
+    def _mapping(self, value: Any, path: str, *, absent_ok: bool = True) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        if value is None and absent_ok:
+            return {}
+        self.findings.append(Finding("field_not_mapping", f"{path} is {type(value).__name__}, not a mapping"))
+        return {}
+
+    def _list(self, value: Any, path: str) -> list[Any]:
+        if isinstance(value, list):
+            return value
+        if value is None:
+            return []
+        self.findings.append(Finding("field_not_list", f"{path} is {type(value).__name__}, not a list"))
+        return []
+
+
+def shape_findings(doc: Any) -> list[Finding]:
+    """Every shape defect of one analysis document (see `AnalysisShape`). Empty
+    list = every container is the type its readers expect. check.py's S5
+    rule is the ONE reporter of these as blocking `analysis.malformed` (S4
+    reads the same coerced document); S3 sees them through `lint_analysis`."""
+    return AnalysisShape(doc).findings
+
+
+def lint_analysis(doc: Any, *, attestation_must_be_null: bool = True) -> list[Finding]:
     """Return every completeness finding for one analysis record. Empty
     list = clean. Never raises on a structurally short document — every
     lookup below is defensive (`or {}` / `or []`) so a document missing a
     whole section reports as findings, not a crash; `analysis.py` is meant
-    to be run against an incomplete, in-progress file."""
-    findings: list[Finding] = []
+    to be run against an incomplete, in-progress file.
+
+    `attestation_must_be_null` (fix 16 U3): the default (True) is the
+    author-time rule — `reviewer_attestation` must still be null because
+    only `review.py --attest-analysis` may write it. A reader judging an
+    ALREADY-ATTESTED document (check.py's first-impl-commit rule reads the
+    analysis at an ancestor sha where the attestation is, by definition,
+    present) passes False to lint the authored content under the same rule
+    set without the attestation itself counting as a defect. One switch,
+    shared by every caller, rather than each caller stripping the field."""
+    shape = AnalysisShape(doc)
+    findings: list[Finding] = list(shape.findings)
+    doc = shape.doc
 
     tier = doc.get("tier")
     kind = doc.get("kind")
 
     # --- placeholder / empty prose fields ----------------------------------
-    why = doc.get("why") or {}
+    why = shape.why
     statement = why.get("statement")
     if is_placeholder(statement):
         findings.append(Finding("placeholder_field", "why.statement still contains PLACEHOLDER"))
@@ -186,8 +264,8 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
         findings.append(Finding("empty_block", "class is empty"))
 
     # --- impact.sites --------------------------------------------------------
-    impact = doc.get("impact") or {}
-    sites = impact.get("sites") or []
+    impact = shape.impact
+    sites = shape.sites
     sole_instance = bool(impact.get("sole_instance"))
     sole_instance_reason = impact.get("sole_instance_reason")
 
@@ -208,8 +286,14 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
         )
 
     for site in sites:
-        if not isinstance(site, dict):
-            continue
+        path = site.get("path")
+        if not isinstance(path, str) or not path.strip():
+            findings.append(
+                Finding(
+                    "site_path_not_string",
+                    f"site path {path!r} is not a non-empty string — quote numeric-looking paths",
+                )
+            )
         if site.get("in_scope") is False and _is_blank(site.get("reason")):
             findings.append(
                 Finding(
@@ -219,11 +303,19 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
             )
 
     # --- tier-gated requirements ---------------------------------------------
+    if tier in NO_FILE_TIERS:
+        findings.append(
+            Finding(
+                "tier_carries_no_file",
+                f"tier: {tier} carries no analysis file by design (`analysis.py new` refuses it) — "
+                "this file should not exist, or its tier is wrong",
+            )
+        )
     if tier == "full":
         strategy = doc.get("strategy")
         if is_placeholder(strategy) or _is_blank(strategy):
             findings.append(Finding("full_missing_strategy", "tier: full requires a non-empty strategy"))
-        if not (impact.get("adrs") or []):
+        if not shape.adrs:
             findings.append(Finding("full_missing_adrs", "tier: full requires a non-empty impact.adrs"))
 
     # --- defect kind -----------------------------------------------------------
@@ -239,8 +331,8 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
             )
 
     # --- reviewer attestation: must be null at lint time ------------------------
-    attestation = doc.get("reviewer_attestation") or {}
-    if any(v is not None for v in attestation.values()):
+    attestation = shape.attestation
+    if attestation_must_be_null and any(v is not None for v in attestation.values()):
         findings.append(
             Finding(
                 "attestation.hand_written",
@@ -273,10 +365,25 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------
 
 
-def in_scope_paths(doc: dict[str, Any]) -> list[str]:
-    impact = doc.get("impact") or {}
-    sites = impact.get("sites") or []
-    return [s["path"] for s in sites if isinstance(s, dict) and s.get("in_scope") and s.get("path")]
+def in_scope_paths(doc: Any) -> list[str]:
+    """Every `impact.sites[].in_scope: true` path, as strings. The ONE
+    reader of `site["path"]` for check.py (sites_touched, predicted_files
+    drift), retrieve.py (reconcile) and `sync` — all of them sort or join
+    the result, and an unquoted `path: 0099` parses as an int, so the
+    type is settled here rather than trusted at every caller (review
+    round 2, 2026-09-04: one such file raised TypeError inside `sorted`
+    and aborted the whole check). Coerced, not dropped: the malformed
+    site stays visible, so the rules downstream report it (untouched /
+    unpredicted) instead of silently forgetting it; `lint_analysis` names
+    the defect itself (`site_path_not_string`). Container SHAPE is settled
+    the same way — through `AnalysisShape` (review round 3): a non-mapping
+    `impact`, a scalar `sites`, a scalar site entry yield no paths here
+    and a finding from `shape_findings` / `lint_analysis`."""
+    return [
+        str(s["path"])
+        for s in AnalysisShape(doc).sites
+        if s.get("in_scope") and s.get("path") not in (None, "")
+    ]
 
 
 def _cmd_sync(args: argparse.Namespace) -> int:
