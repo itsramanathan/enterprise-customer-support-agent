@@ -97,6 +97,12 @@ def _run(repo: Path, task: dict[str, Any]) -> list[check.Finding]:
     return check.check_analysis_sites_touched([task], repo / ".harness", repo_root=repo)
 
 
+def _run_tier(repo: Path, task: dict[str, Any]) -> list[check.Finding]:
+    """`analysis.tier_understated` has ONE emitter since batch integration
+    R-B (it used to be this rule's too) — the tier tests below target it."""
+    return check.check_analysis_tier_understated([task], repo / ".harness", repo_root=repo)
+
+
 def _by_id(findings: list[check.Finding], check_id: str) -> list[check.Finding]:
     return [f for f in findings if f.check_id == check_id]
 
@@ -171,7 +177,7 @@ def test_light_tier_within_two_files_and_no_heavy_paths_is_clean(tmp_path: Path)
     c1 = _commit_files(repo, ["src/a.py", "tests/test_a.py"])
     _write_analysis(repo, [_site("src/a.py"), _site("tests/test_a.py")], tier="light")
 
-    assert _by_id(_run(repo, _task([c1], tier="light")), "analysis.tier_understated") == []
+    assert _by_id(_run_tier(repo, _task([c1], tier="light")), "analysis.tier_understated") == []
 
 
 def test_light_tier_touching_three_files_is_understated(tmp_path: Path) -> None:
@@ -179,7 +185,7 @@ def test_light_tier_touching_three_files_is_understated(tmp_path: Path) -> None:
     c1 = _commit_files(repo, ["src/a.py", "src/b.py", "src/c.py"])
     _write_analysis(repo, [_site("src/a.py"), _site("src/b.py"), _site("src/c.py")], tier="light")
 
-    findings = _by_id(_run(repo, _task([c1], tier="light")), "analysis.tier_understated")
+    findings = _by_id(_run_tier(repo, _task([c1], tier="light")), "analysis.tier_understated")
     assert len(findings) == 1 and findings[0].blocking
     assert "3 files" in findings[0].message
 
@@ -192,7 +198,7 @@ def test_light_tier_touching_a_heavy_path_is_understated(tmp_path: Path) -> None
         c1 = _commit_files(repo, [heavy])
         _write_analysis(repo, [_site(heavy)], tier="light")
 
-        findings = _by_id(_run(repo, _task([c1], tier="light")), "analysis.tier_understated")
+        findings = _by_id(_run_tier(repo, _task([c1], tier="light")), "analysis.tier_understated")
         assert len(findings) == 1, heavy
         assert heavy in findings[0].message
 
@@ -202,7 +208,7 @@ def test_light_tier_with_defect_kind_is_understated(tmp_path: Path) -> None:
     c1 = _commit_files(repo, ["src/a.py"])
     _write_analysis(repo, [_site("src/a.py")], tier="light", kind="defect")
 
-    findings = _by_id(_run(repo, _task([c1], tier="light")), "analysis.tier_understated")
+    findings = _by_id(_run_tier(repo, _task([c1], tier="light")), "analysis.tier_understated")
     assert len(findings) == 1
     assert "defect" in findings[0].message
 
@@ -212,8 +218,8 @@ def test_full_tier_is_never_understated_by_this_rule(tmp_path: Path) -> None:
     c1 = _commit_files(repo, ["src/a.py", "src/b.py", "src/c.py", "migrations/versions/0099_x.py"])
     _write_analysis(repo, [_site("src/a.py"), _site("src/b.py"), _site("src/c.py"), _site("migrations/versions/0099_x.py")])
 
-    assert _by_id(_run(repo, _task([c1])), "analysis.tier_understated") == []
-    assert _by_id(_run(repo, _task([c1], tier="full")), "analysis.tier_understated") == []
+    assert _by_id(_run_tier(repo, _task([c1])), "analysis.tier_understated") == []
+    assert _by_id(_run_tier(repo, _task([c1], tier="full")), "analysis.tier_understated") == []
 
 
 def test_tier_falls_back_to_the_analysis_declaration_when_the_task_record_has_none(tmp_path: Path) -> None:
@@ -225,7 +231,7 @@ def test_tier_falls_back_to_the_analysis_declaration_when_the_task_record_has_no
     c1 = _commit_files(repo, ["src/a.py", "src/b.py", "src/c.py"])
     _write_analysis(repo, [_site("src/a.py"), _site("src/b.py"), _site("src/c.py")], tier="light")
 
-    assert len(_by_id(_run(repo, _task([c1])), "analysis.tier_understated")) == 1
+    assert len(_by_id(_run_tier(repo, _task([c1])), "analysis.tier_understated")) == 1
 
 
 # --- review round 3: a malformed analysis is a finding on ITS task, never a crash --

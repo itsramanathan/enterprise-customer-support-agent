@@ -1397,21 +1397,67 @@ LIGHT_TIER_HEAVY_PREFIXES: tuple[str, ...] = ("docs/specs/", "migrations/", "ADR
 LIGHT_TIER_HEAVY_EXACT: tuple[str, ...] = (".harness/tasks/SCHEMA.yaml",)
 
 
-def _light_tier_understatement(diff_files: set[str], analysis: dict[str, Any]) -> str | None:
-    """Why a `light` declaration is understated by this diff/analysis, or
-    None when it holds."""
-    if analysis.get("kind") == "defect":
-        return "analysis kind is defect — every defect is full-tier (fix 16 §3/§5)"
-    heavy = sorted(
-        p
-        for p in diff_files
-        if p in LIGHT_TIER_HEAVY_EXACT or any(p.startswith(prefix) for prefix in LIGHT_TIER_HEAVY_PREFIXES)
-    )
-    if heavy:
-        return "task diff touches contract/migration/ADR/schema path(s): " + ", ".join(heavy)
-    if len(diff_files) > LIGHT_TIER_MAX_FILES:
-        return f"task diff touches {len(diff_files)} files (light allows at most {LIGHT_TIER_MAX_FILES})"
-    return None
+def _tier_understatement_reasons(tier: str, analysis: dict[str, Any], diff_files: set[str] | None) -> list[str]:
+    """Every reason `tier` understates this analysis/diff (empty = it holds).
+    A defect is full-tier unconditionally (fix 16 §3/§5), so ANY lower tier
+    — light, cosmetic, exempt — is understated; the size/path bounds apply
+    to `light` only and need the task diff (None when the task has no
+    resolvable commits yet)."""
+    reasons: list[str] = []
+    if analysis.get("kind") == "defect" and tier != TIER_VOCAB_DEFAULT:
+        reasons.append(f"analysis kind is defect — every defect is full-tier (fix 16 §3/§5), not {tier}")
+    if tier == "light" and diff_files is not None:
+        heavy = sorted(
+            p
+            for p in diff_files
+            if p in LIGHT_TIER_HEAVY_EXACT or any(p.startswith(prefix) for prefix in LIGHT_TIER_HEAVY_PREFIXES)
+        )
+        if heavy:
+            reasons.append("task diff touches contract/migration/ADR/schema path(s): " + ", ".join(heavy))
+        if len(diff_files) > LIGHT_TIER_MAX_FILES:
+            reasons.append(f"task diff touches {len(diff_files)} files (light allows at most {LIGHT_TIER_MAX_FILES})")
+    return reasons
+
+
+def check_analysis_tier_understated(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 §3/§5 — the ONE emitter of blocking `analysis.tier_understated
+    <TASK>` (batch integration R-B; S4 and S6 each used to emit it, so a
+    light defect was reported twice and a cosmetic/exempt defect never).
+    One finding per task, its message listing every reason
+    (`_tier_understatement_reasons`):
+
+    - the analysis is `kind: defect` and the effective tier
+      (`_effective_tier`: task record, else the analysis's own `tier`,
+      else full) is anything but `full` — any task status, commits or not;
+    - the effective tier is `light` and, for a `verified`/`complete` task
+      with resolvable commits, the task diff (fix 04's range enumeration,
+      `_task_range_files`) touches more than LIGHT_TIER_MAX_FILES files or
+      any path under docs/specs/, migrations/, ADR/, or
+      `.harness/tasks/SCHEMA.yaml`.
+
+    `analysis_disposition: predates` skips the task (S3 prints the waiver).
+    A task whose `commits:` fix 04 refuses gets only the defect reason."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        tid = task.get("id", "?")
+        if tid not in analyses or _analysis_predates(task):
+            continue
+        _, analysis = _analysis_shape(tid, analyses[tid])
+        tier = _effective_tier(task, analysis)
+        diff_files: set[str] | None = None
+        if task.get("status") in ("verified", "complete"):
+            resolved = _resolve_task_commits(task, repo_root)
+            if resolved:
+                diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
+        reasons = _tier_understatement_reasons(tier, analysis, diff_files)
+        if reasons:
+            findings.append(
+                Finding(True, "analysis.tier_understated", tid, f"declared tier: {tier}, but " + "; ".join(reasons))
+            )
+    return findings
 
 
 def check_analysis_sites_touched(
@@ -1428,14 +1474,12 @@ def check_analysis_sites_touched(
       path match: a directory- or fragment-shaped site is not a file the
       diff can name. `in_scope: false` sites are ignored (they carry a
       `reason`, which analysis.lint_analysis enforces).
-    - blocking `analysis.tier_understated <TASK>` when the effective tier
-      (`_effective_tier`: task record, else the analysis's own `tier`,
-      else full) is `light` and the diff touches more than
-      LIGHT_TIER_MAX_FILES files, or any path under docs/specs/,
-      migrations/, ADR/, or `.harness/tasks/SCHEMA.yaml`, or the analysis
-      is `kind: defect`.
 
-    `analysis_disposition: predates` skips both (S3 already prints the
+    (`analysis.tier_understated` — the light-tier size/path bounds this rule
+    once emitted too — is `check_analysis_tier_understated`'s alone since
+    batch integration R-B; it reads the same diff.)
+
+    `analysis_disposition: predates` skips the task (S3 already prints the
     waiver). A task whose `commits:` fix 04 refuses is left to
     `check_commit_anchors`."""
     findings: list[Finding] = []
@@ -1466,11 +1510,6 @@ def check_analysis_sites_touched(
                         f"touches it (git diff {resolved[0][:12]}^..{resolved[-1][:12]})",
                     )
                 )
-
-        if _effective_tier(task, analysis) == "light":
-            reason = _light_tier_understatement(diff_files, analysis)
-            if reason is not None:
-                findings.append(Finding(True, "analysis.tier_understated", tid, f"declared tier: light, but {reason}"))
     return findings
 
 
@@ -2920,8 +2959,7 @@ def check_analysis_defects(
     """Fix 16 U7 (docs/harness-fixes/16-analysis-before-change.md §5): a
     `kind: defect` analysis is only evidence that the defect was
     REPRODUCED before it was fixed if `why.reproduction` names a test that
-    really existed at a RED commit of the task. Two findings, both
-    blocking:
+    really existed at a RED commit of the task. One blocking finding:
 
       analysis.reproduction_missing  - `why.reproduction` absent/blank; or
                                        the task has commits but none is
@@ -2934,16 +2972,12 @@ def check_analysis_defects(
                                        has no single "the RED sha", and
                                        the reproduction legitimately lives
                                        in whichever slice reproduced it.
-      analysis.tier_understated      - effective tier `light` on a defect
-                                       (defects are unconditionally full).
-                                       Same id S4 uses for its size-based
-                                       rule; the defect case is decided
-                                       here. Silenced by
-                                       `analysis_disposition.kind:
-                                       predates` like S4's — the
-                                       reproduction rule is NOT: it is a
-                                       static fact about the commits, not
-                                       about attestation timing.
+
+    (A defect declared below `full` is `analysis.tier_understated` — emitted
+    ONLY by `check_analysis_tier_understated` since batch integration R-B.
+    `analysis_disposition.kind: predates` silences that; the reproduction
+    rule here is NOT silenced by it: a static fact about the commits, not
+    about attestation timing.)
 
     Tasks without an analysis file, or whose analysis is not `kind:
     defect`, are not checked. A task with no commits yet (proposed) gets
@@ -2969,19 +3003,6 @@ def check_analysis_defects(
         # reason to abort run_all: it simply carries no reproduction.
         why_raw = analysis.get("why")
         why: dict[str, Any] = why_raw if isinstance(why_raw, dict) else {}
-
-        disposition = task.get("analysis_disposition")
-        predates = isinstance(disposition, dict) and disposition.get("kind") == "predates"
-        if not predates and _effective_tier(task, analysis) == "light":
-            findings.append(
-                Finding(
-                    True,
-                    "analysis.tier_understated",
-                    tid,
-                    "kind: defect declared at tier: light — a defect is unconditionally full-tier "
-                    "(ANALYSIS-SCHEMA.yaml Applicability)",
-                )
-            )
 
         reproduction = why.get("reproduction")
         if not isinstance(reproduction, str) or not reproduction.strip():
@@ -3088,6 +3109,7 @@ def run_all(
     findings += check_analysis_sites_touched(tasks, harness_dir, repo_root=repo_root)
     findings += check_predicted_files_drift(tasks, harness_dir)
     findings += check_analysis_defects(tasks, harness_dir, repo_root=repo_root)
+    findings += check_analysis_tier_understated(tasks, harness_dir, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)

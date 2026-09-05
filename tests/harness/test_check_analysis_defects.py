@@ -127,6 +127,13 @@ def _run(harness_dir: Path, repo: Path) -> list[check.Finding]:
     return check.check_analysis_defects(tasks, harness_dir, repo_root=repo)
 
 
+def _run_tier(harness_dir: Path, repo: Path) -> list[check.Finding]:
+    """`analysis.tier_understated` has ONE emitter since batch integration
+    R-B (this rule used to emit the defect case itself)."""
+    tasks = [yaml.safe_load((harness_dir / "tasks" / f"{TASK}.yaml").read_text(encoding="utf-8"))]
+    return check.check_analysis_tier_understated(tasks, harness_dir, repo_root=repo)
+
+
 # The finding ids THIS rule (check_analysis_defects) emits — the run_all tests
 # below filter on them because sibling fix-16 rules (S2/S3/S5) also judge the
 # same analysis file.
@@ -327,11 +334,12 @@ def test_task_without_an_analysis_file_is_not_checked(tmp_path: Path) -> None:
 def test_defect_declared_light_on_the_task_record_is_tier_understated(tmp_path: Path) -> None:
     repo, red, green = _repo_with_red_green(tmp_path)
     harness_dir = _harness(tmp_path, _task([red, green], tier="light"), _analysis())
-    findings = _run(harness_dir, repo)
+    findings = _run_tier(harness_dir, repo)
     assert [(f.check_id, f.blocking, f.record) for f in findings] == [
         ("analysis.tier_understated", True, TASK)
     ]
     assert "defect" in findings[0].message
+    assert _run(harness_dir, repo) == []  # the reproduction rule itself has nothing to say
 
 
 def test_defect_declared_light_only_in_the_analysis_is_tier_understated(tmp_path: Path) -> None:
@@ -339,12 +347,13 @@ def test_defect_declared_light_only_in_the_analysis_is_tier_understated(tmp_path
     analysis's own `tier` is the effective declaration then."""
     repo, red, green = _repo_with_red_green(tmp_path)
     harness_dir = _harness(tmp_path, _task([red, green]), _analysis(tier="light"))
-    assert _ids(_run(harness_dir, repo)) == ["analysis.tier_understated"]
+    assert _ids(_run_tier(harness_dir, repo)) == ["analysis.tier_understated"]
 
 
 def test_task_record_tier_full_overrides_a_light_analysis_tier(tmp_path: Path) -> None:
     repo, red, green = _repo_with_red_green(tmp_path)
     harness_dir = _harness(tmp_path, _task([red, green], tier="full"), _analysis(tier="light"))
+    assert _run_tier(harness_dir, repo) == []
     assert _run(harness_dir, repo) == []
 
 
@@ -358,6 +367,7 @@ def test_predates_disposition_silences_tier_understated_but_not_reproduction(tmp
         tmp_path, _task([red, green], tier="light", analysis_disposition=disposition), _analysis()
     )
     assert _ids(_run(harness_dir, repo)) == ["analysis.reproduction_missing"]
+    assert _run_tier(harness_dir, repo) == []
 
 
 # --- wiring ------------------------------------------------------------------
@@ -471,4 +481,4 @@ def test_non_utf8_bytes_in_the_reproduction_file_do_not_crash_resolution(tmp_pat
 def test_tier_comparison_is_case_insensitive(tmp_path: Path) -> None:
     repo, red, green = _repo_with_red_green(tmp_path)
     harness_dir = _harness(tmp_path, _task([red, green]), _analysis(tier="Light"))
-    assert _ids(_run(harness_dir, repo)) == ["analysis.tier_understated"]
+    assert _ids(_run_tier(harness_dir, repo)) == ["analysis.tier_understated"]
