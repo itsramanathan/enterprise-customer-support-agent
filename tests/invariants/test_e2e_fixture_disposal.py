@@ -262,7 +262,7 @@ def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
     # config source.
 
 
-def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
+def test_playwright_config_actually_applies_postgres_port_from_dotenv(tmp_path: Path) -> None:
     """The behavioural sibling to
     `test_the_suite_reads_the_same_env_file_docker_compose_does` above —
     fix 12's own named example of the class this fix closes (a string
@@ -301,7 +301,9 @@ def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
     import pytest
 
     def _run_one_spec(env_overrides: dict[str, str]) -> tuple[int, str]:
-        with tempfile.TemporaryDirectory() as tmp:
+        # dir=tmp_path: this tree becomes a subprocess cwd, and TMPDIR can be
+        # the checkout itself (batch integration R-K).
+        with tempfile.TemporaryDirectory(dir=tmp_path) as tmp:
             shadow_e2e = Path(tmp) / "e2e"
             shadow_e2e.mkdir()
             for entry in E2E_ROOT.iterdir():
