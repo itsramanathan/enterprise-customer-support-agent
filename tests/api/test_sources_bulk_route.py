@@ -121,7 +121,7 @@ def _seed(
     active_index: int | None = 0,
     disabled: bool = False,
 ) -> uuid.UUID:
-    source_id = repo.seed_source(
+    source_id = repo._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=agent_id, contents=["body"],
         source_type="text", title=title, active_index=active_index,
     )

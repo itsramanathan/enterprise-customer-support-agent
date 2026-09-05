@@ -121,7 +121,7 @@ def test_preview_active_returns_the_active_version_not_the_latest() -> None:
     fails one of the two assertions below.
     """
     app, repository = _app_and_repo()
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID,
         contents=["the live answer", "the draft answer"], active_index=0,
     )
@@ -148,7 +148,7 @@ def test_preview_active_with_no_active_version_is_409_conflict() -> None:
     app, repository = _app_and_repo()
     # Versions exist, but the serving pointer has never been moved. The
     # forbidden behaviour is answering with the latest row instead.
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["staged only"], active_index=None
     )
 
@@ -160,7 +160,7 @@ def test_preview_active_with_no_active_version_is_409_conflict() -> None:
 
 def test_preview_with_an_unknown_which_value_is_422() -> None:
     app, repository = _app_and_repo()
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["v1"], active_index=0
     )
 
@@ -172,7 +172,7 @@ def test_preview_with_an_unknown_which_value_is_422() -> None:
 
 def test_preview_without_a_cookie_is_401() -> None:
     app, repository = _app_and_repo()
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["v1"], active_index=0
     )
 
@@ -187,7 +187,7 @@ def test_preview_of_a_flagged_file_version_still_returns_text() -> None:
     §13.5 leaves a flagged active version serving. Preview is neither a
     byte download nor a deactivation, so it answers 200."""
     app, repository = _app_and_repo()
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, source_type="file",
         contents=["extracted text of a flagged upload"], active_index=0,
         scan_status="flagged", file_name="report.pdf",
@@ -205,7 +205,7 @@ def test_preview_of_an_unparsed_file_version_returns_empty_text_not_an_error() -
     "not parsed yet" — never an error, and never a silent fallback to
     some other version's text."""
     app, repository = _app_and_repo()
-    source_id = repository.seed_source(
+    source_id = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, source_type="file",
         contents=["already parsed v1", ""], active_index=0,
         scan_status="clean", file_name="new.pdf",

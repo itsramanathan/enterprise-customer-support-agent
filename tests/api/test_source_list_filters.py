@@ -82,16 +82,16 @@ def test_q_matches_title_and_seed_url_case_insensitively() -> None:
     app, repository = _app_and_repo()
     client = _viewer(app)
 
-    by_title = repository.seed_source(
+    by_title = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["a"],
         source_type="text", title="Refund Policy",
     )
-    by_seed = repository.seed_source(
+    by_seed = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["b"],
         source_type="url", title="Marketing site",
         crawl_config=_crawl_config("https://example.com/Refunds/overview"),
     )
-    repository.seed_source(
+    repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["c"],
         source_type="text", title="Shipping",
     )
@@ -130,7 +130,7 @@ def test_source_type_filter_selects_only_that_type() -> None:
     client = _viewer(app)
 
     for source_type in ("text", "qa", "file", "url"):
-        repository.seed_source(
+        repository._seed_source(
             workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["x"],
             source_type=source_type, title=f"{source_type} source",
             crawl_config=_crawl_config("https://example.com/") if source_type == "url" else None,
@@ -153,14 +153,14 @@ def test_status_filter_distinguishes_active_disabled_and_never_trained() -> None
     app, repository = _app_and_repo()
     client = _viewer(app)
 
-    active = repository.seed_source(
+    active = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["x"],
         title="Active", active_index=0,
     )
-    never_trained = repository.seed_source(
+    never_trained = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["x"], title="Never trained",
     )
-    disabled = repository.seed_source(
+    disabled = repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["x"],
         title="Disabled", active_index=0,
     )
@@ -187,11 +187,11 @@ def test_total_reflects_the_filter_not_the_whole_agent() -> None:
     client = _viewer(app)
 
     for n in range(5):
-        repository.seed_source(
+        repository._seed_source(
             workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["x"],
             source_type="text", title=f"Text {n}",
         )
-    repository.seed_source(
+    repository._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["x"],
         source_type="url", title="Site",
         crawl_config=_crawl_config("https://example.com/"),

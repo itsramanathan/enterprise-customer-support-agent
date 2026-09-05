@@ -1,0 +1,52 @@
+id: INV-API-0002
+statement: The shared offline double `FakeKnowledgeRepository` 
+  (tests/api/_knowledge_fake_repository.py) exposes EXACTLY the public method set of the
+  `WorkspaceAgentRepository` Protocol (src/enterprise_support_agent/api/repository.py), 
+  and every shared method agrees on parameter names, order, kind (positional / 
+  keyword-only) and has-a-default, and on async-ness — checked by `inspect` over the 
+  imported classes, never by naming methods by hand. Fake-only helpers are allowed only 
+  when `_`-prefixed, so nothing on the fake can read as repository surface to a route 
+  test. Annotations and default VALUES are out of scope (the Protocol is the only 
+  authority for a default's value; most fake methods are unannotated by design). A 
+  Protocol method added, removed, renamed, or re-parameterised must be mirrored into the
+  fake in the same change, or this proof fails.
+severity: high
+covers: []
+derived_from: []
+origin: "TASK-0016 endgame carry-forward 8a (.harness/briefs/TASK-0016.endgame-carryforwards.md):
+  every AST-walking invariant reads src/ only (SRC_ROOT.rglob), so a subtask that may not
+  edit api/repository.py and patches only the fake — or a Protocol change nobody mirrors —
+  drifts with no suite noticing; it happened twice in 0016 (enable-shape probe; 0011 pairing
+  CHECK mirrored only by a reviewer's diligence). Harness batch unit P-M2 measured the drift
+  at 64ef3d8: `mark_job_failed` had lost TASK-0012 §13.4's `extra_audit_events`, 13 Protocol
+  methods (agent lifecycle/config, membership listing, worker claim/heartbeat, sync due-set)
+  were absent, and `seed_source` was a public non-Protocol helper. `covers: []` deliberately:
+  the fake lives under tests/, not in any src/ discovery category (repository_classes is asyncpg.connect-shaped
+  and already covered by INV-DATA-0001). No EXP record exists for the 8a incidents, hence
+  derived_from: []."
+proof:
+  path: tests/invariants/test_fake_repository_matches_protocol.py
+  command: python3 -m pytest -q 
+    tests/invariants/test_fake_repository_matches_protocol.py
+proof_kind: static
+quantification: universal
+preconditions:
+- FakeKnowledgeRepository remains the shared double for knowledge-route tests (tests/api
+  imports it from _knowledge_fake_repository.py)
+not_applicable_when:
+- the per-module partial doubles (tests/api/test_agent_config_and_lifecycle.py's 
+  _FakeRepository etc.) — they are narrow, module-local, and not this record's subject; 
+  extend signature_disagreements to them when one becomes shared
+expires_when:
+- WorkspaceAgentRepository is split into several Protocols — then the proof must pair 
+  each double with its own port rather than one class against one class
+risk_tags:
+- test-double-drift
+- duck-typed-protocol
+- fake-vs-src-blind-spot
+proof_status: unverified
+created_at: '2026-09-04'
+last_verified:
+superseded_by:
+state: ACTIVE
+last_verified_sha:

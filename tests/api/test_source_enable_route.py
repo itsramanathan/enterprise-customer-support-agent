@@ -115,7 +115,7 @@ def _seed_disabled_source(
     pointer is NOT null going in, so a test asserting it is null coming out
     is proving the route left it alone rather than observing a column that
     was empty all along."""
-    source_id = repo.seed_source(
+    source_id = repo._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=agent_id, contents=["handbook v1"],
         source_type="text", title=title, active_index=active_index,
     )
@@ -294,7 +294,7 @@ def test_enable_is_idempotent() -> None:
     # The half that was missing: a source that was NEVER disabled and is
     # SERVING right now. Enabling it must change nothing about what it
     # serves, and must still audit.
-    serving = repo.seed_source(
+    serving = repo._seed_source(
         workspace_id=WORKSPACE_ID, agent_id=AGENT_ID, contents=["live handbook"],
         source_type="text", title="Never disabled", active_index=0,
     )
