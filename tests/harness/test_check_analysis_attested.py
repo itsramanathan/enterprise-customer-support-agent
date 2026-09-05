@@ -455,3 +455,15 @@ def test_analysis_deleted_before_impl_is_a_finding(tmp_path: Path) -> None:
     findings = _blocking(_run(repo, _task([impl])))
     assert len(findings) == 1, [str(f) for f in _run(repo, _task([impl]))]
     assert "not present" in findings[0].message or "no ancestor" in findings[0].message
+
+
+def test_schema_and_effective_tier_agree_on_null_blank_and_padded_tier() -> None:
+    """Review round 2: `_effective_tier` strips and treats null/blank as
+    absent (-> full) while schema conformance compared the raw value —
+    `tier: null` (SCHEMA.yaml's bare template line) fired schema.tier for a
+    task the rules read as full, and `tier: ' light '` fired while the
+    rules read it as light. One normaliser, both readers."""
+    for raw, effective in ((None, "full"), ("", "full"), ("   ", "full"), (" light ", "light")):
+        task: dict[str, Any] = {"id": "TASK-0001", "status": "proposed", "tier": raw, "gates": {}}
+        assert "schema.tier" not in _ids(check.check_schema_conformance(SCHEMA, [task])), raw
+        assert check._effective_tier(task) == effective, raw
