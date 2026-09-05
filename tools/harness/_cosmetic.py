@@ -49,11 +49,18 @@ The TS tokenizer is a small hand-rolled lexer, not a parser (no
 dependency added, per the U9 brief). Honest limits, all in the fail-CLOSED
 direction where they bite: regex literals are recognised by the usual
 heuristic ("`/` not preceded by an operand starts a regex") so `//`
-inside one is not a comment; `}` counts as an operand, so a regex
-directly after a block closes reads as division (an unchanged line lexes
-identically on both sides either way; a change inside it can only ever
-add a difference, never hide one, because misread text still lands in the
-compared code stream). JSX mode is entered only in `.tsx` files, only on
+inside one is not a comment. `)` and `}` count as operands, so a `/`
+after them would read as division — but after `if (x)` or a block close
+it may open a regex, and a regex body misread as code can contain `//`,
+a quote or a backtick, which would turn the rest of the line into a
+comment or a string (the ignorable kinds) and HIDE a change. That is
+undecidable without a parser, so the lexer refuses it: a `/` after `)`
+or `}` with another unescaped `/` later on the same line raises
+`LexError` ("ambiguous regex/division") and the file does not earn the
+tier on that side. The accepted cost is that `(a + b) / 2; // note` is
+refused too; no tracked `.ts`/`.tsx` currently hits it (the
+every-tracked-file test measures this). A leading UTF-8 BOM is dropped
+before lexing, as `ast.parse` does. JSX mode is entered only in `.tsx` files, only on
 a `<` that is not preceded by an operand, and only if what follows lexes
 as a tag (name / attributes / `{…}` / strings / `/>`); a `,` `(` `:` `;`
 or `=` outside an attribute inside the would-be tag (generic arrows like
@@ -387,6 +394,28 @@ class _Lexer:
             j += 1
         raise _LexError(f"unterminated regex literal at line {self._line(start)}")
 
+    def _refuse_ambiguous_slash(self) -> None:
+        """Called on a `/` that the operand heuristic is about to lex as
+        division because it follows `)` or `}`. Whether such a `/` divides
+        (`(a + b) / 2`) or opens a regex (`if (x) /re/.test(u)`, `{}\\n/re/`)
+        needs a parser. Misreading a regex as division re-lexes its body as
+        code — and a body containing `//`, a quote or a backtick then turns
+        the rest of the line into a COMMENT (dropped) or a STRING
+        (placeholder), hiding a change. So when another unescaped `/`
+        appears later on the same line, refuse the file instead of guessing;
+        a `/` that is the only one on its line can only be division."""
+        t = self._last_significant()
+        if t is None or t.kind != "code" or t.value not in (")", "}"):
+            return
+        j = self.i + 1
+        while j < self.n and self.s[j] != "\n":
+            if self.s[j] == "\\":
+                j += 2
+                continue
+            if self.s[j] == "/":
+                raise _LexError(f"ambiguous regex/division after ) or }} at line {self._line(self.i)}")
+            j += 1
+
     def _try_jsx_element(self) -> bool:
         """At a `<` in a .tsx file that is not preceded by an operand: lex a
         whole JSX element (tag, children, closing tag) if what follows
@@ -518,6 +547,7 @@ class _Lexer:
             if not self._prev_is_operand():
                 self._regex()
                 return
+            self._refuse_ambiguous_slash()
         if c in ("'", '"'):
             self._string(c)
             return
@@ -555,7 +585,8 @@ class _Lexer:
 def tokenize(source: str, *, jsx: bool) -> list[Token]:
     """Public for tests and for S9's message rendering. Raises `_LexError`
     (a subclass of Exception; callers catch it as `LexError`) on
-    unterminated strings/templates/comments/regexes/JSX."""
+    unterminated strings/templates/comments/regexes/JSX, and on an
+    ambiguous `/` after `)` or `}` (see `_refuse_ambiguous_slash`)."""
     return _Lexer(source, jsx=jsx).run()
 
 
@@ -585,7 +616,8 @@ def _classify_typescript(path: str, before: bytes, after: bytes, *, jsx: bool) -
     streams: list[list[Token]] = []
     for side, blob in (("before", before), ("after", after)):
         try:
-            text = blob.decode("utf-8")
+            # utf-8-sig: a leading BOM is dropped, as ast.parse does on the Python side.
+            text = blob.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             return CosmeticVerdict(path, False, f"typescript: cannot decode {side} side", f"decode {side}: {exc}")
         try:
