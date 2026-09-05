@@ -491,3 +491,18 @@ def test_lint_tier_that_carries_no_file_is_a_finding():
         doc = _valid_full_analysis()
         doc["tier"] = tier
         assert "tier_carries_no_file" in _codes(analysis.lint_analysis(doc)), tier
+
+
+def test_lint_never_raises_when_nested_blocks_are_not_mappings():
+    """The docstring promise — "never raises on a structurally short
+    document" — must hold for the WRONG-shaped document too: `why`,
+    `impact`, `reviewer_attestation` given as scalars or lists report as
+    findings, not as AttributeError."""
+    doc = _valid_full_analysis()
+    doc["why"] = "just a string"
+    doc["impact"] = [1]
+    doc["reviewer_attestation"] = "y"
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "empty_block" and "why.statement" in f.message for f in findings)
+    assert any(f.code == "sites_empty" for f in findings)
+    assert analysis.in_scope_paths(doc) == []
