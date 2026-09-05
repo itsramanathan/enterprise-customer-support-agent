@@ -32,7 +32,7 @@ def _harness(tmp_path: Path) -> Path:
     return harness_dir
 
 
-def _write_analysis(harness_dir: Path, in_scope: list[str], out_of_scope: tuple[str, ...] = ()) -> None:
+def _write_analysis(harness_dir: Path, in_scope: list[Any], out_of_scope: tuple[str, ...] = ()) -> None:
     sites: list[dict[str, Any]] = [{"path": p, "role": "primary", "in_scope": True} for p in in_scope]
     sites += [{"path": p, "role": "sibling", "in_scope": False, "reason": "not this task"} for p in out_of_scope]
     doc = {
@@ -188,3 +188,29 @@ def test_reconcile_refuses_before_writing_when_the_analysis_cannot_be_loaded_fai
     else:
         raise AssertionError("reconcile wrote over a task whose analysis could not be loaded faithfully")
     assert task_path.read_text(encoding="utf-8") == before
+
+
+# --- review round 2: one malformed site path must not abort the whole check -------
+
+
+def test_a_non_string_site_path_is_reported_not_a_crash(tmp_path: Path) -> None:
+    """Reviewer's repro: `path: 123` (an unquoted numeric path) used to raise
+    TypeError inside `sorted(in_scope_paths(...))` — one malformed analysis
+    file killed `python3 -m tools.harness.check` and hid every other
+    finding (fix 03's failure mode). It must be a finding on THIS task."""
+    harness_dir = _harness(tmp_path)
+    _write_analysis(harness_dir, [123, "src/x.py"])
+
+    findings = _drift(check.check_predicted_files_drift([_task(["src/x.py"])], harness_dir))
+    assert len(findings) == 1 and findings[0].blocking
+    assert "123" in findings[0].message
+
+
+def test_reconcile_survives_a_non_string_site_path(tmp_path: Path) -> None:
+    repo, base, head = _scripted_range(tmp_path)
+    harness_dir = _harness(tmp_path)
+    write_yaml_atomic(harness_dir / "tasks" / f"{TASK_ID}.yaml", {"id": TASK_ID, "predicted_files": [], "contracts_touched": []})
+    _write_analysis(harness_dir, [123, "backend/seed.py", "backend/never.py"])
+
+    block = retrieve.reconcile(harness_dir, repo_root=repo, task_id=TASK_ID, range_spec=f"{base}..{head}", dry_run=True)
+    assert block["untouched_sites"] == ["123", "backend/never.py"]

@@ -370,3 +370,34 @@ def test_sync_reports_diff_of_added_and_removed_paths(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "tools/harness/review.py" in out
     assert "tools/harness/old_stale.py" in out
+
+
+# --- review round 2: impact.sites[].path type is never trusted -----------------
+
+
+def test_in_scope_paths_always_returns_strings():
+    """An unquoted `path: 123` parses as an int; every reader sorts / joins
+    the result, so `in_scope_paths` coerces (keeps the site visible, so the
+    downstream rules stay fail-closed) rather than crashing or dropping it."""
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"] = [
+        {"path": 123, "role": "primary", "in_scope": True},
+        {"path": "src/x.py", "role": "sibling", "in_scope": True},
+    ]
+    paths = analysis.in_scope_paths(doc)
+    assert all(isinstance(p, str) for p in paths), paths
+    assert sorted(paths) == ["123", "src/x.py"]
+
+
+def test_lint_non_string_site_path_is_a_finding():
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"].append({"path": 123, "role": "primary", "in_scope": True})
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "site_path_not_string" for f in findings), [str(f) for f in findings]
+
+
+def test_lint_blank_site_path_is_a_finding():
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"].append({"path": "  ", "role": "primary", "in_scope": True})
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "site_path_not_string" for f in findings), [str(f) for f in findings]
