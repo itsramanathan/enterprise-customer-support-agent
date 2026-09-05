@@ -1890,8 +1890,16 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
 # --- 2. status-gate entailment ----------------------------------------------
 
 
+# A task record whose status says work has not started (or never landed)
+# and whose `commits:` is empty has changed nothing — it owes no analysis
+# file YET (batch integration R-E; S3's first-impl-commit rule exempts the
+# same no-commit tasks). Any other status claims work happened, and is held
+# to the rule commits or not.
+NO_COMMITS_OWES_NOTHING_STATUSES = ("proposed", "abandoned")
+
+
 def check_analysis_completeness(
-    tasks: list[dict[str, Any]], analyses: dict[str, dict[str, Any]]
+    tasks: list[dict[str, Any]], analyses: dict[str, dict[str, Any]], harness_dir: Path | None = None
 ) -> list[Finding]:
     """Fix 16 U2 (docs/harness-fixes/16-analysis-before-change.md §2
     "complete"): every task that must carry a `TASK-NNNN.analysis.yaml`
@@ -1909,7 +1917,19 @@ def check_analysis_completeness(
     site's `reason`, an evidence entry, a note.
 
     A task with NO analysis file is `analysis.incomplete <TASK>: no
-    analysis file` unless its record says one is not owed:
+    analysis file` unless its record says one is not owed (yet):
+      - `commits: []` with status `proposed` or `abandoned`
+        (NO_COMMITS_OWES_NOTHING_STATUSES): nothing has changed under this
+        task — a proposal not yet started, or a tombstone that never
+        landed anything (TASK-0003's shape). One commit, or any status
+        that claims work happened, and the file is owed (batch
+        integration R-E; S3's entailment exempts the same no-commit
+        tasks, so the two rules agree on "changed nothing, owes nothing").
+      - the file EXISTS but did not load (`harness_dir` given and the
+        path is on disk while `analyses` lacks it): `load_ledger` has
+        already reported it as `record.unparseable` / `record.
+        duplicate_key`; claiming "no analysis file" about a file that is
+        right there would be a second, false line.
       - `tier: exempt` or `tier: cosmetic` (no file by design —
         ANALYSIS-SCHEMA.yaml "Applicability"; `analysis new` refuses to
         write one). `tier` absent means `full` (SCHEMA default), so every
@@ -1934,6 +1954,10 @@ def check_analysis_completeness(
 
         doc = analyses.get(task_id)
         if doc is None:
+            if harness_dir is not None and (harness_dir / "tasks" / f"{task_id}.analysis.yaml").exists():
+                continue  # exists but unloadable — load_ledger's record.* finding owns it
+            if not (task.get("commits") or []) and task.get("status") in NO_COMMITS_OWES_NOTHING_STATUSES:
+                continue  # changed nothing yet — owes nothing yet
             findings.append(
                 Finding(
                     True,
@@ -3117,7 +3141,7 @@ def run_all(
     # block has already been discarded.
     findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
-    findings += check_analysis_completeness(tasks, ledger["analyses"])
+    findings += check_analysis_completeness(tasks, ledger["analyses"], harness_dir)
     findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
     findings += check_commit_chain(tasks, repo_root=repo_root)
     # Fix 16 (analysis-before-change) — after commit anchors, deliberately:

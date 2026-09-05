@@ -117,3 +117,34 @@ def test_an_unparseable_analysis_file_is_reported_once_as_unparseable_not_as_mis
     assert any(f.check_id == "record.unparseable" and f.blocking for f in findings), [str(f) for f in findings]
     missing = [f for f in _incomplete(findings) if "no analysis file" in f.message]
     assert missing == [], [str(f) for f in missing]
+
+
+# --- the other side (guards; pass at GREEN) -------------------------------------------
+
+
+def test_one_commit_makes_a_proposed_task_owe_its_analysis_file() -> None:
+    findings = _incomplete(check.check_analysis_completeness([_task("proposed", ["deadbeef"])], {}))
+    assert len(findings) == 1 and "no analysis file" in findings[0].message, findings
+
+
+def test_a_status_that_claims_work_owes_the_file_even_with_no_commits() -> None:
+    for status in ("in-progress", "gated", "verified", "complete"):
+        findings = _incomplete(check.check_analysis_completeness([_task(status, [])], {}))
+        assert len(findings) == 1, (status, findings)
+
+
+def test_an_abandoned_task_that_did_land_commits_owes_the_file() -> None:
+    findings = _incomplete(check.check_analysis_completeness([_task("abandoned", ["deadbeef"])], {}))
+    assert len(findings) == 1, findings
+
+
+def test_s3_agrees_a_no_commit_task_is_not_judged(tmp_path: Path) -> None:
+    """The other rule of the pair: S3's entailment has nothing to anchor on
+    without commits and stays silent for every status."""
+    for status in ("proposed", "abandoned", "complete"):
+        harness_dir = tmp_path / status / ".harness"
+        harness_dir.mkdir(parents=True)
+        findings = check.check_analysis_attested_before_impl(
+            [_task(status, [], agent="impl")], harness_dir, repo_root=tmp_path / status
+        )
+        assert findings == [], (status, [str(f) for f in findings])
