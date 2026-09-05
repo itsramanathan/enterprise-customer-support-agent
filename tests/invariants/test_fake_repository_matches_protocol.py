@@ -152,3 +152,21 @@ def test_checker_reports_missing_and_extra_public_methods() -> None:
         "helper_that_should_be_private: public on the fake but not a Protocol method "
         "(prefix with `_` if it is a helper)",
     ], reported
+
+
+def test_checker_reports_a_fake_that_inherits_the_protocol() -> None:
+    """Behavioural sibling for the fail-open the reviewer found: a double
+    declared `class Fake(WorkspaceAgentRepository)` inherits every Protocol
+    method as a `...` stub, so an MRO-inclusive comparison reports NOTHING no
+    matter how many methods the double deletes — route tests would then get
+    `None` from the stub, exactly the drift this proof exists to catch. The
+    checker must report the inheritance itself, by name, as the single
+    disagreement, rather than a vacuous empty list."""
+
+    class _Inherit(WorkspaceAgentRepository):  # a plain subclass, not a Protocol probe
+        pass
+
+    reported = signature_disagreements(WorkspaceAgentRepository, _Inherit)
+    assert len(reported) == 1, reported
+    assert reported[0].startswith("_Inherit inherits from WorkspaceAgentRepository"), reported
+    assert "vacuous" in reported[0], reported
