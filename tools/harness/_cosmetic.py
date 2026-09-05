@@ -1,7 +1,7 @@
 """fix16 §3 `tier: cosmetic` — the mechanical "no behaviour change" oracle.
 
-A `cosmetic` task (typos, comments, docstrings, wording in markdown / UI
-copy) declares that its diff changes no behaviour, and in exchange gets no
+A `cosmetic` task (typos, comments, docstrings, wording in markdown / JSX
+text) declares that its diff changes no behaviour, and in exchange gets no
 analysis file and a localized gate run. A declared-but-unchecked tier is
 exactly the class fix16 exists to close, so the declaration needs an
 oracle that decides from the bytes, not from the author's word. This
@@ -31,13 +31,17 @@ Rules, in the order they are applied by `classify`:
      named with its line. A `SyntaxError` or undecodable bytes on EITHER
      side is not cosmetic (before-broken / after-fixed is behaviour).
    - `.ts` / `.tsx`: both sides are tokenized (`tokenize`, below) and the
-     streams compared after dropping comments and collapsing every string
-     literal, template-literal text chunk and JSX text run to a positional
-     placeholder. CHANGING the text of a literal is therefore cosmetic,
-     but adding or removing one, or turning code into text (or text into
-     code), is not — `foo()` → `foo("x")` adds an argument. `${…}` holes
-     inside template literals and `{…}` containers inside JSX are lexed as
-     code, so a change inside them is behaviour.
+     streams compared after dropping comments and collapsing every JSX
+     text run to a positional placeholder. Owner decision R-H (2026-09-04,
+     fail-closed): a change INSIDE a string or template literal is NOT
+     cosmetic — literal tokens are compared verbatim (raw source text, so
+     a quote-style change `'x'` → `"x"` is not cosmetic either; there is
+     no unescaper). Only comments, whitespace and JSX text nodes are
+     cosmetic. A JSX attribute value (`title="…"`) and `{'…'}` inside a
+     container are literals, not text nodes. `${…}` holes inside template
+     literals and `{…}` containers inside JSX are lexed as code; adding or
+     removing a literal, or turning code into text (or text into code),
+     is behaviour too — `foo()` → `foo("x")` adds an argument.
    - `.md` / `.yaml` / `.yml` under `docs/` or `ADR/`, and `.md` under
      `frontend/`: always cosmetic-eligible (any content change).
    - Anything else — `.js`, `.json`, `.css`, root `README.md`, shell,
@@ -622,7 +626,11 @@ def tokenize(source: str, *, jsx: bool) -> list[Token]:
 
 LexError = _LexError
 
-_PLACEHOLDER: dict[str, str] = {"string": "<string>", "template": "<template-text>", "jsx_text": "<jsx-text>"}
+# Owner decision R-H (2026-09-04): only JSX text nodes collapse to a positional
+# placeholder. String and template-literal tokens are compared VERBATIM (raw
+# source text, quotes included) — a URL, a key, a user-visible message are
+# behaviour. Comments are dropped.
+_PLACEHOLDER: dict[str, str] = {"jsx_text": "<jsx-text>"}
 
 
 def _comparable(tokens: list[Token]) -> list[Token]:
@@ -664,7 +672,7 @@ def _classify_typescript(path: str, before: bytes, after: bytes, *, jsx: bool) -
         longer, verb = (a, "removed") if len(a) > len(b) else (b, "added")
         extra = longer[min(len(a), len(b))]
         return CosmeticVerdict(path, False, "typescript: token stream differs", f"{_describe(extra)} {verb}")
-    return CosmeticVerdict(path, True, "typescript: token stream identical outside comments and literal text")
+    return CosmeticVerdict(path, True, "typescript: token stream identical outside comments and JSX text")
 
 
 # --- classify -----------------------------------------------------------------------
