@@ -59,7 +59,18 @@ or `}` with another unescaped `/` later on the same line raises
 `LexError` ("ambiguous regex/division") and the file does not earn the
 tier on that side. The accepted cost is that `(a + b) / 2; // note` is
 refused too; no tracked `.ts`/`.tsx` currently hits it (the
-every-tracked-file test measures this). A leading UTF-8 BOM is dropped
+every-tracked-file test measures this). The other side of the same
+heuristic: `++`, `--` and a regex literal's end ARE operands (no valid
+program has a regex after them), so a `/` after them divides; treating
+them as non-operands opened a "regex" that ran to the next `/` (inside
+a string) and resumed mid-string, hiding code in a string placeholder.
+The full operand-ending audit (identifiers incl. `this`/`super`,
+numbers, `)` `]` `}`, string / template end, `++` `--`, regex end) is in
+the review-round-2 tests. Line terminators are normalized once before
+lexing (`\\r\\n`, bare `\\r`, U+2028, U+2029 → `\\n`) so a `//` comment
+ends where JS ends it, not one bare-CR line later; the accepted cost is a
+raw U+2028 inside a `'…'` string literal, which becomes an unterminated
+string (fail-closed; no tracked file has one). A leading UTF-8 BOM is dropped
 before lexing, as `ast.parse` does. JSX mode is entered only in `.tsx` files, only on
 a `<` that is not preceded by an operand, and only if what follows lexes
 as a tag (name / attributes / `{…}` / strings / `/>`); a `,` `(` `:` `;`
@@ -259,8 +270,20 @@ _NON_OPERAND_KEYWORDS: frozenset[str] = frozenset(
 )
 
 
+def _normalize_line_terminators(src: str) -> str:
+    """JS ends a line at LF, CR, CRLF, U+2028 or U+2029. The lexer looks for
+    '\\n' in four places (line comment, string, regex, ambiguous-slash scan);
+    normalizing ONCE here makes all four correct by construction instead of
+    each carrying its own list. Side effect, fail-closed: a raw U+2028 inside
+    a '…' string literal (legal in ES2019) becomes an unterminated string and
+    the file does not earn the tier; a raw CR there was already a JS
+    SyntaxError."""
+    return src.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
+
+
 class _Lexer:
     def __init__(self, src: str, *, jsx: bool) -> None:
+        src = _normalize_line_terminators(src)
         self.s = src
         self.n = len(src)
         self.i = 0
@@ -287,7 +310,14 @@ class _Lexer:
         if t.kind in ("string", "template", "jsx_text"):
             return t.kind != "jsx_text"
         v = t.value
-        if v in (")", "]", "}"):
+        if v in (")", "]", "}", "++", "--"):
+            # `++ /re/` and `-- /re/` are never valid JS (the operator needs an
+            # operand), so a `/` after them can only divide.
+            return True
+        if v[0] == "/" and len(v) >= 3:
+            # A regex literal token (`/re/`, `/re/g`, `/=/`) ends an operand; `/`
+            # (division, len 1) and `/=` / `/>` (len 2) do not. `/a/ /b/` is
+            # never valid JS, so the `/` after a regex can only divide.
             return True
         if _IDENT_RE.fullmatch(v):
             return v not in _NON_OPERAND_KEYWORDS
