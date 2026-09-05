@@ -31,6 +31,7 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
+import pytest
 import yaml
 
 from tests.invariants._discovery import CANONICAL_CATEGORIES
@@ -295,3 +296,94 @@ def test_a_corrupt_sidecar_does_not_abort_the_run(tmp_path: Path) -> None:
     findings = check.run_all(harness_dir, write=False, repo_root=tmp_path, doc_pointers=())
     assert [f for f in findings if f.check_id == CHECK_ID] == []
     assert any(f.check_id == "record.duplicate_key" for f in findings), findings
+
+
+# --- review round 2: the contracts doc as a failure surface of its own -------------
+
+
+def test_a_non_utf8_contracts_doc_is_reported_not_raised(tmp_path: Path) -> None:
+    """Fix 03 §6: no single file may abort the run. The contracts doc is
+    the only repo text this rule reads; one stray byte in it must become a
+    blocking `proof_ids.contracts_unreadable` finding, not a
+    UnicodeDecodeError out of run_all that hides every other finding."""
+    harness_dir = _make_tree(
+        tmp_path,
+        risk_proofs=[PYTEST_A],
+        sidecar_proofs=[PYTEST_A],
+        frozen_lines=[PYTEST_A],
+    )
+    contracts = tmp_path / "docs" / "specs" / "phase2-contracts.md"
+    contracts.write_bytes(contracts.read_bytes() + b"\n\xff\xfe bad bytes\n")
+    try:
+        findings = check.run_all(harness_dir, write=False, repo_root=tmp_path, doc_pointers=())
+    except UnicodeDecodeError as exc:
+        pytest.fail(f"run_all aborted on the contracts doc instead of reporting it: {exc}")
+    hits = [f for f in findings if f.check_id == "proof_ids.contracts_unreadable"]
+    assert len(hits) == 1, [f for f in findings if f.check_id.startswith("proof_ids.")]
+    assert hits[0].blocking is True
+    assert hits[0].record == "docs/specs/phase2-contracts.md"
+    assert "TASK-0016" in hits[0].message
+    assert [f for f in findings if f.check_id == CHECK_ID] == []
+
+
+def test_a_missing_contracts_doc_with_a_scoped_task_is_reported(tmp_path: Path) -> None:
+    """Deleting or renaming the contracts doc must not silently disable the
+    rule: nothing else in check.py points at it (AUTHORITATIVE_DOC_POINTERS
+    names only CLAUDE.md and IMPLEMENTATION_LOOP.md), so with a sidecar+risk
+    task present and the doc absent the rule itself has to say so — even
+    though the risk here carries a drifted id that could never be seen."""
+    harness_dir = _make_tree(
+        tmp_path,
+        risk_proofs=[PYTEST_A, PYTEST_B],
+        sidecar_proofs=[PYTEST_A],
+        frozen_lines=[PYTEST_A],
+    )
+    (tmp_path / "docs" / "specs" / "phase2-contracts.md").unlink()
+    findings = check.run_all(harness_dir, write=False, repo_root=tmp_path, doc_pointers=())
+    hits = [f for f in findings if f.check_id == "proof_ids.contracts_missing"]
+    assert len(hits) == 1, [f for f in findings if f.check_id.startswith("proof_ids.")]
+    assert hits[0].blocking is True
+    assert hits[0].record == "docs/specs/phase2-contracts.md"
+    assert "TASK-0016" in hits[0].message
+    assert [f for f in findings if f.check_id == CHECK_ID] == []
+
+
+def test_another_tasks_heading_that_mentions_the_task_is_not_its_amendment(tmp_path: Path) -> None:
+    """A4: the amendment heading is the one whose parenthetical NAMES the
+    task — `(date, TASK-NNNN):` — not any earlier heading that happens to
+    mention it. Here §17 (TASK-0013) mentions TASK-0016 in its parenthetical,
+    precedes §16 in the file, and its Proofs subsection is prose; picking it
+    would make the rule silent for 0016's real drifted risk id."""
+    harness_dir = _make_tree(
+        tmp_path,
+        risk_proofs=[PYTEST_A, PYTEST_B],
+        sidecar_proofs=[PYTEST_A],
+        frozen_lines=[PYTEST_A],
+    )
+    contracts = tmp_path / "docs" / "specs" / "phase2-contracts.md"
+    decoy = (
+        "## 17. Amendment (2026-08-29, TASK-0013, after TASK-0016): file product journey\n\n"
+        "### 17.1 Body\n\ntext\n\n"
+        "### 17.5 Proofs this amendment binds\n\nprose only here.\n\n"
+    )
+    text = contracts.read_text(encoding="utf-8")
+    marker = "## 16. Amendment"
+    contracts.write_text(text.replace(marker, decoy + marker, 1), encoding="utf-8")
+    hits = _hits(tmp_path, harness_dir)
+    assert len(hits) == 1, hits
+    assert PYTEST_B in hits[0].message
+    assert "risk-only" in hits[0].message
+
+
+def test_a_pytest_id_followed_by_prose_in_the_sidecar_is_the_id_not_the_prose(tmp_path: Path) -> None:
+    """A5: a sidecar evidence line `tests/x.py::test_a -> 3 passed` means
+    test_a. A pytest node id never contains whitespace (Playwright titles
+    do, so only `.py` paths are cut at the first space), so the trailing
+    prose must not turn a frozen id into a sidecar-unfrozen false positive."""
+    harness_dir = _make_tree(
+        tmp_path,
+        risk_proofs=[PYTEST_A],
+        sidecar_proofs=[f"{PYTEST_A} -> 3 passed"],
+        frozen_lines=[PYTEST_A],
+    )
+    assert _hits(tmp_path, harness_dir) == []
