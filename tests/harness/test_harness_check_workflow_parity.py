@@ -65,14 +65,16 @@ DELEGATE_FLAG = "--delegate-proof-kinds"
 PR_HEAD_REF = "${{ github.event.pull_request.head.sha || github.sha }}"
 
 
-def _load_workflow(name: str) -> dict[str, Any]:
+def _load_workflow(name: str) -> dict[Any, Any]:
+    """Keys are `Any`, not `str`: PyYAML (YAML 1.1) reads the bare key `on`
+    as the boolean True."""
     loaded = yaml.safe_load((WORKFLOWS_DIR / name).read_text(encoding="utf-8"))
     assert isinstance(loaded, dict), f"{name} did not parse to a mapping"
     return loaded
 
 
-def _triggers(workflow: dict[str, Any]) -> dict[str, Any]:
-    """PyYAML (YAML 1.1) reads the bare key `on` as the boolean True."""
+def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
+    """The `on:` mapping, under whichever key PyYAML filed it (see _load_workflow)."""
     triggers = workflow.get("on", workflow.get(True))
     assert isinstance(triggers, dict), f"workflow `on:` is not a mapping: {triggers!r}"
     return triggers
