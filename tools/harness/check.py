@@ -1933,12 +1933,18 @@ def check_analysis_defects(
             continue
         try:
             analysis = load_yaml(analysis_path)
-        except (DuplicateKeyError, ValueError):
-            # load_ledger already reported this file as unparseable /
-            # duplicate-keyed; nothing further can be judged from it.
+        except Exception:  # noqa: BLE001 — load_ledger owns this file's parse failure
+            # load_ledger has ALREADY reported this file as record.duplicate_key /
+            # record.unparseable (its own `except Exception`); a re-reader must
+            # honour that contract — a finding, never a traceback — and the
+            # parser's own exception classes are not ValueError subclasses.
             continue
         if analysis.get("kind") != "defect":
             continue
+        # `why:` written as a scalar/list is a shape defect of the record, not a
+        # reason to abort run_all: it simply carries no reproduction.
+        why_raw = analysis.get("why")
+        why: dict[str, Any] = why_raw if isinstance(why_raw, dict) else {}
 
         disposition = task.get("analysis_disposition")
         predates = isinstance(disposition, dict) and disposition.get("kind") == "predates"
@@ -1953,15 +1959,20 @@ def check_analysis_defects(
                 )
             )
 
-        reproduction = (analysis.get("why") or {}).get("reproduction")
+        reproduction = why.get("reproduction")
         if not isinstance(reproduction, str) or not reproduction.strip():
+            shape = (
+                f"why is not a mapping ({type(why_raw).__name__})"
+                if why_raw is not None and not isinstance(why_raw, dict)
+                else "why.reproduction is absent/blank"
+            )
             findings.append(
                 Finding(
                     True,
                     "analysis.reproduction_missing",
                     tid,
-                    "kind: defect but why.reproduction is absent/blank — the RED test nodeid that "
-                    "reproduced the defect must be recorded",
+                    f"kind: defect but {shape} — the RED test nodeid that "
+                    "reproduced the defect must be recorded under why.reproduction",
                 )
             )
             continue
@@ -1984,10 +1995,10 @@ def check_analysis_defects(
             continue
         reasons: list[str] = []
         for sha in reds:
-            ok, why = _nodeid_def_present_at(sha, nodeid, repo_root)
+            ok, reason = _nodeid_def_present_at(sha, nodeid, repo_root)
             if ok:
                 break
-            reasons.append(why)
+            reasons.append(reason)
         else:
             findings.append(
                 Finding(

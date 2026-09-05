@@ -161,6 +161,13 @@ def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    """A nested block read defensively: a missing block AND a block written
+    as the wrong shape (scalar, list) both read as `{}` — the lookups below
+    then report its fields as empty, which is the truth of the record."""
+    return value if isinstance(value, dict) else {}
+
+
 def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
     """Return every completeness finding for one analysis record. Empty
     list = clean. Never raises on a structurally short document — every
@@ -173,7 +180,7 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
     kind = doc.get("kind")
 
     # --- placeholder / empty prose fields ----------------------------------
-    why = doc.get("why") or {}
+    why = _mapping(doc.get("why"))
     statement = why.get("statement")
     if _is_placeholder(statement):
         findings.append(Finding("placeholder_field", "why.statement still contains PLACEHOLDER"))
@@ -187,7 +194,7 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
         findings.append(Finding("empty_block", "class is empty"))
 
     # --- impact.sites --------------------------------------------------------
-    impact = doc.get("impact") or {}
+    impact = _mapping(doc.get("impact"))
     sites = impact.get("sites") or []
     sole_instance = bool(impact.get("sole_instance"))
     sole_instance_reason = impact.get("sole_instance_reason")
@@ -240,7 +247,7 @@ def lint_analysis(doc: dict[str, Any]) -> list[Finding]:
             )
 
     # --- reviewer attestation: must be null at lint time ------------------------
-    attestation = doc.get("reviewer_attestation") or {}
+    attestation = _mapping(doc.get("reviewer_attestation"))
     if any(v is not None for v in attestation.values()):
         findings.append(
             Finding(
@@ -275,7 +282,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 
 
 def in_scope_paths(doc: dict[str, Any]) -> list[str]:
-    impact = doc.get("impact") or {}
+    impact = _mapping(doc.get("impact"))
     sites = impact.get("sites") or []
     return [s["path"] for s in sites if isinstance(s, dict) and s.get("in_scope") and s.get("path")]
 

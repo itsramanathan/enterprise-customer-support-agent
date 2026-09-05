@@ -133,14 +133,17 @@ def _seed_from_analysis(candidate: dict[str, Any], analysis: dict[str, Any]) -> 
     `mistake`, `scope.area`, `confidence` stay placeholders: what went
     wrong in the PROCESS and whether it generalises remain judgment. A
     blank/placeholder analysis field leaves the candidate's placeholder in
-    place rather than seeding an empty string."""
+    place rather than seeding an empty string — and so does a `why:` that is
+    not a mapping at all (a scalar or list cannot be read faithfully, fix 03
+    §5): the two `why`-derived fields stay placeholders, the rest still seed."""
 
     def _text(value: Any) -> str | None:
         if isinstance(value, str) and value.strip() and "PLACEHOLDER" not in value:
             return value.strip()
         return None
 
-    why = analysis.get("why") or {}
+    why_raw = analysis.get("why")
+    why: dict[str, Any] = why_raw if isinstance(why_raw, dict) else {}
     if (statement := _text(why.get("statement"))) is not None:
         candidate["root_cause"] = statement
     if (strategy := _text(analysis.get("strategy"))) is not None:
