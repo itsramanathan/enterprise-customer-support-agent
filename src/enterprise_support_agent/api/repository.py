@@ -38,7 +38,7 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
@@ -52,7 +52,9 @@ from enterprise_support_agent.domain.knowledge import (
     AgentStorageSummary,
     AuditEventSpec,
     BlobRow,
+    PruneResult,
     WorkspaceStorageSummary,
+    blob_accounted_bytes,
 )
 
 logger = logging.getLogger("enterprise_support_agent.api.repository")
@@ -1870,6 +1872,52 @@ class WorkspaceAgentRepository(Protocol):
         `train` row is superseded rather than refused, so the source ends
         with exactly one open train job — which is what the caller asked
         for."""
+        ...
+
+    # ------------------------------------------------------------------
+    # Harness batch unit [P-E2E]. APPENDED at the end of the Protocol (and
+    # of the asyncpg class / the offline fake), TASK-0016.3's precedent.
+    # ------------------------------------------------------------------
+
+    async def prune_sources_by_title_suffix(
+        self,
+        *,
+        title_suffix: str,
+        workspace_id: uuid.UUID | None,
+        delete_objects: Callable[[Sequence[str]], Awaitable[None]],
+    ) -> PruneResult:
+        """MAINTENANCE hard delete of every knowledge source whose title
+        ends with `title_suffix` — the one deliberate exception to §1's
+        "tombstone, never a hard delete", which is a rule about the
+        PRODUCT's DELETE route (still a tombstone). This exists for rows
+        no user owns: what an e2e run created under the seeded Demo Agent
+        (`e2e file upload <RUN_ID>`, ...) and would otherwise leave behind
+        forever (`enterprise_support_agent.maintenance.prune_e2e`, the
+        only caller). Never reachable from a route.
+
+        One transaction: locks the matching `knowledge_sources` rows `FOR
+        UPDATE`, then the blob rows their versions reference (either
+        direction of the `knowledge_source_versions.blob_id <->
+        knowledge_blobs.source_version_id` cycle) `FOR UPDATE`; breaks the
+        cycle by nulling `knowledge_blobs.source_version_id` (both FKs are
+        NO ACTION, neither DEFERRABLE, and the versions guard trigger
+        fires on UPDATE only — no DDL); `DELETE`s the sources so the
+        cascade takes versions/jobs/chunks/pages/members; `DELETE`s the
+        blob rows; releases from each workspace's `used_bytes` exactly
+        what those rows held (`domain.knowledge.blob_accounted_bytes`);
+        and invokes `delete_objects(keys)` INSIDE the transaction
+        immediately before commit — `finalize_file_source`'s `rename`
+        shape: if object deletion raises, every ledger write above rolls
+        back and a re-run still finds the rows by title. Lock order
+        `knowledge_sources` -> `knowledge_blobs` -> `workspace_storage`,
+        the same order `finalize_file_version` takes.
+
+        `workspace_id` is REQUIRED, no default (EXP-0012 class): `None`
+        is an explicit every-workspace sweep, a concrete id scopes the
+        predicate to that workspace. A blank `title_suffix` matches every
+        title and is refused with `ValueError` before any connection is
+        acquired. No match: nothing is written, `delete_objects` is not
+        called, and the empty `PruneResult` is returned."""
         ...
 
 
@@ -5281,5 +5329,84 @@ class AsyncpgWorkspaceAgentRepository:
                 )
             assert row is not None
             return _job_row(row)
+        finally:
+            await self.pool.release(connection)
+
+    # ------------------------------------------------------------------
+    # Harness batch unit [P-E2E]. Appended — see the Protocol declaration.
+    # ------------------------------------------------------------------
+
+    async def prune_sources_by_title_suffix(
+        self,
+        *,
+        title_suffix: str,
+        workspace_id: uuid.UUID | None,
+        delete_objects: Callable[[Sequence[str]], Awaitable[None]],
+    ) -> PruneResult:
+        if not title_suffix.strip():
+            raise ValueError("title_suffix must not be blank: a blank suffix matches every title")
+        connection = await self.pool.acquire()
+        try:
+            async with connection.transaction():
+                # `right(title, length($1)) = $1`, not LIKE — no pattern
+                # escaping, and a run id is never user text anyway.
+                if workspace_id is None:
+                    sources = await connection.fetch(
+                        "SELECT id, workspace_id FROM knowledge_sources "
+                        "WHERE right(title, length($1)) = $1 ORDER BY id FOR UPDATE",
+                        title_suffix,
+                    )
+                else:
+                    sources = await connection.fetch(
+                        "SELECT id, workspace_id FROM knowledge_sources "
+                        "WHERE workspace_id = $2 AND right(title, length($1)) = $1 ORDER BY id FOR UPDATE",
+                        title_suffix,
+                        workspace_id,
+                    )
+                source_ids = [record["id"] for record in sources]
+                if not source_ids:
+                    return PruneResult(source_ids=(), blob_keys=(), released_bytes_by_workspace={})
+                versions = await connection.fetch(
+                    "SELECT id, blob_id FROM knowledge_source_versions WHERE source_id = ANY($1::uuid[])",
+                    source_ids,
+                )
+                version_ids = [record["id"] for record in versions]
+                referenced_blob_ids = [record["blob_id"] for record in versions if record["blob_id"] is not None]
+                # Both directions of the cycle: a blob finalized onto one of
+                # these versions, and a blob one of these versions points at.
+                blobs = await connection.fetch(
+                    "SELECT id, workspace_id, key, expected_bytes, actual_bytes, state FROM knowledge_blobs "
+                    "WHERE source_version_id = ANY($1::uuid[]) OR id = ANY($2::uuid[]) ORDER BY id FOR UPDATE",
+                    version_ids,
+                    referenced_blob_ids,
+                )
+                released: dict[uuid.UUID, int] = {}
+                for blob in blobs:
+                    held = blob_accounted_bytes(blob["state"], blob["expected_bytes"], blob["actual_bytes"])
+                    released[blob["workspace_id"]] = released.get(blob["workspace_id"], 0) + held
+                blob_ids = [blob["id"] for blob in blobs]
+                await connection.execute(
+                    "UPDATE knowledge_blobs SET source_version_id = NULL WHERE id = ANY($1::uuid[])", blob_ids
+                )
+                await connection.execute("DELETE FROM knowledge_sources WHERE id = ANY($1::uuid[])", source_ids)
+                await connection.execute("DELETE FROM knowledge_blobs WHERE id = ANY($1::uuid[])", blob_ids)
+                for released_workspace_id, released_bytes in released.items():
+                    if released_bytes:
+                        # Plain subtraction, like mark_blob_deleted_and_release:
+                        # the CHECK (used_bytes >= 0) surfaces accounting drift
+                        # instead of a clamp hiding it.
+                        await connection.execute(
+                            "UPDATE workspace_storage SET used_bytes = used_bytes - $1, updated_at = now() "
+                            "WHERE workspace_id = $2",
+                            released_bytes,
+                            released_workspace_id,
+                        )
+                keys = tuple(blob["key"] for blob in blobs)
+                # Issued LAST, immediately before commit — a raise here rolls
+                # back every ledger write above (finalize's `rename` shape).
+                await delete_objects(keys)
+            return PruneResult(
+                source_ids=tuple(source_ids), blob_keys=keys, released_bytes_by_workspace=released
+            )
         finally:
             await self.pool.release(connection)

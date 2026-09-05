@@ -264,6 +264,37 @@ class WorkspaceStorageSummary:
     by_agent: list[AgentStorageSummary] = field(default_factory=list)
 
 
+def blob_accounted_bytes(state: str, expected_bytes: int, actual_bytes: int | None) -> int:
+    """§12.1/§12.3 accounting, stated once: how many `workspace_storage.
+    used_bytes` a `knowledge_blobs` row in `state` currently holds.
+    `reserve_blob` adds `expected_bytes`; finalize re-meters by
+    `actual_bytes - expected_bytes` (so a finalized row holds its ACTUAL
+    size); `orphaned` never releases (§12.4: the reconciler only marks);
+    `release_blob`/`mark_blob_deleted_and_release` already gave the bytes
+    back, so a `deleted` row holds none. Both the asyncpg repository and
+    the offline fake release exactly this much when a row is pruned, so
+    the two cannot drift on the arithmetic."""
+    if state in ("finalized", "orphaned"):
+        return actual_bytes if actual_bytes is not None else expected_bytes
+    if state in ("reserved", "written"):
+        return expected_bytes
+    return 0
+
+
+@dataclass(frozen=True)
+class PruneResult:
+    """What one `WorkspaceAgentRepository.prune_sources_by_title_suffix`
+    call removed (harness batch unit [P-E2E]): the hard-deleted source
+    ids, the storage keys of the blob rows that went with them (already
+    handed to the caller's `delete_objects` inside the same transaction),
+    and the bytes released from each workspace's `used_bytes`. An empty
+    result (`()`, `()`, `{}`) is the documented no-op."""
+
+    source_ids: tuple[UUID, ...]
+    blob_keys: tuple[str, ...]
+    released_bytes_by_workspace: dict[UUID, int]
+
+
 def derive_source_status(
     *,
     disabled_at: datetime | None,

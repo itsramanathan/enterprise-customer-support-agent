@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -48,7 +48,9 @@ from enterprise_support_agent.api.repository import (
 from enterprise_support_agent.domain.knowledge import (
     AgentStorageSummary,
     BlobRow,
+    PruneResult,
     WorkspaceStorageSummary,
+    blob_accounted_bytes,
 )
 
 
@@ -1386,6 +1388,57 @@ class FakeKnowledgeRepository:
             actor_user_id=actor_user_id,
         )
         return job
+
+    # ------------------------------------------------------------------
+    # Harness batch unit [P-E2E]. Appended — see the Protocol declaration
+    # in api/repository.py. Same predicate (title ends with the suffix),
+    # same scope rule, same accounting (`blob_accounted_bytes`), same
+    # "objects deleted before the ledger write is final" ordering.
+    # ------------------------------------------------------------------
+
+    async def prune_sources_by_title_suffix(
+        self, *, title_suffix, workspace_id, delete_objects: "Callable[[Sequence[str]], Awaitable[None]]"
+    ) -> PruneResult:
+        if not title_suffix.strip():
+            raise ValueError("title_suffix must not be blank: a blank suffix matches every title")
+        matched = [
+            s for s in self._sources.values()
+            if s.title.endswith(title_suffix) and (workspace_id is None or s.workspace_id == workspace_id)
+        ]
+        if not matched:
+            return PruneResult(source_ids=(), blob_keys=(), released_bytes_by_workspace={})
+        source_ids = {s.id for s in matched}
+        version_ids = {v.id for s in matched for v in s.versions}
+        referenced_blob_ids = {v.blob_id for s in matched for v in s.versions if v.blob_id is not None}
+        blobs = [
+            b for b in self._blobs.values()
+            if b.source_version_id in version_ids or b.id in referenced_blob_ids
+        ]
+        released: dict[uuid.UUID, int] = {}
+        for b in blobs:
+            released[b.workspace_id] = released.get(b.workspace_id, 0) + blob_accounted_bytes(
+                b.state, b.expected_bytes, b.actual_bytes
+            )
+        for ws, released_bytes in released.items():
+            self._workspace_storage.setdefault(ws, {"used_bytes": 0, "quota_bytes": 0})["used_bytes"] -= released_bytes
+        # The cascade the real schema performs: versions/jobs live on the
+        # source state; chunks, pages, page versions and snapshot members
+        # are keyed off the source / its versions.
+        self._chunks = [c for c in self._chunks if c.source_id not in source_ids]
+        pages_gone = {pid for pid, page in self._pages.items() if page.source_id in source_ids}
+        for pid in pages_gone:
+            del self._pages[pid]
+        self._page_versions = {pvid: pv for pvid, pv in self._page_versions.items() if pv.page_id not in pages_gone}
+        self._members = {(svid, pvid) for (svid, pvid) in self._members if svid not in version_ids}
+        for s in matched:
+            del self._sources[s.id]
+        for b in blobs:
+            del self._blobs[b.id]
+        keys = tuple(b.key for b in blobs)
+        await delete_objects(keys)
+        return PruneResult(
+            source_ids=tuple(s.id for s in matched), blob_keys=keys, released_bytes_by_workspace=released
+        )
 
     # ------------------------------------------------------------------
     # P-M2 / INV-API-0002 (carry-forward 8a): the Protocol surface this

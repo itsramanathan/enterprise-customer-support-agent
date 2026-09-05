@@ -12,13 +12,14 @@ AST, not grep: a literal `min_size=0` has to be distinguished from a
 syntactically, which a text search can't do reliably.
 
 Non-vacuity first (EXP-0006): `test_create_pool_call_sites_are_discovered_at_head`
-anchors discovery to the five known call sites (`api/main.py`,
+anchors discovery to the six known call sites (`api/main.py`,
 `api/seed.py`, TASK-0010's `knowledge/ingestion_worker.py`, TASK-0010
 group (c)'s `knowledge/sync_due.py` — a one-shot CLI/scheduler-enqueue
 process with the exact same "opens its own short-lived pool" reasoning
 as `ingestion_worker.py` — and TASK-0011's `knowledge/blob_reconcile.py`,
 the identical one-shot CLI/scheduler-enqueue shape for the
-`blob_reconcile` job kind) before the no-literals check is trusted to
+`blob_reconcile` job kind, and [P-E2E]'s `maintenance/prune_e2e.py`, the same
+one-shot shape for the e2e-residue prune) before the no-literals check is trusted to
 mean anything.
 """
 from __future__ import annotations
@@ -83,8 +84,12 @@ def test_create_pool_call_sites_are_discovered_at_head() -> None:
         "knowledge/ingestion_worker.py",
         "knowledge/sync_due.py",
         "knowledge/blob_reconcile.py",
+        # Harness batch unit [P-E2E]: the e2e-residue prune CLI — a one-shot
+        # process with its own short-lived pool, blob_reconcile.py's shape,
+        # sized from the same two Settings fields (reviewed here, same rule).
+        "maintenance/prune_e2e.py",
     }, (
-        f"expected exactly the five known asyncpg.create_pool(...) call sites, found {modules} — "
+        f"expected exactly the six known asyncpg.create_pool(...) call sites, found {modules} — "
         "discovery broken (or a new call site landed and needs the same review), not proof nothing "
         "needs checking"
     )
