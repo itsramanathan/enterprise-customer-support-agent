@@ -1,0 +1,555 @@
+"""tools/harness/_cosmetic.py — the mechanical oracle behind fix16 §3's
+`tier: cosmetic` ("no behaviour change"; docs/harness-fixes/16-analysis-
+before-change.md, unit U9). Pure module: no ledger reads, no check.py
+wiring (that is S9).
+
+Table-driven per rule, with the adversarial pairs the spec names: a
+Python change hidden in a docstring vs in a string literal; a TS change
+inside a template literal vs inside a comment vs inside a `${}` hole; JSX
+text vs attribute change; CRLF-only changes; a renamed file. The
+tokenizer's quote tracking, `${}` holes, regex heuristic, positional
+placeholders and JSX bail-out each have a row that fails if that piece is
+removed (mutation-proved at GREEN; see the unit report).
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+
+from tools.harness import _cosmetic
+from tools.harness._cosmetic import CosmeticVerdict, classify, classify_diff
+
+
+def _b(text: str) -> bytes:
+    return text.encode("utf-8")
+
+
+# --- never-cosmetic paths ---------------------------------------------------
+
+NEVER_COSMETIC_PATHS = [
+    ".harness/tasks/SCHEMA.yaml",
+    ".harness/tasks/ANALYSIS-SCHEMA.yaml",
+    ".harness/learned/SCHEMA-experiences.yaml",
+    ".harness/attestation-paths.yaml",
+    ".harness/sanctioned-exceptions.yaml",
+    "docker-compose.yml",
+    "docker-compose.override.yml",
+    "docker-compose.ci.yaml",
+    "pyproject.toml",
+    "package.json",
+    "frontend/package.json",
+    "frontend/next.config.ts",
+    "e2e/playwright.config.ts",
+    "vitest.config.mts",
+    "migrations/versions/0009_x.py",
+    "src/enterprise_support_agent/migrations/env.py",
+    "src/contracts/agent.ts",
+    "e2e/tests/agents.spec.ts",
+    "tests/api/test_x.py",
+    "frontend/tests/unit/x.test.ts",
+    "docs/tests/notes.md",
+]
+
+
+@pytest.mark.parametrize("path", NEVER_COSMETIC_PATHS)
+def test_never_cosmetic_paths_fail_even_for_a_comment_only_change(path: str) -> None:
+    """The path rule is checked BEFORE content: a comment-only or byte-
+    identical edit to a never-cosmetic file is still not cosmetic."""
+    v = classify(path, _b("a: 1\n"), _b("a: 1  # note\n"))
+    assert isinstance(v, CosmeticVerdict)
+    assert v.ok is False, f"{path} must never be cosmetic, got {v}"
+    assert v.path == path
+    assert "never" in v.reason, v
+
+
+@pytest.mark.parametrize("path", NEVER_COSMETIC_PATHS)
+def test_never_cosmetic_paths_fail_even_when_bytes_are_identical(path: str) -> None:
+    v = classify(path, _b("x\n"), _b("x\n"))
+    assert v.ok is False, f"{path}: identical bytes must still not be cosmetic (path rule first)"
+
+
+# --- added / deleted / renamed ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path,before,after,expect_reason",
+    [
+        ("docs/notes.md", None, _b("new\n"), "added"),
+        ("docs/notes.md", _b("old\n"), None, "deleted"),
+        ("src/enterprise_support_agent/x.py", None, _b("x = 1\n"), "added"),
+        ("src/enterprise_support_agent/x.py", _b("x = 1\n"), None, "deleted"),
+        ("frontend/app/x.tsx", None, _b("export const a = 1;\n"), "added"),
+    ],
+)
+def test_added_or_deleted_file_is_never_cosmetic(
+    path: str, before: bytes | None, after: bytes | None, expect_reason: str
+) -> None:
+    v = classify(path, before, after)
+    assert v.ok is False, v
+    assert expect_reason in v.reason, v
+
+
+def test_both_sides_missing_is_not_cosmetic() -> None:
+    assert classify("docs/notes.md", None, None).ok is False
+
+
+# --- allowlist + unknown extension ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/harness-fix-plan.md",
+        "docs/specs/knowledge.md",
+        "docs/releases/notes.yaml",
+        "docs/x/y.yml",
+        "ADR/ADR-001-something.md",
+        "ADR/index.yaml",
+        "frontend/README.md",
+        "frontend/app/agents/README.md",
+    ],
+)
+def test_allowlisted_docs_are_cosmetic_eligible_for_any_content_change(path: str) -> None:
+    v = classify(path, _b("# Title\n\nold wording\n"), _b("# Title\n\nentirely new wording, new section\n"))
+    assert v.ok is True, v
+    assert v.first_difference is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "README.md",  # root markdown is not in the allowlist — fail-closed
+        "BLUEPRINT.md",
+        "frontend/app/config.yaml",  # yaml under frontend is not allowlisted
+        "src/enterprise_support_agent/api/x.js",
+        "frontend/app/x.jsx",
+        "frontend/app/globals.css",
+        "src/enterprise_support_agent/data.json",
+        "Makefile",
+        ".github/workflows/ci.yml",
+        "whiteboard/src/App.tsx.bak",
+        "scripts/run.sh",
+    ],
+)
+def test_unknown_or_unlisted_paths_are_not_cosmetic_fail_closed(path: str) -> None:
+    v = classify(path, _b("old\n"), _b("new\n"))
+    assert v.ok is False, v
+    assert "fail-closed" in v.reason or "unknown" in v.reason, v
+
+
+# --- Python: AST minus docstrings ----------------------------------------------
+
+PY_BASE = (
+    '"""Module doc."""\n'
+    "import os\n"
+    "\n"
+    "\n"
+    "class A:\n"
+    '    """Class doc."""\n'
+    "\n"
+    "    def f(self, x):\n"
+    '        """Fn doc."""\n'
+    "        # a comment\n"
+    "        msg = 'hello'\n"
+    "        return os.path.join(msg, x)\n"
+)
+
+PY_COSMETIC = [
+    ("docstring wording", PY_BASE.replace("Fn doc.", "Function docstring, reworded.")),
+    ("module docstring", PY_BASE.replace("Module doc.", "Module docstring reworded")),
+    ("class docstring", PY_BASE.replace("Class doc.", "Reworded class doc")),
+    ("comment", PY_BASE.replace("# a comment", "# a different comment")),
+    ("comment removed", PY_BASE.replace("        # a comment\n", "")),
+    ("blank lines", PY_BASE.replace("\n\n\nclass A", "\nclass A")),
+    ("crlf", PY_BASE.replace("\n", "\r\n")),
+    ("trailing whitespace", PY_BASE.replace("import os\n", "import os   \n")),
+    ("docstring removed entirely", PY_BASE.replace('        """Fn doc."""\n', "")),
+    ("type: ignore comment", PY_BASE.replace("import os\n", "import os  # type: ignore\n")),
+]
+
+
+@pytest.mark.parametrize("label,after", PY_COSMETIC, ids=[r[0] for r in PY_COSMETIC])
+def test_python_docstring_comment_and_whitespace_changes_are_cosmetic(label: str, after: str) -> None:
+    v = classify("src/enterprise_support_agent/api/x.py", _b(PY_BASE), _b(after))
+    assert v.ok is True, (label, v)
+    assert v.first_difference is None
+
+
+PY_NOT_COSMETIC = [
+    ("string literal", PY_BASE.replace("'hello'", "'hellO'"), "Constant"),
+    ("identifier", PY_BASE.replace("msg = 'hello'", "message = 'hello'"), "Name"),
+    ("call target", PY_BASE.replace("os.path.join", "os.path.split"), "Attribute"),
+    ("structure: added statement", PY_BASE.replace("        msg = 'hello'\n", "        msg = 'hello'\n        x = x\n"), "Assign"),
+    ("structure: removed return", PY_BASE.replace("        return os.path.join(msg, x)\n", "        os.path.join(msg, x)\n"), "Expr"),
+    ("import", PY_BASE.replace("import os", "import sys"), "alias"),
+    ("default arg", PY_BASE.replace("def f(self, x):", "def f(self, x=1):"), "Constant"),
+    # A string that is NOT the first statement is a string literal, not a docstring —
+    # moving the docstring after a statement changes behaviour (A.__doc__ becomes None).
+    ("docstring demoted to literal", PY_BASE.replace('    """Class doc."""\n\n    def f', '    z = 1\n    """Class doc."""\n\n    def f'), "Assign"),
+    ("syntax error after", PY_BASE + "def (\n", "SyntaxError"),
+    ("non-utf8 after", None, "decode"),
+]
+
+
+@pytest.mark.parametrize("label,after,expect", PY_NOT_COSMETIC, ids=[r[0] for r in PY_NOT_COSMETIC])
+def test_python_identifier_literal_or_structure_change_is_not_cosmetic(
+    label: str, after: str | None, expect: str
+) -> None:
+    after_bytes = _b(after) if after is not None else b"x = '\xff\xfe'\n"
+    v = classify("src/enterprise_support_agent/api/x.py", _b(PY_BASE), after_bytes)
+    assert v.ok is False, (label, v)
+    assert v.first_difference is not None, (label, v)
+    assert expect in v.first_difference or expect in v.reason, (label, v)
+
+
+def test_python_docstring_change_vs_string_literal_change_adversarial_pair() -> None:
+    """The spec's headline pair: same edit text, hidden in a docstring
+    (cosmetic) vs in a string literal (not)."""
+    src = 'def f():\n    """say hi"""\n    return "say hi"\n'
+    in_doc = 'def f():\n    """say hello"""\n    return "say hi"\n'
+    in_lit = 'def f():\n    """say hi"""\n    return "say hello"\n'
+    assert classify("src/x.py", _b(src), _b(in_doc)).ok is True
+    v = classify("src/x.py", _b(src), _b(in_lit))
+    assert v.ok is False
+    assert v.first_difference is not None and "Constant" in v.first_difference and "line 3" in v.first_difference
+
+
+def test_python_first_difference_names_the_node_and_line() -> None:
+    src = "a = 1\nb = 2\nc = 3\n"
+    v = classify("src/x.py", _b(src), _b("a = 1\nb = 22\nc = 3\n"))
+    assert v.ok is False
+    assert v.first_difference is not None
+    assert "Constant" in v.first_difference and "line 2" in v.first_difference, v.first_difference
+
+
+def test_python_syntax_error_on_before_side_is_not_cosmetic() -> None:
+    """before-broken / after-fixed is a behaviour change."""
+    v = classify("src/x.py", _b("def (\n"), _b("def f():\n    pass\n"))
+    assert v.ok is False
+    assert "SyntaxError" in v.reason or (v.first_difference and "SyntaxError" in v.first_difference)
+
+
+def test_python_bytes_string_first_statement_is_not_a_docstring() -> None:
+    src = 'def f():\n    b"payload"\n    return 1\n'
+    v = classify("src/x.py", _b(src), _b('def f():\n    b"other"\n    return 1\n'))
+    assert v.ok is False
+
+
+# --- TypeScript / TSX token stream --------------------------------------------
+
+TS_BASE = (
+    "// leading comment\n"
+    "import { x } from './x';\n"
+    "/* block\n   comment */\n"
+    "const url = process.env.BASE ?? 'http://localhost:8000'; // trailing\n"
+    "const msg = `hello ${x.name} world`;\n"
+    "const re = /https?:\\/\\/[^/]+/g;\n"
+    "export function f(a: number, b: number): number {\n"
+    "  return a >= b ? a : b;\n"
+    "}\n"
+)
+
+TS_COSMETIC = [
+    ("line comment", TS_BASE.replace("// leading comment", "// reworded comment")),
+    ("block comment", TS_BASE.replace("block\n   comment", "different\n   block")),
+    ("trailing comment removed", TS_BASE.replace(" // trailing", "")),
+    ("comment added", TS_BASE.replace("  return a", "  // new comment\n  return a")),
+    ("string literal text", TS_BASE.replace("localhost:8000", "localhost:9000")),
+    ("string with // inside changed", TS_BASE.replace("http://localhost", "https://localhost")),
+    ("template literal text", TS_BASE.replace("hello ${x.name} world", "hi ${x.name} there")),
+    ("whitespace / indentation", TS_BASE.replace("  return", "\treturn").replace("a >= b", "a>=b")),
+    ("crlf", TS_BASE.replace("\n", "\r\n")),
+    ("quote style", TS_BASE.replace("'./x'", '"./x"')),
+]
+
+
+@pytest.mark.parametrize("label,after", TS_COSMETIC, ids=[r[0] for r in TS_COSMETIC])
+def test_ts_comment_string_template_and_whitespace_changes_are_cosmetic(label: str, after: str) -> None:
+    v = classify("frontend/lib/x.ts", _b(TS_BASE), _b(after))
+    assert v.ok is True, (label, v)
+
+
+TS_NOT_COSMETIC = [
+    ("identifier", TS_BASE.replace("const msg", "const message")),
+    ("operator", TS_BASE.replace("a >= b", "a > b")),
+    ("operator split", TS_BASE.replace("a >= b", "a > = b")),
+    ("template hole expression", TS_BASE.replace("${x.name}", "${x.id}")),
+    ("regex body (// inside regex is not a comment)", TS_BASE.replace("[^/]+/g", "[^/]*/g")),
+    ("regex flags", TS_BASE.replace("[^/]+/g", "[^/]+/gi")),
+    ("string literal added as argument", TS_BASE.replace("return a >= b ? a : b;", "return g('x') >= b ? a : b;")),
+    ("string literal removed", TS_BASE.replace("?? 'http://localhost:8000'", "")),
+    ("code turned into comment", TS_BASE.replace("  return a >= b ? a : b;", "  // return a >= b ? a : b;\n  return a;")),
+    ("string turned into identifier", TS_BASE.replace("'http://localhost:8000'", "DEFAULT_URL")),
+    ("number literal", TS_BASE.replace("b: number): number {", "b: number = 0): number {")),
+    ("statement added", TS_BASE.replace("  return a >= b", "  a = a + 1;\n  return a >= b")),
+]
+
+
+@pytest.mark.parametrize("label,after", TS_NOT_COSMETIC, ids=[r[0] for r in TS_NOT_COSMETIC])
+def test_ts_code_changes_are_not_cosmetic_and_name_the_first_token(label: str, after: str) -> None:
+    v = classify("frontend/lib/x.ts", _b(TS_BASE), _b(after))
+    assert v.ok is False, (label, v)
+    assert v.first_difference, (label, v)
+
+
+def test_ts_template_literal_vs_comment_vs_hole_adversarial_triple() -> None:
+    src = "const s = `count: ${n} items`; // count\n"
+    in_template = "const s = `total: ${n} items`; // count\n"
+    in_comment = "const s = `count: ${n} items`; // total\n"
+    in_hole = "const s = `count: ${m} items`; // count\n"
+    assert classify("frontend/lib/t.ts", _b(src), _b(in_template)).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(in_comment)).ok is True
+    v = classify("frontend/lib/t.ts", _b(src), _b(in_hole))
+    assert v.ok is False
+    assert v.first_difference and "m" in v.first_difference, v
+
+
+def test_ts_nested_template_in_hole_is_tokenized_as_code() -> None:
+    src = "const s = `a ${cond ? `x${y}` : 'z'} b`;\n"
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("a ${", "A ${"))).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("x${y}", "x${z}"))).ok is False
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("cond ?", "!cond ?"))).ok is False
+
+
+def test_ts_division_after_operand_is_not_a_regex() -> None:
+    src = "const r = total / count; // ratio\nconst q = (a) / b;\n"
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("// ratio", "// mean"))).ok is True
+    assert classify("frontend/lib/t.ts", _b(src), _b(src.replace("total / count", "total / size"))).ok is False
+
+
+def test_ts_syntax_pathologies_fail_closed() -> None:
+    """Unterminated string/template/comment on either side: never cosmetic."""
+    ok_src = "const a = 'x';\n"
+    for bad in ["const a = 'x;\n", "const a = `x;\n", "/* open\nconst a = 'x';\n"]:
+        assert classify("frontend/lib/t.ts", _b(ok_src), _b(bad)).ok is False, bad
+        assert classify("frontend/lib/t.ts", _b(bad), _b(ok_src)).ok is False, bad
+
+
+def test_ts_non_utf8_fails_closed() -> None:
+    assert classify("frontend/lib/t.ts", _b("const a = 1;\n"), b"const a = '\xff';\n").ok is False
+
+
+TSX_BASE = (
+    "import React from 'react';\n"
+    "export function Card({ title, n }: { title: string; n: number }) {\n"
+    "  return (\n"
+    "    <div className=\"card\" data-n={n}>\n"
+    "      <h1 title=\"heading\">Welcome to the dashboard</h1>\n"
+    "      {n > 0 ? <span>{n} items</span> : <em>none</em>}\n"
+    "      <p>\n"
+    "        Some copy here.\n"
+    "      </p>\n"
+    "    </div>\n"
+    "  );\n"
+    "}\n"
+)
+
+TSX_COSMETIC = [
+    ("jsx text", TSX_BASE.replace("Welcome to the dashboard", "Welcome to your dashboard")),
+    ("jsx text multiline", TSX_BASE.replace("Some copy here.", "Different copy, still text.")),
+    ("jsx text around hole", TSX_BASE.replace("{n} items", "{n} things")),
+    ("jsx text whitespace", TSX_BASE.replace("      <p>\n        Some copy here.\n      </p>\n", "      <p>Some copy here.</p>\n")),
+    ("attribute string value", TSX_BASE.replace('title="heading"', 'title="header"')),
+    ("comment in jsx expression container", TSX_BASE.replace("{n > 0 ?", "{/* count */ n > 0 ?")),
+]
+
+
+@pytest.mark.parametrize("label,after", TSX_COSMETIC, ids=[r[0] for r in TSX_COSMETIC])
+def test_tsx_text_and_attribute_string_changes_are_cosmetic(label: str, after: str) -> None:
+    v = classify("frontend/app/card.tsx", _b(TSX_BASE), _b(after))
+    assert v.ok is True, (label, v)
+
+
+TSX_NOT_COSMETIC = [
+    ("attribute renamed", TSX_BASE.replace('title="heading"', 'aria-label="heading"')),
+    ("attribute added", TSX_BASE.replace('title="heading"', 'title="heading" hidden')),
+    ("attribute removed", TSX_BASE.replace(' title="heading"', "")),
+    ("attribute expression", TSX_BASE.replace("data-n={n}", "data-n={n + 1}")),
+    ("tag renamed", TSX_BASE.replace("<h1 title", "<h2 title").replace("</h1>", "</h2>")),
+    ("element added", TSX_BASE.replace("      <p>\n", "      <hr />\n      <p>\n")),
+    ("element removed", TSX_BASE.replace("      <p>\n        Some copy here.\n      </p>\n", "")),
+    ("hole expression", TSX_BASE.replace("{n} items", "{n * 2} items")),
+    ("condition", TSX_BASE.replace("n > 0", "n >= 0")),
+    ("text replaced by expression", TSX_BASE.replace("Welcome to the dashboard", "{greeting}")),
+    ("expression replaced by text", TSX_BASE.replace("{n} items", "n items")),
+    ("text where there was none", TSX_BASE.replace("<span>{n} items</span>", "<span>{n} items</span>extra")),
+]
+
+
+@pytest.mark.parametrize("label,after", TSX_NOT_COSMETIC, ids=[r[0] for r in TSX_NOT_COSMETIC])
+def test_tsx_structural_and_expression_changes_are_not_cosmetic(label: str, after: str) -> None:
+    v = classify("frontend/app/card.tsx", _b(TSX_BASE), _b(after))
+    assert v.ok is False, (label, v)
+    assert v.first_difference, (label, v)
+
+
+def test_tsx_generic_arrow_is_not_mistaken_for_a_jsx_tag() -> None:
+    """`<T,>(x: T) => x` in a .tsx file: a `,` inside what looked like a tag
+    bails back to operator lexing, so a change in the arrow body is code,
+    not ignorable JSX text."""
+    src = "const id = <T,>(x: T): T => x;\nconst g = <T extends object>(v: T) => v;\n"
+    assert classify("frontend/app/u.tsx", _b(src), _b(src.replace("=> x;", "=> x; // id"))).ok is True
+    v = classify("frontend/app/u.tsx", _b(src), _b(src.replace("=> x;", "=> null;")))
+    assert v.ok is False, v
+    v2 = classify("frontend/app/u.tsx", _b(src), _b(src.replace("=> v;", "=> ({ ...v });")))
+    assert v2.ok is False, v2
+
+
+def test_tsx_comparison_operators_are_not_jsx() -> None:
+    src = "const ok = a < b && c > d;\nconst arr: Array<string> = [];\n"
+    assert classify("frontend/app/u.tsx", _b(src), _b(src + "// c\n")).ok is True
+    assert classify("frontend/app/u.tsx", _b(src), _b(src.replace("c > d", "c > e"))).ok is False
+    assert classify("frontend/app/u.tsx", _b(src), _b(src.replace("Array<string>", "Array<number>"))).ok is False
+
+
+def test_ts_file_does_not_enter_jsx_mode() -> None:
+    """In .ts, `<T>expr` is a type assertion — the `>` must not start a JSX
+    text run that would hide the following code."""
+    src = "const v = <number>raw;\nconst w = v + 1;\n"
+    assert classify("frontend/lib/u.ts", _b(src), _b(src.replace("v + 1", "v + 2"))).ok is False
+    assert classify("frontend/lib/u.ts", _b(src), _b(src.replace("<number>", "<string>"))).ok is False
+
+
+# --- tokenizer-level mutation anchors ------------------------------------------
+
+
+def test_tokenizer_keeps_double_slash_inside_string_as_string() -> None:
+    toks = _cosmetic.tokenize("const u = 'http://x' + y; // c\n", jsx=False)
+    kinds = [t.kind for t in toks]
+    assert "string" in kinds and "comment" in kinds
+    assert [t.value for t in toks if t.kind == "code"] == ["const", "u", "=", "+", "y", ";"]
+
+
+def test_tokenizer_lexes_template_holes_as_code() -> None:
+    toks = _cosmetic.tokenize("`a ${x + 1} b ${`n${y}`}`", jsx=False)
+    code = [t.value for t in toks if t.kind == "code"]
+    assert code == ["x", "+", "1", "y"], code
+    assert sum(1 for t in toks if t.kind == "template") >= 3
+
+
+def test_tokenizer_jsx_text_and_attributes() -> None:
+    toks = _cosmetic.tokenize('<p className="a">Hi {n}</p>', jsx=True)
+    kinds_values = [(t.kind, t.value) for t in toks]
+    assert ("jsx_text", "Hi ") in kinds_values, kinds_values
+    assert ("string", '"a"') in kinds_values
+    code = [v for k, v in kinds_values if k == "code"]
+    assert code == ["<", "p", "className", "=", ">", "{", "n", "}", "<", "/", "p", ">"], code
+
+
+# --- classify_diff over a throwaway git repo ----------------------------------
+
+
+def _git(args: list[str], cwd: Path) -> str:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_DATE": "2026-06-15T00:00:00",
+        "GIT_COMMITTER_DATE": "2026-06-15T00:00:00",
+    }
+    proc = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=env)
+    return proc.stdout.strip()
+
+
+def _init_repo(path: Path) -> None:
+    _git(["init", "-q"], path)
+    _git(["config", "user.email", "t@example.com"], path)
+    _git(["config", "user.name", "Test"], path)
+
+
+def _commit_all(path: Path, message: str) -> str:
+    _git(["add", "-A"], path)
+    _git(["commit", "-q", "-m", message], path)
+    return _git(["rev-parse", "HEAD"], path)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_classify_diff_reports_one_verdict_per_changed_path(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / "src/pkg/a.py", 'def f():\n    """doc"""\n    return 1\n')
+    _write(repo / "src/pkg/b.py", "x = 1\n")
+    _write(repo / "docs/guide.md", "# Guide\n")
+    _write(repo / "frontend/app/c.tsx", "export const C = () => <p>Hi</p>;\n")
+    _write(repo / "untouched.py", "y = 2\n")
+    base = _commit_all(repo, "base")
+    _write(repo / "src/pkg/a.py", 'def f():\n    """reworded doc"""\n    return 1\n')
+    _write(repo / "src/pkg/b.py", "x = 2\n")
+    _write(repo / "docs/guide.md", "# Guide\n\nMore words.\n")
+    _write(repo / "frontend/app/c.tsx", "export const C = () => <p>Hello</p>;\n")
+    head = _commit_all(repo, "head")
+
+    verdicts = classify_diff(repo, base, head)
+    by_path = {v.path: v for v in verdicts}
+    assert sorted(by_path) == ["docs/guide.md", "frontend/app/c.tsx", "src/pkg/a.py", "src/pkg/b.py"]
+    assert [v.path for v in verdicts] == sorted(by_path), "verdicts are sorted by path"
+    assert by_path["src/pkg/a.py"].ok is True
+    assert by_path["docs/guide.md"].ok is True
+    assert by_path["frontend/app/c.tsx"].ok is True
+    assert by_path["src/pkg/b.py"].ok is False
+    assert by_path["src/pkg/b.py"].first_difference and "Constant" in by_path["src/pkg/b.py"].first_difference
+
+
+def test_classify_diff_renamed_file_is_never_cosmetic(tmp_path: Path) -> None:
+    """A rename (even with byte-identical content) surfaces as a deletion
+    plus an addition — both non-cosmetic — never as a silent 'modified'."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / "docs/old-name.md", "# Same content\n")
+    base = _commit_all(repo, "base")
+    _git(["mv", "docs/old-name.md", "docs/new-name.md"], repo)
+    head = _commit_all(repo, "rename")
+
+    verdicts = classify_diff(repo, base, head)
+    by_path = {v.path: v for v in verdicts}
+    assert sorted(by_path) == ["docs/new-name.md", "docs/old-name.md"], by_path
+    assert by_path["docs/old-name.md"].ok is False and "deleted" in by_path["docs/old-name.md"].reason
+    assert by_path["docs/new-name.md"].ok is False and "added" in by_path["docs/new-name.md"].reason
+
+
+def test_classify_diff_added_and_deleted_files(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / "docs/a.md", "a\n")
+    _write(repo / "docs/b.md", "b\n")
+    base = _commit_all(repo, "base")
+    (repo / "docs/b.md").unlink()
+    _write(repo / "docs/c.md", "c\n")
+    head = _commit_all(repo, "head")
+
+    by_path = {v.path: v for v in classify_diff(repo, base, head)}
+    assert set(by_path) == {"docs/b.md", "docs/c.md"}
+    assert by_path["docs/b.md"].ok is False and "deleted" in by_path["docs/b.md"].reason
+    assert by_path["docs/c.md"].ok is False and "added" in by_path["docs/c.md"].reason
+
+
+def test_classify_diff_empty_range_yields_no_verdicts(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / "docs/a.md", "a\n")
+    base = _commit_all(repo, "base")
+    assert classify_diff(repo, base, base) == []
+
+
+def test_classify_diff_raises_on_unresolvable_sha(tmp_path: Path) -> None:
+    """A git failure must never read as 'nothing non-cosmetic'."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write(repo / "docs/a.md", "a\n")
+    base = _commit_all(repo, "base")
+    with pytest.raises(RuntimeError):
+        classify_diff(repo, base, "0000000000000000000000000000000000000000")
