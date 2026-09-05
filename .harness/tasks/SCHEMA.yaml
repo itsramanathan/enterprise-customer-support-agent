@@ -136,7 +136,8 @@ retro_normalized:
 # behaviour-preserving (tools/harness/_cosmetic.py) is the same finding.
 # `exempt`/`cosmetic` carry no `TASK-NNNN.analysis.yaml` (analysis.py new
 # refuses); `light`/`full` require one, reviewer-attested BEFORE the
-# task's first implementation commit (`analysis.unattested_before_impl`,
+# task's first implementation commit (`analysis.unattested_before_impl`;
+# `analysis.no_impl_anchor` when git cannot enumerate a recorded commit —
 # see `analysis_disposition` below for the only waiver). Omit the key for
 # a plain full-tier task rather than writing `tier: full` by rote.
 tier:

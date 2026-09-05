@@ -81,8 +81,14 @@ instead: the first implementation commit is **the first entry in the
 task's `commits:` list (fix 04's order) whose touched files include
 anything outside `.harness/tasks/TASK-NNNN.*`** — the task record, its
 `.risk.yaml`, `.analysis.yaml`, `.subtasks.yaml` sidecars are the only
-paths that do not count. A merge commit lists no files under plain
-`git diff-tree`, so it is never the anchor. Consequences the check
+paths that do not count. Each entry is enumerated against its FIRST
+parent (`git diff-tree --root --diff-merges=first-parent`, the same side
+fix 04's `first^..last` range reads), so a merge commit's diff is what the
+merge brought onto the mainline and a root commit's is its whole tree — a
+task that records only its merge commit anchors on that merge rather than
+slipping past the rule (review round 2, 2026-09-04). A commit git cannot
+enumerate is blocking `analysis.no_impl_anchor`, never a silent skip: an
+absent diff is not evidence of an empty one. Consequences the check
 (`check.py check_analysis_attested_before_impl`, U3) spells out in its
 message: an analysis committed in the SAME commit as the first source
 change has no ancestor carrying it and is refused; the analysis must be

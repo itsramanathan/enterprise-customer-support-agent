@@ -891,20 +891,45 @@ def _task_range_files(first: str, last: str, repo_root: Path) -> set[str]:
     return {line for line in out.splitlines() if line} if rc == 0 else set()
 
 
-def _commit_files(sha: str, repo_root: Path) -> list[str]:
-    rc, out = _run_shell(f"git diff-tree --no-commit-id --name-only -r {sha}", repo_root)
-    return [line for line in out.splitlines() if line] if rc == 0 else []
+def _commit_files(sha: str, repo_root: Path) -> list[str] | None:
+    """Files one commit changes against its FIRST parent (`--diff-merges=
+    first-parent`, git >= 2.31) — the same side of history fix 04's
+    `first^..last` range reads, so a merge commit's diff is what the merge
+    brought onto the mainline, not nothing. `--root` makes a root commit
+    list its whole tree instead of nothing. None when git cannot enumerate
+    (rc != 0): the caller must fail closed — an absent diff is not evidence
+    of an empty one (fix 04's `_commit_touches_only_attestation_paths`
+    rule, review round 2 finding 1)."""
+    rc, out = _run_shell(
+        f"git diff-tree --no-commit-id --name-only -r --root --diff-merges=first-parent {sha}", repo_root
+    )
+    if rc != 0:
+        return None
+    return [line for line in out.splitlines() if line]
+
+
+class _UnenumerableCommit(Exception):
+    """`git diff-tree` failed for a resolved commit — see `_commit_files`."""
+
+    def __init__(self, sha: str) -> None:
+        super().__init__(sha)
+        self.sha = sha
 
 
 def _first_impl_commit(task_id: str, resolved: list[str], repo_root: Path) -> str | None:
     """Batch-plan A3: the first `commits:` entry touching anything OUTSIDE
     `.harness/tasks/TASK-NNNN.*` (the task's own record and sidecars —
-    including its analysis file, which is NOT an attestation path). A
-    merge commit lists no files under plain diff-tree, so it is never the
-    first implementation commit."""
+    including its analysis file, which is NOT an attestation path). Merge
+    and root commits are enumerated against the first parent / the empty
+    tree (`_commit_files`), so a task that records only its merge commit
+    anchors on that merge. Raises `_UnenumerableCommit` when git cannot
+    list a commit's files — the rule reports that, never skips."""
     own = re.compile(rf"^\.harness/tasks/{re.escape(task_id)}\.")
     for sha in resolved:
-        if any(not own.match(path) for path in _commit_files(sha, repo_root)):
+        files = _commit_files(sha, repo_root)
+        if files is None:
+            raise _UnenumerableCommit(sha)
+        if any(not own.match(path) for path in files):
             return sha
     return None
 
@@ -952,7 +977,9 @@ def check_analysis_attested_before_impl(
     over the authored content), and carries `reviewer_attestation.agreed:
     true` from a reviewer who is not the task's `agent` (fix 14's
     stripped-string identity rule). Any qualifying ancestor satisfies the
-    rule. Blocking `analysis.unattested_before_impl` otherwise.
+    rule. Blocking `analysis.unattested_before_impl` otherwise; blocking
+    `analysis.no_impl_anchor` when git cannot enumerate a recorded
+    commit's files (the anchor is then unknowable — fail closed).
 
     Exempt: `analysis_disposition.kind: predates` (non-blocking
     `analysis.predates` printed every run, mirroring `commits.migrated` —
@@ -987,7 +1014,19 @@ def check_analysis_attested_before_impl(
                 Finding(False, "analysis.unaddressable", tid, "harness dir is not under the repo root; cannot read the analysis at an ancestor sha")
             )
             continue
-        first = _first_impl_commit(tid, resolved, repo_root)
+        try:
+            first = _first_impl_commit(tid, resolved, repo_root)
+        except _UnenumerableCommit as exc:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.no_impl_anchor",
+                    tid,
+                    f"git cannot enumerate the files of recorded commit {exc.sha[:12]} — the first "
+                    "implementation commit cannot be established, so the analysis entailment cannot be proven",
+                )
+            )
+            continue
         if first is None:
             continue
 
@@ -1005,7 +1044,7 @@ def check_analysis_attested_before_impl(
             continue
 
         if not candidates:
-            if rel_path in _commit_files(first, repo_root):
+            if rel_path in (_commit_files(first, repo_root) or []):
                 detail = (
                     f"the analysis first appears IN the first implementation commit {first[:12]} itself "
                     "(A3: committing the analysis is itself a non-attestation change) — it must be "
