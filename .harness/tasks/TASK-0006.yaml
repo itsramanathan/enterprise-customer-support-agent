@@ -123,21 +123,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: 8f07f5d4071244136c111d99a3048a266db8b6de
-    head_sha: efb9cf4b3e0668d1c083bdd9a0a46494802afc87
+    head_sha: 830e293aaf17b8b97901b444accd1af49f996b63
     tree_clean: true
     command: review.py TASK-0006 --verdict pass --range 
-      8f07f5d4071244136c111d99a3048a266db8b6de..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      8f07f5d4071244136c111d99a3048a266db8b6de..efb9cf4b3e0668d1c083bdd9a0a46494802afc87
-    evidence_digest: e1a758041bb7675bb98fc7906959b7316cca996affabda9655566e6452a7529c
-    diff_sha256: 387349034698f3eca1543519d352c3cb8f13c1cdde6180eca925da0b1b47a477
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      8f07f5d4071244136c111d99a3048a266db8b6de..830e293aaf17b8b97901b444accd1af49f996b63
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 830e293aaf17b8b97901b444accd1af49f996b63 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 58b445a734c8d2437179bb72b4aa28248dea5af3c4b94f17d7f134e2c757f4b3
+    diff_sha256: 66027a5afea85f1a7a6254180ac5fad51e1d82cda4d54dc78873ac47872ffa21
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
       fable-5
-    ran_at: '2026-08-31T04:40:08.206918+00:00'
+    ran_at: '2026-09-05T18:10:28.729429+00:00'
   browser_qa:
     status: pass
     base_sha: f5c0b1d9f63c1c371c786e36c50d7f5c9e73bfe9
@@ -301,7 +303,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-28T06:00:00Z"
-updated_at: "2026-08-31T06:39:51.481665+00:00"
+updated_at: "2026-09-05T18:10:28.729429+00:00"
 reconciliation:
   predicted_files:
   - tools/harness/gate.py
