@@ -33,7 +33,7 @@ signature altered is reported, and reported by name.
 from __future__ import annotations
 
 import inspect
-from typing import Protocol, is_protocol
+from typing import Protocol
 
 from enterprise_support_agent.api.repository import WorkspaceAgentRepository
 
@@ -70,8 +70,10 @@ def signature_disagreements(protocol_cls: type, fake_cls: type) -> list[str]:
     which returns `None` to a route test). Protocol subclasses are exempt —
     they are specification probes (`class _Patched(Port, Protocol)`), not
     doubles; a double declared with a `Protocol` base would slip through,
-    which is absurd enough to leave undefended."""
-    if protocol_cls in fake_cls.__mro__ and not is_protocol(fake_cls):
+    which is absurd enough to leave undefended. (A protocol class must name
+    `Protocol` directly in its bases — that is the check, rather than
+    `typing.is_protocol`, which is 3.13+ while the package floor is 3.11.)"""
+    if protocol_cls in fake_cls.__mro__ and Protocol not in fake_cls.__bases__:
         return [
             f"{fake_cls.__name__} inherits from {protocol_cls.__name__}: every Protocol method is satisfied by an "
             "inherited `...` stub, so the comparison is vacuous — declare the double as a plain class"
