@@ -417,3 +417,41 @@ def test_an_unenumerable_commit_is_a_blocking_no_impl_anchor(tmp_path: Path, mon
     findings = _run(repo, _task([impl]))
     anchors = [f for f in findings if f.check_id == "analysis.no_impl_anchor"]
     assert len(anchors) == 1 and anchors[0].blocking and anchors[0].record == TASK_ID
+
+
+# --- review round 2: the analysis is judged AS IT STANDS at first^, not "any ancestor" ---
+
+
+def test_analysis_rewritten_after_attestation_is_a_finding(tmp_path: Path) -> None:
+    """Attest at A, rewrite the sites at B (attestation block kept as-is),
+    implement at C: the reviewer agreed to A's content, not B's. Only the
+    latest pre-implementation state (first^) can count."""
+    repo = _init_repo(tmp_path)
+    _write_analysis(repo, _analysis_doc(attestation=_attested()))
+    _commit_all(repo, "analysis attested")
+    edited = _analysis_doc(attestation=_attested())
+    edited["impact"]["sites"] = [{"path": "src/y.py", "role": "primary", "in_scope": True}]
+    edited["strategy"] = "something the reviewer never saw"
+    edited["reviewer_attestation"]["agreed"] = None  # the rewrite invalidates the attestation
+    _write_analysis(repo, edited)
+    _commit_all(repo, "analysis rewritten after attestation")
+    _write_src(repo)
+    impl = _commit_all(repo, "impl")
+
+    findings = _blocking(_run(repo, _task([impl])))
+    assert len(findings) == 1, [str(f) for f in _run(repo, _task([impl]))]
+    assert "agreed" in findings[0].message
+
+
+def test_analysis_deleted_before_impl_is_a_finding(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    _write_analysis(repo, _analysis_doc(attestation=_attested()))
+    _commit_all(repo, "analysis attested")
+    (repo / ".harness" / "tasks" / f"{TASK_ID}.analysis.yaml").unlink()
+    _commit_all(repo, "analysis deleted")
+    _write_src(repo)
+    impl = _commit_all(repo, "impl")
+
+    findings = _blocking(_run(repo, _task([impl])))
+    assert len(findings) == 1, [str(f) for f in _run(repo, _task([impl]))]
+    assert "not present" in findings[0].message or "no ancestor" in findings[0].message
