@@ -36,8 +36,8 @@ declarations, not logic worth spinning up a JS interpreter to evaluate.
 The static checks are PAIRED with a behavioural sibling at the bottom of
 this module (`docs/harness-fixes/12-behaviour-tests.md`): a real
 `npx playwright test` run with `E2E_SCREENSHOT_DIR` emptied, asserting
-that no PNG lands anywhere under `e2e/` AND that the PNGs the spec does
-take land under Node's `os.tmpdir()`. A source grep proves the helper was
+that no PNG lands anywhere in the working tree AND that the PNGs the spec
+does take land under Node's `os.tmpdir()`. A source grep proves the helper was
 called; only the run proves the value reaches `page.screenshot`.
 """
 from __future__ import annotations
@@ -62,12 +62,18 @@ HARNESS_GATE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "harness-gate.yml"
 
 # Directories under e2e/ that are build/run output, never source.
 _E2E_GENERATED_DIRS = {"node_modules", "playwright-report", "test-results"}
+# Everything Playwright will load as a spec, step module or config.
+_E2E_SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".mjs", ".cjs"}
+# Dependency/VCS trees skipped when diffing PNGs across the working tree.
+_WORKING_TREE_SKIP_DIRS = {"node_modules", ".git", ".venv"}
 
 # `const SCREENSHOT_DIR =\n  <expression>;` — the name is matched by suffix so a
-# per-spec variant (SCREENSHOT_DIR_DURABLE_JOBS) is covered too, and `export
-# const` is allowed. The expression is captured whole and classified below.
+# per-spec variant (SCREENSHOT_DIR_DURABLE_JOBS) is covered too, `export
+# const` is allowed, and any indentation is accepted (a declaration nested in
+# a `test.describe` block must not escape). The expression is captured whole
+# and classified below.
 _SCREENSHOT_DIR_RE = re.compile(
-    r"^(?:export\s+)?const\s+(\w*SCREENSHOT_DIR\w*)\s*=\s*(.+?);\s*$",
+    r"^\s*(?:export\s+)?const\s+(\w*SCREENSHOT_DIR\w*)\s*=\s*(.+?);\s*$",
     re.MULTILINE | re.DOTALL,
 )
 
@@ -91,7 +97,9 @@ def _e2e_source_files(root: Path = E2E_ROOT) -> list[Path]:
     """Every hand-written script source under `root`, generated directories
     excluded."""
     files: list[Path] = []
-    for ts_file in sorted(root.rglob("*.ts")):
+    for ts_file in sorted(root.rglob("*")):
+        if ts_file.suffix not in _E2E_SOURCE_SUFFIXES or not ts_file.is_file():
+            continue
         rel_parts = ts_file.relative_to(root).parts
         if any(part in _E2E_GENERATED_DIRS for part in rel_parts):
             continue
@@ -330,8 +338,8 @@ def test_the_shared_helper_defaults_to_the_platform_temp_directory() -> None:
 
 
 def test_nothing_under_e2e_names_a_filesystem_absolute_path() -> None:
-    """Raw-text scan (string literals AND comments) of every TypeScript
-    source under `e2e/`, generated directories excluded: no `/private/`,
+    """Raw-text scan (string literals AND comments) of every script source
+    (.ts/.tsx/.js/.mjs/.cjs) under `e2e/`, generated directories excluded: no `/private/`,
     `/Users/`, `/tmp/`, `/var/`, `/home/`, `/opt/`, or `C:\\` root. A path
     on one developer's disk is never portable evidence — the browser-qa
     runner has none of these directories writable, and a comment quoting
@@ -381,7 +389,16 @@ def test_harness_gate_workflow_routes_screenshots_to_the_runner_temp_directory()
 
 
 def _pngs_under(directory: Path) -> set[Path]:
-    return set(directory.rglob("*.png")) if directory.is_dir() else set()
+    """Every PNG below `directory`, dependency/VCS trees pruned (os.walk with
+    in-place pruning — three `node_modules` trees make a plain rglob both
+    slow and noisy)."""
+    pngs: set[Path] = set()
+    if not directory.is_dir():
+        return pngs
+    for dirpath, dirnames, filenames in os.walk(directory):
+        dirnames[:] = [d for d in dirnames if d not in _WORKING_TREE_SKIP_DIRS]
+        pngs.update(Path(dirpath) / f for f in filenames if f.endswith(".png"))
+    return pngs
 
 
 def test_the_png_diff_covers_the_whole_repository_but_skips_node_modules(tmp_path: Path) -> None:
@@ -434,7 +451,9 @@ def test_a_real_playwright_run_resolves_the_screenshot_directory_through_the_hel
     false`) and would silently re-inject a developer's value; an empty
     string is already present, so dotenv leaves it, and the helper treats
     empty as unset (a `??` would have turned it into a RELATIVE path, i.e.
-    inside `e2e/`). Then asserts (a) no PNG appeared anywhere under `e2e/`
+    inside `e2e/`). Then asserts (a) no PNG appeared or was rewritten
+    anywhere in the working tree (node_modules/.git/.venv pruned) — not just
+    under `e2e/`: a TMPDIR pointed at the checkout lands them at repo root —
     and (b) at least one PNG appeared under `<os.tmpdir()>/esa-e2e-
     screenshots/` during the run.
 
@@ -442,7 +461,7 @@ def test_a_real_playwright_run_resolves_the_screenshot_directory_through_the_hel
     not reachable, the same convention this suite's other subprocess tests
     use — an unproven infra claim, not a pass.
     """
-    before_repo = _pngs_under(E2E_ROOT)
+    before_repo = _pngs_under(REPO_ROOT)
     tmp_root = _node_tmpdir() / "esa-e2e-screenshots"
     started = time.time()
 
@@ -462,7 +481,7 @@ def test_a_real_playwright_run_resolves_the_screenshot_directory_through_the_hel
     # The in-repo assertion is about files, so it is checked BEFORE the skip:
     # even a run that never reached a passing spec must not have littered
     # the tree on its way to failing.
-    after_repo = _pngs_under(E2E_ROOT)
+    after_repo = _pngs_under(REPO_ROOT)
     created = sorted(str(p.relative_to(REPO_ROOT)) for p in after_repo - before_repo)
     refreshed = sorted(
         str(p.relative_to(REPO_ROOT))
