@@ -342,3 +342,78 @@ def test_lint_analysis_can_lint_an_attested_document_when_told_to() -> None:
     assert analysis.lint_analysis(doc, attestation_must_be_null=False) == []
     doc["class"] = ""
     assert any(f.code == "empty_block" for f in analysis.lint_analysis(doc, attestation_must_be_null=False))
+
+
+# --- review round 2: the anchor must never fail open on an empty per-commit diff ---
+
+
+def _merge_only_repo(tmp_path: Path, *, attested: bool = False) -> tuple[Path, str]:
+    """Reviewer's repro: analysis + src/x.py committed on a side branch, an
+    unrelated commit on main, then `git merge --no-ff` — the task records
+    ONLY the merge commit M. Plain `git diff-tree M` prints nothing."""
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "side")
+    _write_analysis(repo, _analysis_doc(attestation=_attested() if attested else None))
+    _write_src(repo)
+    _commit_all(repo, "analysis + impl on side")
+    _git(repo, "checkout", "-q", "master" if "master" in _git(repo, "branch", "--list", "master") else "main")
+    (repo / "other.txt").write_text("other\n", encoding="utf-8")
+    _commit_all(repo, "other")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "M", "side")
+    return repo, _git(repo, "rev-parse", "HEAD")
+
+
+def test_a_task_recording_only_its_merge_commit_is_still_judged(tmp_path: Path) -> None:
+    """A merge commit's first-parent diff IS the task's change (the same
+    side fix 04's `first^..last` reads). Recording only M must not bypass
+    the rule: the analysis never existed on the mainline before M."""
+    repo, merge = _merge_only_repo(tmp_path)
+    task = _task([merge], status="complete")
+
+    findings = _blocking(_run(repo, task))
+    assert len(findings) == 1, [str(f) for f in _run(repo, task)]
+    assert merge[:12] in findings[0].message
+    # S4 on the same task already sees src/x.py via first^..last — the two
+    # rules must agree on what the merge touched.
+    assert check.check_analysis_sites_touched([task], repo / ".harness", repo_root=repo) == []
+
+
+def test_a_root_commit_as_first_entry_is_still_judged(tmp_path: Path) -> None:
+    """`git diff-tree <root>` prints nothing without --root; a task whose
+    first entry is the repository's root commit has no ancestor at all,
+    so the rule must fire rather than skip."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "Test")
+    _write_analysis(repo, _analysis_doc())
+    _write_src(repo)
+    root = _commit_all(repo, "root: analysis + impl")
+
+    findings = _blocking(_run(repo, _task([root])))
+    assert len(findings) == 1
+    assert root[:12] in findings[0].message
+
+
+def test_an_unenumerable_commit_is_a_blocking_no_impl_anchor(tmp_path: Path, monkeypatch) -> None:
+    """When git cannot enumerate a recorded commit's files at all, the rule
+    cannot prove there was no implementation — it must fail closed, not
+    `continue` (fix 04's house rule: an empty/absent diff is not evidence)."""
+    repo = _init_repo(tmp_path)
+    _write_analysis(repo, _analysis_doc(attestation=_attested()))
+    _commit_all(repo, "analysis")
+    _write_src(repo)
+    impl = _commit_all(repo, "impl")
+    real = check._run_shell
+
+    def failing_diff_tree(cmd: str, cwd: Path) -> tuple[int, str]:
+        if cmd.startswith("git diff-tree"):
+            return 128, ""
+        return real(cmd, cwd)
+
+    monkeypatch.setattr(check, "_run_shell", failing_diff_tree)
+
+    findings = _run(repo, _task([impl]))
+    anchors = [f for f in findings if f.check_id == "analysis.no_impl_anchor"]
+    assert len(anchors) == 1 and anchors[0].blocking and anchors[0].record == TASK_ID
