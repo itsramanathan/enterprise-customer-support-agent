@@ -19,14 +19,18 @@ Every `parse_in_child` call below passes `memory_enforcement="none"`
 EXCEPT the one test that specifically targets real OS-level memory-rlimit
 enforcement (`test_a_child_allocating_past_the_limit_yields_parse_limit_exceeded`,
 infra-gated by a real `probe_memory_enforcement()` call — this task's own
-macOS/arm64 dev host cannot install RLIMIT_AS/RLIMIT_DATA at all, verified
-below and reported to the task lead, who set this policy). RLIMIT_CPU and
+macOS/arm64 dev host cannot install RLIMIT_AS/RLIMIT_DATA at all, so it
+skips there and RUNS on Linux, the compose/CI target). The probe test
+itself measures that host fact independently rather than pinning either
+platform's answer as a constant. RLIMIT_CPU and
 the wall-clock kill are unaffected by `memory_enforcement` and are
 exercised by every test here regardless."""
 from __future__ import annotations
 
 import inspect
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -88,13 +92,52 @@ def test_a_looping_child_is_killed_at_the_wall_clock_and_yields_parse_timeout_wi
         assert leftover == [], f"orphaned child process(es) after timeout: {leftover}"
 
 
+_INDEPENDENT_RLIMIT_TRIAL = """
+import resource, sys
+installed = False
+for name in ("RLIMIT_AS", "RLIMIT_DATA"):
+    kind = getattr(resource, name, None)
+    if kind is None:
+        continue
+    try:
+        resource.setrlimit(kind, (64 * 1024 * 1024, 64 * 1024 * 1024))
+    except (ValueError, OSError):
+        continue
+    installed = True
+    break
+sys.stdout.write("1" if installed else "0")
+"""
+
+
+def _host_can_install_a_memory_rlimit() -> bool:
+    """Independent measurement of the fact `probe_memory_enforcement` is
+    supposed to report: a FRESH plain interpreter (`subprocess`, not
+    `multiprocessing`; not `_install_memory_ceiling`) tries to lower
+    RLIMIT_AS, then RLIMIT_DATA, to 64 MiB. Runs in a child on purpose --
+    a successful `setrlimit` in the test process itself would cap the
+    whole pytest run."""
+    completed = subprocess.run(
+        [sys.executable, "-c", _INDEPENDENT_RLIMIT_TRIAL],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert completed.stdout in {"0", "1"}, completed.stdout
+    return completed.stdout == "1"
+
+
 def test_probe_memory_enforcement_reports_whether_a_ceiling_can_be_installed() -> None:
-    """Real (not mocked) probe of this exact host. On this task's own
-    macOS/arm64 dev host, verified by hand that neither RLIMIT_AS nor
-    RLIMIT_DATA can be lowered to any finite value — so this MUST be
-    False here; a Linux worker is expected to see True (exercised there,
-    not here, per the task lead's decision)."""
-    assert probe_memory_enforcement() is False
+    """Real (not mocked) probe of this exact host, compared against an
+    INDEPENDENT trial of the same OS fact -- never against a constant.
+    An earlier version pinned `is False`, which was true only of this
+    repo's Darwin/arm64 dev host (its kernel refuses to lower RLIMIT_AS
+    or RLIMIT_DATA to any finite value) and red on every Linux runner,
+    where the rlimit installs and the probe correctly answers True. The
+    probe's contract is "tell the truth about THIS host", so the
+    expectation is measured here, per host, by a different mechanism."""
+    expected = _host_can_install_a_memory_rlimit()
+    assert probe_memory_enforcement() is expected
 
 
 def test_a_child_allocating_past_the_limit_yields_parse_limit_exceeded() -> None:
