@@ -80,6 +80,12 @@ SCHEMA_FIXTURE = {
             "abandoned",
         ],
         "gate_status": ["pending", "pass", "fail", "skipped"],
+        # Fix 16 (S3): the three vocabularies the real SCHEMA.yaml carries;
+        # a fixture task declaring `tier: exempt` against a schema without
+        # `vocabularies.tier` is (correctly) `discovery.vacuous`.
+        "tier": ["exempt", "cosmetic", "light", "full"],
+        "gate_scope": ["full", "localized"],
+        "analysis_disposition_kind": ["predates"],
     }
 }
 

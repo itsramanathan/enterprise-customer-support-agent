@@ -192,6 +192,11 @@ def _fixture_harness(tmp_path: Path, *, task: dict, analysis_doc: dict | None) -
             "vocabularies": {
                 "status": ["proposed", "gated", "verified", "complete", "abandoned"],
                 "gate_status": ["pending", "pass", "fail", "skipped"],
+                # Fix 16 (S3) vocabularies — a `tier: exempt` fixture task
+                # against a schema lacking `vocabularies.tier` is vacuous.
+                "tier": ["exempt", "cosmetic", "light", "full"],
+                "gate_scope": ["full", "localized"],
+                "analysis_disposition_kind": ["predates"],
             }
         },
     )
@@ -240,7 +245,14 @@ def test_run_all_reports_placeholders_in_an_existing_analysis_file(tmp_path: Pat
 
 
 def test_run_all_is_silent_for_a_clean_analysis_and_for_a_predates_task(tmp_path: Path) -> None:
-    clean = _fixture_harness(tmp_path / "a", task=_task(), analysis_doc=_clean_analysis())
+    # `predicted_files` mirrors the analysis's in-scope site: S5's
+    # `analysis.predicted_files_drift` (fix 16 U5) otherwise — correctly —
+    # reports the task, and this fixture claims to be clean end to end.
+    clean = _fixture_harness(
+        tmp_path / "a",
+        task=_task(predicted_files=["tools/harness/review.py"]),
+        analysis_doc=_clean_analysis(),
+    )
     grandfathered = _fixture_harness(
         tmp_path / "b",
         task=_task(analysis_disposition={"kind": "predates", "reason": "landed before fix16 U3"}),
@@ -249,7 +261,12 @@ def test_run_all_is_silent_for_a_clean_analysis_and_for_a_predates_task(tmp_path
 
     for harness_dir, root in ((clean, tmp_path / "a"), (grandfathered, tmp_path / "b")):
         findings = check.run_all(harness_dir, write=False, repo_root=root, doc_pointers=(("CLAUDE.md", "X.md"),))
-        assert not [f for f in findings if f.check_id.startswith("analysis.")], findings
+        # S3 (fix 16 U3) deliberately prints a NON-blocking `analysis.predates`
+        # WARN for every dispositioned task ("a waiver never goes quiet",
+        # mirroring commits.migrated) — silence here means no BLOCKING
+        # analysis.* finding.
+        assert not [f for f in findings if f.blocking and f.check_id.startswith("analysis.")], findings
+        assert not [f for f in findings if f.check_id in {"analysis.incomplete", "analysis.placeholder"}], findings
 
 
 # --- one placeholder predicate, shared by every tool that writes or reads the mark ----
