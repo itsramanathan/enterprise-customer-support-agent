@@ -498,6 +498,61 @@ def test_ts_every_audited_operand_end_lexes_the_next_slash_as_division(label: st
     assert v.first_difference and "stop" in v.first_difference, (label, v)
 
 
+# Review round 3, blocking: two operand-ending tokens that end an operand only
+# by CONTEXT, so `_prev_is_operand` (which looked at the token's own text) said
+# "not an operand" and the following division `/` opened a regex that ran to
+# the first `/` of a later `///` sequence — leaving `//…` as a COMMENT with the
+# real code inside it.
+#  (M3) `!` is TS's postfix non-null assertion when the token before it is an
+#       operand (`x! / 2`); `x! /re/` is never valid, so that `/` divides.
+#  (M4) an identifier right after `.` or `?.` is a property name even when the
+#       word is in _NON_OPERAND_KEYWORDS (`cfg.default`, `cfg.in`, `a?.default`).
+_HIDE3 = '; u = "///h"; go();\n'  # `///` later on the line: a misread regex ends at the first `/`
+TS_CONTEXT_OPERAND_PAIRS = [
+    ("division after postfix non-null !", "n = x! / 2" + _HIDE3),
+    ("division after a doubled non-null !!", "n = x!! / 2" + _HIDE3),
+    ("division after keyword property name .default", "n = cfg.default / 2" + _HIDE3),
+    ("division after keyword property name .in", "n = cfg.in / 2" + _HIDE3),
+    ("division after optional-chained keyword property ?.default", "n = a?.default / 2" + _HIDE3),
+]
+
+
+@pytest.mark.parametrize("label,before", TS_CONTEXT_OPERAND_PAIRS, ids=[r[0] for r in TS_CONTEXT_OPERAND_PAIRS])
+def test_ts_context_dependent_operand_ends_never_hide_a_change(label: str, before: str) -> None:
+    after = before.replace("go()", "stop()")
+    v = classify("frontend/src/x.ts", _b(before), _b(after))
+    assert v.ok is False, (label, v)
+    assert v.first_difference, (label, v)
+
+
+def test_ts_prefix_not_before_a_real_regex_still_lexes_the_regex() -> None:
+    """The reviewer's CONSTRAINT: frontend/src/lib/knowledge-bulk.ts:110 has a
+    prefix `!` before a real regex with two slashes on the line. `!` must be
+    an operand only when what precedes IT is an operand — a blanket rule or
+    a `)`/`}`-style refusal would break this file."""
+    before = "if (!/^(0|[1-9]\\d*)$/.test(t)) go();\n"
+    after = before.replace("go()", "stop()")
+    v = classify("frontend/src/x.ts", _b(before), _b(after))
+    assert v.ok is False, v
+    assert v.first_difference and "stop" in v.first_difference, v
+    kinds = [(t.kind, t.value) for t in _cosmetic.tokenize(before, jsx=False)]
+    assert ("code", "/^(0|[1-9]\\d*)$/") in kinds, kinds
+    # No hiding either way: a comment-only edit on that line stays cosmetic.
+    commented = before.replace("go();", "go(); // ok")
+    assert classify("frontend/src/x.ts", _b(commented), _b(commented.replace("// ok", "// fine"))).ok is True
+
+
+def test_tokenizer_postfix_non_null_and_keyword_property_names_are_operands() -> None:
+    """Pins the lexer decision itself: the `/` after `x!` and after
+    `cfg.default` is a division token, not the start of a regex."""
+    for src in ("n = x! / 2;\n", "n = cfg.default / 2;\n", "n = a?.in / 2;\n"):
+        values = [t.value for t in _cosmetic.tokenize(src, jsx=False)]
+        assert "/" in values and "2" in values, (src, values)
+    # And prefix `!` after a non-operand still opens a regex.
+    values = [t.value for t in _cosmetic.tokenize("x = !/a/.test(s);\n", jsx=False)]
+    assert "/a/" in values, values
+
+
 def test_ts_raw_u2028_inside_a_string_literal_is_the_accepted_cost_of_normalization() -> None:
     """A raw U+2028 inside a `'…'` literal is legal ES2019, but after line-
     terminator normalization it is an unterminated string → LexError → not
