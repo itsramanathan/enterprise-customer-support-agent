@@ -208,21 +208,23 @@ gates:
   agentic_loop:
     status: pass
     base_sha: ab5d8a07c57ab54946deb6492fe7bd6c1e296443
-    head_sha: 4baf9caaf14ef27ccd2176ced75337ce91a1d42c
+    head_sha: 349584f73c617df9de859a4fe0efa174fb6bde55
     tree_clean: true
     command: review.py TASK-0004 --verdict pass --range 
-      ab5d8a07c57ab54946deb6492fe7bd6c1e296443..HEAD --reviewer opus 
-      regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior verdict + 
-      TASK-0016 opus review t0016-review stand)
-    evidence: review.py verdict=pass over 
-      ab5d8a07c57ab54946deb6492fe7bd6c1e296443..4baf9caaf14ef27ccd2176ced75337ce91a1d42c
-    evidence_digest: 4e704962cc44a18cd8168b85e5b71f6b58f8ee67ae84b283ed16114e32aaca5b
-    diff_sha256: 3ede88a8ac8a2239c8ac216985e5dc3ff16636776fca2d771e69ed181e1f1d5d
-    reviewer: opus regate-batch-2026-08-31 (re-verdict at final HEAD 18db460; prior 
-      verdict + TASK-0016 opus review t0016-review stand)
+      ab5d8a07c57ab54946deb6492fe7bd6c1e296443..349584f73c617df9de859a4fe0efa174fb6bde55
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 349584f73c617df9de859a4fe0efa174fb6bde55 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: cca58415d81b8bd03ce9a8daa67a576c964c54f5158066692c51b2ff86ebc8df
+    diff_sha256: 26b2d1c563e58f433ec4825677f9114cf62e7bccbf137a3f970206f5c5493d27
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
     implementer: 'sonnet implementers t4-group-a/b/c1/c2/e/f (session b237b9c3), orchestrated
       by fable-5'
-    ran_at: '2026-08-31T04:40:07.746653+00:00'
+    ran_at: '2026-09-05T18:10:28.215159+00:00'
   browser_qa:
     status: pass
     base_sha: 2e6f6921b85416062031689ab25d6aa5b43e609e
@@ -423,7 +425,7 @@ commits:
 pr:
 learned: []
 created_at: "2026-08-26T00:00:00Z"
-updated_at: "2026-08-31T06:17:34.139854+00:00"
+updated_at: "2026-09-05T18:10:28.215159+00:00"
 reconciliation:
   predicted_files:
   - src/enterprise_support_agent/api/repository.py
