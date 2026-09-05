@@ -24,32 +24,61 @@ jobs:
   test-and-typecheck:
     needs: harness-check
     runs-on: ubuntu-latest
-    # Real compose Postgres for tests/api/test_infra_semantics.py (@infra
-    # marker) — docs/harness-fix-plan.md M8. Without this service the infra
-    # suite SKIPs loudly (see tests/api/conftest.py) rather than actually
-    # proving the FK/rollback/locking claims, which would make this job a
-    # false green. Credentials match docker-compose.yml's postgres service
-    # defaults; DATABASE_URL is set explicitly below rather than relied on
-    # api/config.py's default so this job doesn't silently break if that
-    # default ever changes.
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_USER: support_agent
-          POSTGRES_PASSWORD: support_agent_dev_only
-          POSTGRES_DB: support_agent
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U support_agent -d support_agent"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    # The environment is the compose stack — the same thing gate.py's
+    # developer_loop runs `pytest -q` against locally — so this job is
+    # evidence about what the gate checks, not about an imitation of it
+    # (CI wave [CI-A]; tests/harness/test_python_ci_stack_parity.py pins
+    # the shape below). An earlier version stood up its own GHA
+    # `services: postgres` and hand-copied two of compose's `migrate`
+    # one-shot's three effects (pgvector, `alembic upgrade head`) but not the
+    # third (`python -m enterprise_support_agent.api.seed`): 19 tests failed
+    # on the missing seed rows, and the six tests that spawn `npx playwright
+    # test` against the live API found neither node_modules nor a stack.
+    # `docker compose up -d --build` runs migrate+seed, publishes Postgres on
+    # 127.0.0.1:5432 with docker-compose.yml's default credentials, and
+    # brings up the API/frontend those Python tests drive. DATABASE_URL is
+    # set explicitly rather than relying on api/config.py's default so this
+    # job doesn't silently repoint if that default ever changes. Without a
+    # reachable Postgres the infra suite (tests/api/test_infra_semantics.py,
+    # @infra marker — docs/harness-fix-plan.md M8) SKIPs loudly rather than
+    # proving the FK/rollback/locking claims; the assertion step below turns
+    # that skip into a red job instead of a false green.
     env:
-      DATABASE_URL: postgresql://support_agent:support_agent_dev_only@localhost:5432/support_agent
+      DATABASE_URL: postgresql://support_agent:support_agent_dev_only@127.0.0.1:5432/support_agent
     steps:
+      # Full history at the PR head: tests/harness/test_check_commit_anchors.py's
+      # real-ledger test resolves every commit sha the ledger names, and a
+      # shallow clone reported `commits.unresolvable` on history that exists.
+      # Same shape as harness-check.yml's checkout (see its header).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # Stack-up steps are byte-identical to harness-gate.yml's browser-qa
+      # job — that job is the canonical recipe, and the parity test above
+      # fails if the two copies drift.
+      - name: Start the compose stack
+        run: docker compose up -d --build
+
+      - name: Wait for frontend and API health
+        run: |
+          for service in app frontend; do
+            echo "Waiting on $service..."
+            for i in $(seq 1 60); do
+              status=$(docker inspect --format='{{.State.Health.Status}}' "enterprise-customer-support-agent-${service}-1" 2>/dev/null || echo "starting")
+              if [ "$status" = "healthy" ]; then
+                echo "$service is healthy"
+                break
+              fi
+              if [ "$i" = "60" ]; then
+                echo "$service did not become healthy in time" >&2
+                docker compose logs "$service" >&2
+                exit 1
+              fi
+              sleep 5
+            done
+          done
 
       - uses: actions/setup-python@v5
         with:
@@ -58,15 +87,24 @@ jobs:
       - name: Install package and test tooling
         run: pip install --no-cache-dir -e ".[dev]"
 
-      # docker-compose.yml gets this for free via ./docker/postgres/init.sql
-      # mounted at container start; a GHA service container has no repo
-      # checked out yet at that point, so the extension is created
-      # explicitly here instead, matching what init.sql does.
-      - name: Enable pgvector extension on the service Postgres
-        run: python3 -c "import psycopg; c = psycopg.connect('${DATABASE_URL}', autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector')"
+      # tests/invariants/test_e2e_environment_identity.py,
+      # test_postgres_port_resolution_parity.py and test_e2e_fixture_disposal.py
+      # spawn `npx playwright test` from Python against the live stack. Same
+      # Node line harness-gate runs the e2e suite under; `npm ci` installs
+      # exactly what e2e/package-lock.json says.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.18.1"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
 
-      - name: Apply migrations to the service Postgres
-        run: alembic upgrade head
+      - name: Install Playwright suite
+        working-directory: e2e
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
 
       # `python3 -m pytest`, not bare `pytest`: tests/ has no tests/__init__.py,
       # so pytest's prepend import mode roots at tests/, not repo root, and a
@@ -80,7 +118,7 @@ jobs:
       - name: Assert the infra suite actually ran (not a silent skip)
         run: |
           if grep -q "SKIPPED-BLOCKING" /tmp/pytest-output.log; then
-            echo "::error::tests/api/test_infra_semantics.py skipped in CI — compose Postgres was not reachable, so this run does not demonstrate the infra claims it exists to prove." >&2
+            echo "::error::an infra-backed test skipped in CI — the compose stack was not reachable, so this run does not demonstrate the infra claims it exists to prove." >&2
             exit 1
           fi
 
@@ -90,3 +128,7 @@ jobs:
       # guard exist without CI ever checking it.
       - name: Run type check
         run: python3 -m mypy src tools/harness tools/controlplane tests
+
+      - name: Tear down the compose stack
+        if: always()
+        run: docker compose down -v

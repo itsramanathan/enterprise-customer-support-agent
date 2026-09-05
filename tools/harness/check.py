@@ -2238,8 +2238,9 @@ def _effective_proof_kind(inv: dict[str, Any]) -> str:
 # another CI job, mapped to the job that actually proves them. The
 # harness-check job has neither a compose Postgres nor Playwright, so
 # re-running an infra/browser proof there can only be red; python-ci /
-# test-and-typecheck runs the infra suite against a service Postgres and
-# asserts no SKIPPED-BLOCKING, and harness-gate / browser-qa runs the
+# test-and-typecheck runs the infra suite against the compose stack (the
+# same environment gate.py's developer_loop runs against — CI wave [CI-A])
+# and asserts no SKIPPED-BLOCKING, and harness-gate / browser-qa runs the
 # Playwright suite. Fail-closed: this mapping IS the legal set — nothing
 # else can be delegated, and delegation never stamps proof_status (see
 # run_all / main).
