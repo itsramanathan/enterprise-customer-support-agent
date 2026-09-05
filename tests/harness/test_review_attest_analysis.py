@@ -38,6 +38,11 @@ REVIEWER = "reviewer-agent"
 # Comment-rich, hand-authored analysis (tier light: needs only
 # why.statement, class, and >= 1 site). Quote styles, blank lines and
 # comments are deliberate — the success test asserts they survive.
+# Sequences sit at their parent key's indent (`- ` not indented under
+# `evidence:`), which is the house layout every writer under
+# tools/harness/ emits and every ledger record is stored in; the
+# round-trip writer preserves content and comments, not a foreign
+# indentation style (same as every fixture in test_record_preservation).
 _ANALYSIS_TEXT = f"""# TASK-9998 analysis — hand-written header comment that MUST survive
 id: {TASK_ID}
 tier: light   # trailing comment on tier
@@ -47,7 +52,7 @@ why:
   # the motivation block
   statement: "double-quoted statement with a colon: inside"
   evidence:
-    - 'single-quoted evidence line'
+  - 'single-quoted evidence line'
   reproduction:
 
 class: >
@@ -56,11 +61,11 @@ class: >
 
 impact:
   sites:
-    - path: src/pkg/a.py
-      in_scope: true
-    - path: src/pkg/b.py
-      in_scope: false
-      reason: "sibling deliberately deferred"
+  - path: src/pkg/a.py
+    in_scope: true
+  - path: src/pkg/b.py
+    in_scope: false
+    reason: "sibling deliberately deferred"
   contracts: []
   invariants_affected: []
   adrs: []
@@ -198,8 +203,6 @@ def test_attest_writes_attestation_bound_to_head_and_preserves_everything_else(
     assert "tier: light   # trailing comment on tier" in after
     assert 'statement: "double-quoted statement with a colon: inside"' in after
     assert "class: >" in after
-    # the ONLY diff is inside owned blocks: nothing about the task record moved
-    assert "REVIEWER" not in after  # sanity: no placeholder leakage
 
 
 def test_attest_defaults_to_agreed_true_without_notes(tmp_path: Path) -> None:

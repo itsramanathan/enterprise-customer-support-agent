@@ -1,7 +1,17 @@
-"""The sole sanctioned writer of a task's `gates.agentic_loop` verdict.
+"""The sole sanctioned writer of a task's `gates.agentic_loop` verdict, and
+(fix16 U6) of the `reviewer_attestation` block on its analysis record.
 
     python3 -m tools.harness.review TASK-0001 \\
         --verdict pass|fail --range BASE..HEAD --reviewer <id> [--evidence "..."]
+    python3 -m tools.harness.review TASK-0001 \\
+        --attest-analysis --reviewer <id> [--agreed|--disagree] [--notes "..."]
+
+The two are MODES of one tool, mutually exclusive at the argparse boundary
+(exit 2 on any mix), because they are the same act — an identity-bound,
+refusable second-party judgment written into the ledger — at two points
+in a task's life: attest mode signs the analysis BEFORE the first
+implementation commit (docs/harness-fixes/16-analysis-before-change.md
+§2), verdict mode signs the diff after. See `write_attestation`.
 
 gate.py (tools/harness/gate.py) can never write this gate: `run_agentic_loop`
 has no code path that returns `pass` because a script cannot read a diff and
@@ -87,6 +97,44 @@ def _parse_range(range_str: str) -> tuple[str, str]:
     return base, head
 
 
+def _reviewer_independence_refusal(task_id: str, implementer: object, reviewer: str) -> str | None:
+    """The fix 14 identity rule, shared by BOTH of this tool's writers
+    (`write_verdict` and `write_attestation`): returns a refusal message,
+    or None when `reviewer` is independent of the task's recorded `agent`.
+    One definition so the two modes can never drift apart on what
+    "self-review" means.
+
+    `agent` is the task-level single source of truth for who implemented
+    it (SCHEMA.yaml) — read from the record rather than accepting an
+    `--implementer` flag, which would let the reviewer assert whoever they
+    like and reopens exactly the self-attestation problem review.py exists
+    to close. The cost is that this path needs a defined behavior when
+    `agent` is unset (both TASK-0001 and TASK-0002 currently have
+    `agent: null`): REFUSE. Independence cannot be established against an
+    implementer this tool doesn't know, and inventing/defaulting one here
+    would be exactly the backfill the rest of this mechanism refuses to
+    do elsewhere (SCHEMA.yaml's retro_normalized note, check.py's
+    entailment rule). An honest, actionable failure — "record `agent` on
+    the task first" — beats a verdict resting on an unverifiable claim.
+
+    Known-by-design limit, not a bug: this compares `--reviewer` (free
+    text) to the task's recorded `agent` field. It refuses the case where
+    someone passes the SAME id they implemented under; it cannot detect a
+    human or agent implementing as one identity and reviewing under a
+    second, invented one (`--reviewer bob2` defeats it). Distinguishing
+    those requires an identity system this repo doesn't have; documenting
+    the gap here rather than silently accepting the false sense of
+    coverage a comment-free check would imply."""
+    if not implementer:
+        return (
+            f"refuse: {task_id}.agent is not set — cannot establish reviewer independence "
+            "because the task does not record who implemented it"
+        )
+    if reviewer == implementer:
+        return f"refuse: reviewer {reviewer!r} is the implementer recorded on {task_id} (self-review)"
+    return None
+
+
 def write_verdict(
     task_id: str,
     verdict: str,
@@ -138,38 +186,9 @@ def write_verdict(
         return ReviewResult(False, f"refuse: {task_path}:{exc.line}: key {exc.key!r} repeated")
 
     implementer = task.get("agent")
-    # `agent` is the task-level single source of truth for who implemented
-    # it (SCHEMA.yaml) — read here rather than accepting an `--implementer`
-    # flag, which would let the reviewer assert whoever they like and
-    # reopens exactly the self-attestation problem review.py exists to
-    # close. The cost is that this path needs a defined behavior when
-    # `agent` is unset (both TASK-0001 and TASK-0002 currently have
-    # `agent: null`): REFUSE. Independence cannot be established against an
-    # implementer this tool doesn't know, and inventing/defaulting one here
-    # would be exactly the backfill the rest of this mechanism refuses to
-    # do elsewhere (SCHEMA.yaml's retro_normalized note, check.py's
-    # entailment rule). An honest, actionable failure — "record `agent` on
-    # the task first" — beats a verdict resting on an unverifiable claim.
-    if not implementer:
-        return ReviewResult(
-            False,
-            f"refuse: {task_id}.agent is not set — cannot establish reviewer independence "
-            "because the task does not record who implemented it",
-        )
-
-    # Known-by-design limit, not a bug: this compares `--reviewer` (free
-    # text) to the task's recorded `agent` field. It refuses the case where
-    # someone passes the SAME id they implemented under; it cannot detect a
-    # human or agent implementing as one identity and reviewing under a
-    # second, invented one (`--reviewer bob2` defeats it). Distinguishing
-    # those requires an identity system this repo doesn't have; documenting
-    # the gap here rather than silently accepting the false sense of
-    # coverage a comment-free check would imply.
-    if reviewer == implementer:
-        return ReviewResult(
-            False,
-            f"refuse: reviewer {reviewer!r} is the implementer recorded on {task_id} (self-review)",
-        )
+    independence_refusal = _reviewer_independence_refusal(task_id, implementer, reviewer)
+    if independence_refusal is not None:
+        return ReviewResult(False, independence_refusal)
 
     # ignore_path: this task's OWN ledger record may already carry an
     # uncommitted edit from gate.py (developer_loop/browser_qa, written
@@ -254,18 +273,160 @@ def write_verdict(
     return ReviewResult(True, f"recorded agentic_loop={verdict} for {task_id} at head_sha={head_sha}")
 
 
+def write_attestation(
+    task_id: str,
+    reviewer: str,
+    agreed: bool = True,
+    notes: str | None = None,
+    cwd: Path | None = None,
+    tasks_dir: Path | None = None,
+) -> ReviewResult:
+    """fix16 U6 (docs/harness-fixes/16-analysis-before-change.md §2, §6):
+    the ONLY sanctioned writer of `reviewer_attestation` on
+    `.harness/tasks/TASK-NNNN.analysis.yaml`. Validates and, only if every
+    check passes, writes `{reviewer, head_sha, agreed, notes}` through the
+    round-trip writer. Never writes anything on a refusal path.
+
+    Why a second mode of review.py rather than a flag on analysis.py: the
+    attestation is an identity-bound claim by someone OTHER than the
+    author ("I read this analysis and agree the class and the site list
+    are right"), exactly the shape of a gate verdict — so it shares the
+    verdict writer's fix 14 independence rule (one helper,
+    `_reviewer_independence_refusal`) and its fix 03 §5 / fix 07 write
+    discipline. `analysis.py lint` refuses any hand-typed attestation
+    (`attestation.hand_written`) precisely so this function is the only
+    way a non-null block can appear.
+
+    `head_sha` is the CURRENT HEAD of `cwd` at attestation time — the sha
+    the reviewer read the analysis at. fix16 §2 rule 1 (check.py, U3)
+    later requires an ancestor of a task's first implementation commit at
+    which the analysis exists, lints clean and carries `agreed: true`;
+    binding the sha here is what makes "attested before the code, not
+    after" mechanically checkable rather than a matter of trust.
+
+    Refusal order (each exits 1 via `main`, message on stderr and stdout,
+    nothing written): blank reviewer → task record missing / not
+    faithfully loadable → reviewer not independent of `agent` → analysis
+    missing / not faithfully loadable → analysis lints dirty →
+    `--disagree` without `--notes` → HEAD unresolvable.
+
+    Re-attestation is allowed: `lint_analysis`'s `attestation.hand_written`
+    finding is excluded from the dirty check here, because that finding
+    exists to catch a HAND edit and this function IS the writer — its own
+    previous output must not make the file immutable (a reviewer must be
+    able to re-attest after the author revises the analysis)."""
+    # Deferred import: analysis.py imports nothing from this module today,
+    # but keeping the dependency one-directional (review → analysis) and
+    # local keeps the verdict-mode import graph exactly what it was.
+    from tools.harness import analysis as _analysis
+
+    cwd = cwd or REPO_ROOT
+    tasks_dir = tasks_dir or TASKS_DIR
+
+    # Fix 14 defense in depth — same reasoning as write_verdict: the CLI
+    # boundary already strips/refuses, but in-process callers don't go
+    # through argparse. Strip so the independence comparison below sees
+    # the same normalised form the CLI path would.
+    if not reviewer or not reviewer.strip():
+        return ReviewResult(False, f"refuse: --reviewer must be a non-empty, non-whitespace id, got {reviewer!r}")
+    reviewer = reviewer.strip()
+
+    task_path = tasks_dir / f"{task_id}.yaml"
+    if not task_path.exists():
+        return ReviewResult(False, f"refuse: no task file at {task_path}")
+    try:
+        task = load_roundtrip(task_path)
+    except DuplicateKeyError as exc:
+        return ReviewResult(False, f"refuse: {task_path}:{exc.line}: key {exc.key!r} repeated")
+
+    independence_refusal = _reviewer_independence_refusal(task_id, task.get("agent"), reviewer)
+    if independence_refusal is not None:
+        return ReviewResult(False, independence_refusal)
+
+    analysis_path = tasks_dir / f"{task_id}.analysis.yaml"
+    if not analysis_path.exists():
+        return ReviewResult(
+            False,
+            f"refuse: no analysis file at {analysis_path} — run `analysis.py new {task_id}` and fill it first",
+        )
+    try:
+        # Fix 07: load_roundtrip so the write below preserves every
+        # comment/blank line/quote style on every key this tool doesn't own.
+        # Fix 03 §5: a record that cannot be loaded faithfully is refused,
+        # never written into.
+        doc = load_roundtrip(analysis_path)
+    except DuplicateKeyError as exc:
+        return ReviewResult(False, f"refuse: {analysis_path}:{exc.line}: key {exc.key!r} repeated")
+
+    findings = [f for f in _analysis.lint_analysis(doc) if f.code != "attestation.hand_written"]
+    if findings:
+        listed = "; ".join(str(f) for f in findings)
+        return ReviewResult(
+            False,
+            f"refuse: {analysis_path} lints dirty ({len(findings)} finding(s)) — an incomplete analysis "
+            f"cannot be attested: {listed}",
+        )
+
+    if not agreed and (notes is None or not notes.strip()):
+        return ReviewResult(
+            False,
+            "refuse: --disagree requires --notes — a disagreement with no stated reason gives the "
+            "author nothing to act on",
+        )
+
+    head_sha = _current_head_sha(cwd)
+    if head_sha is None:
+        return ReviewResult(False, "refuse: could not determine current HEAD")
+
+    now = datetime.now(timezone.utc).isoformat()
+    # Assigned as ONE new mapping (not mutated field-by-field) so the
+    # written block is exactly the four SCHEMA fields in their documented
+    # order, whatever a prior attestation or the skeleton had.
+    doc["reviewer_attestation"] = {
+        "reviewer": reviewer,
+        "head_sha": head_sha,
+        "agreed": bool(agreed),
+        "notes": notes,
+    }
+    doc["updated_at"] = now
+    dump_roundtrip(analysis_path, doc)
+    return ReviewResult(
+        True,
+        f"recorded reviewer_attestation agreed={str(bool(agreed)).lower()} for {task_id} "
+        f"by {reviewer!r} at head_sha={head_sha}",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("task_id", help="e.g. TASK-0001")
-    parser.add_argument("--verdict", required=True, choices=list(VALID_VERDICTS))
-    parser.add_argument("--range", required=True, dest="range_str", help="BASE..HEAD")
+    # Two modes share one parser. `--verdict`/`--range` are required ONLY
+    # in verdict mode and forbidden in attest mode (and vice versa for
+    # `--agreed/--disagree/--notes`), which argparse's `required=True`
+    # cannot express — so required-ness is enforced per mode just below,
+    # through `parser.error` (argparse's own usage + exit 2), never by
+    # silently defaulting a missing flag.
+    parser.add_argument("--verdict", required=False, default=None, choices=list(VALID_VERDICTS))
+    parser.add_argument("--range", required=False, default=None, dest="range_str", help="BASE..HEAD")
     parser.add_argument(
         "--reviewer",
         required=True,
         type=non_blank_id,
-        help="reviewer id; must differ from the task's `agent`",
+        help="reviewer id; must differ from the task's `agent` (both modes)",
     )
-    parser.add_argument("--evidence", default=None, help="reviewer's written verdict text")
+    parser.add_argument("--evidence", default=None, help="verdict mode: reviewer's written verdict text")
+    parser.add_argument(
+        "--attest-analysis",
+        action="store_true",
+        help="attest mode (fix16 U6): write reviewer_attestation on TASK-NNNN.analysis.yaml "
+        "instead of a gate verdict; mutually exclusive with --verdict/--range/--evidence",
+    )
+    stance = parser.add_mutually_exclusive_group()
+    stance.add_argument("--agreed", action="store_true", help="attest mode: agreed: true (the default)")
+    stance.add_argument(
+        "--disagree", action="store_true", help="attest mode: agreed: false; requires --notes"
+    )
+    parser.add_argument("--notes", default=None, help="attest mode: reviewer's notes (required with --disagree)")
     parser.add_argument(
         "--repo-root",
         type=Path,
@@ -275,16 +436,62 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    verdict_only = [
+        name
+        for name, present in (
+            ("--verdict", args.verdict is not None),
+            ("--range", args.range_str is not None),
+            ("--evidence", args.evidence is not None),
+        )
+        if present
+    ]
+    attest_only = [
+        name
+        for name, present in (
+            ("--agreed", args.agreed),
+            ("--disagree", args.disagree),
+            ("--notes", args.notes is not None),
+        )
+        if present
+    ]
+    if args.attest_analysis:
+        if verdict_only:
+            parser.error(
+                f"--attest-analysis cannot be combined with {', '.join(verdict_only)}: "
+                "attest mode writes reviewer_attestation, verdict mode writes gates.agentic_loop — "
+                "one invocation, one mode"
+            )
+    else:
+        if attest_only:
+            parser.error(
+                f"{', '.join(attest_only)} only apply with --attest-analysis: "
+                "verdict mode writes gates.agentic_loop, attest mode writes reviewer_attestation — "
+                "one invocation, one mode"
+            )
+        missing = [name for name, value in (("--verdict", args.verdict), ("--range", args.range_str)) if value is None]
+        if missing:
+            parser.error(f"the following arguments are required: {', '.join(missing)}")
+
     tasks_dir = (args.repo_root / ".harness" / "tasks") if args.repo_root else None
-    result = write_verdict(
-        task_id=args.task_id,
-        verdict=args.verdict,
-        range_str=args.range_str,
-        reviewer=args.reviewer,
-        evidence=args.evidence,
-        cwd=args.repo_root,
-        tasks_dir=tasks_dir,
-    )
+    if args.attest_analysis:
+        result = write_attestation(
+            task_id=args.task_id,
+            reviewer=args.reviewer,
+            agreed=not args.disagree,
+            notes=args.notes,
+            cwd=args.repo_root,
+            tasks_dir=tasks_dir,
+        )
+    else:
+        result = write_verdict(
+            task_id=args.task_id,
+            verdict=args.verdict,
+            range_str=args.range_str,
+            reviewer=args.reviewer,
+            evidence=args.evidence,
+            cwd=args.repo_root,
+            tasks_dir=tasks_dir,
+        )
     # Every OTHER message here already went to stdout (existing convention);
     # a refusal specifically also goes to stderr, since fix 03 §5's contract
     # ("refuse: ..., write nothing") is meant to be checkable the same way
