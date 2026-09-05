@@ -451,11 +451,12 @@ class _Lexer:
 
     def _slash_grammar(self) -> bool | None:
         """What the GRAMMAR says about a `/` here, independently of the
-        operand heuristic: True = can only divide, False = can only open a
-        regex, None = undecidable from the previous token alone (heuristic).
-        Deliberately conservative — anything not listed is None, and this
-        never consults `_prev_is_operand`, so a wrong heuristic answer is
-        caught by the differential re-lex rather than trusted."""
+        operand heuristic: False = can only open a regex (the allowlist),
+        None = heuristic. Since round 5 this never answers True ("can only
+        divide") — every division is re-lexed. Deliberately conservative —
+        anything not allowlisted is None, and this never consults
+        `_prev_is_operand`, so a wrong heuristic answer is caught by the
+        differential re-lex rather than trusted."""
         return self._grammar_operand_at(0)
 
     def _grammar_operand_at(self, back: int) -> bool | None:
