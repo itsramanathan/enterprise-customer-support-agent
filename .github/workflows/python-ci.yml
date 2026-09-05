@@ -9,11 +9,15 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  # Run by hand against any ref (harness batch P-CI): the gate has never
+  # executed for work on phase-2 because no PR was ever opened from it.
+  workflow_dispatch:
 
 jobs:
   # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
   # browser/compose, so a broken harness ledger fails fast. See
-  # harness-check.yml for the enforcement-vs-report split.
+  # harness-check.yml's header: check.py itself is the gate there, with the
+  # infra proof delegated to THIS workflow's test-and-typecheck job.
   harness-check:
     uses: ./.github/workflows/harness-check.yml
 

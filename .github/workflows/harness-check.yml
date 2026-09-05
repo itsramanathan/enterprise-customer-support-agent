@@ -3,31 +3,44 @@
 # seconds, not minutes — so a broken harness ledger fails the whole run
 # before any of the slower jobs (build, browser QA) even start.
 #
-# ENFORCEMENT vs REPORT — read before touching either step:
+# THE GATE IS check.py ITSELF — read before touching the Enforce step:
 #
-# `python3 -m tools.harness.check` exits 1 at HEAD right now, on a single,
-# known, honestly-open finding (INV-QA-0001: a universal invariant backed by
-# a per-instance proof — the enumerating check for it hasn't been written
-# yet). That finding is deliberately NOT suppressed by relaxing check.py or
-# editing the invariant.
+# `python3 -m tools.harness.check` exits 1 on any blocking finding that is
+# not dispositioned in `.harness/sanctioned-exceptions.yaml` (fix 09). That
+# allowlist, not a relaxed check.py and not an edited record, is the only
+# legitimate way to make a known-open finding non-fatal here — and check.py
+# refuses a stale entry (`sanctioned.dead_entry`), so the list cannot rot.
 #
-# So the two steps below have different jobs and neither one is redundant:
-#   - "Enforce: no unsanctioned blocking findings" runs the pytest property
-#     test (tests/harness/test_check.py::…sanctioned_exceptions) that
-#     diffs check.py's blocking findings against a small, named, owned
-#     SANCTIONED_EXCEPTIONS allowlist. THIS is the gate: it fails the job
-#     the moment a NEW blocking finding appears anywhere that isn't already
-#     named and owned. It passes today because INV-QA-0001 is on that list.
-#   - "Report: harness ledger status" runs check.py directly for its
-#     human-readable output, with continue-on-error so its non-zero exit
-#     (from the sanctioned finding above) does not fail the job — it is
-#     diagnostics only.
+# An earlier version of this file ran a pytest property test as the gate and
+# check.py only as a `continue-on-error` report. The property moved INTO
+# check.py (`check_sanctioned_exceptions`; tests/harness/test_check.py's
+# comment block explains why the in-suite copy deadlocked the developer_loop
+# gate), the pytest nodeid stopped existing, the Enforce step exited 4 on a
+# usage error, and the tolerant report step hid it — so for a stretch no CI
+# step evaluated a single finding (docs/controlplane/architecture-map.md
+# §8.13). tests/harness/test_harness_check_workflow_parity.py now pins the
+# Enforce `run:` below to check.py's own vocabulary so that cannot recur.
 #
-# Do NOT "fix" the report step into a failing one (that reintroduces the
-# permanently-red gate this ordering exists to avoid), and do NOT delete the
-# pytest property test on the theory that the report step already covers it
-# (the report step's exit code is deliberately ignored — it enforces
-# nothing on its own).
+# `--delegate-proof-kinds infra,browser` (harness batch S1): this job has
+# neither a compose Postgres nor Playwright, so it cannot run a
+# `proof_kind: infra` or `proof_kind: browser` proof — re-running them here
+# could only be red. check.py's DELEGATABLE_PROOF_KINDS maps each kind to the
+# CI job that actually proves it: infra -> python-ci / test-and-typecheck
+# (the infra suite against a service Postgres, no SKIPPED-BLOCKING), browser
+# -> harness-gate / browser-qa (the Playwright suite). Every delegated
+# invariant still emits a non-blocking `proof.delegated` finding naming that
+# job, a missing proof file still fails (`proof.dead_path`), and the flag is
+# refused together with --write, so CI can never stamp a proof_status it did
+# not earn. The flag is passed ONCE, as a single comma list (repeats union,
+# but the parity test pins this shape). Only those two kinds are legal.
+#
+# Checkout: `fetch-depth: 0` because check.py resolves every commit sha a
+# ledger record names (commits.*, analysis anchors, gate head_sha) — a
+# shallow clone would report history that exists as unreachable. `ref:` is
+# the PR head on pull_request events (GitHub otherwise checks out a synthetic
+# merge commit whose sha no ledger record can name) and the pushed sha
+# otherwise; this is a `workflow_call` workflow, so the caller's event
+# context is what these expressions read.
 name: harness-check
 
 on:
@@ -38,6 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: actions/setup-python@v5
         with:
@@ -46,14 +62,7 @@ jobs:
       - name: Install package and test tooling
         run: pip install --no-cache-dir -e ".[dev]"
 
-      # `python3 -m pytest`, not bare `pytest`: tests/ has no tests/__init__.py,
-      # so pytest's prepend import mode roots at tests/, not repo root, and a
-      # bare `pytest` invocation cannot import `tools.harness` (verified: bare
-      # `pytest` ImportErrors on this repo in a clean venv). `-m` puts the cwd
-      # on sys.path first, which is what makes the import resolve.
-      - name: "Enforce: no unsanctioned blocking findings"
-        run: python3 -m pytest -q tests/harness/test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions
-
-      - name: "Report: harness ledger status (diagnostics only, not a gate)"
-        continue-on-error: true
-        run: python3 -m tools.harness.check
+      # `python3 -m`, not a console script: check.py imports tools.harness
+      # relative to the repo root, and `-m` puts the cwd on sys.path first.
+      - name: "Enforce: no unsanctioned blocking findings (infra/browser proofs delegated)"
+        run: python3 -m tools.harness.check --delegate-proof-kinds infra,browser
