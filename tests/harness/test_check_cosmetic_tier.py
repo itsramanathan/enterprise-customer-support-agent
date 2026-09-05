@@ -92,6 +92,8 @@ def _cosmetic_fixture(tmp_path: Path, after: str) -> tuple[Path, Path, str]:
     _cosmetic_task(harness_dir, [])
     _commit_all(repo, "seed ledger")
     _write(repo, "src/pkg/mod.py", after)
+    # the gate stamp rides along in the task's own commit (LEDGER_TASK_RECORD_RE floor)
+    _cosmetic_task(harness_dir, [], gates={"lint": {"status": "pending"}})
     sha = _commit_all(repo, f"harness({TASK_ID}): cosmetic")
     _cosmetic_task(harness_dir, [sha])
     return repo, harness_dir, sha
