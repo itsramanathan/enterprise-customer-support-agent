@@ -472,7 +472,9 @@ def test_ts_line_terminators_and_operand_ends_never_hide_a_change(label: str, be
 TS_OPERAND_END_ANCHORS = [
     ("identifier", "n = total / 2"),
     ("keyword this", "n = this / 2"),
-    ("keyword super (property access)", "n = super.n / 2"),
+    # `super` itself can never precede `/` (it must be followed by `.` or `(`), so
+    # the audit entry for it is "n/a"; this row exercises the identifier after `super.`.
+    ("identifier after super.", "n = super.n / 2"),
     ("literal true", "n = true / 2"),
     ("literal null", "n = null / 2"),
     ("decimal number", "n = 10 / 2"),

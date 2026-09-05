@@ -68,9 +68,10 @@ heuristic: `++`, `--` and a regex literal's end ARE operands (no valid
 program has a regex after them), so a `/` after them divides; treating
 them as non-operands opened a "regex" that ran to the next `/` (inside
 a string) and resumed mid-string, hiding code in a string placeholder.
-The full operand-ending audit (identifiers incl. `this`/`super`,
-numbers, `)` `]` `}`, string / template end, `++` `--`, regex end) is in
-the review-round-2 tests. Line terminators are normalized once before
+The full operand-ending audit (identifiers incl. `this`, `true`,
+`null`; numbers; `)` `]` `}`; string / template end; `++` `--`; regex
+end — `super` cannot precede `/` in valid JS, so it is n/a) is in the
+review-round-2 tests. Line terminators are normalized once before
 lexing (`\\r\\n`, bare `\\r`, U+2028, U+2029 → `\\n`) so a `//` comment
 ends where JS ends it, not one bare-CR line later; the accepted cost is a
 raw U+2028 inside a `'…'` string literal, which becomes an unterminated
