@@ -68,10 +68,16 @@ heuristic: `++`, `--` and a regex literal's end ARE operands (no valid
 program has a regex after them), so a `/` after them divides; treating
 them as non-operands opened a "regex" that ran to the next `/` (inside
 a string) and resumed mid-string, hiding code in a string placeholder.
-The full operand-ending audit (identifiers incl. `this`, `true`,
-`null`; numbers; `)` `]` `}`; string / template end; `++` `--`; regex
-end — `super` cannot precede `/` in valid JS, so it is n/a) is in the
-review-round-2 tests. Line terminators are normalized once before
+Two tokens end an operand only by CONTEXT: `!` is the postfix non-null
+assertion when the significant token before it is an operand (`x! / 2`
+divides; `!/re/` is a prefix not before a regex), and an identifier right
+after `.` or `?.` is a property name even when the word is a keyword
+elsewhere (`cfg.default / 2` divides). The operand-ending audit
+(identifiers incl. `this`, `true`, `null`; numbers; `)` `]` `}`; string /
+template end; `++` `--`; regex end; postfix `!`; dotted property names —
+`super` cannot precede `/` in valid JS, so it is n/a) is best-effort:
+three review rounds each found one more member, so it is pinned by tests
+but not claimed complete. Line terminators are normalized once before
 lexing (`\\r\\n`, bare `\\r`, U+2028, U+2029 → `\\n`) so a `//` comment
 ends where JS ends it, not one bare-CR line later; the accepted cost is a
 raw U+2028 inside a `'…'` string literal, which becomes an unterminated
@@ -303,13 +309,22 @@ class _Lexer:
         self.out.append(Token(kind, self.s[start:end], self._line(start)))
 
     def _last_significant(self) -> Token | None:
+        return self._significant(0)
+
+    def _significant(self, back: int) -> Token | None:
+        """The `back`-th most recent non-comment token (0 = the last one)."""
         for t in reversed(self.out):
             if t.kind != "comment":
-                return t
+                if back == 0:
+                    return t
+                back -= 1
         return None
 
     def _prev_is_operand(self) -> bool:
-        t = self._last_significant()
+        return self._is_operand_at(0)
+
+    def _is_operand_at(self, back: int) -> bool:
+        t = self._significant(back)
         if t is None:
             return False
         if t.kind in ("string", "template", "jsx_text"):
@@ -319,12 +334,22 @@ class _Lexer:
             # `++ /re/` and `-- /re/` are never valid JS (the operator needs an
             # operand), so a `/` after them can only divide.
             return True
+        if v == "!":
+            # TS postfix non-null assertion (`x! / 2`) when what precedes the
+            # `!` is an operand; prefix `not` (`!/re/.test(s)`) otherwise.
+            # `x! /re/` is never valid, so after `operand !` a `/` divides.
+            return self._is_operand_at(back + 1)
         if v[0] == "/" and len(v) >= 3:
             # A regex literal token (`/re/`, `/re/g`, `/=/`) ends an operand; `/`
             # (division, len 1) and `/=` / `/>` (len 2) do not. `/a/ /b/` is
             # never valid JS, so the `/` after a regex can only divide.
             return True
         if _IDENT_RE.fullmatch(v):
+            prev = self._significant(back + 1)
+            if prev is not None and prev.kind == "code" and prev.value in (".", "?."):
+                # A property name (`cfg.default`, `a?.in`) is an operand even
+                # when the word is a keyword elsewhere.
+                return True
             return v not in _NON_OPERAND_KEYWORDS
         return bool(_NUMBER_RE.fullmatch(v))
 
