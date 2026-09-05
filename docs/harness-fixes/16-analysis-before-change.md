@@ -159,11 +159,22 @@ amendment 2026-08-27 — "we don't want to waste time unnecessarily"):
   fail-closed: a URL, a key, a user-visible message are behaviour; literal
   tokens are compared verbatim, so a quote-style change is not cosmetic
   either). A JSX attribute value is a string literal, not a text node.
+  Two disclosed costs, ACCEPTED by the owner (2026-09-05) as fail-closed
+  refusals — both measured at 0 tracked files: (1) a valid division followed
+  by a `//` line comment on the SAME line (`a / b; // note`) is refused; (2) a
+  regex literal whose body contains two adjacent slashes (`/[//]/`) is
+  refused on any line. Either reads as "not proven cosmetic", never as a pass.
 - `.md`/`.yaml` under docs, `frontend/**/*.md`, `ADR/`: always cosmetic-eligible,
   EXCEPT `.harness/**/SCHEMA*.yaml`, `.harness/attestation-paths.yaml`,
   `.harness/sanctioned-exceptions.yaml`, `docker-compose*.yml`, `pyproject.toml`,
   `package.json`, `*.config.*` — never cosmetic.
 - Migrations, `src/contracts/`, `e2e/`, `tests/`: never cosmetic.
+- Attestation-only ride-alongs are EXEMPT from the cosmetic verdict (owner
+  ruling 2026-09-05, S9 deviation (a)): paths accepted by
+  `_is_attestation_path` — the fix 01 `LEDGER_TASK_RECORD_RE` floor plus the
+  `.harness/attestation-paths.yaml` allowlist, exactly the set fix 04 already
+  calls "not evidence" — are skipped, so a task's own gate stamp in its own
+  commit is not behaviour; an unloadable allowlist exempts only the floor.
 Any file failing its rule → FAIL `analysis.tier_understated` naming the
 file and the first differing token. Fail-closed: an unclassifiable file
 type is never cosmetic.
@@ -288,8 +299,8 @@ Fable plans and reviews, Sonnet implements, one implementer at a time.
 | U6 | done | batch unit P-U6 (`harness(P-U6): GREEN — review.py --attest-analysis mode writes reviewer_attestation via round-trip; one independence helper for both modes`); R-A replaced the null-switch with the shape rule |
 | U7 | done | batch unit S6 (`harness(S6): GREEN — check_analysis_defects (reproduction nodeid at a RED sha, defect tier forced full); compile_experience seeds from the defect analysis`) |
 | U8 | done | schema vocab + §7 dispositions in S3; IMPLEMENTATION_LOOP.md steps 1b/1c + real flags, SCHEMA.yaml cross-references, `docs/harness-fix-plan.md` §8 finding-id table (66 ids, held to check.py's AST by test), this table — batch unit S10 (wave 2) |
-| U9 | wave 2, in flight | classifier `tools/harness/_cosmetic.py` on branch `batch/P-U9` (round 5); check.py wiring of the cosmetic verdict into `check_analysis_tier_understated` is unit S9 |
-| U10 | wave 2, in flight | unit P-U10 — gate.py localized developer_loop for `tier: cosmetic`, writing gate `scope: localized` (SCHEMA vocab landed with S3) |
+| U9 | done | batch units P-U9 (`tools/harness/_cosmetic.py`, round 6 — no grammar classification, every non-comment `/` re-lexed by the differential guard) and S9 (`harness(S9): GREEN` — the cosmetic verdict is a reason on `check_analysis_tier_understated`, attestation-only ride-alongs exempt); merged to `batch/integration` 2026-09-05 |
+| U10 | done | batch unit P-U10 (`harness(P-U10): GREEN` — gate.py localized developer_loop for `tier: cosmetic`, proofs from the task's own risk sidecar, gate `scope: localized`); gate.py trusts the DECLARED tier and reads no ledger — check.py's `analysis.tier_understated` is the backstop (integration X4 test); merged to `batch/integration` 2026-09-05 |
 
 Plus a per-unit **sibling sweep** step in my review: before accepting a
 unit, grep for every other call site of the class it touches. This is the

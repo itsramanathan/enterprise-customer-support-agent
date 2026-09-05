@@ -5,7 +5,7 @@ Fix 01's `doc.pointer` closed this class for PATHS (a doc CLAUDE.md names must
 exist on disk). Nothing did the same for the two other mechanical vocabularies
 the docs quote: the `check_id` of every `Finding(...)` check.py emits, and the
 `--flags` of every `tools/harness/*.py` CLI. Wave 1 of the 2026-09-04 batch
-landed sixteen new ids and three new flags; not one appeared in
+landed nineteen new ids and three new flags; not one appeared in
 `docs/harness-fix-plan.md`, `IMPLEMENTATION_LOOP.md`, or the two docs that
 enumerate `proof.*` (integration report R-J). A reader following the loop
 document would have run flags that do not exist and never learned the ones

@@ -43,8 +43,11 @@ tree_clean recorded true, and — for agentic_loop — a reviewer that differs
 from the implementer, with diff_sha256 recomputed and matched, not merely
 present. A hand-written `{status: pass, head_sha: HEAD}` with nothing else
 is an assertion, not a pass, and is refused. `pending`/`skipped` are always
-failures. `--dry-run` still always exits 0 — it never writes anything for
-the fail-closed check to evaluate.
+failures. `--dry-run` never writes anything for the fail-closed check to
+evaluate and exits 0 — unless the task record itself cannot be loaded
+(fix 03's duplicate-key refusal, exit 1): since fix 16 U10 the record is
+read BEFORE gating, dry-run or not, because its `tier`/`commits`/`risk`
+decide whether developer_loop is localized.
 """
 from __future__ import annotations
 
