@@ -2448,3 +2448,36 @@ none rewrites an earlier section.
    phrasing was imprecise. Additionally, `_serialize_job` now emits an optional
    `progress` key carrying §15.8's `page_failures` when the job row has one
    (absent otherwise) — the wire half §15.8's record always anticipated.
+
+### 16.10 Bounds addendum (2026-09-04, harness batch P-R3 — carry-forward R3)
+
+Three list bounds that `knowledge/crawl_config.py` has enforced since
+TASK-0016.2 were never written into §14.9's shape, so a caller reading the
+contract could not predict the `422` and the constant could move with no
+test noticing. Recorded here in §16.9's manner — what shipped, rewriting no
+frozen text; §14.9 stays the single definition of the fields, this section
+adds only their bounds. Each bound is fail-closed per §16.1: an over-long
+list is **refused at the list's own body location** (e.g.
+`("body","crawl_config","allowed_ports")`), never trimmed to fit.
+`tests/api/test_crawl_config_bounds_contract.py` parses the numbers out of
+the sentences below and asserts them equal to the module's constants, and
+drives the route at each bound — the contract, the code and the test are
+three copies of one number and any one drifting alone fails.
+
+1. **`allowed_ports`.** `allowed_ports` holds at most 10 entries as submitted
+   — the count is taken before de-duplication, so eleven copies of `80` are
+   eleven entries and are refused — each 1..65535; duplicates collapse after
+   admission, first occurrence first (`[8080, 80, 8080]` is stored as
+   `[8080, 80]`). A port outside the range, or a non-integer, is refused at
+   its index (`("body","crawl_config","allowed_ports",i)`), matching §16.1's
+   rule for seed and sitemap URLs. Both ends of the range are inclusive.
+
+2. **`allowed_domains`.** `allowed_domains` holds at most 50 hosts. The §14.9
+   default (the hosts of `seed_urls`) is unaffected — `seed_urls` is itself
+   bounded at 20, so a defaulted list can never reach this bound.
+
+3. **`path_rules`.** `path_rules.allow` and `path_rules.deny` each hold at most
+   50 rules. The bound is **per list**: 50 allow rules and 50 deny rules
+   together are admitted; the 51st entry of either list is refused at that
+   list's location (`("body","crawl_config","path_rules","deny")`). §14.9's
+   precedence (deny wins) is unchanged.
