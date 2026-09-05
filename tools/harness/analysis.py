@@ -220,6 +220,14 @@ def lint_analysis(doc: dict[str, Any], *, attestation_must_be_null: bool = True)
     for site in sites:
         if not isinstance(site, dict):
             continue
+        path = site.get("path")
+        if not isinstance(path, str) or not path.strip():
+            findings.append(
+                Finding(
+                    "site_path_not_string",
+                    f"site path {path!r} is not a non-empty string — quote numeric-looking paths",
+                )
+            )
         if site.get("in_scope") is False and _is_blank(site.get("reason")):
             findings.append(
                 Finding(
@@ -284,9 +292,23 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 
 
 def in_scope_paths(doc: dict[str, Any]) -> list[str]:
+    """Every `impact.sites[].in_scope: true` path, as strings. The ONE
+    reader of `site["path"]` for check.py (sites_touched, predicted_files
+    drift), retrieve.py (reconcile) and `sync` — all of them sort or join
+    the result, and an unquoted `path: 0099` parses as an int, so the
+    type is settled here rather than trusted at every caller (review
+    round 2, 2026-09-04: one such file raised TypeError inside `sorted`
+    and aborted the whole check). Coerced, not dropped: the malformed
+    site stays visible, so the rules downstream report it (untouched /
+    unpredicted) instead of silently forgetting it; `lint_analysis` names
+    the defect itself (`site_path_not_string`)."""
     impact = doc.get("impact") or {}
     sites = impact.get("sites") or []
-    return [s["path"] for s in sites if isinstance(s, dict) and s.get("in_scope") and s.get("path")]
+    return [
+        str(s["path"])
+        for s in sites
+        if isinstance(s, dict) and s.get("in_scope") and s.get("path") not in (None, "")
+    ]
 
 
 def _cmd_sync(args: argparse.Namespace) -> int:
