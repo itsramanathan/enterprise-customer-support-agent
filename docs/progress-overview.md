@@ -1,6 +1,6 @@
 # Enterprise Customer Support Agent — progress overview
 
-*Written 2026-08-29, last updated 2026-08-30, in plain language, for anyone who needs to explain or follow the project. The
+*Written 2026-08-29, last updated 2026-09-05, in plain language, for anyone who needs to explain or follow the project. The
 technical record is `docs/releases/phase2-slice1-release-notes.md`; the mechanical truth is
 `python3 -m tools.harness.check` on the `phase-2` branch.*
 
@@ -17,17 +17,17 @@ The work is planned as eight phases (0–7). We are in **Phase 2**.
 ## Where we are, in one paragraph
 
 The dashboard exists, users can sign in, and a team can create an agent, set its behaviour, and
-publish a version safely. An agent can now be taught: people add text and Q&A sources, press
-**Train**, and a background worker turns that material into searchable knowledge without the web
-server having to stay alive for it. As of this week the agent can also **store uploaded files**
-safely, with per-workspace storage limits and automatic clean-up of half-finished uploads, and
-**learn from those files**: they are virus-scanned and their text is extracted inside an isolated,
-resource-limited process before the agent is trained on it. As of this evening there is also a
-**screen for all of it** — drag-and-drop upload, file rows with scan status, a preview that says
-plainly which version the agent is actually using, downloads and storage bars — and the **safe
-way to fetch a web address** is built and proven, though nothing calls it yet. What the agent
-still cannot do is learn from websites end to end, or answer customer questions in a chat — those
-are the last two steps of Phase 2 and the later phases.
+publish a version safely. An agent can be taught from everything Phase 2 set out to cover: pasted
+text and Q&A pairs, **uploaded files** (virus-scanned, with their text extracted inside an
+isolated, resource-limited process) and **whole websites** (fetched safely, kept in sync as dated
+snapshots, re-checked automatically), all turned into searchable knowledge by a background worker
+that survives crashes and restarts. There is a **screen for all of it** — upload, search, filter,
+bulk actions, storage bars, per-page failures and a preview that says plainly which version the
+agent is actually using. **Phase 2 is complete.** Since then the work has been on the project's own
+trustworthiness: the checker that decides whether a task is "done" now *enforces* rules it used
+to merely ask for, and the continuous-integration system — which had never once run to the end
+on this branch — is now **green across every job**. What the agent still cannot do is answer a
+customer's question in a chat; that is Phase 3, which starts once the owner merges this branch.
 
 ## Done so far
 
@@ -195,29 +195,128 @@ tests, 253 frontend unit tests across 19 files, 69 browser end-to-end tests run 
 against the live stack, 16 of 16 tracked Phase 2 tasks closed (15 gated at final HEAD;
 TASK-0003 abandoned by design), 0 blocking findings.
 
+## Update — 2026-09-05: the harness enforces what it used to ask for, and CI is green
+
+This update is not about the product. No feature changed — the one edit a dashboard user could see
+is a four-pixel floor on the storage bar, described below, and it fixes a rendering defect rather
+than adding anything. The update is about the two things that decide whether the numbers in this
+document can be believed: the project's own checker, and the continuous-integration system. Both
+were owed work from the Phase 2 close, and both were done in one batch — approved on the evening
+of 2026-09-04, finished the next afternoon, roughly seventeen hours of wall-clock time of which
+about twelve were working time (the laptop went to sleep overnight and killed the running agents
+several times; the rest of the batch ran with sleep disabled).
+
+**The checker now enforces, rather than asks (the "analysis before change" batch, shipped).** Every
+task in this project carries a written analysis — what will change, which files, how risky — that
+is supposed to be written *before* the first line of code. Until now the checker only asked that the
+analysis exist. It now proves, from git history, that the analysis was recorded before the first
+implementation commit; that the files the analysis predicted are the files the commits actually
+touched; that the risk level claimed is not understated; that a task recording a defect names the
+exact test that reproduces it; and that the proof identifiers in a task's risk record, its
+review sidecar and the contract document all agree. A malformed analysis is reported as such.
+The fifteen live tasks written before these rules existed are marked as *predating* them rather
+than quietly waved through (the sixteenth, TASK-0003, was abandoned by design and carries no
+mark); on those 15 tasks the mark surfaces as a warning, so the history is honest about what was
+and was not checked at the time.
+
+**"Cosmetic" is now decided by machine, and it took six rounds to get right.** Some edits — a
+comment, whitespace, the text inside a button — should not force a full analysis. Deciding
+whether an edit is *only* that means reading code well enough to tell a comment from code, and in
+JavaScript one character, `/`, can begin a comment, a division or a pattern depending on what
+came before it. The classifier went through **six independent review rounds**, and each round
+found exactly one more case it misread. The sixth round closed the class instead of the case: the
+tool no longer tries to decide what the slash means. It reads the file both ways, and if the two
+readings disagree about what is ignorable, it refuses to call the edit cosmetic at all. That
+refusal has two accepted costs (a small number of genuinely cosmetic edits will be sent through
+the full analysis), both recorded as decisions. Text inside string and template literals is
+*never* cosmetic; the owner also ratified that a task's own attestation records may ride along
+with a cosmetic change without changing its tier.
+
+**CI ran to the end for the first time, and had been lying by omission.** Before this batch the
+continuous-integration system had never got past its first job on this branch — a stale reference
+to a test the fix programme had deleted stopped it cold, so CI had never been evidence of
+anything. Getting it green took three throwaway probe runs and two waves of fixes: the first probe
+produced 31 failures in seven classes (among them a database job that was migrated but never
+seeded; macOS-only temporary-directory paths baked into tests; a resource-limit fact that is only
+true on Apple hardware; a real bug in how older Pythons compare internationalised domain names,
+fixed in the code, not the test; a timing assertion that assumed a fast machine). The second probe
+found the most important thing of the batch: **the test step had been passing even when a test
+failed.** The step piped the test output through a logger, and the way the shell treats a pipeline
+meant only the logger's success was reported. Every workflow now declares its shell explicitly and
+a structural test pins that declaration so it cannot be quietly removed again. The same probe
+turned a supposed flake into a bug: the storage bar for a workspace holding 4 KB against a 1 GiB
+quota drew a fill 0.0046 pixels wide — zero, once rounded — so the browser test reported it
+"hidden"; locally, leftover bytes in the developer database had masked it. The bar now has a
+four-pixel floor. The third probe ran the full browser suite in CI: **69 of 69, green, the first
+time ever.**
+
+**CI now proves what it actually runs.** Some of a task's proofs need real infrastructure (a
+database, a browser). The checker can now *delegate* those proof kinds to the CI jobs that provide
+that infrastructure and report them as delegated rather than either failing or pretending; it
+refuses to do so while writing to the ledger, so delegation can never be recorded as a local
+result. Playwright runs now clean up after themselves (the shared test database had accumulated
+755 leaked sources from earlier runs, pruned by hand twice before the clean-up was automated).
+
+**The re-gate.** After the batch merged, all 15 live tasks were re-gated at `79176ac`, one task per
+foreground run of about six minutes each — background runs were being killed for low memory. Two
+tasks needed a second attempt (TASK-0004's browser gate, TASK-0015's live-stack timing tests),
+both of a shape already registered as a known limitation, and both passed cleanly the second time.
+The checker's final word: **exit 0, 0 blocking findings, 34 warnings** (9 accepted limitations, 15
+"analysis predates the rules" marks, 8 "commit chain not reproducible from a single rule" reports,
+2 pre-existing). Checkpoint 006 is `ec04b1c`.
+
+**Numbers at this checkpoint (2026-09-05, harness batch complete):** 2,762 automated backend
+tests passed locally (one macOS-only test skipped), up from 2,062; 257 frontend unit tests, up
+from 253; 69 of 69 browser end-to-end tests; 15 of 15 live tasks re-gated at `79176ac`; 0 blocking
+findings. In the batch's own accounting: 179 commits on `phase-2` between the Phase 2 close
+(`64ef3d8`) and checkpoint 006 (`ec04b1c`), of which the code work (to `37588e4`) touched 108
+files, +14,081 / −493 lines; 51 agents across 9 orchestrated workflows; every unit shipped as a
+failing test first, then the fix, reviewed by someone other than its implementer. **And, for the
+first time, an independent number:** pull request #1 (`phase-2 → dev`, head `ec04b1c`) shows every
+check green — the harness check three times over, 2,760 backend tests passed on CI's own
+containers in 6m14s, the frontend checks, and the browser suite 69/69 in 4m15s.
+
+**What this batch taught.** Three lessons worth stating plainly. A CI system that has never
+failed is not evidence of anything — it has to be seen failing, then fixed, before green means
+something. When a review keeps finding "one more case", the answer is not a seventh patch; it is
+to remove the decision the tool keeps getting wrong. And the record of what was proven must
+live with the thing that was proven: an earlier close wrote the "current state" file *after*
+re-gating, which invalidated every gate it described — this time the re-gated commit is recorded
+in the checkpoint log, and the state file was left alone.
+
 ## Pending
 
-### Rest of Phase 2 (one step)
+### The one act outstanding: the owner's merge
 
-| Step | What it delivers | Why it matters |
-|---|---|---|
-| **TASK-0016 Corpus management UI** *(done 2026-08-31 — Phase 2 complete)* | Add/edit URL sources, search and filter, bulk train, re-enable, see per-page failures; storing and validating the crawl settings whose shape TASK-0014 already fixed; render the page provenance TASK-0015 now returns. | Day-to-day management of a large knowledge base. |
+Phase 2 is complete, re-gated, pushed, and green in CI. The only thing left before Phase 3 is
+for the repository owner to merge `phase-2` into `dev` — and it must be done from the command
+line, not with GitHub's merge button:
 
-Phase 2 is finished when this is complete, verified and gated. The remaining "analysis before
-change" harness steps are still owed as a separate batch.
+```
+git checkout dev && git merge --ff-only phase-2 && git push origin dev
+```
 
-### Recently completed Phase 2 steps
+The reason is mechanical, not ceremonial: every proof in the ledger is stamped against a specific
+commit. GitHub's squash, merge and rebase buttons all mint a *new* commit, which would invalidate
+every gate the batch just re-stamped. A fast-forward keeps the exact commits, and the proofs with
+them.
+
+### Recently completed steps
 
 | Step | Status |
 |---|---|
 | TASK-0013 File journey in the UI | done 2026-08-29 |
 | TASK-0014 URL security kernel | done 2026-08-29 |
 | TASK-0015 URL snapshots and sync | done 2026-08-30 |
+| TASK-0016 Corpus management UI | done 2026-08-31 — Phase 2 complete |
+| Harness batch (analysis-before-change, cosmetic tier, CI truth) | done 2026-09-05 — re-gate green, PR #1 all checks green |
 
 ### Later phases (not started)
-- **Phase 3 — Playground and conversation runtime.** Actually answer questions in the browser
-  with citations, streaming and memory. Its entry blocker — which embedding provider to use in
-  production — is now settled in principle and built as part of TASK-0015.
+- **Phase 3 — Playground and conversation runtime (next: TASK-0017 onwards).** Actually answer
+  questions in the browser with citations, streaming and memory. Its entry blocker — which
+  embedding provider to use in production — is resolved and built. Phase 3 begins with a design
+  pass (the project's design protocol, `HARNESSED_LOOP.md`, re-entered for a genuinely new
+  capability) and a short hardening step before the first feature task.
 - **Phase 4 — Website channel.** Embed the agent on a customer website.
 - **Phase 5 — Activity and feedback loop.** See real conversations and correct weak answers.
 - **Phase 6 — Actions and human handoff.** Resolve requests, with approvals and escalation.
@@ -236,10 +335,17 @@ change" harness steps are still owed as a separate batch.
 - Known gaps are registered openly with a review date rather than hidden. Three such gaps were
   added this session, all from the safe-fetching review: small conservative imprecisions that
   refuse *more* than strictly necessary rather than less, each with a September review date.
-- One caveat, updated 2026-09-01: the branch **has now been pushed** to the repository owner's
-  GitHub (`phase-2`). The continuous-integration system has still never run on it — the first CI
-  run happens when the owner opens the `phase-2 → dev` pull request. Until then every number above
-  comes from local runs recorded in the ledger.
+- Since 2026-09-05, the checker also proves that a task's written analysis came *before* its
+  first code commit, that the files it predicted are the files that changed, and that a "cosmetic"
+  edit really is one — refusing to decide when it cannot be sure rather than guessing.
+- The caveat that stood here from 2026-08-30 to 2026-09-05 — "the continuous-integration system
+  has never run on this branch" — is closed. The branch is pushed, pull request #1 (`phase-2 →
+  dev`, head `ec04b1c`) is open, and **every check is green** for the first time. Before this batch
+  CI had never got past its first job, and when it finally ran, its test step turned out to have
+  been reporting success regardless of the result; both are fixed, and the second is pinned by a
+  test so it cannot return unnoticed. The numbers above now have two sources — the local ledger
+  and an independent CI run — and they agree.
+
 ## Where to look
 - Release notes (technical, cumulative): `docs/releases/phase2-slice1-release-notes.md`
 - Remaining plan for Phase 2: `docs/phase2-remaining-plan.md`

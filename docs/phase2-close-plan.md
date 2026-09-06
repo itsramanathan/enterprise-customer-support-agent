@@ -121,7 +121,33 @@ Phase 2 is complete: proof sha `04eab00` (check exit 0), pushed at `cc6b44b`,
 PR #1 `phase-2 → dev` refreshed. CI ran for the first time and failed on a
 stale pin, which reorders the next steps.
 
+**Status 2026-09-05:** Sessions A and B DONE, run as one batch (decision D1:
+A folded into B so there is ONE re-gate). Code `64ef3d8` → `37588e4`, then
+ledger-only commits to `ec04b1c` (179 commits; 108 files, +14,081 / −493).
+Re-gate of all 15 live tasks at `79176ac`: `check` exit 0, 0 blocking / 34
+warnings (9 LIM, 15 `analysis.predates`, 8 `commits.chain_unverified`, 2
+pre-existing `commits.*`); checkpoint 006 = `ec04b1c`. Backend tests 2,062 →
+2,762 passed; frontend vitest 253 → 257; browser e2e 69/69; mypy 348 → 378
+source files clean. CI outcome: PR #1 head `ec04b1c` — ALL checks green for
+the first time: harness-check ×3 (0 blocking via `--delegate-proof-kinds
+infra,browser`, fetch-depth 0), python-ci test-and-typecheck (2,760 passed on
+the compose stack, 6m14s), frontend-ci, harness-gate browser-qa 69/69 (4m15s).
+Step 2 of session A (the owner's merge) is the only item still open — see the
+trigger below. Record: `.harness/checkpoints.md` checkpoint 006; release notes
+rev 10 §17; dream `docs/dreams/2026-09-05-harness-batch-dream.md`.
+
 ### Session A — CI truth + merge (short)
+
+DONE 2026-09-05 except step 2 (owner merge). The policy chosen for step 1 was
+a fourth option (closest to the third, plus delegation): CI runs the full
+`check` at the PR head with `--delegate-proof-kinds infra,browser`
+(`proof.delegated` is a WARN; the flag refuses `--write`) and the jobs that
+actually prove infra/browser (python-ci on the compose stack, harness-gate
+browser-qa) carry those kinds (decision D2). Three throwaway `ci-probe/*`
+branches (D6, pushed and deleted) surfaced 31 python-ci failures in 7 classes
+plus a `pytest | tee` step that was FAIL-OPEN (no `shell:` ⇒ `bash -e` without
+pipefail; the job had passed with 1 failed test) — now `defaults.run.shell:
+bash` in all four workflows with structural pins.
 
 1. `.github/workflows/harness-check.yml:55` pins
    `test_check.py::test_check_against_real_repo_produces_no_findings_beyond_sanctioned_exceptions`,
@@ -137,6 +163,18 @@ stale pin, which reorders the next steps.
    the push-to-main gate does not apply).
 
 ### Session B — the harness batch (the recorded between-tasks window)
+
+DONE 2026-09-05: wave 1 (S1–S8, P-U6, P-M2, P-R3, P-HK — ten branches)
+integrated at `59636e7`; P-U9, still in review at that point, merged into the
+second integration only after its sixth round (`6e1ab7c`); wave 2 (S9, S10,
+P-U10, P-CI, P-E2E) integrated at `8790861`; two CI waves on top; single
+re-gate at `79176ac`. Every unit RED then GREEN in separate commits with an
+independent Fable review, reviewer ≠ implementer.
+Housekeeping landed as `maintenance.prune_e2e` + Playwright globalTeardown
+(the compose DB held 755 leaked `e2e ` sources; pruned by hand twice, needing
+a transactional DROP/ADD of the blob↔version FK cycle). The
+`LIM-live-stack-test-races` review stays due 2026-09-30 (it flaked twice this
+roll: TASK-0004 attempt 1, TASK-0015 attempt 1; each passed on retry).
 
 Everything here stales gates, so it lands as ONE batch ending in ONE re-gate:
 - fix 16 U2–U10 (parked 2026-08-27; memory `harness-fix16-analysis-before-change`).
@@ -160,7 +198,34 @@ corpus-touching task — a playground meeting a large corpus is what makes R1
 urgent. The poison corpus (`tests/fixtures/poison/`) is retained for Phase
 3's prompt-boundary claims (the half §16 explicitly did NOT make).
 
-### Next-session trigger
+### Next-session trigger (Session C — Phase 3 entry)
+
+Precondition, owner-only, before any Phase 3 commit: merge PR #1 by fast-forward
+so the proof sha survives —
+
+```
+git checkout dev && git merge --ff-only phase-2 && git push origin dev
+```
+
+(a GitHub squash/merge/rebase mints a new sha and stales every gate). Do NOT
+touch `kickoff.yaml` before the merge: the re-gated proof sha is `79176ac` and
+lives in checkpoint 006, not there (cc6b44b's mistake, not repeated). Then say:
+
+> Resume: execute docs/phase2-close-plan.md §5 session C — Phase 3 entry.
+> Confirm `dev` fast-forwarded to `ec04b1c` (else stop and ask). Enter the
+> HARNESSED_LOOP design protocol for the playground + conversation runtime:
+> contracts, ADRs, TASK-0017+ breakdown, with R1/R2 as the hardening
+> precursor. State is in `.harness/checkpoints.md` checkpoint 006 and
+> `.harness/briefs/TASK-0016.endgame-carryforwards.md`; open harness items
+> are listed in docs/releases/phase2-slice1-release-notes.md §17 Deferred.
+
+Open harness items carried into Phase 3 (not blockers): `_proof_runner
+._run_pytest` labels a dead nodeid as `proof_import_failed`; P-U10 A1/A2/A6;
+harness-gate `npm install` → `npm ci`; `commits.chain_unverified` backlog (8
+tasks); LIM review dates 2026-09-30; `docs/harness-review/adversarial-review.md:154`
+wrongly claims pipefail existed; python-ci runtime ~6 min.
+
+Previous trigger (historical, done 2026-09-05):
 
 > Resume: execute docs/phase2-close-plan.md §5 session A — decide the
 > harness-check CI policy, fix .github/workflows/harness-check.yml:55's

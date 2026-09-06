@@ -419,7 +419,7 @@ batch re-gate after TASK-0016 merges.
 - What the batch landed (phase-2 `64ef3d8` → `37588e4`, then ledger-only
   commits): fix 16 U2–U10 (analysis completeness/placeholder, first-impl-
   commit attestation entailment with `analysis_disposition: predates` on
-  all 16 tasks, sites-touched, tier understated, predicted_files drift,
+  all 15 live tasks, sites-touched, tier understated, predicted_files drift,
   defect reproduction + EXP auto-draft, `review.py --attest-analysis`,
   `_cosmetic.py` behaviour-preserving classifier with a differential
   slash guard, `gate.py` localized developer_loop); `check.py

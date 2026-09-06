@@ -22,7 +22,7 @@ stopped being a matter of opinion.
 
 ## 1. How to read this
 
-- §2 is the story in six acts. Each act ends with what worked and what didn't, with evidence.
+- §2 is the story in eleven acts. Each act ends with what worked and what didn't, with evidence.
 - §3 explains the setup (the harness) — the part most worth copying.
 - §4 explains the orchestration model — how one planner and many implementers actually cooperate.
 - §5 is the in-depth analysis of the harness and the Phase 0/1 code it governs — the design
@@ -36,7 +36,7 @@ The primary sources are cited as `session <id>`, commit shas, ledger ids (`TASK-
 
 ---
 
-## 2. The story in seven acts
+## 2. The story in eleven acts
 
 ### Act 1 — Blueprint and reset (2026-08-15 → 08-22, session `f0eab476`)
 
@@ -344,6 +344,125 @@ tax of ~1 random headed spec per roll (0015's gate took 3 rolls, 0016's 4), with
 commit-message correction recorded in checkpoint 005 because a "fix" it credited had
 silently rolled back.
 
+### Act 11 — The harness batch, and the day CI first ran (09-04 → 09-05, Sessions A + B)
+
+No product feature changed in this act; seven product source files did — `api/repository.py` and
+`domain/knowledge.py` (the §16.10 bounds and the prune's repository side), `url/canonical.py`
+(CI-D), `maintenance/__init__.py` and the new `maintenance/prune_e2e.py`, the storage settings
+`page.tsx` and `globals.css` (CI-G). The owner's approval on the evening of 09-04 was one line —
+*"Session A and B, Fable for all seats, headless where possible, ultracode"* — and what it bought
+was the enforcement layer that §5.12 had been calling "still a plan" since 08-29, plus the first
+CI run in the project's history that meant anything. Fable in every seat:
+orchestrator, implementers, reviewers — 51 agents across 9 workflows, every unit RED then GREEN
+in separate commits, every unit reviewed by a Fable that had not written it. phase-2 went from
+`64ef3d8` to `37588e4` in code and on to `ec04b1c` in ledger-only commits: 179 commits, 108 files,
++14,081 / −493 lines; backend tests 2,062 → 2,762; mypy from 348 to 378 source files clean.
+About seventeen hours of wall clock for about twelve of work — the Mac slept overnight and killed
+the agents three or four times before anyone thought of `caffeinate`.
+
+Two waves and a CI campaign. Wave 1 ran eleven build units — fix 16's U2 as S2, U3–U5 (with
+U8's schema half) as the single S3-S4-S5 branch, U6 as P-U6, U7 as S6 and U9 as P-U9, and
+alongside them S1 (proof delegation), S7 (`proof_ids.mismatch`, risk ↔ sidecar ↔ contracts), S8
+(the commits-chain report), P-M2, P-R3 and P-HK; ten branches integrated at `59636e7` with named
+reconciliations (R-A..R-K: one attestation predicate, one tier-understated emitter, a casefolded
+reviewer identity, a temp-dir leak guard), while P-U9, still in review, merged into the second
+integration only after its sixth round (`6e1ab7c`). Wave 2 wired the cosmetic tier into the
+checker (S9), pinned the fix-plan's finding-id table to the checker's AST (S10 — U8's docs half),
+gave `gate.py` a localized developer loop (P-U10), and taught the e2e suite to clean up after
+itself — the compose database
+was found holding **755 leaked `e2e ` sources**, pruned by hand twice, the second time needing a
+transactional DROP/ADD of the blob↔version foreign-key cycle — integrated at `8790861`. Then CI.
+
+**The centrepiece of "close the class, not the instance": P-U9, six rounds.** The cosmetic
+classifier's TypeScript side has to decide, for every `/`, whether it opens a regex literal or
+divides — because a regex body is code and a comment is not, and the whole point of the tool is
+to tell the two apart. The first submission classified by grammar: after `)` or `}` a slash is
+division. The round-1 reviewer built the counter-example, `if (x) /'a'/.test(s)` changed to
+`/'b'/`, and got `ok=True` — a regex misread as division put its quote into a string token, a
+placeholder, ignorable; and named the docstring's own claim that a misread regex "can only ever
+add a difference, never hide one" as false. Round 2 found the same class in a different token:
+JS ends a line comment at a bare CR or U+2028, the lexer only at `\n`, so a comment swallowed the
+next line. Round 3: postfix `!` and keyword property names (`cfg.default /`). Round 4: `>` closing
+a type argument (`x as Foo<Bar> / 2`) and `of`/`await`/`yield` as identifiers. Round 5: private
+names with reserved words (`this.#return / 2`). Every round was a real fail-open, every fix was
+correct, and every fix left the *shape* of the defect — a grammar table that could be one entry
+short — exactly where it was. The RED from review round 5 (`9ed7c43`), merged as round 6, said so in its subject: *no grammar
+classification may remain*. The GREEN (`4c81040`) deleted `_slash_grammar`, `_grammar_operand_at`
+and the allowlist outright: every slash that is not `//` or `/*` is heuristic, and the
+differential guard re-lexes the file under the opposite reading and refuses it if the ignorable
+partition changes. Complete by construction, with a two-sided worst-case property test (always
+division / always regex) instead of a list. Two costs disclosed and accepted (`b205cc6`, then
+`8790861`): a division with a `//` comment on the same line is refused as ambiguous, and so is a
+regex body with two adjacent slashes — the second measured at zero tracked files. Twenty-one
+non-merge commits, nine of them REDs, for one module. The lesson the batch recorded from it is a
+signal, not a rule: *when review keeps finding "one more token", the class is open, and the sixth
+fix should delete the mechanism, not extend it.* Decision R-H sits inside this sequence too —
+taken by the batch owner (the Fable orchestrator) and flagged to the owner, like every decision
+in this act: in `.ts/.tsx` a change inside a string or template literal is **not** cosmetic
+(`34db7c2`), a product judgement the classifier could not have made for itself.
+
+**The centrepiece of "CI that has never failed is not evidence": the fail-open pipe.** Before this
+batch, CI had never run past harness-check: `harness-check.yml` line 55 still pinned a pytest
+test the fix program had deleted, so every run since PR #1 opened on 08-28 had died there.
+Nobody had noticed, because a red CI on a branch nobody was merging is just weather. The first probe (three throwaway `ci-probe/*` branches were pushed and deleted —
+decision D6) produced **31 python-ci failures in 7 classes**, and the interesting fact is that
+only one of them was CI's own: the service-Postgres job had been migrated but never seeded
+(19 foreign-key failures), so CI-A moved python-ci onto the seeded compose stack with full
+history. The rest were the suite's assumptions about the machine it had always run on — a
+`/private/tmp` literal in five places (CI-B), a parser-sandbox test pinning a macOS/arm64
+rlimit fact as universal (CI-C), an absolute perf threshold (CI-E), and one real product bug:
+Python ≤ 3.12's `encodings.idna` matches the `xn--` prefix case-sensitively, so `url/canonical.py`
+had a class fix hiding behind the newer interpreter on the laptop (CI-D). The second probe found
+the one that matters for this document. The `pytest … 2>&1 | tee` step in python-ci had no
+`shell:` key, so GitHub ran it as `bash -e` — without `pipefail`. `tee` exits 0. **The job passed
+with one failed test.** Every fail-closed rule in §5.3 — `SKIPPED-BLOCKING` marker, pending is
+fail, an unobserved condition is not a passing one — had been undone by a workflow default one
+layer above the tool that enforces them. CI-F's RED (`28f5e3b`) pins the class, not the line:
+every `run:` step must fail closed — explicit bash with pipefail, no `continue-on-error`, the
+SKIPPED-BLOCKING assertion text pinned — and the GREEN (`c3d615f`) set `defaults.run.shell: bash`
+in all four workflows. CI wave 1's own review had already noted that three fail-open-by-edit shapes
+(two `continue-on-error`, one that neuters the assertion body) walked past the earlier structural pins, which is why the RED names them. CI-G was the last
+beat, and the one about honesty: the storage bar's e2e assertion had been recorded as a *flake*
+in the 0016 carry-forwards. It was not a flake. 4 KB of a 1 GiB quota is a 0.0046 px fill, which
+renders zero-size, which Playwright reports as hidden; the local database's leftover bytes had
+been hiding it all along. Fix: a 4 px floor (`storage-bar__fill--nonzero`) and an assertion that
+follows the API's `used_bytes` — plus a retrieval-preview race where the test filled the form
+before React had hydrated it. Probe #3: browser-qa **69/69 green, the first time ever.**
+
+**Proofs.** Two structural facts changed how the ledger and CI talk to each other. `check.py
+--delegate-proof-kinds infra,browser` (S1) lets the CI harness-check job say `proof.delegated` by
+name for a proof another CI job proves, and refuses the flag with `--write` so a delegated run can
+never stamp the ledger (§5.3). Decision D2 — delegate infra/browser proofs to the jobs that prove
+them — is what let harness-check go 0-blocking in CI at all. The re-gate then re-stamped all 15
+live tasks at `79176ac`, one task per foreground call at about six minutes each, after the
+background chunks were killed for low memory: **final `check` exit 0, 0 blocking, 34 warnings**
+(9 accepted `LIM` records, 15 `analysis.predates`, 8 `commits.chain_unverified`, 2 pre-existing
+`commits.*`). Flake tax this roll: TASK-0004 attempt 1 (browser_qa) and TASK-0015 attempt 1 (the
+CAS-activation infra test plus "url-journey 390"), both `LIM-live-stack-test-races` shapes,
+both green on the next attempt. Checkpoint 006 is `ec04b1c`. PR #1 (`phase-2 → dev`, head
+`ec04b1c`): harness-check ×3, python-ci test-and-typecheck (2,760 passed on the compose stack in
+6m14s), frontend-ci, harness-gate browser-qa 69/69 in 4m15s — all green, for the first time.
+
+**Process record, the new lessons only.** `kickoff.yaml` written *after* a re-gate staled
+everything (`cc6b44b`, Act 10's close) — so this time it was written before, at `c12bbed`, and the
+re-gated sha lives in `checkpoints.md`, not there. Agent shells here have `TMPDIR` equal to the
+repo root, which leaked `tmpXXXX/` git repositories and `esa-e2e-screenshots/` into the checkout;
+R-K guards the test side and the rest is an operator habit. Background jobs die when the laptop
+sleeps or memory runs low — foreground, chunked, ledger-first is the only shape that lost nothing.
+A fix agent died on a login expiry and resumed from the workflow journal, which is the argument for
+the journal. The reviewer's own instruments got audited twice: CI-B's static check for the
+screenshot helper's default was satisfied by the helper's own header comment, so a code-only
+mutation passed (`stage8b`) — the fix strips comments and slices the function body before the
+regex, and the wider class ("a regex-over-source check satisfiable by prose") is named in the
+sibling sweep for the two files outside the unit that share its shape. Deferred, with owners:
+`_proof_runner._run_pytest` labels a dead node id as `proof_import_failed`; harness-gate's
+`npm install` should be `npm ci`; `docs/harness-review/adversarial-review.md:154` still claims
+pipefail existed; the eight-task `commits.chain_unverified` backlog; LIM review dates 2026-09-30.
+
+Next is the owner's merge — `git merge --ff-only phase-2` and nothing else, because a GitHub
+squash, merge or rebase mints a new sha and stales every gate just re-stamped — and then
+Phase 3 (TASK-0017+), the first tasks fix 16 will judge without a grandfather clause.
+
 ## 3. The setup — what the harness is and why it matters
 
 The harness is a git-tracked ledger plus tools that read it. Its single idea: **a task's status is
@@ -518,9 +637,14 @@ check: any pattern that could match `src/`, `tests/`, `tools/harness/`, `migrati
 self-widening. A missing or malformed allowlist degrades to the floor, never widens.
 
 **Rejected.** Directory-prefix exemptions (they would have swept in `SCHEMA.yaml` and
-`*.risk.yaml`, which define what "pass" and "risk" mean). **Cost.** Docs and release notes are
-*not* exempt, so a docs commit after a re-gate costs a full re-gate (~1 hour for ten tasks). This is
-the single largest tax in the project's history and the first recommendation in §10.
+`*.risk.yaml`, which define what "pass" and "risk" mean). **Cost.** Docs and release notes were
+*not* exempt at first, so a docs commit after a re-gate cost a full re-gate (~1 hour for ten
+tasks) — the single largest tax in the project's history and the first recommendation in §10. Two
+owner decisions (2026-08-29, 2026-08-30) put `docs/learning/`, `docs/releases/`, the dreams, the
+progress overview and the close plan on the allowlist ("documentation cannot invalidate proofs");
+`docs/specs/`, `CLAUDE.md` and `IMPLEMENTATION_LOOP.md` deliberately stay off it, because they are
+the things a proof is evidence *for*. `.harness/briefs/` is not on it either, which Act 10 learned
+the hard way.
 
 ### 5.6 Reviewer ≠ implementer, bound to a diff
 
@@ -631,15 +755,58 @@ prints a warning every run so it "cannot disappear because unrelated gates pass"
 `regression_check` starts passing, the entry itself becomes a blocking finding (`limitation.stale_fixed`)
 — forgiveness must not outlive the thing forgiven.
 
-### 5.12 Analysis before change (fix 16) — the part that is still a plan
+### 5.12 Analysis before change (fix 16) — built, and what it now refuses
+
+*(Rewritten 2026-09-05. The 08-29 version of this section said "the part that is still a plan";
+the harness batch of 09-04/05 (Act 11) built U2–U10, so the honest statement is now the inverse:
+which guarantees are mechanical, and the short list of what is still manners.)*
 
 `TASK-NNNN.analysis.yaml` records the *why* (root cause or motivation, with evidence), the
 **class** the change belongs to, impact sites with in/out-of-scope reasons, invariants and ADRs
-affected, and a strategy; `kind: defect` forces `tier: full`; `sync` derives `predicted_files`. It
-is linted for completeness. What is **not** built (U2–U10): the rule that a task's first
-implementation commit is refused without an attested analysis; the tier-understated check; the
-`cosmetic` classifier. Today the record is discipline, not enforcement. Stated plainly because a
-reader should know which guarantees are mechanical and which are still manners.
+affected, and a strategy; `kind: defect` forces `tier: full`; `sync` derives `predicted_files`.
+Since Act 11 the record is **enforced**, each guarantee by a named `check.py` finding:
+
+- **Completeness is checked, and placeholders count as absence.** `analysis.incomplete` (S2) —
+  a shared `_placeholder.py` recognises "TBD"-shaped text so a field cannot be satisfied by
+  filling it with nothing; `analysis.malformed` (S5) walks the record with an `AnalysisShape`
+  walker, so a structurally wrong file fails rather than parsing as a permissive dict.
+- **The first implementation commit must be attested.** `analysis.unattested_before_impl`
+  (S3–S5): the analysis must be attested at the *parent* of the task's first implementation
+  commit — judged at `first^`, not at HEAD, so an analysis written after the code cannot be
+  back-dated by a later commit. The attestation itself is written by `review.py
+  --attest-analysis` (P-U6), which means the reviewer, not the implementer, signs it.
+  `SCHEMA.yaml` gained `tier`, `analysis_disposition` and a gate `scope`. All 15 existing task records
+  carry `analysis_disposition: predates` (decision D3, grandfathered), and the 15 live ones
+  report `analysis.predates` as a warning — so, stated plainly, the entailment is armed for
+  TASK-0017 onward and has not yet refused a real task.
+- **The analysis and the diff must agree.** Sites-touched (files changed outside the declared
+  impact sites), `predicted_files` drift, and reconcile-against-sites (S4/S5): the record's
+  claim about *where* the change lands is compared with where it actually landed.
+- **A tier cannot be understated.** One emitter (`check_analysis_tier_understated`, S4 + S9)
+  judges whether a task declared `light`/`cosmetic` while its diff says otherwise. The `cosmetic`
+  verdict comes from `tools/harness/_cosmetic.py` (P-U9): Python compared as AST minus docstrings,
+  TypeScript as a token stream where comments, whitespace and JSX text are ignorable and — owner
+  decision R-H — string and template literals are **not**; add/delete/rename and any never-cosmetic
+  path fail closed; and, after six review rounds (Act 11), no grammar classification of `/` remains
+  — every non-comment slash is heuristic and a differential re-lex refuses the file if the opposite
+  reading would change what is ignorable. Attestation-only ride-along files in a cosmetic task's
+  commits are exempt from the verdict (S9, ratified by the batch owner and flagged to the owner).
+- **A defect task must reproduce.** `kind: defect` requires a reproduction node id that fails at a
+  recorded RED sha (`_is_red_subject`), and the checker drafts the `EXP-*` record from the analysis
+  (S6) so the lesson cannot be forgotten by omission.
+- **Proof ids agree across the three places they are named.** `proof_ids.mismatch` (S7) checks
+  risk YAML ↔ subtask sidecar ↔ `contracts §N.M`.
+- **A localized developer loop exists.** `gate.py` runs `scope: localized` (P-U10) for a task
+  whose analysis bounds it, instead of the full suite.
+
+What is still by hand, and is said so where a tool reads it: `commits.chain_unverified` (S8) is a
+*report*, not a rule — no single rule reproduced the fifteen historical `commits:` lists, so it
+warns on eight tasks and enforces nothing; `_task_range_files` returns an empty set when git
+fails, so the light-tier size/path bounds hold trivially on an unenumerable range (found in S9's
+sibling sweep, reported not fixed — the cosmetic path fails closed on its own); P-U10's A1/A2/A6
+carry-forwards are open; the re-gate driver and reviewer dispatch are still an operator's shell.
+The fix-plan's §8 finding-id table is pinned to the checker's AST (S10), so this list of names is
+checked against the code, not remembered.
 
 ### 5.13 The product code the harness governs — Phase 0/1 decisions
 
@@ -686,7 +853,9 @@ reader should know which guarantees are mechanical and which are still manners.
   ten-task re-gate.
 - The amendment classifier's removal-event false positive; the one-hop call-graph limits; the
   identifier-seeded discovery rules.
-- Fix 16's enforcement layer is unbuilt; `maturity` is unadopted; applicability fields are 5/28.
+- Fix 16's enforcement layer is built (Act 11) but grandfathered on every existing task, so it has
+  never refused a real task yet; `commits.chain_unverified` reports rather than enforces;
+  `maturity` is unadopted; applicability fields are 5/28.
 - The accepted-risk register is never re-verified by proof — a human-process trust point.
 - The automated security-review hook produced no verdict in 2 of 6 sampled runs and its one real
   finding (a staging auth bypass in `select_identity_provider`) fed nothing.
@@ -724,6 +893,16 @@ the thinking process the rest of the document narrates.
   any single fix.
 - **Writing things down where a tool reads them.** Launch prompts, ledger comments ("put decisions
   in comments, they are kept"), EXP records with `required_check`, dream retros in imperative form.
+- **Deleting the mechanism when review keeps finding one more instance** (Act 11). P-U9's six
+  rounds each found a real fail-open in the slash grammar; the fix that held was the one that
+  removed the grammar table and re-lexed every slash both ways. A structural closure with two
+  disclosed costs beat a sixth correct patch.
+- **Making CI fail before believing it passes** (Act 11). The pipeline's first two probes were
+  spent making it red for the right reasons; the fail-open `tee` step showed up as a green job
+  whose own log held a failed test — a status nobody reads past never surfaces that.
+- **Reviewing the reviewer's instruments.** A static regex check satisfied by the helper's own
+  comment (CI-B), a docstring claiming a misread "can only ever add a difference" (P-U9 r1) —
+  both caught because the reviewer mutated the code, not the report.
 
 ## 7. What did not work — cross-cutting
 
@@ -738,6 +917,9 @@ the thinking process the rest of the document narrates.
 | **Ceremony without proportional value** | Ten full re-gates per task (~1 h) after any docs commit; 16 accepted-risk bookkeeping rows just to satisfy the classifier; a security-review hook that in 2 of 6 sampled runs produced no verdict and whose one real finding (a staging auth bypass) fed nothing | Slower iterations; findings lost |
 | **Message crossing between orchestrator and agents** | At least six "this is already done / that crossed in flight" exchanges; duplicate orders read as duplicates of *different* orders | Wasted turns; one order never executed until repeated |
 | **Planning gaps only outside review caught** | The remaining-work plan revision 1 was "not implementation-ready" on four architectural points | Would have been found in code weeks later |
+| **Green that was never tested for red** (Act 11) | CI had never run past harness-check (a stale pin at `harness-check.yml:55`); the `pytest \| tee` step passed with a failed test; a storage-bar assertion recorded as a "flake" was a 0.0046 px fill | Every CI run since PR #1 opened (08-28) was decoration; one product defect filed under weather |
+| **The host as an unstated dependency** (Act 11) | Among them: five `/private/tmp` literals, a macOS/arm64 rlimit fact pinned as universal, `url/canonical.py` correct only on Python > 3.12, an absolute perf threshold | 31 failures in 7 classes on the first honest run |
+| **Background work that dies quietly** (Act 11) | Overnight sleep killed agents 3–4×; re-gate chunks killed for low memory; a fix agent lost to a login expiry | ~3 h lost; every restart needed a ledger-first resume |
 
 ## 8. Metrics
 
@@ -756,6 +938,25 @@ the thinking process the rest of the document narrates.
 | Subtask reviews that rejected before merge (TASK-0013/0014) | 5 recorded rejections across 10 implementation subtasks — octal DNS bypass, chunked-body cap, relay traversal, five canonicaliser defects, RSC render-prop 500 |
 | Re-gate cost (this session) | 27 gate commits over two full passes of 13 tasks, 16:08–19:00 local — ~5–6 min per gated task; the second pass was caused by restamping an invariant *after* gating |
 | Security-review hook | ~70 runs, 2–3 min each; 1 real finding in 6 sampled; 2 of 6 produced no verdict |
+
+**The harness batch, 2026-09-04 → 09-05 (Act 11)** — kept as its own block because it changed no
+product feature (seven product source files moved — see Act 11's opening — but the product
+surface is otherwise §16's) and its numbers measure the harness, not the product.
+
+| Measure | Value (2026-09-05) |
+|---|---|
+| Span | ~17 h wall, ~12 h working (paused 23:35→01:31; ~3 h lost to overnight sleep) |
+| Commits on `phase-2` | 179 (`64ef3d8..ec04b1c`); code ends at `37588e4`, ledger-only after |
+| Diff | 108 files, +14,081 / −493 |
+| Backend tests | 2,062 → 2,762 passed locally (+1 skipped, the macOS rlimit one); 2,760 on CI's compose stack |
+| Frontend / browser | vitest 253 → 257; Playwright 69/69 (local gate headed — decision D5; CI harness-gate the same 69/69) |
+| mypy | 348 → 378 source files clean |
+| Re-gate | 15 live tasks at `79176ac`, one per foreground call, ~6 min each; `check` exit 0, 0 blocking, 34 WARN (9 LIM · 15 `analysis.predates` · 8 `commits.chain_unverified` · 2 pre-existing) |
+| Flake tax | 2 first-attempt failures in 15 tasks (TASK-0004 browser_qa; TASK-0015 infra + url-journey), both green on retry |
+| Review rounds per unit | S3–S5 3; P-U9 **6** (21 non-merge commits, 9 REDs); every other unit fewer |
+| CI | probe #1: 31 python-ci failures / 7 classes → probe #3 browser-qa 69/69; PR #1 all checks green at `ec04b1c`; python-ci 6m14s, browser-qa 4m15s |
+| Agents | 51 agents / ~14M subagent tokens across 9 workflows; every seat Fable |
+| Leaked state found | 755 `e2e ` sources in the compose DB (pruned twice); `tmpXXXX/` repos and screenshot dirs in the checkout from `TMPDIR` = repo root |
 
 ## 9. Recommendations to improve quality
 
@@ -781,7 +982,8 @@ the thinking process the rest of the document narrates.
 ## 10. Recommendations to speed up
 
 1. **Cut re-gate cost.** Ten full gates (~1 h) after any docs commit is the single largest tax.
-   Options: make `docs/**` and release notes attestation-exempt (they are not code), or gate once
+   Options: make `docs/**` and release notes attestation-exempt (they are not code — adopted for
+   the learning, release and plan docs on 08-29/30, see §5.5), or gate once
    per *batch* of tasks rather than per task, or cache gate evidence keyed on the source tree hash.
 2. **A light lane for doc-only and interface-only changes** — skip the full loop when no runtime
    code changed (the security hook already sees such diffs; it just runs the full ceremony on them).
@@ -830,6 +1032,15 @@ the thinking process the rest of the document narrates.
 24. Poll your agents on a timer — silence is not progress; an uncommitted result is the signal to look.
 25. Restamp invariants before gating a batch, not after; otherwise the restamp re-stales everything you just gated.
 26. Run gates from a clean shell, and rebuild the stack before believing a browser proof.
+27. When review finds "one more token" for the third time, stop patching the table and delete the mechanism; a structural closure with a disclosed cost beats a correct sixth patch.
+28. A CI that has never failed is not evidence; make it red on purpose, and read the log behind the first green, before trusting the status.
+29. Every `run:` step fails closed or it is not a check — explicit shell, `pipefail`, no `continue-on-error`, and a structural pin so the next edit cannot undo it.
+30. A "flake" is a hypothesis; read the traceback and the pixel before filing it under weather — one of them was a real sub-pixel defect the local database had hidden.
+31. A static check over source must not be satisfiable by a comment; slice the function body before the regex, and prove it with a code-only mutation.
+32. Never pin the host: no `/private/tmp`, no platform rlimit fact, no interpreter version asserted as universal — CI's first honest run is where these surface.
+33. Write the re-gated sha in the checkpoint *after* gating; anything written before it (kickoff) is not the proof sha.
+34. Foreground, chunked, ledger-first for anything longer than a laptop's attention span; a background job dies quietly on sleep or low memory.
+35. Set `TMPDIR` outside the checkout before the first agent starts; leaked temp repos in a git tree are a day of confusion.
 
 ## 12. Glossary
 

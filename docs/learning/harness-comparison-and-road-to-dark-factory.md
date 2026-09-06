@@ -180,6 +180,94 @@ fixture-fidelity defect caught because a *correct* predicate refused a lying see
 unprompted retraction of an inference reported as measurement. The gap this factory still
 has is not judgment; it is that its judgment runs on rails a human lays down turn by turn.
 
+**What changed on 2026-09-05 (harness batch).** One batch — phase-2 `64ef3d8` → `37588e4` for
+code, then ledger-only commits to `ec04b1c`; 179 commits, 108 files — was spent on the harness
+rather than the product, and five surfaces that were hand-operated or did not exist at all
+became machinery. As on 2026-08-29, precision matters more than the count:
+
+- **"Analysis before change" is entailed, not asked for.** Fix 16 had been parked at U1, its
+  remaining units a discipline rather than a check. `check.py` now judges it at the first
+  implementation commit's parent (`analysis.unattested_before_impl`), refuses an analysis that is
+  a placeholder or missing its `why`/sites/predicted files (`analysis.incomplete`,
+  `analysis.placeholder`, `analysis.malformed` via an `AnalysisShape` walker), and reconciles the
+  prediction against the diff afterwards (`analysis.site_untouched`,
+  `analysis.predicted_files_drift`, `analysis.tier_understated`). A defect-kind analysis must name
+  a reproduction node id at a RED sha, and `compile_experience` drafts the `EXP-*` from it. The
+  fifteen live tasks that predate the rule carry `analysis_disposition: predates` (TASK-0003 is an abandoned tombstone and carries none) — a grandfather
+  clause written into the schema (`tier`, `analysis_disposition`, gate `scope`) and reported as a
+  WARN on every check (fifteen `analysis.predates` in the final run, one per live task), so the
+  exemption is visible rather than silent.
+- **The cosmetic tier is decided by a classifier, not by a reader.** `_cosmetic.py` says whether
+  a commit is behaviour-preserving (comments, whitespace, JSX text — string and template literals
+  are *not* cosmetic, ruling R-H), and `gate.py` can run a `scope: localized` developer_loop on
+  the proofs a task's diff actually touches. The story of how it got there is the batch's
+  centrepiece and belongs under §4's Step 3 as much as here: six review rounds, each finding one more token
+  the regex-vs-division grammar misread (bare CR and U+2028 line terminators, `i++ /`, `x! /`,
+  `cfg.default /`, `x as Foo<Bar> /`, `this.#return /`), closed in round 6 not by a seventh rule
+  but by deleting the grammar classification — every non-comment `/` is heuristic, and a
+  differential re-lex refuses the file if the opposite reading changes what is ignorable. Two
+  fail-closed costs were named and accepted. "One more token" per round is now a recorded signal
+  that the class, not the instance, needs closing.
+- **The evaluator runs in a second environment.** CI had existed since the fix program but had
+  never run past its first job: a stale pin at `harness-check.yml:55` pointed at a pytest test the
+  fix program deleted, so *no CI result before this batch was evidence of anything*. Three
+  throwaway `ci-probe/*` branches surfaced 31 python-ci failures in seven classes, most of them
+  a fact about the laptop pinned as a fact about the world: a service-Postgres job that was
+  migrated but never seeded (19 FK failures) where `gate.py` had always used the compose stack,
+  five macOS-only `/private/tmp` literals, a macOS/arm64 rlimit behaviour asserted as universal,
+  a Python ≤3.12 `encodings.idna` case bug in `url/canonical.py` (a product fix, not a test
+  fix), an absolute wall-clock perf assertion made relative. The
+  worst was the pipeline itself: the `pytest | tee` step had no `shell:` line, so it ran under
+  `bash -e` without `pipefail` and **passed with one failed test** — the job was fail-open. Now
+  `defaults.run.shell: bash` is pinned structurally in all four workflows, `check.py
+  --delegate-proof-kinds infra,browser` lets the check job report those proofs as
+  `proof.delegated` WARNs while the jobs that can actually run them (compose stack, headed
+  browser) prove them, and PR #1 at `ec04b1c` is green on every check for the first time —
+  harness-check ×3, python-ci 2,760 passed on the compose stack in 6m14s, frontend-ci, browser-qa
+  69/69 in 4m15s.
+- **The e2e suite cleans up after itself.** `maintenance.prune_e2e` plus a Playwright
+  `globalTeardown` remove a run's rows and blobs; the compose database had accumulated 755
+  leaked `e2e ` sources, pruned by hand twice (the blob↔version FK cycle needed a transactional
+  DROP/ADD). A clean database was diagnostic in its own right: the storage bar "flake" carried
+  forward from TASK-0016 was never a race — 4 KB against a 1 GiB quota is a 0.0046 px fill,
+  rounded to zero and reported "hidden", visible only when nothing else has left bytes behind.
+  The local database's leftovers had hidden it; CI's clean one showed it (`storage-bar__fill--
+  nonzero`, a 4 px floor, with the assertion now following the API's `used_bytes`).
+- **Three cross-record consistency checks and a reported commit chain.** `proof_ids.mismatch`
+  ties a risk claim to its sidecar and to the contracts §N.M that binds it; `INV-API-0002` holds
+  the fake repository to the `Protocol`; and `commits.chain_unverified` reports — but does not
+  enforce — a task's `commits:` list, because S8 found that no single rule reproduces all fifteen
+  historical lists. Reported-not-enforced is the honest state and the batch wrote it down as such.
+
+Two batch-level facts belong beside the machinery. Every unit shipped as a RED commit then a
+GREEN commit with an independent Fable review, reviewer ≠ implementer; of the 12 blocking
+findings in the retained review reports, 8 name a *fail-open* path — the reviewer's dominant
+catch this batch was not wrong answers but checks that could not say no. And the batch produced
+**no new `EXP-*` record at all** (the only addition under `.harness/learned/` is
+`INV-API-0002`): the lessons went into `check.py` finding kinds — the fix-plan's §8 table now
+holds 66 of them, AST-pinned so the document cannot drift from the code — instead of into
+memory. That is the L_E operator of §7.2 running at full tilt while L_M idled, which is either
+the right allocation for a harness batch or a gap the next product task will expose.
+
+**What is still hand-operated, as of 2026-09-05.** **The re-gate driver** is a shell script a
+human runs one task per foreground call, because background chunks are killed for low memory
+and the laptop's sleep killed agents three or four times overnight; the driver's own log — not
+the ledger — is where the two first-attempt failures (TASK-0004 browser_qa, TASK-0015 a CAS
+infra test plus url-journey 390) are recorded, which is §10.1's absorbed-retry gap unchanged.
+**Reviewer dispatch** is manual, and so is the decision that a sixth review round means "close
+the class": the signal is now written down, not detected. **The commit chain** is reported, not
+enforced. **The attestation allowlist** is still hand-maintained; the batch widened it once more
+by owner ratification (S9: attestation ride-along paths are exempt from the cosmetic verdict) and learned the hard
+way that a `kickoff.yaml` written *after* a re-gate stales everything (`cc6b44b`) — the
+re-gated sha now lives in `checkpoints.md`, a rule the ledger does not yet check. And the
+control plane still only observes.
+
+**The level it is at, revised.** The evaluator is stronger and, for the first time, runs
+somewhere the implementer's laptop cannot reach. That moves E outside the loop by one
+environment, not by one owner: the same orchestrator still writes the units, dispatches the
+reviewers and decides what "done" is. Between Shapiro's levels 3 and 4 still, with a better
+judge.
+
 ## 4. The road to a self-learning, self-improving factory
 
 Ordered so each step is useful on its own and makes the next one possible. Each names the
@@ -435,6 +523,27 @@ that a negative result is still a result.
 | Gate flake rate | **4 first-attempt failures across 27 gate runs (15%), all green on retry** — TASK-0004, 0008, 0012, 0014. Node ids are live-stack shared-state races (`test_blob_reconciler.py` ×2, `test_fixture_disposal_concurrency.py`), not product defects. Cited from **local evidence, not the ledger**: `.harness/evidence/regate-2026-08-30/gate-TASK-*.try1-FAILED.txt` (gitignored batch-driver logs); queued as `LIM-live-stack-test-races`. **The ledger itself records none of this** — no gate record or commit body in `db1a249..HEAD` mentions a retry, and the only re-run visible in git is TASK-0004's duplicate pass-1 gate. That gap is the finding: **absorbed retries must be written to the ledger, or the flake rate is unmeasurable from the artefact that is supposed to be the audit trail.** | `.harness/evidence/regate-2026-08-30/`, `harness(gates)` commits, `TASK-*.yaml` gate blocks |
 | New learned records | 7 `EXP` (0015–0021), 1 `INV` (`INV-NET-0001`), 1 `LIM` | `.harness/learned/`, `sanctioned-exceptions.yaml` |
 
+**Measured in the harness batch (2026-09-04 → 05), from the ledger, the driver log and the
+retained unit reports:**
+
+| Measure | Value | Source |
+|---|---|---|
+| Scope | phase-2 `64ef3d8` → `37588e4` (code) → `ec04b1c` (ledger); 179 commits, 108 files, +14,081 / −493; ~17 h wall, ~12 h working; 51 agents across 9 workflows, ~14M subagent tokens | `git log --oneline 64ef3d8..ec04b1c \| wc -l`, batch facts sheet |
+| Test growth | backend 2,062 → 2,762 passed locally (+1 skipped, the macOS rlimit probe; python-ci reports 2,760 on the compose stack); frontend vitest 253 → 257; browser e2e 69/69; mypy 348 → 378 source files | local runs; `python-ci`, `frontend-ci`, `harness-gate` at PR #1 head `ec04b1c` |
+| Units | Wave 1: 11 (S1, S2, S3-S5 serialised, S6, S7, S8, P-U6, P-U9, P-M2, P-R3, P-HK); Wave 2: 5 (S9, S10, P-U10, P-CI, P-E2E); CI: 7 (CI-A…G); 2 integrations (`59636e7`, `8790861`) | `wave1-results.json`, `stage{3,5,6,8b}-results.json` |
+| **Review rounds per unit** | 39 review reports retained. Six units needed more than one round: P-U9 **6** (one more misread `/` token per round until the class was closed structurally), S3-S5 **3**, S6 2, S7 2, P-M2 2, CI-B 2; every other unit passed round 1. 12 blocking findings in total, **8 of them naming a fail-open path** | results JSONs (`verdict`, `blocking` fields); facts sheet for the P-U9 / S3-S5 round counts |
+| Re-gate cost | 15 gate commits, one pass over 15 tasks, 11:10 → 13:03 local (last gate commit 12:59, final check 13:03); **~6 min per gated task**, one task per foreground call (background chunks killed for low memory). Re-verdicts for all 15 tasks: 4 s | `.harness/evidence/regate-2026-09-05/driver.log`; `git log --oneline 64ef3d8..ec04b1c \| grep -c gates` |
+| Avoidable share | none this roll — one pass, and the lesson from `cc6b44b` (kickoff written after the re-gate) was applied: `kickoff.yaml` went in at `c12bbed` *before* the gates, the re-gated sha lives in `checkpoints.md` | checkpoint 006 |
+| **Gate flake tax** | **2 first-attempt failures across 15 tasks (13%), both green on retry** — TASK-0004 (browser_qa), TASK-0015 (a CAS-activation infra test + url-journey 390); both `LIM-live-stack-test-races` shapes. Recorded this time in checkpoint 006's prose and the gitignored driver log — still not in any gate record, so the 2026-08-30 finding stands | `driver.log` (`attempt 1 FAILED … discarding partial ledger write`), `.harness/checkpoints.md` |
+| **CI first-run failure classes** | Probe #1: 31 python-ci failures in 7 classes, fixed by CI-A…E — among them an unseeded service-Postgres job (19 FK failures), missing node/e2e deps, macOS-only screenshot literals (5), a platform-pinned rlimit fact, the Python ≤3.12 IDNA case bug (product), an absolute perf budget. Probe #2: fail-open `pytest \| tee` (no `pipefail`), storage-bar sub-pixel fill, retrieval-preview hydration race. Probe #3: browser-qa 69/69, first ever | `stage8b-results.json` `root_cause` fields, facts sheet |
+| Evaluator vocabulary | 66 `check.py` finding ids, tabulated in fix-plan §8 and pinned to the AST by test | `awk '/^## 8/,/^## 9/' docs/harness-fix-plan.md \| grep -c '^\| \`'` |
+| Final check | exit 0, 0 blocking, 34 WARN (9 LIM, 15 `analysis.predates`, 8 `commits.chain_unverified`, 2 pre-existing `commits.*`) at `79176ac` | `final-check.log`, checkpoint 006 |
+| New learned records | **0 `EXP`**, 1 `INV` (`INV-API-0002`), 0 `LIM` — against 12 blocking review findings and at least three process lessons (the fail-open pipe, agent shells with `TMPDIR` = repo root, sleep and low memory killing background jobs) that live in checkpoint and batch prose, not in any `EXP-*` | `git diff --name-status 64ef3d8..ec04b1c -- .harness/learned/` |
+
+The last row is the batch's own attribution gap: the evaluator gained rules, the memory gained
+nothing, and whether the next product task recurs on any of those three lessons is exactly what
+`times_prevented` would have measured had a record existed to carry it.
+
 ### 10.2 The dataset this project has already produced
 
 - 8 substantive sessions (~60 MB JSONL; rendered to Markdown under `docs/transcripts/`), with
@@ -508,6 +617,31 @@ verdicts:
    ceremony cost is computable without transcripts.
 6. **Security-review binding.** Non-empty findings open a ledger item; a session with no verdict
    is a finding — turning ~70 silent runs into a measurable second evaluator.
+
+**Status after the harness batch (2026-09-05).** None of items 1–6 was built in this batch (a
+grep of `tools/harness/` and `.harness/` for `started_at`, `retrieval-log`, `.harness/reports`
+and `predicts:` finds only the pre-existing `implementation_started_at` framing field), but the
+batch produced three signals that did not exist a week ago and that the metrics in §10.1
+now consume:
+7. **A finding-id vocabulary that cannot drift.** `docs/harness-fix-plan.md` §8 tabulates every
+   `check.py` finding id (66 at `ec04b1c`) with severity and emitter, and a test holds the first
+   three columns to the AST. A retrospective study can now label every check outcome against a
+   closed vocabulary instead of grepping stderr — the *class* axis item 1 asked for, arriving from
+   the evaluator side rather than the review-notes side.
+8. **`proof.delegated`.** When the check runs with `--delegate-proof-kinds infra,browser`, each
+   proof it does not run is a named WARN rather than silence — the first machine-readable record
+   of *which* evaluator proved *what*, per environment. It is refused with `--write`, so
+   delegation can never stamp a ledger.
+9. **The driver log as a retry record.** `.harness/evidence/regate-*/driver.log` now writes
+   `attempt N FAILED … discarding partial ledger write` per gate try, which is the raw datum the
+   2026-08-30 flake-rate row could not find anywhere. It is gitignored: the right next step is
+   item 5's `started_at` plus an `attempts:` field on the gate record, so the tax is in the
+   artefact that is supposed to be the audit trail.
+
+And one instrumentation gap the batch opened rather than closed: with **zero** `EXP-*` records
+written against twelve blocking review findings, item 4's `predicts:` field has nothing to
+attach to. A cheap rule — every blocking review finding that survives to a fix commit must name
+the `EXP` it seeds or the finding id it becomes — would have turned this batch's 12 into data.
 
 ## 13. Related work — where this sits
 
