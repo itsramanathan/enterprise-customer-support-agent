@@ -32,6 +32,35 @@ MANIFEST: dict[str, str] = {
     "0003": "208877fdfe0e5847fa8cc4c78d9259d75f0adc6371099a41d9cd0d33fc552f2d",
     "0004": "7c62b13440983e465b8c9cb9a22473d736e4c968c6257feb6ef116bd4e61e190",
     "0005": "4e4a5576b3a56437f8d24b4bd18dc7a2a24088a93bf163d448d0aef9f5f52075",
+    "0006": "c888187e4735380c9585ec77990fae8ba8c1d832e401d2e55a421d433afe9c15",
+    "0007": "afedf8bf2fdb13dfffbe154dffb5a2edc619ec5bde7485633298a695b2e8acd9",
+    # In-task revision (TASK-0010 group b2, contracts §11.1): 0008 gained
+    # a `queue` column before ever passing a gate — see that migration's
+    # own docstring for why editing in place (rather than a new revision)
+    # is correct here.
+    "0008": "5f838c8f156ad00068e6dc8bfb80d7a234e5f5c76f0ab273f81983defb6034b1",
+    # In-task revision (TASK-0011 group d, contracts §12.1's dated
+    # revision 2026-08-29, EXP-0012): 0009 had passed no gate yet, so
+    # ux_ingestion_jobs_one_open_reconcile was edited in place from a
+    # kind-only expression index to a (kind, queue) partial index — see
+    # that migration's own docstring for why editing in place (rather
+    # than a new revision) is correct here.
+    "0009": "d3bca468ea68cd8645a6c1cbbae48822e85cfe91d9449c5b45f29e9d8a8349c0",
+    # TASK-0012 group (a) (contracts §13.1, ADR 0041 §2.1): scan metadata
+    # columns, ingestion_jobs kind='rescan', and the one-shot content
+    # write allowance — see that migration's own docstring.
+    "0010": "aecfe29a9522f28a6ba2d0e6448d569ed4772072968b1da0ee48c88b86146863",
+    # TASK-0015 subtask .2 (contracts §15.1/§15.2, ADR 0042): the URL
+    # snapshot model — knowledge_pages, knowledge_page_versions with its
+    # own guard trigger, knowledge_source_version_pages, the nullable
+    # knowledge_chunks.page_version_id, the sync-state and crawl_config
+    # columns, and the source_type CHECK widened to admit 'url'. See that
+    # migration's own docstring.
+    # In-task revision (owner decision relayed 2026-08-30): 0011 gained
+    # ck_knowledge_sources_crawl_config_pairs_with_url before ever passing
+    # a gate — the same in-place precedent 0008 and 0009 record above. See
+    # that migration's own docstring for why the pairing is an equivalence.
+    "0011": "62df21cba94b2cda002502e75471eae2bb847227a9c783600b1d9e7d74da4fd4",
 }
 
 _REVISION_RE = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)

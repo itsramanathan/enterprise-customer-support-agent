@@ -441,3 +441,1362 @@ a.agent-card:focus-visible {
   font-size: 0.85rem;
   margin-bottom: 12px;
 }
+
+/* --- Phase 1 gaps: agent card actions, create form, instructions editor,
+   confirm dialog, empty state (TASK-0009/P2-038) --- */
+
+.agent-card__version {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  margin-top: 4px;
+}
+
+.agent-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-family: system-ui, sans-serif;
+}
+
+.agent-card__actions button {
+  font-family: inherit;
+  font-size: 0.8rem;
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.agent-card__actions button:hover:not(:disabled) {
+  border-color: var(--accent-500);
+}
+
+.agent-card__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.agent-card__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.agent-card__rename-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-card__rename-form input {
+  font: inherit;
+  font-size: 0.8rem;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+}
+
+.agent-card__rename-form input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.agent-card__error {
+  color: var(--danger-500);
+  font-size: 0.8rem;
+  margin-top: 6px;
+}
+
+.create-agent-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.create-agent-form input {
+  flex: 1;
+  max-width: 320px;
+  font: inherit;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.create-agent-form input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.build-instructions {
+  max-width: 720px;
+}
+
+.instructions-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.instructions-form__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.instructions-form__badge {
+  font-family: system-ui, sans-serif;
+  font-size: 0.8rem;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+.instructions-form__badge--active {
+  background: var(--ink-900);
+  color: var(--paper-0);
+}
+
+.instructions-form__badge--dirty {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.instructions-form__badge--unpublished {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.instructions-form__badge--clean {
+  background: var(--ok-500);
+  color: var(--paper-0);
+}
+
+.instructions-form__error {
+  color: var(--danger-500);
+  font-size: 0.9rem;
+}
+
+.instructions-form__notice {
+  color: var(--ok-500);
+  font-size: 0.9rem;
+}
+
+.instructions-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.instructions-form__field textarea,
+.instructions-form__field input {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.instructions-form__field textarea:focus-visible,
+.instructions-form__field input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.instructions-form__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.instructions-form__actions button {
+  font-family: system-ui, sans-serif;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.instructions-form__actions button:first-child {
+  background: var(--accent-600);
+  border-color: var(--accent-600);
+  color: var(--paper-0);
+}
+
+.instructions-form__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.instructions-form__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.state-panel--empty {
+  border-style: dashed;
+}
+
+.confirm-dialog__backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 23, 31, 0.55);
+  padding: 16px;
+  z-index: 100;
+}
+
+.confirm-dialog {
+  width: 100%;
+  max-width: 420px;
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 24px;
+  font-family: system-ui, sans-serif;
+  box-shadow: 0 12px 32px rgba(20, 23, 31, 0.25);
+}
+
+.confirm-dialog:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.confirm-dialog__title {
+  font-weight: 600;
+  font-size: 1.05rem;
+  margin-bottom: 8px;
+}
+
+.confirm-dialog__description {
+  color: var(--ink-500);
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+.confirm-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-dialog__actions button {
+  font: inherit;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.confirm-dialog__actions button:last-child {
+  background: var(--danger-500);
+  border-color: var(--danger-500);
+  color: var(--paper-0);
+}
+
+.confirm-dialog__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.confirm-dialog__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* --- Build > Data sources (TASK-0009/P2-038) --- */
+
+.data-sources {
+  max-width: 880px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.sources-board {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sources-board__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sources-board__header h1 {
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+.sources-board__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sources-board__storage {
+  margin-bottom: 4px;
+}
+
+.sources-board__header button {
+  font-family: system-ui, sans-serif;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--accent-600);
+  border-color: var(--accent-600);
+  color: var(--paper-0);
+  cursor: pointer;
+}
+
+.sources-board__header button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.sources-board__error {
+  color: var(--danger-500);
+  font-family: system-ui, sans-serif;
+  font-size: 0.9rem;
+}
+
+.sources-board__list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* --- Bulk selection (TASK-0016 §16.5) --- */
+
+.sources-board__select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+  margin-bottom: 8px;
+}
+
+.sources-board__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sources-board__row-select {
+  margin-top: 24px;
+}
+
+.sources-board__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-board__retrain-notice {
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--danger-500);
+  background: var(--danger-100);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+}
+
+/* --- Source card --- */
+
+.source-card {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source-card__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.source-card__title {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.source-card__type {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  border: 1px solid var(--paper-200);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.source-card__badge {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+.source-card__badge--neutral {
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+.source-card__badge--info {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.source-card__badge--success {
+  background: var(--ok-500);
+  color: var(--paper-0);
+}
+
+.source-card__badge--danger {
+  background: var(--danger-100);
+  color: var(--danger-500);
+}
+
+.source-card__version {
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.source-card__updated {
+  font-size: 0.8rem;
+  color: var(--ink-300);
+}
+
+.source-card__error {
+  color: var(--danger-500);
+  font-size: 0.85rem;
+  line-height: 1.4;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.source-card__job-status {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+}
+
+.source-card__action-error {
+  color: var(--danger-500);
+  font-size: 0.85rem;
+}
+
+.source-card__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.source-card__actions button {
+  font-family: inherit;
+  font-size: 0.85rem;
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.source-card__actions button:hover:not(:disabled) {
+  border-color: var(--accent-500);
+}
+
+.source-card__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.source-card__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* --- File source row (TASK-0013) --- */
+
+.file-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+}
+
+.file-row__name {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.file-row__meta {
+  color: var(--ink-500);
+}
+
+.file-row__blob-state {
+  color: var(--ink-300);
+  font-size: 0.8rem;
+  border: 1px solid var(--paper-200);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.file-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scan-badge {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+.scan-badge--pending {
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.scan-badge--clean {
+  background: var(--ok-500);
+  color: var(--paper-0);
+}
+
+.scan-badge--flagged {
+  background: var(--danger-100);
+  color: var(--danger-500);
+}
+
+.scan-badge--skipped {
+  background: var(--paper-200);
+  color: var(--ink-700);
+}
+
+/* --- Source filters (TASK-0013) --- */
+
+.source-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+}
+
+.source-filters__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-500);
+}
+
+.source-filters__field select {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  background: var(--paper-0);
+}
+
+.source-filters__field select:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.source-filters__field input {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  background: var(--paper-0);
+}
+
+.source-filters__field input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* TASK-0016 §16.3: the search field. It is a <form> (own submit-on-Enter behaviour), not a
+   <label>, so its layout has to be spelled out rather than inheriting `.source-filters__field`'s
+   flex-column rule from a shared selector — same visual result (label text stacked over the
+   control), same class family. */
+.source-filters__search {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-500);
+}
+
+.source-filters__search button {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 0.8rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+/* --- Version preview (TASK-0013 §17.1/§17.2) --- */
+
+.version-preview-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.version-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.version-preview__toggle {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 0.8rem;
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.version-preview__toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.version-preview__toggle:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.version-preview__body {
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 12px;
+  background: var(--paper-100);
+}
+
+.version-preview__heading {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.version-preview__text {
+  margin-top: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  color: var(--ink-700);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.version-preview__truncated {
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: var(--ink-500);
+}
+
+.version-preview__error {
+  color: var(--danger-500);
+  font-size: 0.8rem;
+}
+
+/* --- Upload control (TASK-0013.3 mounts <UploadControl> into .upload-control*; classes
+   landed here so .3 never touches this file) --- */
+
+.upload-control {
+  border: 1px dashed var(--ink-700);
+  border-radius: var(--radius);
+  padding: 16px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+  background: var(--paper-0);
+  cursor: pointer;
+}
+
+.upload-control--dragover {
+  border-color: var(--accent-600);
+  background: var(--accent-100);
+  color: var(--accent-600);
+}
+
+.upload-control:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.upload-control:has(:focus-visible) {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.upload-control__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.upload-control__error {
+  color: var(--danger-500);
+  font-size: 0.8rem;
+  margin-top: 6px;
+}
+
+/* --- Storage bar / card (TASK-0013.4 mounts <StorageBar> / the settings storage card;
+   classes landed here so .4 never touches this file) --- */
+
+.storage-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.storage-bar__track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--paper-200);
+  overflow: hidden;
+}
+
+.storage-bar__fill {
+  height: 100%;
+  background: var(--accent-600);
+}
+
+/* A nonzero fraction is always perceptible — the fill's counterpart to the label's "<1%"
+   rule (storage-display.ts formatPercent). The inline width stays the true fraction; this is
+   only the floor. */
+.storage-bar__fill--nonzero {
+  min-width: 4px;
+}
+
+.storage-card {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storage-card__row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.storage-card__row strong {
+  color: var(--ink-900);
+}
+
+/* --- Source form (add/edit) --- */
+
+.source-form {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.source-form__error {
+  color: var(--danger-500);
+  font-size: 0.9rem;
+}
+
+.source-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.source-form__field input,
+.source-form__field textarea {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.source-form__field input:focus-visible,
+.source-form__field textarea:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.source-form__type {
+  display: flex;
+  gap: 16px;
+  border: none;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.source-form__type legend {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+
+.source-form__type input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.source-form__qa {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.source-form__qa-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.source-form__qa-pair label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--ink-500);
+  flex: 1;
+  min-width: 160px;
+}
+
+.source-form__qa-pair input {
+  font: inherit;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+.source-form__qa-pair input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.source-form__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.source-form__actions button,
+.source-form__qa button {
+  font-family: inherit;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.source-form__actions button:first-child {
+  background: var(--accent-600);
+  border-color: var(--accent-600);
+  color: var(--paper-0);
+}
+
+.source-form__actions button:disabled,
+.source-form__qa button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.source-form__actions button:focus-visible,
+.source-form__qa button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* TASK-0016.4: url source create/edit form — same visual language as .source-form. */
+
+.url-source-form {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.url-source-form__error {
+  color: var(--danger-500);
+  font-size: 0.9rem;
+}
+
+.url-source-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.url-source-form__field input,
+.url-source-form__field textarea {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.url-source-form__field input:focus-visible,
+.url-source-form__field textarea:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.url-source-form__allowed-domains {
+  font-size: 0.85rem;
+  color: var(--ink-500);
+}
+
+.url-source-form__hint {
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  margin: 0;
+}
+
+.url-source-form__schedule-hours {
+  display: flex;
+  gap: 16px;
+  border: none;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.url-source-form__schedule-hours legend {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+
+.url-source-form__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.url-source-form__actions button {
+  font-family: inherit;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--ink-700);
+  background: var(--paper-0);
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.url-source-form__actions button:first-child {
+  background: var(--accent-600);
+  border-color: var(--accent-600);
+  color: var(--paper-0);
+}
+
+.url-source-form__actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.url-source-form__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+/* --- Retrieval preview --- */
+
+.retrieval-preview {
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.retrieval-preview h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.retrieval-preview__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.retrieval-preview__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  color: var(--ink-500);
+}
+
+.retrieval-preview__field input {
+  font: inherit;
+  color: var(--ink-900);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.retrieval-preview__field input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.retrieval-preview__form button {
+  font-family: inherit;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  border: 1px solid var(--accent-600);
+  background: var(--accent-600);
+  color: var(--paper-0);
+  cursor: pointer;
+}
+
+.retrieval-preview__form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.retrieval-preview__form button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.retrieval-preview__error {
+  color: var(--danger-500);
+  font-size: 0.9rem;
+}
+
+.retrieval-preview__results {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.retrieval-preview__empty {
+  color: var(--ink-500);
+  font-size: 0.9rem;
+}
+
+.retrieval-preview__result {
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+
+.retrieval-preview__result-text {
+  color: var(--ink-900);
+  line-height: 1.5;
+}
+
+.retrieval-preview__result-meta {
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: var(--ink-500);
+}
+
+/* TASK-0016.4: retrieval provenance row — the page a chunk was crawled from. */
+.retrieval-preview__result-provenance {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--ink-500);
+  word-break: break-word;
+}
+
+/* TASK-0016.4: url source sync-state block (not yet mounted — see UrlSyncStatePanel.tsx). */
+.url-sync-state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--ink-700);
+}
+
+.url-sync-state__last-synced,
+.url-sync-state__next-sync,
+.url-sync-state__counts {
+  margin: 0;
+}
+
+.url-sync-state__error {
+  margin: 0;
+  color: var(--danger-500);
+}
+
+/* TASK-0016.4: crawl job page-failure list (not yet mounted — see PageFailuresList.tsx). */
+.page-failures-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.page-failures-list__item {
+  word-break: break-word;
+}
+
+.page-failures-list__url {
+  color: var(--ink-900);
+}
+
+.page-failures-list__kind {
+  color: var(--ink-500);
+}
+
+.page-failures-list__status {
+  color: var(--ink-500);
+}
+
+/* --- Bulk action bar (TASK-0016 §16.5/§16.6) --- */
+
+.bulk-action-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--paper-0);
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  margin-top: 16px;
+  font-family: system-ui, sans-serif;
+  font-size: 0.9rem;
+}
+
+.bulk-action-bar__count {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.bulk-action-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bulk-action-bar__actions button {
+  font: inherit;
+  border-radius: var(--radius);
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.bulk-action-bar__actions button:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.bulk-action-bar__actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bulk-action-bar__error {
+  color: var(--danger-500);
+}
+
+.bulk-action-bar__summary {
+  color: var(--ink-500);
+  font-size: 0.85rem;
+}
+
+.bulk-action-bar__summary-rows {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* --- Typed bulk-disable confirmation (risk.yaml M8 trio 3/3) --- */
+
+.bulk-disable-confirm__backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(20 23 31 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+}
+
+.bulk-disable-confirm {
+  background: var(--paper-0);
+  border-radius: var(--radius);
+  padding: 20px;
+  max-width: 360px;
+  width: 90%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: system-ui, sans-serif;
+}
+
+.bulk-disable-confirm__title {
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.bulk-disable-confirm__input {
+  font: inherit;
+  border: 1px solid var(--paper-200);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+.bulk-disable-confirm__input:focus-visible {
+  outline: 2px solid var(--accent-600);
+  outline-offset: 2px;
+}
+
+.bulk-disable-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bulk-disable-confirm__actions button {
+  font: inherit;
+  border-radius: var(--radius);
+  border: 1px solid var(--paper-200);
+  background: var(--paper-0);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+/* --- Data sources: narrow-viewport stacking --- */
+
+@media (max-width: 720px) {
+  .sources-board__header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .sources-board__header-actions {
+    flex-wrap: wrap;
+  }
+
+  .source-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .source-card__header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .source-card__actions {
+    flex-wrap: wrap;
+  }
+
+  .source-form__qa-pair {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .source-form__qa-pair label {
+    min-width: 0;
+  }
+
+  .retrieval-preview__form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sources-board__row {
+    flex-wrap: wrap;
+  }
+
+  .bulk-action-bar__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bulk-action-bar__actions button {
+    width: 100%;
+  }
+}

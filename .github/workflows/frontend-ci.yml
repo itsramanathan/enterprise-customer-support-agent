@@ -7,11 +7,26 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  # Run by hand against any ref (harness batch P-CI): the gate has never
+  # executed for work on phase-2 because no PR was ever opened from it.
+  workflow_dispatch:
+
+# Every `run:` step fails CLOSED (CI wave 2 [CI-F];
+# tests/harness/test_ci_run_steps_fail_closed.py pins this on all four
+# workflows). Without an explicit shell GitHub runs `bash -e {0}` — no
+# pipefail — so a step whose last command is a pipeline reports the LAST
+# command's status: python-ci's `pytest | tee` went green on `1 failed`
+# (probe run 33979657237). `shell: bash` selects
+# `bash --noprofile --norc -eo pipefail {0}` for every step at once.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
   # browser/compose, so a broken harness ledger fails fast. See
-  # harness-check.yml for the enforcement-vs-report split.
+  # harness-check.yml's header: check.py itself is the gate there, with
+  # infra/browser proofs delegated to python-ci and harness-gate.
   harness-check:
     uses: ./.github/workflows/harness-check.yml
 
@@ -21,8 +36,18 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+        # Restated here: defaults merge per setting name (docs), but a
+        # job-level `run:` block that omitted `shell` would look like it
+        # overrode the workflow-level one.
+        shell: bash
     steps:
+      # Full history at the PR head, the same shape as harness-check.yml's
+      # checkout (see its header) — pinned across every caller workflow by
+      # tests/harness/test_python_ci_stack_parity.py (CI wave [CI-A]).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: actions/setup-node@v4
         with:

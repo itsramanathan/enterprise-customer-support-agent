@@ -1,0 +1,688 @@
+# TASK-0011 — Phase 2 remaining work, task 2 of 7 (docs/phase2-remaining-plan.md
+# revision 2, §1 table row 2, §3 spec). File storage foundation: streaming
+# upload/download through a blob ledger with row-locked reserved quota, a
+# worker-run reconciler job kind on its own queue, and the two storage
+# summary scopes. No parent record — slice identity lives in the plan's §1
+# table (files = TASK-0011–0013). Analysis in TASK-0011.analysis.yaml
+# (kind: feature, tier: full); risk in TASK-0011.risk.yaml
+# (production_impacting: true).
+#
+# Contract amendment lands in docs/specs/phase2-contracts.md as a NEW dated
+# top-level section §12 (the plan's ownership table says "§9"; §11 is
+# TASK-0010's amendment by the same next-free-number rule, and the heading
+# carries the plan mapping). ADR 0039 records the blob ledger and storage
+# posture; the plan's §6 SSRF ADR shifts to 0040. Migration is
+# 0009_knowledge_files_and_blobs (0008 is applied and immutable —
+# tests/harness/test_migration_immutability.py MANIFEST).
+id: TASK-0011
+phase: 2
+title: "File storage foundation — blob ledger with row-locked reserved quota, streaming upload/download,
+  worker-run blob reconciler on its own queue, agent- and workspace-scoped storage summaries"
+status: complete
+user_outcome: "An editor uploads a file as a knowledge source (or as a new version of one)
+  through a multipart request that is streamed to the blob store while it is counted and hashed
+  — never buffered whole — and is refused mid-stream the moment it exceeds the declared size
+  or KNOWLEDGE_UPLOAD_MAX_BYTES, or before any byte is read when the workspace's reserved-plus-used
+  bytes would exceed its quota (two concurrent uploads cannot both pass, because the check
+  runs under a row lock). The source lists with its file name, MIME type, size, scan status
+  and blob state; an editor downloads the exact bytes back as an attachment with a safely
+  encoded filename and nosniff; a viewer or a non-member cannot (403 / the identical 404 a
+  nonexistent agent returns). A viewer sees this agent's stored-file bytes and version count;
+  an admin sees the workspace total with a per-agent breakdown limited to agents they can
+  read. A crash between the streamed write and the finalize leaves the ledger row reserved
+  or written, and a reconciler job — claimed by a worker from its own queue, enqueued every
+  K seconds by the scheduler or on demand by a CLI, every stage idempotent — deletes temp
+  objects older than T, releases their reservation, and marks finalized rows whose object
+  is missing as orphaned so they are never served. Raw bytes never enter Postgres; every database
+  row derived from content is sanitized first. The browser UI for uploads is TASK-0013; training
+  a file source is refused until TASK-0012 lands parsing."
+contracts_touched:
+- "docs/specs/phase2-contracts.md §12 (new dated amendment — file domain: source_type gains
+  file; version file columns; knowledge_blobs ledger and lifecycle; workspace_storage with
+  row-locked quota; streaming BlobStore port; upload protocol reserve -> temp key -> written
+  -> finalize; reconciler as a worker-run job kind on its own queue; upload/download/storage
+  routes; filename policy; refused-upload audit shape)"
+- "KnowledgeSource.source_type closed enum widens by one member: file (additive; text|qa behaviour
+  unchanged)"
+- "Source JSON gains file: {name, mime_type, byte_size, scan_status, blob_state} | null (additive;
+  null for text|qa)"
+- "ingestion_jobs.kind CHECK gains blob_reconcile; source_id becomes nullable for that kind
+  only (train|source_sync|agent_sync rows still always name a source)"
+- "POST /knowledge/sources/{sid}/train: 409 for a source_type=file source until TASK-0012
+  (a file version has no extracted text yet; activating it would serve a chunkless version
+  — EXP-0010)"
+predicted_files:
+- migrations/versions/0009_knowledge_files_and_blobs.py
+- tests/harness/test_migration_immutability.py
+- src/enterprise_support_agent/ports/blob_store.py
+- src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+- src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+- src/enterprise_support_agent/adapters/knowledge/filenames.py
+- src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
+- src/enterprise_support_agent/knowledge/blob_reconcile.py
+- src/enterprise_support_agent/knowledge/sync_scheduler.py
+- src/enterprise_support_agent/knowledge/ingestion_worker.py
+- src/enterprise_support_agent/api/repository.py
+- src/enterprise_support_agent/domain/knowledge.py
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/routes/v1.py
+- src/enterprise_support_agent/api/config.py
+- src/enterprise_support_agent/api/main.py
+- docker-compose.yml
+- pyproject.toml
+- .env.example
+- tests/api/test_knowledge_migration_infra.py
+- tests/api/test_knowledge_blobs.py
+- tests/api/test_knowledge_upload_download.py
+- tests/api/test_knowledge_storage.py
+- tests/api/test_blob_reconciler.py
+- tests/api/test_knowledge_sources.py
+- tests/api/test_knowledge_config_fields.py
+- tests/api/test_config_defaults_drift.py
+- tests/api/test_ingestion_worker.py
+- tests/api/_knowledge_fake_repository.py
+- tests/adapters/test_blob_store_local.py
+- tests/adapters/test_filenames.py
+- tests/invariants/_discovery.py
+- tests/invariants/test_knowledge_raw_bytes_boundary.py
+- tests/invariants/test_knowledge_pii_persistence_boundary.py
+- tests/invariants/test_knowledge_api_never_executes_jobs.py
+- .harness/learned/repo-model/index.yaml
+- frontend/src/lib/api-client.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- e2e/tests/knowledge-files.spec.ts
+- e2e/tests/helpers.ts
+risk: TASK-0011.risk.yaml
+# Filled from `python3 -m tools.harness.retrieve TASK-0011` (2026-08-28T22:06Z):
+# EXP-0012 scored 38 (a second process consuming rows needs an explicit
+# partition key — the reconciler gets its own queue by construction);
+# EXP-0006 17 (guards that discard their own signal); EXP-0004/0009/0010 14
+# (shared tree; fixture disposal; derived rows must exist for the pointer's
+# target — why train on a file source is 409 until TASK-0012); EXP-0007/0008
+# (verify by re-running; test doubles must not encode the defect); EXP-0011
+# (promote only on gate exit); EXP-0005 (migrations). Criticals printed
+# unconditionally: INV-AUTHZ/DATA/DB/KNOW-0002..0004/SEC. INV-QA-0002 is
+# stale at HEAD (withheld until re-verified by this task's re-gate).
+retrieval:
+  experiences:
+  - EXP-0012
+  - EXP-0006
+  - EXP-0004
+  - EXP-0009
+  - EXP-0010
+  - EXP-0007
+  - EXP-0008
+  - EXP-0011
+  - EXP-0005
+  invariants:
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-DB-0001
+  - INV-AUTHZ-0001
+  - INV-DATA-0001
+  - INV-DATA-0002
+  - INV-SEC-0001
+  - INV-QA-0001
+  - INV-QA-0002
+  skills:
+  - add-migration
+  - add-api-route
+  - verify-a-user-outcome
+worktree:
+agent: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by fable-5
+gates:
+  developer_loop:
+    status: pass
+    base_sha: 6c1ca112129ebf55bf491cabbec02a153fe0c4a9
+    head_sha: 6c1ca112129ebf55bf491cabbec02a153fe0c4a9
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  2%]\n........................................................................ [ \
+      \ 5%]\n........................................................................ [  7%]\n\
+      ........................................................................ [ 10%]\n........................................................................
+      [ 13%]\n........................................................................ [ 15%]\n\
+      ........................................................................ [ 18%]\n........................................................................
+      [ 20%]\n........................................................................ [ 23%]\n\
+      ........................................................................ [ 26%]\n..............................................s.........................
+      [ 28%]\n........................................................................ [ 31%]\n\
+      ........................................................................ [ 33%]\n........................................................................
+      [ 36%]\n........................................................................ [ 39%]\n\
+      ........................................................................ [ 41%]\n........................................................................
+      [ 44%]\n........................................................................ [ 46%]\n\
+      ........................................................................ [ 49%]\n........................................................................
+      [ 52%]\n........................................................................ [ 54%]\n\
+      ........................................................................ [ 57%]\n........................................................................
+      [ 59%]\n........................................................................ [ 62%]\n\
+      ........................................................................ [ 65%]\n........................................................................
+      [ 67%]\n........................................................................ [ 70%]\n\
+      ........................................................................ [ 72%]\n........................................................................
+      [ 75%]\n........................................................................ [ 78%]\n\
+      ........................................................................ [ 80%]\n........................................................................
+      [ 83%]\n........................................................................ [ 85%]\n\
+      ........................................................................ [ 88%]\n........................................................................
+      [ 91%]\n........................................................................ [ 93%]\n\
+      ........................................................................ [ 96%]\n........................................................................
+      [ 99%]\n...........................                                              [100%]\n\
+      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_crawl_config_bounds_contract.py: 8 warnings\ntests/api/test_crawl_config_validation.py:
+      18 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 9 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\ntests/api/test_source_list_filters.py:
+      3 warnings\ntests/api/test_sources_bulk_route.py: 2 warnings\ntests/api/test_url_source_crud.py:
+      2 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      2762 passed, 1 skipped, 75 warnings in 226.59s (0:03:46)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 378 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  20 passed (20)\n      Tests  257 passed (257)\n   Start at  12:19:52\n\
+      \   Duration  266ms (transform 583ms, setup 0ms, import 810ms, tests 194ms, environment
+      1ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 8452fa9928a046aeb2a59e8a2b9d84dfa0910d4b1d32584f8a374a3357af4881
+    conditions:
+    reviewer:
+    implementer: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by
+      fable-5
+    ran_at: '2026-09-05T19:21:56.606579+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: 9b0496efd69fbfd2ba651c5db98f28ef74b093d0
+    head_sha: a217746c6222855bd5d197f0c6271dfe1bafe248
+    tree_clean: true
+    command: review.py TASK-0011 --verdict pass --range 
+      9b0496efd69fbfd2ba651c5db98f28ef74b093d0..a217746c6222855bd5d197f0c6271dfe1bafe248
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD a217746c6222855bd5d197f0c6271dfe1bafe248 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 16a4ef0b94d3b4b02b0e60f927f82fb16f703f06dc5fbb966375a2ad5457ae91
+    diff_sha256: ea4cd9a180c750f6143d6dfd2906cc7bdda2ccfcfbfd7249ea6e38da55970dcd
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    implementer: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by
+      fable-5
+    ran_at: '2026-09-05T18:10:29.974506+00:00'
+  browser_qa:
+    status: pass
+    base_sha: 6c1ca112129ebf55bf491cabbec02a153fe0c4a9
+    head_sha: 6c1ca112129ebf55bf491cabbec02a153fe0c4a9
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e,
+      E2E_RUN_ID=9df60d01)
+    evidence: "◇ injected env (3) from ../.env // tip: ⌘ suppress logs { quiet: true }\ne2e
+      preflight: connected to localhost:55432/support_agent#b4e0c9c4 (DSN resolved via E2E_DATABASE_URL)\n\
+      e2e preflight: this run's namespace is e2e-9df60d01-*\ne2e preflight: 1 agent(s) from
+      other run(s) already present (a concurrent run, or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n>
+      to let this run's own teardown sweep ones older than n hours): e2e-46a47033-QA file
+      processing oversized zip 1788619205901-41482 (Sat Sep 05 2026 07:40:05 GMT-0700 (Pacific
+      Daylight Time))\ne2e preflight: database identity 2e25233347baca85 matches the API's
+      (resolved via E2E_DATABASE_URL)\n\nRunning 69 tests using 1 worker\n\n◇ injected env
+      (0) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]\n  ✓   1 [chromium] ›
+      tests/adversarial-publish.spec.ts:21:7 › adversarial: publish surface › publishing with
+      an unsaved edit in the form publishes the last-saved draft, not the dirty value (3.3s)\n\
+      \  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7 › adversarial: publish
+      surface › navigating away mid-edit and back never lies about the active published version
+      (1.0s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7 › adversarial:
+      publish surface › archiving a published agent: the agents-list card and Playground Overview
+      agree nothing is live (1.7s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5 ›
+      a freshly created agent card renders with correct text and non-collapsed layout (720ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (10.2s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (11.8s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (9.4s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (694ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (1.7s)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (358ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (23ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (678ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (272ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (528ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (2.8s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (302ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (348ms)\n[TASK-0010 f] job 333f6134-0eae-4154-bb89-5337ee7458c4: status immediately
+      after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
+      (started_at=2026-09-05T19:20:40.781780+00:00, restart issued at=2026-09-05T19:20:40.701Z)
+      — both interleavings are valid proofs of the same claim (the row, not the API process,
+      is what the worker's claim depends on), but only this comparison actually distinguishes
+      them.\n  ✓  18 [chrom\n... [truncated, 5303 more chars — keeping the first 4000 and
+      last 4000] ...\n› tests/knowledge-poisoned-render.spec.ts:9:5 › crawled page text reaches
+      the DOM as a text node and never as markup (1.2s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:33:5
+      › builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (3.1s)\n  ✓  50 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.9s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (5.4s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:86:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.2s)\n  ✓  53 [chromium] › tests/knowledge-sources.spec.ts:141:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.2s)\n  ✓  54 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:16:5 › the
+      typed count confirmation is reachable by keyboard and its accessible name states the
+      action and the count (1.6s)\n  ✓  55 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:23:5
+      › the bulk header checkbox accessible name says on this page (1.2s)\n  ✓  56 [chromium]
+      › tests/knowledge-url-journey.spec.ts:29:5 › a viewer cannot bulk disable or enable
+      and a non-member sees the tenancy 404 (1.3s)\n  ✓  57 [chromium] › tests/knowledge-url-journey.spec.ts:36:5
+      › a transport failure on the bulk call is reported and disables nothing (994ms)\n  ✓\
+      \  58 [chromium] › tests/knowledge-url-journey.spec.ts:40:5 › the must train again notice
+      survives a reload and names its source row (1.8s)\n  ✓  59 [chromium] › tests/knowledge-url-journey.spec.ts:44:5
+      › already queued sources are reported as a normal outcome and not as a failure (756ms)\n\
+      \  ✓  60 [chromium] › tests/knowledge-url-journey.spec.ts:57:5 › the corpus journey
+      completes at 1280 with the config edit keeping the agent live (2.1s)\n  ✓  61 [chromium]
+      › tests/knowledge-url-journey.spec.ts:64:5 › the corpus journey completes at 390 with
+      no sideways scroll (2.0s)\n  ✓  62 [chromium] › tests/knowledge-url-sync.spec.ts:29:5
+      › POST .../knowledge/sync enqueues a queued job, dedupes a concurrent re-POST, and a
+      policy-refused run never clobbers the pre-existing active snapshot (1.6s)\n  ✓  63 [chromium]
+      › tests/knowledge-url-sync.spec.ts:36:5 › the retrieval-preview API carries page provenance
+      for a URL chunk; the preview UI shows the chunk text, source, and now the canonical
+      URL as text (1.1s)\n  ✓  64 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated
+      /agents redirects to /login, and signing in reaches /agents (350ms)\n  ✓  65 [chromium]
+      › tests/playground-empty-state.spec.ts:13:5 › Playground Overview shows the no-published-configuration
+      empty state (705ms)\n  ✓  66 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent
+      the fixture creates is named within this run's namespace (787ms)\n  ✓  67 [chromium]
+      › tests/seed-dependence.spec.ts:47:5 › a declared requiresSeed mismatch throws, naming
+      the seed and the mismatch, before any test body could run (645ms)\n  ✓  68 [chromium]
+      › tests/seed-dependence.spec.ts:66:5 › a declared requiresSeed for a nonexistent id
+      throws, naming the seed (10ms)\n  ✓  69 [chromium] › tests/seed-dependence.spec.ts:72:5
+      › an interrupted run's leaked agent is recovered by the sweep (292ms)\ne2e teardown:
+      prune_e2e: run_id=9df60d01 sources=4 blobs=4 released_bytes=12288\ne2e teardown: run
+      9df60d01 left 0 knowledge sources behind under the seeded workspace\ne2e teardown: run
+      9df60d01 left nothing behind (0 leaked)\ne2e teardown: 1 agent(s) from other run(s)
+      still present (a concurrent run, or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n>
+      to sweep ones older than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482
+      (Sat Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\n\n  69 passed (2.1m)\n\n\
+      \n[conditions] row counts before -> after\n  tables observed: 16\n  CHANGED BY THIS
+      RUN (a suite that owns its fixtures leaves these equal):\n    audit_events: 84332 ->
+      84556"
+    evidence_digest: 8c6e4f04c0c064aacc3f04659e19b895984a1b1949aca5d862c9421f98fa6274
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 84332
+          ingestion_jobs: 5298
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 84556
+          ingestion_jobs: 5298
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      run_id: 9df60d01
+      api_base_url: http://localhost:8000
+      database_identity: 2e25233347baca85
+    reviewer:
+    implementer: sonnet implementer t11-file-storage (session 013KFAVk), orchestrated by
+      fable-5
+    ran_at: '2026-09-05T19:21:56.606579+00:00'
+commits:
+- 7577b4b
+- c53b084
+# Group (b) — BlobStore port + local adapter; reconciler stages + kind
+# dispatch; enqueue CLI + scheduler interval; two in-task spec revisions
+# (§12.8 queue rule withdrawn; §12.4 per-workspace audit via lease-guarded
+# mark_job_succeeded) and their code (config validator removal; new
+# repository method; mark_job_failed NULL-source fail-closed); compose
+# `reconciler` service + `blobs` volume. Fable review 2026-08-28: every RED
+# (0538315, 531a793, ace78af, f3cf519) proven red at its parent in a
+# scratchpad worktree with PYTHONPATH=<worktree>/src (first attempt without
+# it resolved the editable install's main-checkout src and reported false
+# greens — recorded); adapter diff shows 0700/0600, O_NOFOLLOW|O_CLOEXEC on
+# every open, realpath containment, atomic rename, idempotent delete; compose
+# reconciler claimed and succeeded a real CLI-enqueued job while the train
+# worker logged no claim. Review defect: the implementer's "1142 passed"
+# was two filtered runs, not `pytest -q`; the combined run failed the
+# create_pool call-site allowlist (blob_reconcile.py undeclared) — fixed
+# 7f17960 (the invariant itself was the RED). Final at 7f17960: 1225
+# passed, 82 infra (worker + reconciler live), mypy clean (248 files).
+- "0538315"
+- 7fc1fbe
+- 531a793
+- "4321220"
+- 4fb1587
+- ace78af
+- e30088f
+- f3cf519
+- 3e6b1e2
+- "5272717"
+- 7f17960
+# Group (c) — filenames policy, streaming multipart parser, upload/download/
+# storage routes, train-on-file 409, begin_download (FOR SHARE + audit),
+# python-multipart dependency, blob store on app state. Fable review
+# 2026-08-29: REDs a07ba1c/0b03532/f9b1760 proven red at parent in worktrees
+# (PYTHONPATH=<worktree>/src; 3 collection errors / 2 failed / 2 failed
+# unexpected kwarg). Diff: no request.form()/UploadFile/.body(); FOR SHARE +
+# knowledge_source.download in one transaction; attachment + filename* +
+# nosniff from one builder; the only numeric literal is a documented
+# non-file-field bound (4096), not a product limit. Live compose: rebuilt
+# image, real multipart upload -> download byte-identical. Two suite-wide
+# defects surfaced and were fixed at the class: (1) session cookies pinned
+# at NOW=2026-08-22 expired against wall-clock verification when the 7-day
+# TTL crossed 2026-08-29T00:00Z — I first misattributed this to the group's
+# GREEN; fixed by a shared app clock seam (create_app(now=), c35c2a2, with a
+# regression test that advances the clock past the TTL); (2) reconciler
+# fixtures backdated created_at and the live compose reconciler swept them —
+# fixed by an explicit `now` on the reconciler/repository/run_once
+# (7ce34e6, f9b1760/38e24b6; grep backdate in tests/api is empty).
+# 0e5c340 was the implementer's first (date-dropping) fix, superseded by
+# c35c2a2. Final at 38e24b6 with a clean tree: 1243 passed, infra 83 (x4
+# after one unnamed single failure while nothing else touched the DB — the
+# queue-agnostic one-open-reconcile index vs the live scheduler's row is the
+# suspected class; fixed in group (d)), mypy clean (253 files).
+- a07ba1c
+- b0cc873
+- 0b03532
+- 122eb36
+- 0e5c340
+- c35c2a2
+- 7ce34e6
+- f9b1760
+- 38e24b6
+# Group (d) — reconcile index scoped (kind, queue) (§12.1 dated revision;
+# 0009 edited in place downgrade→edit→upgrade, MANIFEST re-pinned, 0008
+# precedent), discovery counts refreshed (no present flips; status_enums
+# still absent), invariant proof files: new raw-bytes boundary (INV-KNOW-
+# 0005), PII boundary extended (file_name via normalise_filename), enqueue-
+# only edges + compose reconciler (INV-KNOW-0004), lease-guarded set +
+# reconciler state re-check (INV-KNOW-0003), persistent entities pinned.
+# Fable review 2026-08-29: index verified in pg_indexes; RED aabf864 is
+# index-state-dependent (proven by the implementer against the kind-only
+# index before the in-place edit; not re-downgraded for review — the DB
+# now carries the new index and the diff is unambiguous); 25d24fc is a
+# single RED+GREEN commit for a NEW proof file whose property already held
+# — its red state is the in-file negative fixtures, the shape every prior
+# invariant file uses; accepted and recorded. Implementer deleted 470
+# terminal blob_reconcile job rows and 2 leaked file-source fixtures from
+# the shared dev DB to let the downgrade run — dev test artefacts only.
+# Final at 2e39ef4: 1263 passed, 84 infra (x2), mypy clean (254 files).
+- aabf864
+- b6cf562
+- c5579c8
+- 25d24fc
+- ca5ad1d
+- ea69b41
+- e802f3a
+- d96585d
+- 092ce3e
+- 2e39ef4
+# Groups (e)+(f) — Source.file type + describeFileSource helper (vitest);
+# e2e/tests/knowledge-files.spec.ts (API-driven upload → list → byte-
+# identical download with attachment/RFC 5987/nosniff; 413 before the body
+# via a raw socket; viewer 403 + cross-workspace 404 identical to a
+# nonexistent agent; both storage scopes) + multipartUpload helper. Fable
+# review 2026-08-29: RED 21523c6 red at parent (8 failed/83 passed vitest in
+# a worktree with node_modules linked); RED a0f2fed red at parent (spec ran
+# against helpers.ts without the export — three failures with artefacts);
+# vitest 91, tests/invariants 183, headless 35/35 (0 leaked), headed 4/4.
+# Note: the type landed in frontend/src/lib/types.ts (predicted:
+# api-client.ts) — reconciliation records it. The Playwright requiresSeed
+# 2+-element array quirk is documented in the spec, not worked around by
+# weakening the declaration.
+- 21523c6
+- 0d75de8
+- a0f2fed
+- aa6b407
+- 6a66314
+# Group (g) — harness bookkeeping + one class fix. `risk verify` refused
+# three proof files whose in-task history carries a removal/weakening event
+# (config-fields test rename; reconciler assertions changed by the explicit-
+# now refactor; the e2e cross-tenant test rewrite): every claim on them is
+# re-proposed on a NEW clean file (tests/api/test_storage_settings_proofs.py,
+# tests/api/test_blob_reconciler_proofs.py, e2e/tests/knowledge-files-proofs.
+# spec.ts + knowledge-files-steps.ts), the old row kept as accepted-risk
+# bookkeeping — the TASK-0010 test_sync_due_cli.py precedent. Verified
+# defect found by the first verify run: the reconciler test swept EVERY
+# workspace with a tmp_path store and marked real dev rows orphaned; fixed
+# at the class (66375e4/3550c10: run_blob_reconcile and the two list
+# methods take a required `workspace_id | None`; production passes None).
+# Fable review 2026-08-29: originals byte-identical (git diff empty);
+# 1293 passed, 95 infra, mypy clean (256 files), e2e 39/39.
+- 99ef8eb
+- f84a705
+- "66375e4"
+- 3550c10
+- 2fc1155
+# (g) continued: the scoped-run proof node id in the clean file (0a646ba,
+# additive, passed immediately because the fix had landed — recorded
+# honestly); the test helper that cleared open reconcile rows across queues
+# now clears only the test's own queue (4749655; the (kind, queue) index made
+# the global sweep stale and destructive to the live scheduler's row).
+- 0a646ba
+- "4749655"
+- 5fb5980
+- d87c05b
+pr:
+learned:
+- EXP-0013
+- INV-KNOW-0005
+created_at: "2026-08-28T22:05:00Z"
+updated_at: "2026-09-05T19:21:56.606579+00:00"
+reconciliation:
+  predicted_files:
+  - migrations/versions/0009_knowledge_files_and_blobs.py
+  - tests/harness/test_migration_immutability.py
+  - src/enterprise_support_agent/ports/blob_store.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+  - src/enterprise_support_agent/adapters/knowledge/filenames.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/knowledge/blob_reconcile.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/main.py
+  - docker-compose.yml
+  - pyproject.toml
+  - .env.example
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_knowledge_blobs.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_knowledge_storage.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_config_defaults_drift.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/adapters/test_blob_store_local.py
+  - tests/adapters/test_filenames.py
+  - tests/invariants/_discovery.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_knowledge_api_never_executes_jobs.py
+  - .harness/learned/repo-model/index.yaml
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - e2e/tests/knowledge-files.spec.ts
+  - e2e/tests/helpers.ts
+  actual_files:
+  - .env.example
+  - .harness/learned/experiences/EXP-0013.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0011.risk.yaml
+  - .harness/tasks/TASK-0011.yaml
+  - docker-compose.yml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/helpers.ts
+  - e2e/tests/knowledge-files.spec.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/types.ts
+  - migrations/versions/0009_knowledge_files_and_blobs.py
+  - pyproject.toml
+  - src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/filenames.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/errors.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/multipart_stream.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/tenancy.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/knowledge/blob_reconcile.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/knowledge/sync_scheduler.py
+  - src/enterprise_support_agent/ports/blob_store.py
+  - tests/adapters/test_blob_store_local.py
+  - tests/adapters/test_filenames.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_agent_config_and_lifecycle.py
+  - tests/api/test_agents_pagination.py
+  - tests/api/test_agents_pagination_authz.py
+  - tests/api/test_agents_pagination_interleaving.py
+  - tests/api/test_agents_routes.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_knowledge_blobs.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_migration_infra.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_storage.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_tenancy.py
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_api_never_executes_jobs.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_pii_persistence_boundary.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_persistent_entities_workspace_scoped.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/learned/experiences/EXP-0013.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/tasks/TASK-0011.risk.yaml
+  - .harness/tasks/TASK-0011.yaml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/errors.py
+  - src/enterprise_support_agent/api/multipart_stream.py
+  - src/enterprise_support_agent/api/tenancy.py
+  - tests/api/test_agent_config_and_lifecycle.py
+  - tests/api/test_agents_pagination.py
+  - tests/api/test_agents_pagination_authz.py
+  - tests/api/test_agents_pagination_interleaving.py
+  - tests/api/test_agents_routes.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_retrieval_preview.py
+  - tests/api/test_sync_due.py
+  - tests/api/test_tenancy.py
+  - tests/invariants/test_discovery_categories_fix02b.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_persistent_entities_workspace_scoped.py
+  - tests/invariants/test_pool_size_config_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - "docs/specs/phase2-contracts.md §12 (new dated amendment — file domain: source_type gains
+    file; version file columns; knowledge_blobs ledger and lifecycle; workspace_storage with
+    row-locked quota; streaming BlobStore port; upload protocol reserve -> temp key -> written
+    -> finalize; reconciler as a worker-run job kind on its own queue; upload/download/storage
+    routes; filename policy; refused-upload audit shape)"
+  - "KnowledgeSource.source_type closed enum widens by one member: file (additive; text|qa
+    behaviour unchanged)"
+  - "Source JSON gains file: {name, mime_type, byte_size, scan_status, blob_state} | null
+    (additive; null for text|qa)"
+  - "ingestion_jobs.kind CHECK gains blob_reconcile; source_id becomes nullable for that kind
+    only (train|source_sync|agent_sync rows still always name a source)"
+  - "POST /knowledge/sources/{sid}/train: 409 for a source_type=file source until TASK-0012
+    (a file version has no extracted text yet; activating it would serve a chunkless version
+    — EXP-0010)"
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T02:00:50.011074+00:00'
+analysis_disposition:
+  kind: predates
+  reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
+    attestation at an ancestor of the first impl commit is impossible by construction

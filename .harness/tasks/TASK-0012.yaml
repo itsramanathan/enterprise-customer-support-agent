@@ -1,0 +1,830 @@
+# TASK-0012 — Phase 2 remaining work, task 3 of 7 (docs/phase2-remaining-plan.md
+# revision 2, §1 table row 3, §4 spec, §8.3 poisoned-content boundary, §10
+# R3/R10). Secure file processing: a train job on a file source performs
+# scan -> parse -> sanitize before chunk; parsing runs in a resource-limited
+# child process that returns text only; MIME/magic/encryption/polyglot/
+# encoding/XML policy; a MalwareScanner port with none/clamd adapters; scan
+# metadata + a rescan job kind. No parent record — slice identity lives in
+# the plan's §1 table (files = TASK-0011–0013). Analysis in
+# TASK-0012.analysis.yaml (kind: feature, tier: full); risk in
+# TASK-0012.risk.yaml (production_impacting: true).
+#
+# Contract amendment lands in docs/specs/phase2-contracts.md as a NEW dated
+# top-level section §13 (the plan's ownership table says "§10"; §12 is
+# TASK-0011's amendment by the same next-free-number rule, and the heading
+# carries the plan mapping). ADR 0041 records the isolated-parser posture
+# (0040 stays reserved for TASK-0014's SSRF kernel per the plan). Migration
+# is 0010_knowledge_scan_metadata (0009 is applied and immutable —
+# tests/harness/test_migration_immutability.py MANIFEST).
+#
+# Design decision settled before dispatch (launch prompt "Design questions"):
+# the version row's `content` is written ONCE by a one-shot allowance in the
+# 0006/0009 immutability trigger (`'' -> text`, only while blob_id IS NOT
+# NULL and status = 'staged'), performed by exactly one repository method
+# (`record_parse_result`, lease-guarded, CAS on `content = ''`), NOT by a
+# new version row: the train job row names ONE source_version_id (0008's
+# CHECK), a re-claim after a lost lease must converge rather than mint
+# version N+2, and `Source.file` reads the LATEST version. ADR 0041
+# supersedes ADR 0039 §2.5's sentence "never UPDATE content afterwards"
+# explicitly — plan rev 2 §4 moved parsing off the request path after that
+# sentence was written.
+id: TASK-0012
+phase: 2
+title: "Secure file processing — scan -> parse -> sanitize as train stages on the worker,
+  parser isolated in a resource-limited child process, MIME/magic/encryption/polyglot/encoding/XML
+  policy, MalwareScanner port (none|clamd), scan metadata + rescan job kind; train on a file
+  source un-409'd"
+status: complete
+user_outcome: "An editor who uploaded a file (TASK-0011) trains the source and, once the worker's
+  train job finishes, the retrieval preview returns chunks of the file's extracted text. The
+  API request never parses: the worker's train job runs scan -> parse -> sanitize -> chunk
+  -> embed -> stage -> activate for a file source. Parsing happens in a child process that
+  is killed past a wall-clock timeout and bounded in address space, CPU seconds, decompressed
+  bytes, pages and output characters; the parent receives only a string or a typed ParseError
+  — never an exception object, never bytes. A file whose declared MIME is outside the allow-list,
+  whose magic bytes disagree with its declared type, that is an encrypted PDF/DOCX, a nested
+  archive, or whose parse yields no text is refused with a user-visible translated failure
+  on the job (never a traceback) and the version stays staged — nothing chunkless is ever
+  activated. Malware scanning runs before parsing through a port: the `none` adapter records
+  `skipped` and is refused outside development/test unless the operator says so explicitly;
+  the `clamd` adapter (compose profile) records clean|flagged with engine and signature version;
+  a flagged file fails the job, is never parsed, and its bytes can no longer be downloaded.
+  An admin can enqueue a rescan of a version after a signature update; a rescan rewrites only
+  the scan columns. Every limit is env-backed and fail-closed; every DB row derived from the
+  file is sanitized before persist; raw bytes still have exactly one home, with the parse
+  stage the second and last reader. The upload UI is TASK-0013."
+contracts_touched:
+- "docs/specs/phase2-contracts.md §13 (new dated amendment — file processing: scan/parse/sanitize
+  train stages for source_type=file; the one-shot content write and its single repository
+  site; MalwareScanner port and adapters; parser child-process isolation and limits; MIME
+  allow-list/magic/encrypted/polyglot/encoding/XML policy; failure kinds; scan metadata columns;
+  rescan job kind and its enqueue-only admin route; download refuses flagged; Settings)"
+- "ADR 0039 §2.5 sentence 'TASK-0012 must feed its parse result into finalize, never UPDATE
+  content afterwards' is SUPERSEDED by ADR 0041 (parsing is a train stage per plan rev 2 §4;
+  content is written once by a trigger-guarded one-shot from '' at a single lease-guarded
+  repository site)"
+- "knowledge_source_versions: scan_signature_version text NULL, scanned_at timestamptz NULL
+  (mutable, like scan_status/scan_engine); immutability trigger gains the one-shot content
+  allowance (content and content_sha256 change together, only from content = '' while blob_id
+  IS NOT NULL and status = 'staged')"
+- "ingestion_jobs.kind CHECK gains rescan (source_id and source_version_id required for that
+  kind, like train)"
+- "POST /knowledge/sources/{sid}/train: the TASK-0011 409 for a source_type=file source is
+  WITHDRAWN — a file source trains like text|qa; the job's stages differ"
+- "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan
+  (admin+; enqueue-only; 202 with the job; 409 conflict while any job is open for the source
+  — 0008's one-open-job-per-source index is (source_id) only)"
+- "GET …/versions/{vid}/download: additionally 409 blob_not_available when scan_status = 'flagged'
+  (pending|clean|skipped still served — TASK-0011's download proofs are unchanged)"
+- "adapters/knowledge/errors.py closed set gains: malware_flagged, scanner_unavailable, parse_timeout,
+  parse_limit_exceeded, content_encrypted, content_type_mismatch, unsupported_media_type,
+  empty_extraction (plan §4's 'content_unprocessable: encrypted' is rendered as the distinct
+  kind content_encrypted so the message is static per kind — recorded as a decision)"
+- "Source JSON `file` block gains scan_engine, scan_signature_version, scanned_at (additive)"
+predicted_files:
+- migrations/versions/0010_knowledge_scan_metadata.py
+- tests/harness/test_migration_immutability.py
+- src/enterprise_support_agent/ports/malware_scanner.py
+- src/enterprise_support_agent/adapters/knowledge/malware_scanner_none.py
+- src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+- src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+- src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+- src/enterprise_support_agent/adapters/knowledge/file_processing.py
+- src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+- src/enterprise_support_agent/adapters/knowledge/errors.py
+- src/enterprise_support_agent/knowledge/ingestion_worker.py
+- src/enterprise_support_agent/api/repository.py
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/routes/v1.py
+- src/enterprise_support_agent/api/config.py
+- src/enterprise_support_agent/api/errors.py
+- .env.example
+- docker-compose.yml
+- pyproject.toml
+- tests/api/test_knowledge_file_processing.py
+- tests/api/test_knowledge_rescan.py
+- tests/api/test_parser_sandbox.py
+- tests/api/test_parser_policy.py
+- tests/api/test_malware_scanner.py
+- tests/api/test_file_processing_settings.py
+- tests/api/test_repository_asyncpg.py
+- tests/api/test_knowledge_upload_download.py
+- tests/api/test_knowledge_sources.py
+- tests/fixtures/poison/README.md
+- tests/invariants/_discovery.py
+- tests/invariants/test_knowledge_raw_bytes_boundary.py
+- tests/invariants/test_knowledge_job_stages_idempotent.py
+- tests/invariants/test_knowledge_parser_isolation.py
+- tests/invariants/test_knowledge_content_written_once.py
+- tests/invariants/test_knowledge_poisoned_content_boundary.py
+- tests/invariants/test_job_errors_are_translated.py
+- frontend/src/lib/types.ts
+- frontend/src/lib/knowledge-source-display.ts
+- frontend/src/lib/knowledge-source-display.test.ts
+- e2e/tests/knowledge-file-processing.spec.ts
+- e2e/tests/knowledge-files-steps.ts
+- src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+- src/enterprise_support_agent/domain/knowledge.py
+- tests/api/test_file_processing.py
+- tests/api/_knowledge_fake_repository.py
+- tests/adapters/test_ingestion_pipeline.py
+- tests/adapters/test_ingestion_runner.py
+- tests/api/test_blob_reconciler.py
+- tests/api/test_ingestion_worker.py
+- tests/api/test_knowledge_config_fields.py
+- tests/api/test_identity_provider.py
+- tests/api/test_knowledge_train_failure_injection.py
+- tests/api/test_seed.py
+- tests/invariants/test_provider_adapters_reachable_conform.py
+- tests/invariants/test_route_authz.py
+- tests/invariants/test_route_indistinguishability.py
+- tests/fixtures/files/generate.py
+- tests/fixtures/poison/entity_bomb.xml
+- tests/fixtures/poison/polyglot.gif
+- tests/fixtures/poison/prompt_injection.txt
+- tests/fixtures/poison/script_and_links.html
+- frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+risk: TASK-0012.risk.yaml
+# Filled from `python3 -m tools.harness.retrieve TASK-0012` (2026-08-29T05:19Z):
+# EXP-0012 scored 27 (partition keys; grep test names against every claim);
+# EXP-0006 23 (guards that discard their own signal — the parser policy and
+# the allowlist proofs must fail on absence of coverage); EXP-0004 19 (shared
+# tree); EXP-0013 17 (clock seams; live worker/scheduler/reconciler share the
+# DB; review in a worktree with PYTHONPATH); EXP-0010 16 (derived rows must
+# exist for the pointer's target — why empty extraction fails the job rather
+# than activating); EXP-0008/0007 (doubles must not encode the defect; verify
+# by re-running); EXP-0005 (migrations); EXP-0011 (promote only on gate
+# exit); EXP-0009 (fixtures). Criticals printed unconditionally:
+# INV-AUTHZ/DATA-0001/DB/KNOW-0002..0005/SEC. INV-QA-0002 is stale at HEAD
+# (withheld until re-verified by this task's re-gate).
+retrieval:
+  experiences:
+  - EXP-0012
+  - EXP-0006
+  - EXP-0004
+  - EXP-0013
+  - EXP-0010
+  - EXP-0008
+  - EXP-0007
+  - EXP-0005
+  - EXP-0011
+  - EXP-0009
+  invariants:
+  - INV-KNOW-0002
+  - INV-KNOW-0003
+  - INV-KNOW-0004
+  - INV-KNOW-0005
+  - INV-DB-0001
+  - INV-DATA-0001
+  - INV-AUTHZ-0001
+  - INV-SEC-0001
+  - INV-QA-0001
+  - INV-QA-0002
+  skills:
+  - add-migration
+  - add-api-route
+  - verify-a-user-outcome
+worktree:
+agent: sonnet implementer t12-file-processing, orchestrated by fable-5 (session 
+  01S1F3b9)
+gates:
+  developer_loop:
+    status: pass
+    base_sha: 1e97a1515d41297ca2a92b119467d143f401d3c7
+    head_sha: 1e97a1515d41297ca2a92b119467d143f401d3c7
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  2%]\n........................................................................ [ \
+      \ 5%]\n........................................................................ [  7%]\n\
+      ........................................................................ [ 10%]\n........................................................................
+      [ 13%]\n........................................................................ [ 15%]\n\
+      ........................................................................ [ 18%]\n........................................................................
+      [ 20%]\n........................................................................ [ 23%]\n\
+      ........................................................................ [ 26%]\n..............................................s.........................
+      [ 28%]\n........................................................................ [ 31%]\n\
+      ........................................................................ [ 33%]\n........................................................................
+      [ 36%]\n........................................................................ [ 39%]\n\
+      ........................................................................ [ 41%]\n........................................................................
+      [ 44%]\n........................................................................ [ 46%]\n\
+      ........................................................................ [ 49%]\n........................................................................
+      [ 52%]\n........................................................................ [ 54%]\n\
+      ........................................................................ [ 57%]\n........................................................................
+      [ 59%]\n........................................................................ [ 62%]\n\
+      ........................................................................ [ 65%]\n........................................................................
+      [ 67%]\n........................................................................ [ 70%]\n\
+      ........................................................................ [ 72%]\n........................................................................
+      [ 75%]\n........................................................................ [ 78%]\n\
+      ........................................................................ [ 80%]\n........................................................................
+      [ 83%]\n........................................................................ [ 85%]\n\
+      ........................................................................ [ 88%]\n........................................................................
+      [ 91%]\n........................................................................ [ 93%]\n\
+      ........................................................................ [ 96%]\n........................................................................
+      [ 99%]\n...........................                                              [100%]\n\
+      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_crawl_config_bounds_contract.py: 8 warnings\ntests/api/test_crawl_config_validation.py:
+      18 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 9 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\ntests/api/test_source_list_filters.py:
+      3 warnings\ntests/api/test_sources_bulk_route.py: 2 warnings\ntests/api/test_url_source_crud.py:
+      2 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      2762 passed, 1 skipped, 75 warnings in 229.51s (0:03:49)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 378 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  20 passed (20)\n      Tests  257 passed (257)\n   Start at  12:26:01\n\
+      \   Duration  269ms (transform 542ms, setup 0ms, import 891ms, tests 197ms, environment
+      1ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 454afc19d1de4f4fe8333019292b4f79fa050151c1c3848f3feed04db8fff055
+    conditions:
+    reviewer:
+    implementer: sonnet implementer t12-file-processing, orchestrated by fable-5 
+      (session 01S1F3b9)
+    ran_at: '2026-09-05T19:28:06.326694+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: 0ff2a63da6717188e9cdf3bb8279d701a0a71789
+    head_sha: 4c1fab5cbee0d9cd1d8bdaaa1d6291e8cb8896be
+    tree_clean: true
+    command: review.py TASK-0012 --verdict pass --range 
+      0ff2a63da6717188e9cdf3bb8279d701a0a71789..4c1fab5cbee0d9cd1d8bdaaa1d6291e8cb8896be
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 4c1fab5cbee0d9cd1d8bdaaa1d6291e8cb8896be after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 4632c853d9289b06c152515eb57383b1c48322ebb7e6ae743f2eefd4f95b84f2
+    diff_sha256: 3f5ab9bdf38e1b1e4abf2e2acd5cde027f04ba33f9c8d4a581b7d88eef3bff7d
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    implementer: sonnet implementer t12-file-processing, orchestrated by fable-5 
+      (session 01S1F3b9)
+    ran_at: '2026-09-05T18:10:30.227490+00:00'
+  browser_qa:
+    status: pass
+    base_sha: 1e97a1515d41297ca2a92b119467d143f401d3c7
+    head_sha: 1e97a1515d41297ca2a92b119467d143f401d3c7
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e,
+      E2E_RUN_ID=443f14ed)
+    evidence: "◇ injected env (3) from ../.env // tip: ⌘ multiple files { path: ['.env.local',
+      '.env'] }\ne2e preflight: connected to localhost:55432/support_agent#b4e0c9c4 (DSN resolved
+      via E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-443f14ed-*\ne2e preflight:
+      1 agent(s) from other run(s) already present (a concurrent run, or a past interrupted
+      run — set E2E_SWEEP_STALE_HOURS=<n> to let this run's own teardown sweep ones older
+      than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482 (Sat
+      Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\ne2e preflight: database identity
+      2e25233347baca85 matches the API's (resolved via E2E_DATABASE_URL)\n\nRunning 69 tests
+      using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌁ auth for agents [www.vestauth.com]\n\
+      \  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7 › adversarial: publish
+      surface › publishing with an unsaved edit in the form publishes the last-saved draft,
+      not the dirty value (2.4s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (1.7s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (961ms)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (689ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (11.0s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (10.3s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (11.7s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (679ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (908ms)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (320ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (27ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (656ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (280ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (557ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (2.8s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (323ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (319ms)\n[TASK-0010 f] job 617426b4-d32a-4ffb-b764-e94c917af05e: status immediately
+      after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
+      (started_at=2026-09-05T19:26:50.426944+00:00, restart issued at=2026-09-05T19:26:50.395Z)
+      — both interleavings are valid proofs of the same claim (the row, not the API process,
+      is what the worker's claim depends on), but only this comparison actually distinguishes\n\
+      ... [truncated, 5327 more chars — keeping the first 4000 and last 4000] ...\n› tests/knowledge-poisoned-render.spec.ts:9:5
+      › crawled page text reaches the DOM as a text node and never as markup (2.7s)\n  ✓ \
+      \ 49 [chromium] › tests/knowledge-sources-visual.spec.ts:33:5 › builder: data sources
+      renders styled states with resolved backgrounds, at 1280px and 390px (3.1s)\n  ✓  50
+      [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user: source-card
+      action buttons show a visible focus ring; viewer: mutating controls absent, no layout
+      gaps (1.8s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder: add,
+      train, preview with provenance, edit-then-preview-unchanged-until-retrain, and Q&A variant
+      (5.1s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:86:5 › viewer: data-sources
+      renders read-only (no mutating controls), and a direct API POST is refused 403 (1.4s)\n\
+      \  ✓  53 [chromium] › tests/knowledge-sources.spec.ts:141:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.3s)\n  ✓  54 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:16:5 › the
+      typed count confirmation is reachable by keyboard and its accessible name states the
+      action and the count (1.2s)\n  ✓  55 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:23:5
+      › the bulk header checkbox accessible name says on this page (896ms)\n  ✓  56 [chromium]
+      › tests/knowledge-url-journey.spec.ts:29:5 › a viewer cannot bulk disable or enable
+      and a non-member sees the tenancy 404 (1.6s)\n  ✓  57 [chromium] › tests/knowledge-url-journey.spec.ts:36:5
+      › a transport failure on the bulk call is reported and disables nothing (1.0s)\n  ✓\
+      \  58 [chromium] › tests/knowledge-url-journey.spec.ts:40:5 › the must train again notice
+      survives a reload and names its source row (1.8s)\n  ✓  59 [chromium] › tests/knowledge-url-journey.spec.ts:44:5
+      › already queued sources are reported as a normal outcome and not as a failure (793ms)\n\
+      \  ✓  60 [chromium] › tests/knowledge-url-journey.spec.ts:57:5 › the corpus journey
+      completes at 1280 with the config edit keeping the agent live (2.4s)\n  ✓  61 [chromium]
+      › tests/knowledge-url-journey.spec.ts:64:5 › the corpus journey completes at 390 with
+      no sideways scroll (2.0s)\n  ✓  62 [chromium] › tests/knowledge-url-sync.spec.ts:29:5
+      › POST .../knowledge/sync enqueues a queued job, dedupes a concurrent re-POST, and a
+      policy-refused run never clobbers the pre-existing active snapshot (2.6s)\n  ✓  63 [chromium]
+      › tests/knowledge-url-sync.spec.ts:36:5 › the retrieval-preview API carries page provenance
+      for a URL chunk; the preview UI shows the chunk text, source, and now the canonical
+      URL as text (832ms)\n  ✓  64 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated
+      /agents redirects to /login, and signing in reaches /agents (299ms)\n  ✓  65 [chromium]
+      › tests/playground-empty-state.spec.ts:13:5 › Playground Overview shows the no-published-configuration
+      empty state (688ms)\n  ✓  66 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent
+      the fixture creates is named within this run's namespace (627ms)\n  ✓  67 [chromium]
+      › tests/seed-dependence.spec.ts:47:5 › a declared requiresSeed mismatch throws, naming
+      the seed and the mismatch, before any test body could run (696ms)\n  ✓  68 [chromium]
+      › tests/seed-dependence.spec.ts:66:5 › a declared requiresSeed for a nonexistent id
+      throws, naming the seed (9ms)\n  ✓  69 [chromium] › tests/seed-dependence.spec.ts:72:5
+      › an interrupted run's leaked agent is recovered by the sweep (317ms)\ne2e teardown:
+      prune_e2e: run_id=443f14ed sources=4 blobs=4 released_bytes=12288\ne2e teardown: run
+      443f14ed left 0 knowledge sources behind under the seeded workspace\ne2e teardown: run
+      443f14ed left nothing behind (0 leaked)\ne2e teardown: 1 agent(s) from other run(s)
+      still present (a concurrent run, or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n>
+      to sweep ones older than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482
+      (Sat Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\n\n  69 passed (2.1m)\n\n\
+      \n[conditions] row counts before -> after\n  tables observed: 16\n  CHANGED BY THIS
+      RUN (a suite that owns its fixtures leaves these equal):\n    audit_events: 84660 ->
+      84885"
+    evidence_digest: 15ba80b52b2c22231cfc4bd7ebe246e6b58c81b78d15d396296adcaae5141d51
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 84660
+          ingestion_jobs: 5314
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 84885
+          ingestion_jobs: 5314
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      run_id: 443f14ed
+      api_base_url: http://localhost:8000
+      database_identity: 2e25233347baca85
+    reviewer:
+    implementer: sonnet implementer t12-file-processing, orchestrated by fable-5 
+      (session 01S1F3b9)
+    ran_at: '2026-09-05T19:28:06.326694+00:00'
+commits:
+- 8dd5384
+- 1c735e5
+# Group (b) — MalwareScanner port (ScanResult/ScanStatus string constants,
+# never Enum), none adapter + malware_scanner_for(settings) factory, clamd
+# adapter (INSTREAM + VERSION over a socket via asyncio.to_thread with
+# timeouts; ScannerUnavailable raised `from None` — no socket text),
+# Settings: ten fail-closed fields (§13.7) incl. none-refused-outside-dev/
+# test-unless-policy=skip, timeout < lease, max_chars <= max_content_chars,
+# drift test; .env.example; compose profile `clamd` (loopback-bound,
+# signature volume). Fable review 2026-08-29: RED c323493 re-run in a
+# scratchpad worktree (PYTHONPATH=<worktree>/src): collection error (new
+# port/adapter modules absent — file-scoped RED); GREEN 11966b8: 37 passed,
+# 1 skipped (live clamd, infra, profile not up). Follow-up 3bd76aa after two
+# in-task §13.7 revisions (7d27ac0): parse timeout default 30 (plan's 60
+# is not strictly below the 60 s lease default), max chars default =
+# content cap 200000 (plan's 2 M violates the <= rule); seven out-of-fence
+# tests fixed at the class (staging/production Settings now pass the
+# scanner kwarg — the inline-execution-refusal precedent; one lowers the
+# content cap and now lowers the parse cap with it; lease-lowering tests
+# pass an explicit parse timeout). Fable re-ran the combined suite in the
+# clean shared tree: 1347 passed, 1 skipped; mypy clean (103 files).
+# main.py imports no scanner module; discovery sees both adapter pairs
+# structurally; status_enums stays absent.
+- c323493
+- 11966b8
+- 3bd76aa
+# Group (c) — parser_sandbox.py (parse_in_child: spawn context, RLIMIT_AS ->
+# RLIMIT_DATA fallback + RLIMIT_CPU in the child before parser imports,
+# wall-clock kill + reap, output cap, ParseError(kind, detail) with named
+# detail codes, probe_memory_enforcement(), required limit kwargs incl.
+# memory_enforcement), parser_policy.py (byte-signature allow-list/magic
+# agreement, stdlib zipfile member-sum + nesting refusal, bounded encoding
+# detection), file_processing.py (the second and last open_read caller;
+# buffers <= byte_size; scan -> policy -> child -> sanitize -> ProcessedFile),
+# errors.py +8 kinds, pyproject parser deps, tests/fixtures/files (generated),
+# INV-KNOW-0005 allowlist += file_processing.py, new parser-isolation
+# invariants. In-task revision (add42dd): Darwin/arm64 refuses RLIMIT_AS and
+# RLIMIT_DATA in a fresh process — the brief's environment claim was wrong;
+# decision = memory enforcement policy KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT
+# (rlimit|none, none refused outside dev/test, worker start probe), the
+# memory-ceiling proof is infra-gated by a real probe, the MemoryError ->
+# parse_limit_exceeded mapping is a unit proof. Fable review 2026-08-29:
+# RED b7dc13c in a scratchpad worktree (PYTHONPATH=<worktree>/src): three
+# collection errors (new modules absent); GREEN 2a81c12: 35 passed, 1
+# skipped. Defect found in review: parser_policy.py ran pypdf (encrypted /
+# page count) and defusedxml in the PARENT — a structural parse of hostile
+# bytes outside the sandbox. Fixed RED-first at the class: 01c89e6 (RED:
+# 2 failed incl. new invariant test_parser_libraries_are_imported_only_in_
+# the_child_entry_point; test-mime seams refused by the allow-list) ->
+# 395a412 (GREEN: 24 passed, 1 skipped); every parser library now imports
+# only inside the child entry point; parent policy is bytes + stdlib
+# zipfile only. Implementer-caught incident: an early test called
+# _child_entry in-process and RLIMIT_CPU killed pytest with SIGXCPU —
+# replaced by an isolated test-only MIME seam. Fable's combined run in
+# the clean shared tree: 1378 passed, 2 skipped; mypy clean (106 files).
+- b7dc13c
+- 2a81c12
+- 01c89e6
+- 395a412
+# Group (d) — pipeline: file-source train pre-stage (get_blob finalized ->
+# process_file_bytes_for_version -> record_scan_result -> flagged fails
+# malware_flagged + scan_flagged audit in the same mark_job_failed
+# transaction (extra_audit_events) -> parse/sanitize -> empty_extraction ->
+# record_parse_result CAS -> re-read -> existing chunk/embed/stage/activate);
+# rescan kind (scan only, mark_job_succeeded + knowledge.rescan audit);
+# worker probes memory enforcement at start under rlimit; inline runner
+# threads the same deps; train 409 withdrawn for file sources, 409 while a
+# rescan is open; POST .../versions/{vid}/rescan admin+ enqueue-only with
+# rescan_requested audit; download refuses flagged with download_refused.
+# Route-count floors +1; provider-adapter reachable floor gains the two
+# scanner adapters (constructed by the guarded inline runner in dev/test).
+# Fable review 2026-08-29: RED 70655eb in a worktree = 14 failed / 49
+# passed; GREEN 4cc252d = 63 passed; diff: stage order per §13.4, lease
+# guards, admin+ on rescan, flagged check in the FOR SHARE transaction.
+# Spec deviation found in review: a re-claim re-ran the parser on hostile
+# bytes before discarding the result (§13.4 step 4). Fixed RED-first at
+# the class: 97adf05 (RED: 5 failed — spy proves check_policy is never
+# reached on a re-claim; a status-based RED was rejected by the
+# implementer because it passed on unfixed HEAD) -> 761f773 (GREEN:
+# required `parse` gate on process_file_bytes_for_version). Stale
+# docstring in malware_scanner_none.py corrected. Live compose proof by
+# the implementer: rebuilt worker+app, real upload -> train -> job
+# succeeded, 1 chunk, source active, scan skipped/none. Fable's combined
+# run in the clean shared tree: 1393 passed, 2 skipped; mypy clean.
+- 70655eb
+- 4cc252d
+- 97adf05
+- 761f773
+# Group (e) — invariants: content written once (static: exactly one
+# content UPDATE site, CAS-shaped), poisoned-content boundary (plan §8.3:
+# parser returns text only; parse_in_child/process_file_bytes_for_version
+# call-site pins; no execution-capable port MODULE imported by
+# adapters/knowledge/* or routes/knowledge.py — module family, since
+# ports/agent_runtime.py no longer defines a class named AgentRuntime;
+# poison corpus present and data-only), INV-KNOW-0003's lease-guarded set
+# gains record_scan_result/record_parse_result, frontend source-text proof
+# that chunk text is a JSX text child (vitest env is node — the rendered
+# check is group (g) headed). Fable review 2026-08-29: RED 8e893fa in a
+# worktree = 1 failed (corpus absent; every other static assertion already
+# held at HEAD, as expected for invariants over landed code); GREEN 1c60c3a
+# = 21 passed; vitest 95/95. INV-KNOW-0006/0007/0008 written by Fable from
+# these proofs; INV-KNOW-0003/0005 statements extended. Implementer found
+# tests/harness/test_record_preservation.py red on TASK-0012.risk.yaml —
+# Fable's own wording edit (df234fb) skipped round-trip normalisation;
+# fixed fdcb646. One non-reproducing full-suite failure seen once by the
+# implementer (tests/api/test_ingestion_worker.py::test_a_job_crashed_mid_
+# stage_is_recovered_to_the_identical_chunk_set; passed in isolation and
+# on re-run) — recorded for the between-tasks sanctioned-limitation batch
+# alongside TASK-0011's two, not laundered here.
+- 8e893fa
+- 1c60c3a
+# Group (f) — frontend display words only (UI is TASK-0013): FileSourceSummary
+# gains scan_engine/scan_signature_version/scanned_at (key-for-key with
+# _serialize_file); pure describeScan(file) helper; vitest 4 new cases per
+# status × engine × signature. Fable review 2026-08-29: RED c05abe0 in a
+# worktree (node_modules symlinked): 4 failed / 95 passed; HEAD 69a1049:
+# 99/99, eslint + tsc clean; frontend invariants 9 passed (implementer).
+- c05abe0
+- 69a1049
+# Group (g) — e2e knowledge-file-processing.spec.ts (6 scenarios, serial,
+# each on its own agent; API-driven upload -> train -> job polled to a
+# terminal status with a deadline from E2E_JOB_DEADLINE_MS -> preview
+# returns extracted text -> browser asserts the preview paragraph has zero
+# child elements (text node) and the Active badge; encrypted PDF, a ZIP
+# whose central directory declares more than the decompression cap
+# (crafted in-test — parser_policy sums ZipInfo.file_size from metadata),
+# polyglot; viewer 403 / non-member 404). Passed first run against the
+# rebuilt stack — one commit, no fake RED (f42ed7b). Two gaps surfaced:
+# job JSON hid failure_kind (fixed below); SourceCard renders no file/scan
+# block (TASK-0013 — display helpers are dead code until then, recorded in
+# the spec header). Group (d) follow-up: 28cab72 (RED: 1 failed) ->
+# d731cf0 (GREEN: 20 passed) exposes failure_kind in the job JSON + frontend
+# type + e2e asserts the kind directly. Fable review 2026-08-29: RED/GREEN
+# re-run in a worktree; headless `cd e2e && npx playwright test tests` =
+# 45 passed, 0 leaked; headed knowledge-file-processing.spec.ts = 6 passed;
+# combined pytest at HEAD 1410 passed, 2 skipped; mypy clean. Second
+# orchestrator normalisation slip (EXP-0014 file) fixed at 6cf99f1.
+- f42ed7b
+- 28cab72
+- d731cf0
+- 85a2e12
+- 70b6ea2
+pr:
+learned:
+- EXP-0014
+- INV-KNOW-0006
+- INV-KNOW-0007
+- INV-KNOW-0008
+created_at: "2026-08-29T05:18:00Z"
+updated_at: "2026-09-05T19:28:06.326694+00:00"
+reconciliation:
+  predicted_files:
+  - migrations/versions/0010_knowledge_scan_metadata.py
+  - tests/harness/test_migration_immutability.py
+  - src/enterprise_support_agent/ports/malware_scanner.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_none.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+  - src/enterprise_support_agent/adapters/knowledge/file_processing.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/errors.py
+  - .env.example
+  - docker-compose.yml
+  - pyproject.toml
+  - tests/api/test_knowledge_file_processing.py
+  - tests/api/test_knowledge_rescan.py
+  - tests/api/test_parser_sandbox.py
+  - tests/api/test_parser_policy.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_repository_asyncpg.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_knowledge_sources.py
+  - tests/fixtures/poison/README.md
+  - tests/invariants/_discovery.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - tests/invariants/test_knowledge_content_written_once.py
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - e2e/tests/knowledge-file-processing.spec.ts
+  - e2e/tests/knowledge-files-steps.ts
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - tests/api/test_file_processing.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_seed.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  - tests/fixtures/files/generate.py
+  - tests/fixtures/poison/entity_bomb.xml
+  - tests/fixtures/poison/polyglot.gif
+  - tests/fixtures/poison/prompt_injection.txt
+  - tests/fixtures/poison/script_and_links.html
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  actual_files:
+  - .env.example
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/experiences/EXP-0014.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/tasks/TASK-0012.analysis.yaml
+  - .harness/tasks/TASK-0012.risk.yaml
+  - .harness/tasks/TASK-0012.yaml
+  - ADR/0039-blob-ledger-and-file-storage-posture.md
+  - ADR/0041-isolated-parser-and-file-processing-posture.md
+  - docker-compose.yml
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-file-processing.spec.ts
+  - e2e/tests/knowledge-files-steps.ts
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - frontend/src/lib/knowledge-source-display.test.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/types.ts
+  - migrations/versions/0010_knowledge_scan_metadata.py
+  - pyproject.toml
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/file_processing.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+  - src/enterprise_support_agent/adapters/knowledge/malware_scanner_none.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+  - src/enterprise_support_agent/api/config.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/domain/knowledge.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - src/enterprise_support_agent/ports/malware_scanner.py
+  - tests/adapters/test_ingestion_pipeline.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_file_processing.py
+  - tests/api/test_file_processing_settings.py
+  - tests/api/test_identity_provider.py
+  - tests/api/test_ingestion_worker.py
+  - tests/api/test_knowledge_config_fields.py
+  - tests/api/test_knowledge_file_processing.py
+  - tests/api/test_knowledge_rescan.py
+  - tests/api/test_knowledge_sources.py
+  - tests/api/test_knowledge_train_failure_injection.py
+  - tests/api/test_knowledge_upload_download.py
+  - tests/api/test_malware_scanner.py
+  - tests/api/test_parser_policy.py
+  - tests/api/test_parser_sandbox.py
+  - tests/api/test_repository_asyncpg.py
+  - tests/api/test_seed.py
+  - tests/fixtures/files/document.docx
+  - tests/fixtures/files/eicar.txt
+  - tests/fixtures/files/encrypted.pdf
+  - tests/fixtures/files/encrypted_synthetic.docx
+  - tests/fixtures/files/entity_bomb.html
+  - tests/fixtures/files/external_entity.xml
+  - tests/fixtures/files/generate.py
+  - tests/fixtures/files/markdown.md
+  - tests/fixtures/files/nested.zip
+  - tests/fixtures/files/oversized_members.zip
+  - tests/fixtures/files/plain.txt
+  - tests/fixtures/files/plain.zip
+  - tests/fixtures/files/polyglot.txt
+  - tests/fixtures/files/tiny.pdf
+  - tests/fixtures/files/utf16.txt
+  - tests/fixtures/poison/README.md
+  - tests/fixtures/poison/entity_bomb.xml
+  - tests/fixtures/poison/polyglot.gif
+  - tests/fixtures/poison/prompt_injection.txt
+  - tests/fixtures/poison/script_and_links.html
+  - tests/harness/test_migration_immutability.py
+  - tests/invariants/test_knowledge_content_written_once.py
+  - tests/invariants/test_knowledge_job_stages_idempotent.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - tests/invariants/test_knowledge_poisoned_content_boundary.py
+  - tests/invariants/test_knowledge_raw_bytes_boundary.py
+  - tests/invariants/test_provider_adapters_reachable_conform.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/experiences/EXP-0014.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/tasks/TASK-0012.analysis.yaml
+  - .harness/tasks/TASK-0012.risk.yaml
+  - .harness/tasks/TASK-0012.yaml
+  - ADR/0039-blob-ledger-and-file-storage-posture.md
+  - ADR/0041-isolated-parser-and-file-processing-posture.md
+  - docs/releases/phase2-slice1-release-notes.md
+  - docs/specs/phase2-contracts.md
+  - tests/fixtures/files/document.docx
+  - tests/fixtures/files/eicar.txt
+  - tests/fixtures/files/encrypted.pdf
+  - tests/fixtures/files/encrypted_synthetic.docx
+  - tests/fixtures/files/entity_bomb.html
+  - tests/fixtures/files/external_entity.xml
+  - tests/fixtures/files/markdown.md
+  - tests/fixtures/files/nested.zip
+  - tests/fixtures/files/oversized_members.zip
+  - tests/fixtures/files/plain.txt
+  - tests/fixtures/files/plain.zip
+  - tests/fixtures/files/polyglot.txt
+  - tests/fixtures/files/tiny.pdf
+  - tests/fixtures/files/utf16.txt
+  predicted_contracts:
+  - "docs/specs/phase2-contracts.md §13 (new dated amendment — file processing: scan/parse/sanitize
+    train stages for source_type=file; the one-shot content write and its single repository
+    site; MalwareScanner port and adapters; parser child-process isolation and limits; MIME
+    allow-list/magic/encrypted/polyglot/encoding/XML policy; failure kinds; scan metadata
+    columns; rescan job kind and its enqueue-only admin route; download refuses flagged; Settings)"
+  - "ADR 0039 §2.5 sentence 'TASK-0012 must feed its parse result into finalize, never UPDATE
+    content afterwards' is SUPERSEDED by ADR 0041 (parsing is a train stage per plan rev 2
+    §4; content is written once by a trigger-guarded one-shot from '' at a single lease-guarded
+    repository site)"
+  - "knowledge_source_versions: scan_signature_version text NULL, scanned_at timestamptz NULL
+    (mutable, like scan_status/scan_engine); immutability trigger gains the one-shot content
+    allowance (content and content_sha256 change together, only from content = '' while blob_id
+    IS NOT NULL and status = 'staged')"
+  - "ingestion_jobs.kind CHECK gains rescan (source_id and source_version_id required for
+    that kind, like train)"
+  - "POST /knowledge/sources/{sid}/train: the TASK-0011 409 for a source_type=file source
+    is WITHDRAWN — a file source trains like text|qa; the job's stages differ"
+  - "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan
+    (admin+; enqueue-only; 202 with the job; 409 conflict while any job is open for the source
+    — 0008's one-open-job-per-source index is (source_id) only)"
+  - "GET …/versions/{vid}/download: additionally 409 blob_not_available when scan_status =
+    'flagged' (pending|clean|skipped still served — TASK-0011's download proofs are unchanged)"
+  - "adapters/knowledge/errors.py closed set gains: malware_flagged, scanner_unavailable,
+    parse_timeout, parse_limit_exceeded, content_encrypted, content_type_mismatch, unsupported_media_type,
+    empty_extraction (plan §4's 'content_unprocessable: encrypted' is rendered as the distinct
+    kind content_encrypted so the message is static per kind — recorded as a decision)"
+  - "Source JSON `file` block gains scan_engine, scan_signature_version, scanned_at (additive)"
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-29T09:02:23.792217+00:00'
+analysis_disposition:
+  kind: predates
+  reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
+    attestation at an ancestor of the first impl commit is impossible by construction

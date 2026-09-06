@@ -1,0 +1,614 @@
+id: TASK-0016
+phase: 2
+title: 'Corpus management interface — URL sources become manageable from a screen: crawl_config
+  validated fail-closed and written in the SAME insert the pairing constraint demands, a config
+  edit that changes the next sync and never the live snapshot, sync state and per-page failures
+  rendered, page provenance finally read from the wire the backend already emits, search and
+  filter with an honest total, re-enable that says the source must be trained again, and bulk
+  actions whose per-id results are the error channel'
+status: complete
+user_outcome: "A person managing an agent's knowledge can run a corpus of websites from the
+  screen instead of the API. They add a website as a source and set which pages it may visit
+  — and a setting outside the allowed range is refused at the door with the field named, never
+  quietly trimmed to fit. They can see what the last sync did: how many pages the source currently
+  holds, how many have vanished from the site, when it last ran and when it runs next, and
+  which individual pages failed and why. When they read a retrieval preview they can see the
+  web address the answer came from and when that page was fetched — data the service has been
+  sending all along and the screen has been throwing away. They can change the crawl settings
+  without taking the agent's current answers offline: the change applies to the next visit,
+  and what is live stays live. They can find one source among hundreds by typing part of its
+  title or its web address, or by narrowing to a type or a state, and the count they see is
+  the count of what they filtered to. They can switch several sources off at once — after
+  typing the number of sources to confirm they meant it — and switch them back on, and the
+  screen tells them plainly that a switched-back-on source is not answering questions again
+  until it is trained. One bad id in a batch of a hundred does not throw the other ninety-nine
+  away."
+contracts_touched:
+- docs/specs/phase2-contracts.md §16 (new dated amendment, appended at the END of the 
+  file after §17 — §16.0 the numbering mapping and the retirement of §14.9's stale 
+  migration sentence; §16.1 the crawl_config WRITE path (single-statement insert forced 
+  by 0011's pairing constraint) and respect_robots refused rather than ignored; §16.2 
+  URL source CRUD, PUT crawl_config creating no version, Source.url {crawl_config, 
+  sync_state} and the two counts' already-shipped meanings; §16.3 list filters q / 
+  source_type / status and total reflecting the filter; §16.4 re-enable, editor+, 
+  audited, idempotent, returning with NO active version; §16.5 bulk, dedupe in request 
+  order, per-id results as the error channel, tenancy 404 for the whole call; §16.6 UI 
+  rules; §16.7 the poisoned-content claim, UI half only; §16.8 the bound proof list)
+- NO MIGRATION. TASK-0016 adds no file under migrations/ and writes no DDL. The 
+  crawl_config JSONB column, the source_type CHECK widened to include 'url' and the 
+  pairing constraint ck_knowledge_sources_crawl_config_pairs_with_url all landed in 
+  TASK-0015's migration 0011_knowledge_pages (:263, :268, :271-277). 0011 is head and 
+  0001-0011 are applied and immutable. Contracts §14.9 (line 1340) assigned the column 
+  and its migration to TASK-0016; that sentence is now STALE and §16.0 says so rather 
+  than editing §14.9, because amendments are additive
+- "NEW routes (two, both in a NEW module api/routes/knowledge_bulk.py mounted from v1.py,
+  so the two wave-2 subtasks never open the same file — exactly TASK-0015's knowledge_sync.py
+  precedent; the URL paths are unchanged from plan §8.2): POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/enable
+  (editor+, audited knowledge_source.enable, idempotent, 200 with active_version_id null)
+  and POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources:bulk (editor+, audited per
+  affected source, 200 with per-id results in request order after dedupe)"
+- "EXTENDED routes (no new path): POST /sources accepts source_type 'url' with a crawl_config;
+  PUT /sources/{sid} accepts a crawl_config and records knowledge_source.crawl_config_update;
+  GET /sources gains ?q= (bounded at 200 chars), ?source_type= and ?status= with total reflecting
+  the filter"
+- 'NEW repository methods (single-owner .2, Protocol + asyncpg + fake): enable_source, update_crawl_config,
+  and three keyword-only filters on the EXISTING list_sources and count_sources. get_source_sync_state
+  ALREADY EXISTS (repository.py:1323 Protocol, :3878 asyncpg) and is CALLED, never twinned.
+  KnowledgeSourceRow gains crawl_config'
+- NO new Setting and NO ADR. .2 reads the existing settings.knowledge_crawl_max_pages 
+  (TASK-0015's KNOWLEDGE_CRAWL_MAX_PAGES, api/config.py:551) and declares nothing; 
+  api/config.py and .env.example are untouched. The decisions this task implements are 
+  recorded in ADR 0039/0040/0041/0042 — no ADR 0043 is invented
+predicted_files:
+- docs/specs/phase2-contracts.md
+- .harness/tasks/TASK-0016.yaml
+- .harness/tasks/TASK-0016.risk.yaml
+- .harness/tasks/TASK-0016.analysis.yaml
+- src/enterprise_support_agent/knowledge/crawl_config.py
+- src/enterprise_support_agent/api/routes/knowledge.py
+- src/enterprise_support_agent/api/repository.py
+- tests/api/_knowledge_fake_repository.py
+- tests/api/test_crawl_config_validation.py
+- tests/api/test_url_source_crud.py
+- tests/api/test_source_list_filters.py
+- src/enterprise_support_agent/api/routes/knowledge_bulk.py
+- src/enterprise_support_agent/api/routes/v1.py
+- tests/api/test_source_enable_route.py
+- tests/api/test_sources_bulk_route.py
+- frontend/src/lib/types.ts
+- frontend/src/lib/api-client.ts
+- frontend/src/lib/api-client.test.ts
+- frontend/src/lib/knowledge-crawl-form.ts
+- frontend/src/lib/knowledge-crawl-form.test.ts
+- frontend/src/lib/knowledge-sync-display.ts
+- frontend/src/lib/knowledge-sync-display.test.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+- frontend/src/lib/knowledge-source-filters.ts
+- frontend/src/lib/knowledge-source-filters.test.ts
+- frontend/src/lib/knowledge-bulk.ts
+- frontend/src/lib/knowledge-bulk.test.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+- frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+- e2e/tests/knowledge-url-journey.spec.ts
+- e2e/tests/knowledge-url-journey-steps.ts
+- e2e/tests/knowledge-url-journey-a11y.spec.ts
+- frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+- tests/fixtures/poison/url_page_poison.html
+- e2e/tests/knowledge-poisoned-render.spec.ts
+- e2e/tests/knowledge-poisoned-render-steps.ts
+risk: TASK-0016.risk.yaml
+retrieval:
+  experiences: []
+  invariants: []
+  skills: []
+worktree: /Users/Ramanathan_1/Projects/AI-Career/Antern/wt/TASK-0016
+agent: fable-5 orchestrator (session 01N2FSc3VCYcmj89TaZDmNyM); subtask agents per 
+  TASK-0016.subtasks.yaml (opus st-0016-1 for .1, then .2/.3 opus, .4/.5/.7 sonnet, 
+  endgame fable-5)
+gates:
+  developer_loop:
+    status: pass
+    base_sha: aab412802bde842cb2988ff9f633088e0e0221a4
+    head_sha: aab412802bde842cb2988ff9f633088e0e0221a4
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  2%]\n........................................................................ [ \
+      \ 5%]\n........................................................................ [  7%]\n\
+      ........................................................................ [ 10%]\n........................................................................
+      [ 13%]\n........................................................................ [ 15%]\n\
+      ........................................................................ [ 18%]\n........................................................................
+      [ 20%]\n........................................................................ [ 23%]\n\
+      ........................................................................ [ 26%]\n..............................................s.........................
+      [ 28%]\n........................................................................ [ 31%]\n\
+      ........................................................................ [ 33%]\n........................................................................
+      [ 36%]\n........................................................................ [ 39%]\n\
+      ........................................................................ [ 41%]\n........................................................................
+      [ 44%]\n........................................................................ [ 46%]\n\
+      ........................................................................ [ 49%]\n........................................................................
+      [ 52%]\n........................................................................ [ 54%]\n\
+      ........................................................................ [ 57%]\n........................................................................
+      [ 59%]\n........................................................................ [ 62%]\n\
+      ........................................................................ [ 65%]\n........................................................................
+      [ 67%]\n........................................................................ [ 70%]\n\
+      ........................................................................ [ 72%]\n........................................................................
+      [ 75%]\n........................................................................ [ 78%]\n\
+      ........................................................................ [ 80%]\n........................................................................
+      [ 83%]\n........................................................................ [ 85%]\n\
+      ........................................................................ [ 88%]\n........................................................................
+      [ 91%]\n........................................................................ [ 93%]\n\
+      ........................................................................ [ 96%]\n........................................................................
+      [ 99%]\n...........................                                              [100%]\n\
+      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_crawl_config_bounds_contract.py: 8 warnings\ntests/api/test_crawl_config_validation.py:
+      18 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 9 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\ntests/api/test_source_list_filters.py:
+      3 warnings\ntests/api/test_sources_bulk_route.py: 2 warnings\ntests/api/test_url_source_crud.py:
+      2 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      2762 passed, 1 skipped, 75 warnings in 234.42s (0:03:54)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 378 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  20 passed (20)\n      Tests  257 passed (257)\n   Start at  12:57:44\n\
+      \   Duration  261ms (transform 553ms, setup 0ms, import 807ms, tests 191ms, environment
+      1ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 1cc40ea4120674126cd3fc0ca9a486447341b688e0a205b33e3ad1f2dd852254
+    conditions:
+    reviewer:
+    implementer: fable-5 orchestrator (session 01N2FSc3VCYcmj89TaZDmNyM); subtask agents
+      per TASK-0016.subtasks.yaml (opus st-0016-1 for .1, then .2/.3 opus, .4/.5/.7 
+      sonnet, endgame fable-5)
+    ran_at: '2026-09-05T19:59:48.632154+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: f6f3d82b08f065b012cb18a21d030f768dcd0584
+    head_sha: de2947b37c9c4735729d737c22bb3a5e62ddb9ab
+    tree_clean: true
+    command: review.py TASK-0016 --verdict pass --range 
+      f6f3d82b08f065b012cb18a21d030f768dcd0584..de2947b37c9c4735729d737c22bb3a5e62ddb9ab
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD de2947b37c9c4735729d737c22bb3a5e62ddb9ab after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: eccc3f878dec7dbe927d2714cedb446e721ed7049d65b572a138f8d924b31f63
+    diff_sha256: 15d02a9598a7a8dc0a680a1a5bb37f1cda85436fafd0ceafb0bfceb2716ba16b
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    implementer: fable-5 orchestrator (session 01N2FSc3VCYcmj89TaZDmNyM); subtask agents
+      per TASK-0016.subtasks.yaml (opus st-0016-1 for .1, then .2/.3 opus, .4/.5/.7 
+      sonnet, endgame fable-5)
+    ran_at: '2026-09-05T18:10:31.164429+00:00'
+  browser_qa:
+    status: pass
+    base_sha: aab412802bde842cb2988ff9f633088e0e0221a4
+    head_sha: aab412802bde842cb2988ff9f633088e0e0221a4
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e,
+      E2E_RUN_ID=dfbeb781)
+    evidence: "◇ injected env (3) from ../.env // tip: ⌘ custom filepath { path: '/custom/path/.env'
+      }\ne2e preflight: connected to localhost:55432/support_agent#b4e0c9c4 (DSN resolved
+      via E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-dfbeb781-*\ne2e preflight:
+      1 agent(s) from other run(s) already present (a concurrent run, or a past interrupted
+      run — set E2E_SWEEP_STALE_HOURS=<n> to let this run's own teardown sweep ones older
+      than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482 (Sat
+      Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\ne2e preflight: database identity
+      2e25233347baca85 matches the API's (resolved via E2E_DATABASE_URL)\n\nRunning 69 tests
+      using 1 worker\n\n◇ injected env (0) from ../.env // tip: ◈ encrypted .env [www.dotenvx.com]\n\
+      \  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7 › adversarial: publish
+      surface › publishing with an unsaved edit in the form publishes the last-saved draft,
+      not the dirty value (3.1s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (976ms)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (1.7s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (682ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (11.0s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (10.3s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (9.4s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (692ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (1.7s)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (361ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (23ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (627ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (277ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (526ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (4.7s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (311ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (329ms)\n[TASK-0010 f] job 68cbfcfc-14cc-45df-8a02-f53b63999784: status immediately
+      after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
+      (started_at=2026-09-05T19:58:34.406935+00:00, restart issued at=2026-09-05T19:58:34.279Z)
+      — both interleavings are valid proofs of the same claim (the row, not the API process,
+      is what the worker's claim depends on), but only this comparison actually distinguishes
+      them.\n... [truncated, 5320 more chars — keeping the first 4000 and last 4000] ...\n\
+      › tests/knowledge-poisoned-render.spec.ts:9:5 › crawled page text reaches the DOM as
+      a text node and never as markup (2.0s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:33:5
+      › builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (3.0s)\n  ✓  50 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.3s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (5.4s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:86:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.5s)\n  ✓  53 [chromium] › tests/knowledge-sources.spec.ts:141:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.6s)\n  ✓  54 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:16:5 › the
+      typed count confirmation is reachable by keyboard and its accessible name states the
+      action and the count (1.3s)\n  ✓  55 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:23:5
+      › the bulk header checkbox accessible name says on this page (882ms)\n  ✓  56 [chromium]
+      › tests/knowledge-url-journey.spec.ts:29:5 › a viewer cannot bulk disable or enable
+      and a non-member sees the tenancy 404 (1.6s)\n  ✓  57 [chromium] › tests/knowledge-url-journey.spec.ts:36:5
+      › a transport failure on the bulk call is reported and disables nothing (970ms)\n  ✓\
+      \  58 [chromium] › tests/knowledge-url-journey.spec.ts:40:5 › the must train again notice
+      survives a reload and names its source row (1.8s)\n  ✓  59 [chromium] › tests/knowledge-url-journey.spec.ts:44:5
+      › already queued sources are reported as a normal outcome and not as a failure (846ms)\n\
+      \  ✓  60 [chromium] › tests/knowledge-url-journey.spec.ts:57:5 › the corpus journey
+      completes at 1280 with the config edit keeping the agent live (2.2s)\n  ✓  61 [chromium]
+      › tests/knowledge-url-journey.spec.ts:64:5 › the corpus journey completes at 390 with
+      no sideways scroll (2.0s)\n  ✓  62 [chromium] › tests/knowledge-url-sync.spec.ts:29:5
+      › POST .../knowledge/sync enqueues a queued job, dedupes a concurrent re-POST, and a
+      policy-refused run never clobbers the pre-existing active snapshot (1.6s)\n  ✓  63 [chromium]
+      › tests/knowledge-url-sync.spec.ts:36:5 › the retrieval-preview API carries page provenance
+      for a URL chunk; the preview UI shows the chunk text, source, and now the canonical
+      URL as text (1.1s)\n  ✓  64 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated
+      /agents redirects to /login, and signing in reaches /agents (1.1s)\n  ✓  65 [chromium]
+      › tests/playground-empty-state.spec.ts:13:5 › Playground Overview shows the no-published-configuration
+      empty state (738ms)\n  ✓  66 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent
+      the fixture creates is named within this run's namespace (682ms)\n  ✓  67 [chromium]
+      › tests/seed-dependence.spec.ts:47:5 › a declared requiresSeed mismatch throws, naming
+      the seed and the mismatch, before any test body could run (667ms)\n  ✓  68 [chromium]
+      › tests/seed-dependence.spec.ts:66:5 › a declared requiresSeed for a nonexistent id
+      throws, naming the seed (10ms)\n  ✓  69 [chromium] › tests/seed-dependence.spec.ts:72:5
+      › an interrupted run's leaked agent is recovered by the sweep (290ms)\ne2e teardown:
+      prune_e2e: run_id=dfbeb781 sources=4 blobs=4 released_bytes=12288\ne2e teardown: run
+      dfbeb781 left 0 knowledge sources behind under the seeded workspace\ne2e teardown: run
+      dfbeb781 left nothing behind (0 leaked)\ne2e teardown: 1 agent(s) from other run(s)
+      still present (a concurrent run, or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n>
+      to sweep ones older than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482
+      (Sat Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\n\n  69 passed (2.0m)\n\n\
+      \n[conditions] row counts before -> after\n  tables observed: 16\n  CHANGED BY THIS
+      RUN (a suite that owns its fixtures leaves these equal):\n    audit_events: 86300 ->
+      86524\n    ingestion_jobs: 5395 -> 5396"
+    evidence_digest: b42a0c1b47ae3fc9b29d77373507f1d63502ae19d6f8aa254b7aa293841f9e53
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 86300
+          ingestion_jobs: 5395
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 86524
+          ingestion_jobs: 5396
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      run_id: dfbeb781
+      api_base_url: http://localhost:8000
+      database_identity: 2e25233347baca85
+    reviewer:
+    implementer: fable-5 orchestrator (session 01N2FSc3VCYcmj89TaZDmNyM); subtask agents
+      per TASK-0016.subtasks.yaml (opus st-0016-1 for .1, then .2/.3 opus, .4/.5/.7 
+      sonnet, endgame fable-5)
+    ran_at: '2026-09-05T19:59:48.632154+00:00'
+commits:
+- 623c683f8da34acf4affdddfa1ea5d977643eb01
+- 67df97c1f1db42f37df109e382aedef0af536dbc
+- 71093aa5a130615965b35f09a8ef1dce2734558a
+- c37d1b59b03bd1ebd46e74ed9733a4a0f9a85e64
+- 373b21caff3e2cb2a825a8a5b1aa3e4836f9321b
+- 11a967926402abe6b9e50c2f2bfb3437a7b40f80
+- 50dbbf571ef0c1590d43ef6a3ac5fca38f5130ac
+- 7694c715771444fe824d3b98d9b89a148661bd12
+- a07094b65d5d90b904b9647aa3fd61e74df23079
+- 3c96df0bd30fbbc737981a9b7cf6f3334acdd115
+- 25b3a8d023d181eb1ece3f6dd3bd1b432f920b4d
+- 5302c09a1856af3249bff0987b7a9bf64a43a6d3
+- 6d8dda9c2e728756114c1b6bf179a010b798bc2d
+- 93a1384787d471e1bb473dc34fe5734030881f39
+- a498a1afdd9a3a5bb0b57e1ed6182fd7c0e43d70
+- 195dd96089e8f59c3b5e459928efb4d07fadabed
+- 20d8b392d3e2b3a0568428de86f250163c5d2352
+- 55ce072ea5f2fbd4514d50cb77ce705eb593ed80
+- 8c7cf9b11a049066447e6f434492e4cf16a84c4e
+- 8667b2ab8b3b21dc479182398efc7c06e9e3a431
+- d51241b0e9ffa98b8798a10245033092f8430295
+- 3bd16ff00c9824680cf823be0be3dc9628a85c7b
+- e15b13683ba20d54ae4d503419862cb12cffeeff
+- d54a99a971714970f6458afedb3c798578b24145
+- db4ceb4241032acbf9eb4967684d939f5f7295c6
+- b5eb1df34d6cef6f5536c8a10cea04ef6e445981
+- 600ade2301db3ba925fc34d53da37c7eb3dd107e
+- cf821152165787f73c6cccfd5ee5e7e6e5436335
+- 1d353e67bbce96a40d802521e5753ed03d8f5859
+- aeee0dcc3f5aa5f4fdbef9b2e094b3e1b8414c90
+- 2b1ec82480a234363d2e8041ab09d7300f87a7e0
+- 7c221d6f1ad03a3c771f165bcd83a425107a0418
+- 10a267f55e5bfe01ad2bc3dede743a5e5393316d
+- e3306f49a17cc1f34bf17de6ce7c81693ddd6e33
+- e593e01b66439eb32c7f54ff786956c3fb13f328
+pr:
+learned: []
+created_at: '2026-08-30T18:18:12.531225+00:00'
+updated_at: '2026-09-05T19:59:48.632154+00:00'
+reconciliation:
+  predicted_files:
+  - docs/specs/phase2-contracts.md
+  - .harness/tasks/TASK-0016.yaml
+  - .harness/tasks/TASK-0016.risk.yaml
+  - .harness/tasks/TASK-0016.analysis.yaml
+  - src/enterprise_support_agent/knowledge/crawl_config.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/repository.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_crawl_config_validation.py
+  - tests/api/test_url_source_crud.py
+  - tests/api/test_source_list_filters.py
+  - src/enterprise_support_agent/api/routes/knowledge_bulk.py
+  - src/enterprise_support_agent/api/routes/v1.py
+  - tests/api/test_source_enable_route.py
+  - tests/api/test_sources_bulk_route.py
+  - frontend/src/lib/types.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/knowledge-crawl-form.ts
+  - frontend/src/lib/knowledge-crawl-form.test.ts
+  - frontend/src/lib/knowledge-sync-display.ts
+  - frontend/src/lib/knowledge-sync-display.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+  - frontend/src/lib/knowledge-source-filters.ts
+  - frontend/src/lib/knowledge-source-filters.test.ts
+  - frontend/src/lib/knowledge-bulk.ts
+  - frontend/src/lib/knowledge-bulk.test.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - e2e/tests/knowledge-url-journey.spec.ts
+  - e2e/tests/knowledge-url-journey-steps.ts
+  - e2e/tests/knowledge-url-journey-a11y.spec.ts
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - tests/fixtures/poison/url_page_poison.html
+  - e2e/tests/knowledge-poisoned-render.spec.ts
+  - e2e/tests/knowledge-poisoned-render-steps.ts
+  actual_files:
+  - .harness/briefs/TASK-0016.7.md
+  - .harness/briefs/TASK-0016.endgame-carryforwards.md
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0016.analysis.yaml
+  - .harness/tasks/TASK-0016.risk.yaml
+  - .harness/tasks/TASK-0016.subtasks.yaml
+  - .harness/tasks/TASK-0016.yaml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-poisoned-render-steps.ts
+  - e2e/tests/knowledge-poisoned-render.spec.ts
+  - e2e/tests/knowledge-url-journey-a11y.spec.ts
+  - e2e/tests/knowledge-url-journey-steps.ts
+  - e2e/tests/knowledge-url-journey.spec.ts
+  - e2e/tests/knowledge-url-sync-steps.ts
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/BulkActionBar.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/PageFailuresList.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceFilters.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSourceForm.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UrlSyncStatePanel.tsx
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/bulk-actions.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
+  - frontend/src/app/globals.css
+  - frontend/src/lib/api-client.test.ts
+  - frontend/src/lib/api-client.ts
+  - frontend/src/lib/knowledge-bulk.test.ts
+  - frontend/src/lib/knowledge-bulk.ts
+  - frontend/src/lib/knowledge-chunk-text-rendering.test.ts
+  - frontend/src/lib/knowledge-crawl-form.test.ts
+  - frontend/src/lib/knowledge-crawl-form.ts
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - frontend/src/lib/knowledge-source-filters.test.ts
+  - frontend/src/lib/knowledge-source-filters.ts
+  - frontend/src/lib/knowledge-sync-display.test.ts
+  - frontend/src/lib/knowledge-sync-display.ts
+  - frontend/src/lib/types.ts
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/repository.py
+  - src/enterprise_support_agent/api/routes/knowledge.py
+  - src/enterprise_support_agent/api/routes/knowledge_bulk.py
+  - src/enterprise_support_agent/knowledge/crawl_config.py
+  - tests/api/_knowledge_fake_repository.py
+  - tests/api/test_crawl_config_validation.py
+  - tests/api/test_source_enable_route.py
+  - tests/api/test_source_list_filters.py
+  - tests/api/test_sources_bulk_route.py
+  - tests/api/test_url_source_crud.py
+  - tests/fixtures/poison/url_page_poison.html
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  unpredicted:
+  - .harness/briefs/TASK-0016.7.md
+  - .harness/briefs/TASK-0016.endgame-carryforwards.md
+  - .harness/learned/evals/README.yaml
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-KNOW-0003.yaml
+  - .harness/learned/invariants/INV-KNOW-0004.yaml
+  - .harness/learned/invariants/INV-KNOW-0005.yaml
+  - .harness/learned/invariants/INV-KNOW-0006.yaml
+  - .harness/learned/invariants/INV-KNOW-0007.yaml
+  - .harness/learned/invariants/INV-KNOW-0008.yaml
+  - .harness/learned/invariants/INV-NET-0001.yaml
+  - .harness/learned/invariants/INV-NET-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/learned/repo-model/index.yaml
+  - .harness/tasks/TASK-0016.subtasks.yaml
+  - e2e/tests/knowledge-url-sync-steps.ts
+  - e2e/tests/knowledge-url-sync.spec.ts
+  - frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+  - frontend/src/app/globals.css
+  - frontend/src/lib/knowledge-file-filters.ts
+  - frontend/src/lib/knowledge-source-display.ts
+  - src/enterprise_support_agent/api/main.py
+  - tests/invariants/test_knowledge_activation_atomicity.py
+  - tests/invariants/test_route_authz.py
+  - tests/invariants/test_route_indistinguishability.py
+  predicted_contracts:
+  - docs/specs/phase2-contracts.md §16 (new dated amendment, appended at the END of the 
+    file after §17 — §16.0 the numbering mapping and the retirement of §14.9's stale 
+    migration sentence; §16.1 the crawl_config WRITE path (single-statement insert 
+    forced by 0011's pairing constraint) and respect_robots refused rather than ignored;
+    §16.2 URL source CRUD, PUT crawl_config creating no version, Source.url 
+    {crawl_config, sync_state} and the two counts' already-shipped meanings; §16.3 list 
+    filters q / source_type / status and total reflecting the filter; §16.4 re-enable, 
+    editor+, audited, idempotent, returning with NO active version; §16.5 bulk, dedupe 
+    in request order, per-id results as the error channel, tenancy 404 for the whole 
+    call; §16.6 UI rules; §16.7 the poisoned-content claim, UI half only; §16.8 the 
+    bound proof list)
+  - NO MIGRATION. TASK-0016 adds no file under migrations/ and writes no DDL. The 
+    crawl_config JSONB column, the source_type CHECK widened to include 'url' and the 
+    pairing constraint ck_knowledge_sources_crawl_config_pairs_with_url all landed in 
+    TASK-0015's migration 0011_knowledge_pages (:263, :268, :271-277). 0011 is head and 
+    0001-0011 are applied and immutable. Contracts §14.9 (line 1340) assigned the column
+    and its migration to TASK-0016; that sentence is now STALE and §16.0 says so rather 
+    than editing §14.9, because amendments are additive
+  - "NEW routes (two, both in a NEW module api/routes/knowledge_bulk.py mounted from v1.py,
+    so the two wave-2 subtasks never open the same file — exactly TASK-0015's knowledge_sync.py
+    precedent; the URL paths are unchanged from plan §8.2): POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/enable
+    (editor+, audited knowledge_source.enable, idempotent, 200 with active_version_id null)
+    and POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources:bulk (editor+, audited
+    per affected source, 200 with per-id results in request order after dedupe)"
+  - "EXTENDED routes (no new path): POST /sources accepts source_type 'url' with a crawl_config;
+    PUT /sources/{sid} accepts a crawl_config and records knowledge_source.crawl_config_update;
+    GET /sources gains ?q= (bounded at 200 chars), ?source_type= and ?status= with total reflecting
+    the filter"
+  - 'NEW repository methods (single-owner .2, Protocol + asyncpg + fake): enable_source, update_crawl_config,
+    and three keyword-only filters on the EXISTING list_sources and count_sources. get_source_sync_state
+    ALREADY EXISTS (repository.py:1323 Protocol, :3878 asyncpg) and is CALLED, never twinned.
+    KnowledgeSourceRow gains crawl_config'
+  - NO new Setting and NO ADR. .2 reads the existing settings.knowledge_crawl_max_pages 
+    (TASK-0015's KNOWLEDGE_CRAWL_MAX_PAGES, api/config.py:551) and declares nothing; 
+    api/config.py and .env.example are untouched. The decisions this task implements are
+    recorded in ADR 0039/0040/0041/0042 — no ADR 0043 is invented
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-31T04:21:04.950156+00:00'
+analysis_disposition:
+  kind: predates
+  reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
+    attestation at an ancestor of the first impl commit is impossible by construction

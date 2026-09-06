@@ -1,0 +1,44 @@
+id: INV-KNOW-0002
+statement: 'A background job that derives knowledge from content can never leave production
+  serving partial or failed work: the ONE stage implementation (`adapters/knowledge/ingestion_pipeline.py::run_claimed_job`)
+  catches every pipeline-stage failure exactly once and converts it to `mark_job_failed` with
+  a user-visible error (never a traceback); both execution hosts (`InlineIngestionRunner`
+  and `knowledge/ingestion_worker.py`) reach the stages only through that function and contain
+  no stage logic of their own; and the ONLY write to `knowledge_sources.active_version_id`
+  anywhere in `src/` is `activate_version`''s compare-and-set (`disabled_at IS NULL AND active_version_id
+  IS NOT DISTINCT FROM expected`), so a job that fails, races another train, races a tombstone,
+  or is re-claimed after a lost lease leaves the previously active version serving unchanged
+  and its own staged chunks unretrievable.
+
+  '
+severity: critical
+covers:
+- background_jobs
+derived_from: []
+origin: 'TASK-0004 group (c1) (docs/specs/phase2-contracts.md §2, ADR 0037 §2.4): `adapters/knowledge/ingestion_runner.py`
+  landed and flipped the `background_jobs` discovery category to present. The runner is inline
+  in slice 1 but its contract is the asynchronous one (202 + poll), so the invariant is stated
+  for any runner adapter, not the inline one. Proof is the static half here (control flow
+  + the single CAS write site); the live half (train||train, train||disable, mid-train failure)
+  is `tests/api/test_ingestion_activation.py` under `@pytest.mark.infra`, referenced by the
+  risk YAML''s ingestion-train-activate surface rather than duplicated as a second proof here.
+  Generalised 2026-08-28 by TASK-0010 groups (b)/(d) (contracts §11.2, ADR 0038 §2.3): the
+  stages were extracted into `ingestion_pipeline.py` and a second host (the durable worker)
+  landed; the proof file gained the worker-host check and its negative fixture. Same claim,
+  now stated for one implementation and two hosts.
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_activation_atomicity.py
+  command: python3 -m pytest -q tests/invariants/test_knowledge_activation_atomicity.py 
+    tests/adapters/test_ingestion_runner.py
+proof_kind: static
+quantification: universal
+proof_status: passing
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
+last_verified_sha: 37588e4b2c489b0b691fb8e3985244e99c3b8502
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

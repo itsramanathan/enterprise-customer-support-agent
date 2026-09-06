@@ -1,0 +1,62 @@
+id: INV-KNOW-0005
+statement: 'Raw uploaded bytes have exactly one home and are never read back into the request/DB
+  path after extraction: the `BlobStore` port (`ports/blob_store.py`) and every adapter that
+  structurally conforms to it expose no method returning `bytes` (streaming writer/iterator
+  only); under `src/` the only call site of `open_read(` is the download route module (`api/routes/knowledge.py`,
+  pinned allowlist — the reconciler calls only `stat`/`delete`) and, since TASK-0012, the
+  worker''s file-processing stage (`adapters/knowledge/file_processing.py`, the second and
+  last reader, which buffers at most the ledger''s `byte_size` and hands the repository only
+  a sanitized `str`); and no repository function that inserts into `knowledge_source_versions`,
+  `knowledge_chunks` or `audit_events` accepts a `bytes`-typed parameter — so the sanitize-before-persist
+  rule (contracts §1, restated §12.1 for every database row derived from content) cannot be
+  bypassed by handing a raw body to a writer, and the object under `KNOWLEDGE_BLOB_ROOT` stays
+  the one recorded exception.
+
+  '
+severity: critical
+covers:
+- provider_adapters
+derived_from: []
+origin: 'TASK-0011 group (d) (docs/specs/phase2-contracts.md §12.1–§12.2, §12.9; ADR 0039
+  §2.3/§2.6): groups (a)–(c) landed the blob ledger, the streaming port, the local adapter
+  and the upload/download routes; this proof pins the three structural facts the risk YAML''s
+  "raw bytes -> any Postgres row" and "whole body -> buffered" illegal transitions rest on.
+  Discovery is structural (the Protocol from ports/, conforming adapters from adapters/ via
+  the fix-02b public-method-superset rule, `open_read(` call sites and INSERT-site functions
+  by AST over src/), each asserted non-empty with a synthetic negative fixture. The live half
+  — an upload whose body contains PII and a hostile filename leaves only sanitized values
+  in every row — is `tests/api/test_knowledge_upload_download.py::test_no_raw_bytes_or_unsanitized_filename_reach_any_row`,
+  referenced by TASK-0011.risk.yaml''s knowledge-file-upload surface rather than duplicated
+  here.
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_raw_bytes_boundary.py
+  command: python3 -m pytest -q tests/invariants/test_knowledge_raw_bytes_boundary.py
+proof_kind: static
+quantification: universal
+proof_status: passing
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE
+preconditions:
+- "raw file bytes are stored outside Postgres behind `ports/blob_store.py` (contracts §12.2)"
+- "every DB row derived from content is written by a repository method under src/enterprise_support_agent/api/repository.py"
+not_applicable_when:
+- "a future amendment moves extracted text or raw objects into Postgres (large objects / bytea)
+  — the proof's premise (no bytes-typed insert parameter) would then be wrong, not merely
+  stale"
+expires_when:
+- "a future `open_read` caller (TASK-0015's URL connector does NOT read blobs; a hard-delete
+  route calls only `delete`) must be added to the pinned allowlist in the proof file in the
+  same group, or this proof fails closed — the TASK-0012 parse-stage entry this line originally
+  named was closed 2026-08-29 (group (c), `file_processing.py` joined the allowlist in the
+  same group)"
+risk_tags:
+- pii-boundary
+- raw-bytes
+- blob-store
+last_verified_sha: 37588e4b2c489b0b691fb8e3985244e99c3b8502
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

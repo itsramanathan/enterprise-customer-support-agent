@@ -115,12 +115,12 @@ component_to_files:
 # and add/extend a covering invariant in the SAME commit — see
 # IMPLEMENTATION_LOOP.md.
 discovery_categories:
-  api_routes: {present: true}                  # 17 APIRoutes; covers: INV-API-0001
+  api_routes: {present: true}                  # 35 APIRoutes, 28 workspace-scoped (TASK-0015 sync; TASK-0016 enable + sources:bulk); covers: INV-API-0001
   page_routes: {present: true}                  # 33 page.tsx files; covers: INV-QA-0001
   repository_classes: {present: true}           # AsyncpgWorkspaceAgentRepository, PostgresReadinessCheck; covers: INV-DATA-0001
-  migrations: {present: true}                   # 5 revisions under migrations/versions/; covers: INV-DB-0001
-  audit_events: {present: true}                 # 6 write_audit_event(...) call sites in repository.py; covers: INV-AUDIT-0001
-  authorization_decisions: {present: true}      # 10 require_membership Depends() sites; covers: INV-AUTHZ-0001
+  migrations: {present: true}                   # 9 revisions under migrations/versions/ (0001-0009; TASK-0011 group (a) added 0009, group (d) edited it in place — reconcile index scoped (kind, queue)); covers: INV-DB-0001
+  audit_events: {present: true}                 # 17 write_audit_event(...) call sites (TASK-0011 groups (b)/(c) added upload/upload_refused/download/blob_reconcile call sites); covers: INV-AUDIT-0001
+  authorization_decisions: {present: true}      # 23 require_membership Depends() sites (TASK-0011 group (c) added upload/PUT-upload/download/storage x2); covers: INV-AUTHZ-0001
   # Fix 02b (review of fix 02): both of these were WRONGLY declared absent
   # — the discovery RULE was blind, not the repo. persistent_entities now
   # parses `op.execute("CREATE TABLE ...")` (this repo's actual migration
@@ -130,17 +130,22 @@ discovery_categories:
   # its port as an explicit base class) in addition to explicit
   # inheritance. See docs/harness-design.md's "Discovery categories"
   # section and the fix-02b report for the full disposition.
-  persistent_entities: {present: true}           # 6 tables: agents, agent_config_versions, audit_events, users, workspace_memberships, workspaces; covers: INV-DATA-0002
-  provider_adapters: {present: true}             # 24 (class, port) pairs across 22 classes; covers: INV-PROVIDER-0001 (proves the ONE reachable pair — SeededIdentityProvider -> IdentityProvider; the other 23 are blueprint stubs, unreachable from create_app())
+  persistent_entities: {present: true}           # 12 tables: agents, agent_config_versions, audit_events, ingestion_jobs, knowledge_blobs, knowledge_chunks, knowledge_source_versions, knowledge_sources, users, workspace_memberships, workspace_storage, workspaces (TASK-0011 group (a) added knowledge_blobs, workspace_storage via migration 0009); covers: INV-DATA-0002
+  provider_adapters: {present: true}             # 30 (class, port) pairs; covers: INV-PROVIDER-0001 (proves the ONE reachable pair — SeededIdentityProvider -> IdentityProvider; the rest are blueprint stubs, unreachable from create_app(), plus TASK-0011 group (a/c)'s reachable LocalBlobStore -> BlobStore / _LocalBlobWriter -> BlobWriter)
   # Absent at HEAD, confirmed by actually running each discovery rule
   # (not guessed) — flips as later phases land the corresponding code:
-  status_enums: {present: false}                 # agents.status is a plain str (domain/agents.py); the state-machine seed for TASK-0004
-  background_jobs: {present: false}              # flips when TASK-0004 lands ingestion_runner.py
-  scheduled_work: {present: false}
-  queue_consumers: {present: false}
-  cross_service_calls: {present: false}
+  status_enums: {present: false}                 # agents.status is a plain str (domain/agents.py); TASK-0011 group (d) re-confirmed still absent (no enum.Enum introduced by the file-storage work — knowledge_blobs.state and scan_status are CHECK-constrained strings)
+  background_jobs: {present: true}               # InlineIngestionRunner (adapters/knowledge/ingestion_runner.py), TASK-0004 group (c1); +ingestion_worker.py, TASK-0010 group (a)/(b) durable worker; covers: INV-KNOW-0002
+  # TASK-0010 group (d): both flipped from fix 02/02b's original
+  # "confirmed absent" — the durable-jobs work landed the actual code
+  # these two describe, and (for queue_consumers) fix 10d also closed a
+  # separate discovery-rule blind spot (a Postgres-table consumer via
+  # `FOR UPDATE SKIP LOCKED`, not just a broker import).
+  scheduled_work: {present: true}                # knowledge/sync_scheduler.py (`*_scheduler.py`), TASK-0010 group (c); unchanged by TASK-0011 — knowledge/blob_reconcile.py is deliberately NOT `*_scheduler.py`-shaped (it is an enqueue-only CLI module, invisible to this rule by design; sync_scheduler.py itself now also fires enqueue_blob_reconcile on an interval, but that call site lives in the already-discovered module); covers: INV-KNOW-0004
+  queue_consumers: {present: true}               # api/repository.py::claim_next_job's `FOR UPDATE SKIP LOCKED` (fix 10d rule extension), TASK-0010 groups (a)/(d); covers: INV-KNOW-0003
+  cross_service_calls: {present: true}                 # adapters/knowledge/embedding_openai_compatible.py's httpx.AsyncClient to the OpenAI-compatible /v1/embeddings endpoint, TASK-0015 (§14.12/§15.11, DEC-04) — the ONLY cross-service call under src/, and the only one §14.12 exempts from INV-NET-0001's single-egress rule; covers: INV-NET-0002
   idempotency_boundaries: {present: false}         # identifier-seeded; flips when TASK-0004's 2PC idempotency work lands
-  provenance_flows: {present: false}               # identifier-seeded; flips when TASK-0004's provenance-producing flows land
+  provenance_flows: {present: true}                # ChunkProvenance (domain/knowledge.py), TASK-0004 group (b); covers: INV-KNOW-0001
 
 created_at: 2026-08-22
 last_verified: 2026-08-25

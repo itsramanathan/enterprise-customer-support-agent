@@ -95,7 +95,7 @@ class _MutableRepository:
 def _client(repository: _MutableRepository) -> TestClient:
     from enterprise_support_agent.api.routes.v1 import get_repository
 
-    app = create_app(SETTINGS)
+    app = create_app(SETTINGS, now=lambda: _NOW)
     app.dependency_overrides[get_repository] = lambda: repository
     client = TestClient(app)
     cookie = auth.issue_session(user_id=CALLER_USER_ID, email="caller@acme.com", settings=SETTINGS, now=lambda: _NOW)

@@ -80,6 +80,12 @@ SCHEMA_FIXTURE = {
             "abandoned",
         ],
         "gate_status": ["pending", "pass", "fail", "skipped"],
+        # Fix 16 (S3): the three vocabularies the real SCHEMA.yaml carries;
+        # a fixture task declaring `tier: exempt` against a schema without
+        # `vocabularies.tier` is (correctly) `discovery.vacuous`.
+        "tier": ["exempt", "cosmetic", "light", "full"],
+        "gate_scope": ["full", "localized"],
+        "analysis_disposition_kind": ["predates"],
     }
 }
 
@@ -145,6 +151,44 @@ def test_schema_conformance_clean_task_produces_no_findings() -> None:
         "status": "proposed",
         "gates": {"developer_loop": _gate(status="pending")},
     }
+    assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
+
+
+def test_schema_conformance_flags_a_mapping_shaped_contracts_touched_element() -> None:
+    """Fix 18-B: SCHEMA.yaml declares `contracts_touched` as a list of
+    strings. An unquoted `- key: value` list item parses as a one-key
+    mapping, not a string — the exact shape that crashed
+    `retrieve.py reconcile` with `TypeError: cannot use
+    'ruamel.yaml.comments.CommentedMap' as a set element`. check.py must
+    catch this statically, not wait for reconcile to crash on it."""
+    task = {
+        "id": "TASK-0006",
+        "phase": 2,
+        "status": "gated",
+        "gates": {},
+        "contracts_touched": ["fine contract name", {"readiness endpoint payload": "additive"}],
+    }
+    findings = check.check_schema_conformance(SCHEMA_FIXTURE, [task])
+
+    assert any(
+        f.check_id == "schema.contracts_touched_shape" and f.record == "TASK-0006" for f in findings
+    )
+    assert all(f.blocking for f in findings)
+
+
+def test_schema_conformance_silent_on_a_clean_list_of_string_contracts() -> None:
+    task = {
+        "id": "TASK-0011",
+        "phase": 2,
+        "status": "gated",
+        "gates": {},
+        "contracts_touched": ["contract a", "contract b"],
+    }
+    assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
+
+
+def test_schema_conformance_silent_when_contracts_touched_is_absent() -> None:
+    task = {"id": "TASK-0012", "phase": 2, "status": "gated", "gates": {}}
     assert check.check_schema_conformance(SCHEMA_FIXTURE, [task]) == []
 
 
@@ -326,6 +370,133 @@ def test_entailment_flags_stale_when_intervening_commit_touches_code(tmp_path: P
 def test_entailment_ignores_non_verified_status() -> None:
     """`gated` is the honest intermediate state — not this check's job."""
     task = {"id": "TASK-0014", "status": "gated", "gates": {"developer_loop": _gate(status="pending")}}
+    assert check.check_status_gate_entailment([task], current_head="a") == []
+
+
+# --- `complete` entailment hole: complete is verified + reconciliation ------
+#
+# SCHEMA.yaml's entailment rule says `complete` requires everything
+# `verified` requires (provenance-complete pass on every REQUIRED_GATE at
+# current head) PLUS a `reconciliation` block. Before this fix,
+# check_status_gate_entailment only matched status == "verified" exactly, so
+# a task hand-set to `complete` with a failed/pending/stale required gate, or
+# with no reconciliation block at all, produced zero findings — exactly what
+# happened to TASK-0007 this session (browser_qa: fail, status hand-set to
+# complete by a script, check.py exit 0).
+
+
+def test_entailment_flags_complete_with_a_failed_required_gate() -> None:
+    """(a) A `complete` task whose browser_qa gate is a `fail` must be
+    caught the same way a `verified` task with a bad gate is — complete is
+    a strictly stronger claim than verified, not an unrelated one."""
+    passing_gate = _gate(
+        status="pass", base_sha="a", head_sha="a", tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    task = {
+        "id": "TASK-0007",
+        "status": "complete",
+        "gates": {
+            "developer_loop": passing_gate,
+            "agentic_loop": passing_gate,
+            "browser_qa": _gate(status="fail"),
+        },
+        "reconciliation": {"actual_files": ["x.py"], "ran_at": "t"},
+    }
+    findings = check.check_status_gate_entailment([task], current_head="a")
+
+    assert any(
+        f.check_id == "entailment.complete" and f.record == "TASK-0007.browser_qa"
+        for f in findings
+    )
+    assert all(f.blocking for f in findings)
+
+
+def test_entailment_flags_complete_with_no_reconciliation_block(tmp_path: Path) -> None:
+    """(b) A `complete` task with every required gate a genuine
+    provenance-complete pass, but NO `reconciliation` block at all, must
+    still be flagged — this is the actual TASK-0006 shape found in the real
+    ledger while building this fix."""
+    repo = _init_git_repo(tmp_path)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+    developer_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    agentic_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="review.py", evidence="ok", evidence_digest="x", ran_at="t",
+        reviewer="reviewer-agent", implementer="implementer-agent",
+        diff_sha256=hashlib.sha256(b"").hexdigest(),
+    )
+    task = {
+        "id": "TASK-0006",
+        "status": "complete",
+        "gates": {
+            "developer_loop": developer_loop_gate,
+            "agentic_loop": agentic_loop_gate,
+            "browser_qa": developer_loop_gate,
+        },
+        # reconciliation key omitted entirely, as SCHEMA.yaml instructs
+        # until reconciliation actually runs.
+    }
+
+    findings = check.check_status_gate_entailment([task], current_head=head, repo_root=repo)
+
+    assert any(
+        f.check_id == "entailment.complete_reconciliation" and f.record == "TASK-0006"
+        for f in findings
+    )
+
+
+def test_entailment_complete_clean_when_gates_valid_and_reconciliation_present(
+    tmp_path: Path,
+) -> None:
+    """(c) A `complete` task with provenance-complete gates AND a
+    non-empty reconciliation block produces no finding."""
+    repo = _init_git_repo(tmp_path)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+    developer_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="pytest", evidence="ok", evidence_digest="x", ran_at="t",
+    )
+    agentic_loop_gate = _gate(
+        status="pass", base_sha=head, head_sha=head, tree_clean=True,
+        command="review.py", evidence="ok", evidence_digest="x", ran_at="t",
+        reviewer="reviewer-agent", implementer="implementer-agent",
+        diff_sha256=hashlib.sha256(b"").hexdigest(),
+    )
+    task = {
+        "id": "TASK-0016",
+        "status": "complete",
+        "gates": {
+            "developer_loop": developer_loop_gate,
+            "agentic_loop": agentic_loop_gate,
+            "browser_qa": developer_loop_gate,
+        },
+        "reconciliation": {
+            "predicted_files": ["a.py"],
+            "actual_files": ["a.py"],
+            "unpredicted": [],
+            "ran_at": "t",
+        },
+    }
+
+    assert check.check_status_gate_entailment([task], current_head=head, repo_root=repo) == []
+
+
+def test_entailment_ignores_gated_task_with_a_failed_gate() -> None:
+    """(d) `gated` stays the honest intermediate state even when a required
+    gate has failed outright — still not this check's job."""
+    task = {
+        "id": "TASK-0017",
+        "status": "gated",
+        "gates": {
+            "developer_loop": _gate(status="pass"),
+            "agentic_loop": _gate(status="pass"),
+            "browser_qa": _gate(status="fail"),
+        },
+    }
     assert check.check_status_gate_entailment([task], current_head="a") == []
 
 
@@ -1435,9 +1606,12 @@ def test_kickoff_main_exits_nonzero_on_ledger_contradiction(
 def test_run_all_is_clean_on_a_fully_consistent_fixture(tmp_path: Path) -> None:
     harness_dir = tmp_path / ".harness"
     _write_yaml(harness_dir / "tasks" / "SCHEMA.yaml", SCHEMA_FIXTURE)
+    # Fix 16 U2: a task owes an analysis file unless its tier says otherwise
+    # — `tier: exempt` is the consistent record for a fixture task that
+    # carries none (see tests/harness/test_check_analysis_completeness.py).
     _write_yaml(
         harness_dir / "tasks" / "TASK-0001.yaml",
-        {"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}},
+        {"id": "TASK-0001", "phase": 0, "status": "proposed", "tier": "exempt", "gates": {"developer_loop": _gate()}},
     )
     _write_yaml(
         harness_dir / "kickoff.yaml",
@@ -1485,7 +1659,9 @@ def test_main_exits_zero_when_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     fixture carries one real task and one real, passing invariant proof."""
     harness_dir = _make_harness(
         tmp_path,
-        tasks=[{"id": "TASK-0001", "phase": 0, "status": "proposed", "gates": {"developer_loop": _gate()}}],
+        # tier: exempt — fix 16 U2 otherwise (correctly) reports the missing
+        # analysis file as blocking `analysis.incomplete`.
+        tasks=[{"id": "TASK-0001", "phase": 0, "status": "proposed", "tier": "exempt", "gates": {"developer_loop": _gate()}}],
     )
     test_file = tmp_path / "tests" / "test_ok.py"
     test_file.parent.mkdir(parents=True)

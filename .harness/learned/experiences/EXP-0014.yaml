@@ -1,0 +1,85 @@
+id: EXP-0014
+scope:
+  repo: enterprise-customer-support-agent
+  area: sandboxing-untrusted-parsers-across-dev-and-deploy-platforms
+  files:
+  - src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py
+  - src/enterprise_support_agent/adapters/knowledge/parser_policy.py
+  - src/enterprise_support_agent/adapters/knowledge/file_processing.py
+  - src/enterprise_support_agent/api/config.py
+  - tests/api/test_parser_sandbox.py
+  - tests/invariants/test_knowledge_parser_isolation.py
+  - .harness/tasks/TASK-0012.risk.yaml
+trigger:
+  when:
+  - a design assumes an OS resource limit (setrlimit, cgroups, ulimit) is available on 
+    the developer's machine as well as the deployment target, and fails closed when it 
+    is not
+  - a "policy" or "pre-check" step in the parent process opens untrusted bytes with a 
+    parsing library to decide whether to send them to the sandbox
+  - a test exercises a child-process entry point by calling it in-process (monkeypatch +
+    direct call) when that entry point installs process-wide limits
+  - a spec claim is phrased over an import graph ("the API never imports X") when a 
+    guarded dev/test code path already imports X transitively
+  - a ledger YAML is edited by hand after proposal without re-running the round-trip 
+    normaliser
+mistake: >
+  Five in one task: (1) the dispatch brief asserted "RLIMIT_AS works on macOS" without a
+  probe; Darwin/arm64 refuses RLIMIT_AS and RLIMIT_DATA in a fresh process, so the fail-closed
+  sandbox refused every local parse and six tests went red on a platform fact; (2) the first
+  parser_policy.py ran pypdf (encrypted check, page count) and defusedxml in the PARENT to
+  decide whether to sandbox — a structural parse of hostile bytes outside the ceiling it
+  was meant to guard; (3) an early test called the child entry point in-process, which applied
+  RLIMIT_CPU to pytest itself and killed the suite with SIGXCPU mid-run; (4) the risk YAML
+  claimed "the API process imports neither parser_sandbox nor file_processing" — unprovable,
+  because INV-KNOW-0004's guarded InlineIngestionRunner already pulls the pipeline into the
+  API import graph; (5) a hand edit to the risk YAML skipped dump_roundtrip and
+  test_record_preservation went red, surfaced by the next implementer as "pre-existing".
+root_cause: >
+  Each is an unverified boundary assumption: the platform boundary (dev host vs. deploy
+  target), the trust boundary (which process may touch untrusted bytes), the process boundary
+  (what a test invokes in whose address space), the import boundary (what "never reaches"
+  means when a guarded path exists), and the tooling boundary (a file with two writers).
+  None was probed before being asserted.
+correct_rule: >
+  Probe every boundary assumption before asserting it: spawn a fresh child and try the rlimit
+  (parser_sandbox.probe_memory_enforcement) and make platform capability an explicit fail-closed
+  policy (KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT=rlimit|none, `none` refused outside dev/test)
+  rather than a brief's claim; parent-side policy inspects bytes and stdlib metadata only
+  —
+  any library that interprets the format runs in the child, pinned by a static invariant over
+  every parser library name; a child entry point that installs process-wide limits is exercised
+  only through the real spawn path (test-only MIME seams inside the child, refused by the
+  allow-list in production); phrase execution-boundary claims as call-site pins plus the
+  existing guard proof, never as import-graph absence; and run dump_roundtrip(load_roundtrip)
+  after every hand edit of a ledger YAML, then test_record_preservation, before committing.
+required_check: >
+  tests/api/test_parser_sandbox.py::test_probe_memory_enforcement_reports_whether_a_ceiling_can_be_installed
+  and
+  tests/api/test_file_processing_settings.py's memory-enforcement refusal tests stay green;
+  tests/invariants/test_knowledge_parser_isolation.py::test_parser_libraries_are_imported_only_in_the_child_entry_point
+  stays green; tests/invariants/test_knowledge_poisoned_content_boundary.py::test_parser_is_called_only_from_the_pipeline_stage_never_from_a_route
+  stays green; tests/harness/test_record_preservation.py stays green after every ledger commit.
+example_fix: "memory-enforcement policy add42dd + 395a412 (parser libs into the child) + 761f773
+  (parse gate on re-claim) + fdcb646 (ledger normalisation) — TASK-0012, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- development happens on macOS while the worker deploys as a Linux container
+- the parser sandbox is an in-tree child process, not a separate service
+not_applicable_when:
+- the sandbox becomes a separate service or runtime whose limits are enforced outside 
+  this process tree
+expires_when:
+- every boundary above has a mechanical probe or invariant and the brief template 
+  requires citing it
+last_verified_sha: 44f098f
+risk_tags:
+- sandboxing
+- platform-parity
+- untrusted-content
+- review-method
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

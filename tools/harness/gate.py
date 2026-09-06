@@ -15,6 +15,12 @@ Gates, per .harness/tasks/SCHEMA.yaml:
                      test (compose Postgres unreachable) fails this gate
                      even though pytest exits 0 — an untested claim is not
                      a passing gate.
+                     Fix 16 U10: for a `tier: cosmetic` task the loop is
+                     LOCALIZED — typecheck + frontend lint/typecheck + only
+                     the task's own risk-sidecar proofs whose path lies in
+                     the task diff — and the block records
+                     `scope: localized` so the ledger shows the narrower
+                     run (see run_developer_loop / _localized_plan).
   agentic_loop    - NOT automatable by this script. A human or a reviewing
                     agent has to actually read the diff and judge it; this
                     script cannot fake that judgment. `review.py` is the sole
@@ -37,8 +43,11 @@ tree_clean recorded true, and — for agentic_loop — a reviewer that differs
 from the implementer, with diff_sha256 recomputed and matched, not merely
 present. A hand-written `{status: pass, head_sha: HEAD}` with nothing else
 is an assertion, not a pass, and is refused. `pending`/`skipped` are always
-failures. `--dry-run` still always exits 0 — it never writes anything for
-the fail-closed check to evaluate.
+failures. `--dry-run` never writes anything for the fail-closed check to
+evaluate and exits 0 — unless the task record itself cannot be loaded
+(fix 03's duplicate-key refusal, exit 1): since fix 16 U10 the record is
+read BEFORE gating, dry-run or not, because its `tier`/`commits`/`risk`
+decide whether developer_loop is localized.
 """
 from __future__ import annotations
 
@@ -56,11 +65,19 @@ from pathlib import Path
 from typing import Any
 
 from enterprise_support_agent.api.config import Settings
+from enterprise_support_agent.api.database_identity import fetch_database_identity
 from tools.harness import _gate_provenance
 from tools.harness._cli_ids import non_blank_id
 from tools.harness._hermetic_exec import interpreter_provenance
-from tools.harness._proof_runner import OUTCOME_FOR_REASON, SKIPPED_BLOCKING_MARKER, Outcome, ReasonCode
-from tools.harness._store import load_yaml
+from tools.harness._proof_runner import (
+    OUTCOME_FOR_REASON,
+    SKIPPED_BLOCKING_MARKER,
+    Outcome,
+    ReasonCode,
+    _proof_file,
+    run_proof,
+)
+from tools.harness._store import load_yaml, write_text_atomic
 from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -118,7 +135,7 @@ _GATE_PY_OWNED_GATES = ("developer_loop", "browser_qa")
 # not the full list, for exactly this reason.
 BACKEND_DEV_LOOP_COMMANDS: list[list[str]] = [
     [sys.executable, "-m", "pytest", "-q"],
-    [sys.executable, "-m", "mypy", "src", "tools/harness", "tests"],
+    [sys.executable, "-m", "mypy", "src", "tools/harness", "tools/controlplane", "tests"],
 ]
 
 # Substring `tests/api/conftest.py`'s `_skip_blocking` fixture writes into
@@ -153,6 +170,158 @@ class GateResult:
     # per-command reason codes below. `None` only for `agentic_loop`/
     # `browser_qa` paths that don't run through this per-command loop.
     reason_code: str | None = None
+    # Fix 18-A: set ONLY on a genuine browser_qa FAIL — the durable-copy
+    # record {path, sha256_of_stdout, file_count} written by
+    # _preserve_browser_qa_failure_artifacts. None on pass/skipped/pending,
+    # and for every other gate (developer_loop, agentic_loop) — this field
+    # means nothing there.
+    evidence_artifacts: dict[str, Any] | None = None
+    # Fix 16 U10: how wide developer_loop actually ran. `None` (the default,
+    # and the only value for every other gate) means the full loop and is
+    # written as NO key; `"localized"` (SCHEMA.yaml `vocabularies.gate_scope`)
+    # is written onto the developer_loop block ONLY when a `tier: cosmetic`
+    # task's loop genuinely ran narrower. Never hand-written.
+    scope: str | None = None
+
+
+# Fix 16 U10: the one tier value that narrows the gate. Compared EXACTLY —
+# `Cosmetic` is `schema.tier` in check.py, and narrowing the gate on a
+# declaration check.py rejects would be fail-open. Deliberately NOT
+# check.py's `_effective_tier` (gate.py must not import the ledger reader —
+# tests/harness/test_gate_does_not_read_the_ledger.py's layering rule).
+COSMETIC_TIER = "cosmetic"
+LOCALIZED_SCOPE = "localized"
+
+
+@dataclass(frozen=True)
+class _LocalizedPlan:
+    """What a `tier: cosmetic` developer_loop will run instead of the full
+    loop: the shell commands (typecheck + frontend lint/typecheck) and the
+    proofs (`path[::nodeid]`, executed through `_proof_runner.run_proof`)
+    whose file lies in the task diff. `diff_files` is kept for evidence."""
+
+    commands: list[list[str]]
+    proofs: list[str]
+    diff_files: list[str]
+
+
+def _task_diff_files(task: dict[str, Any], repo_root: Path) -> set[str] | None:
+    """Files the task's recorded `commits:` change — fix 04's enumeration
+    (`git diff-tree --root --diff-merges=first-parent` per commit, the same
+    side of history check.py's `_commit_files` reads). `None` when the diff
+    cannot be enumerated: no commits recorded, an entry that does not
+    resolve to a commit, or a diff-tree failure. An absent diff is not
+    evidence of an empty one — the caller must fall back to the FULL loop,
+    never to "localized with nothing to run". List-form subprocess, never a
+    shell string (a `commits:` token is ledger text, not trusted input)."""
+    commits = task.get("commits")
+    if not isinstance(commits, list) or not commits:
+        return None
+    files: set[str] = set()
+    for entry in commits:
+        parts = str(entry).split()
+        if not parts:
+            return None
+        token = parts[0]
+        rc, out = _run(["git", "rev-parse", "--verify", "--quiet", f"{token}^{{commit}}"], repo_root)
+        if rc != 0 or not out.strip():
+            return None
+        sha = out.strip().splitlines()[0]
+        rc, out = _run(
+            [
+                "git",
+                "-c",
+                "core.quotepath=off",
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "--root",
+                "--diff-merges=first-parent",
+                sha,
+            ],
+            repo_root,
+        )
+        if rc != 0:
+            return None
+        files.update(line for line in out.splitlines() if line)
+    return files
+
+
+class _SidecarUnloadable(Exception):
+    """The task's `risk:` names a sidecar this tool cannot load faithfully
+    (missing, unparseable, duplicate key, not a mapping)."""
+
+
+def _sidecar_proofs(task: dict[str, Any], tasks_dir: Path) -> list[str]:
+    """Every `proof:` string declared in the task's OWN risk sidecar
+    (`.harness/tasks/TASK-NNNN.risk.yaml`, RISK-SCHEMA.yaml
+    `surfaces[].evidence[].proof`), in declaration order, de-duplicated.
+
+    The sidecar is part of the task's own record set (`.harness/tasks/
+    TASK-NNNN.*`, the same boundary check.py's `_first_impl_commit` and
+    `_gate_provenance`'s freshness rule draw) — it is the ONLY proof source
+    gate.py may read: `.harness/learned/invariants/` is the ledger, and a
+    gate whose outcome depends on ledger state is the deadlock
+    test_gate_does_not_read_the_ledger.py documents.
+
+    `risk:` absent, null, or the literal `retro` (SCHEMA.yaml: a task that
+    predates risk.py) declares no proofs — `[]`, honestly. `risk:` naming a
+    path that cannot be loaded raises `_SidecarUnloadable`: the claim
+    "every declared proof touching the diff ran" is then unverifiable and
+    the caller must not narrow the gate."""
+    risk_ref = task.get("risk")
+    if risk_ref in (None, "", "retro"):
+        return []
+    if not isinstance(risk_ref, str):
+        raise _SidecarUnloadable(f"risk: {risk_ref!r} is not a sidecar path")
+    sidecar = tasks_dir / risk_ref
+    if not sidecar.exists():
+        raise _SidecarUnloadable(f"{sidecar} does not exist")
+    try:
+        risk = load_yaml(sidecar)
+    except (DuplicateKeyError, ValueError, OSError) as exc:
+        raise _SidecarUnloadable(f"{sidecar}: {exc}") from exc
+    proofs: list[str] = []
+    surfaces = risk.get("surfaces")
+    for surface in surfaces if isinstance(surfaces, list) else []:
+        if not isinstance(surface, dict):
+            continue
+        evidence = surface.get("evidence")
+        for row in evidence if isinstance(evidence, list) else []:
+            if not isinstance(row, dict):
+                continue
+            proof = row.get("proof")
+            if isinstance(proof, str) and proof.strip() and proof.strip() not in proofs:
+                proofs.append(proof.strip())
+    return proofs
+
+
+def _localized_plan(
+    task: dict[str, Any] | None, tasks_dir: Path, frontend_dir: Path
+) -> tuple[_LocalizedPlan | None, str | None]:
+    """(plan, reason_not_localized). `(None, None)` for a task that is not
+    `tier: cosmetic` (or no task at all) — the full loop, silently. `(None,
+    reason)` for a cosmetic task whose diff or sidecar cannot be trusted —
+    the full loop, with the reason written into evidence so the ledger
+    says why a cosmetic task got the wide gate. `(plan, None)` otherwise."""
+    if not isinstance(task, dict) or task.get("tier") != COSMETIC_TIER:
+        return None, None
+    diff_files = _task_diff_files(task, REPO_ROOT)
+    if diff_files is None:
+        return None, (
+            "task diff could not be enumerated from `commits:` (none recorded, or an entry "
+            "does not resolve) — an absent diff is not an empty one"
+        )
+    try:
+        declared = _sidecar_proofs(task, tasks_dir)
+    except _SidecarUnloadable as exc:
+        return None, f"risk sidecar could not be loaded ({exc}) — declared proofs are unverifiable"
+    proofs = [proof for proof in declared if _proof_file(proof) in diff_files]
+    commands: list[list[str]] = [cmd for cmd in BACKEND_DEV_LOOP_COMMANDS if "mypy" in cmd]
+    if (frontend_dir / "package.json").exists():
+        commands += [["npm", "run", "lint"], ["npm", "run", "typecheck"]]
+    return _LocalizedPlan(commands=commands, proofs=proofs, diff_files=sorted(diff_files)), None
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
@@ -179,32 +348,74 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[
 
 
 def _truncate(text: str, limit: int = EVIDENCE_LIMIT) -> str:
-    if len(text) <= limit:
+    """Fix 18-A: keeps the FIRST `limit` chars AND the LAST `limit` chars,
+    not just the first. A pytest/Playwright failure's actual summary and
+    traceback live at the END of combined output — the original head-only
+    truncation silently discarded exactly the part a human needs to
+    diagnose a failure. Untruncated whenever the text already fits within
+    2*limit (unchanged for anything short)."""
+    if len(text) <= 2 * limit:
         return text
-    return text[:limit] + f"\n... [truncated, {len(text) - limit} more chars]"
+    dropped = len(text) - 2 * limit
+    return (
+        text[:limit]
+        + f"\n... [truncated, {dropped} more chars — keeping the first {limit} and last {limit}] ...\n"
+        + text[-limit:]
+    )
 
 
-def run_developer_loop(dry_run: bool) -> GateResult:
-    commands: list[list[str]] = list(BACKEND_DEV_LOOP_COMMANDS)
+def run_developer_loop(
+    dry_run: bool, *, task: dict[str, Any] | None = None, tasks_dir: Path | None = None
+) -> GateResult:
+    """`task` is the loaded task record (fix 16 U10: its `tier`, `commits`
+    and `risk` decide whether the loop is localized — see `_localized_plan`);
+    `None` (the default, and every pre-U10 caller) always means the full
+    loop. `tasks_dir` locates the task's risk sidecar (default: TASKS_DIR)."""
     frontend_dir = REPO_ROOT / "frontend"
     has_frontend = (frontend_dir / "package.json").exists()
-    if has_frontend:
-        commands += [
-            ["npm", "run", "lint"],
-            ["npm", "run", "typecheck"],
-            ["npm", "run", "test"],
-        ]
+    plan, not_localized_reason = _localized_plan(task, tasks_dir or TASKS_DIR, frontend_dir)
 
-    command_desc = "; ".join(" ".join(cmd) for cmd in commands)
+    proofs: list[str] = []
+    scope: str | None = None
+    preamble: list[str] = []
+    if plan is not None:
+        # Fix 16 U10: typecheck + lint + only the proofs whose path lies in
+        # the task diff. The full suite is the tier's OWN definition of
+        # "not required" (fix16 §3), and the ledger says so via `scope`.
+        commands: list[list[str]] = list(plan.commands)
+        proofs = list(plan.proofs)
+        scope = LOCALIZED_SCOPE
+        preamble.append(
+            f"[scope] {LOCALIZED_SCOPE}: tier: {COSMETIC_TIER} — typecheck + lint + the "
+            f"{len(proofs)} declared proof(s) whose path lies in the task diff "
+            f"({len(plan.diff_files)} file(s): {', '.join(plan.diff_files)}). The full suite "
+            "is not required for this tier (fix 16 §3)."
+        )
+    else:
+        commands = list(BACKEND_DEV_LOOP_COMMANDS)
+        if has_frontend:
+            commands += [
+                ["npm", "run", "lint"],
+                ["npm", "run", "typecheck"],
+                ["npm", "run", "test"],
+            ]
+        if not_localized_reason:
+            preamble.append(
+                f"[scope] not localized despite tier: {COSMETIC_TIER}: {not_localized_reason}. "
+                "Running the FULL loop (fail-closed: wider, never narrower)."
+            )
+
+    command_desc = "; ".join([" ".join(cmd) for cmd in commands] + [f"proof {proof}" for proof in proofs])
 
     if dry_run:
-        plan = "\n".join(
+        plan_lines = [
             " ".join(cmd) + (f"  (cwd={frontend_dir})" if cmd[0] == "npm" else "")
             for cmd in commands
-        )
-        return GateResult(status="pending", evidence=f"[dry-run] would run:\n{plan}", command=command_desc)
+        ] + [f"proof {proof}  (via _proof_runner.run_proof)" for proof in proofs]
+        plan_text = "\n".join(preamble + ["[dry-run] would run:"] + plan_lines)
+        return GateResult(status="pending", evidence=plan_text, command=command_desc, scope=scope)
 
-    evidence_parts: list[str] = []
+    evidence_parts: list[str] = list(preamble)
     all_passed = True
     skipped_blocking = False
     command_reason_codes: list[str] = []
@@ -229,6 +440,21 @@ def run_developer_loop(dry_run: bool) -> GateResult:
         evidence_parts.append(
             f"$ {' '.join(cmd)} (cwd={cwd.relative_to(REPO_ROOT) or '.'})\n"
             f"exit={returncode}\n{_truncate(output)}"
+        )
+    for proof in proofs:
+        # Fix 16 U10: proofs go through fix 05's single entry point, whose
+        # ReasonCode IS the per-command reason code (no second
+        # classification of the same output). `require_narrow=False`: a
+        # whole-file proof is a legitimate declaration here, as in check.py.
+        run = run_proof(proof, REPO_ROOT, require_narrow=False)
+        passed = run.outcome is Outcome.PASS
+        all_passed = all_passed and passed
+        if run.reason is ReasonCode.infrastructure_unavailable or SKIPPED_BLOCKING_MARKER in run.output_tail:
+            skipped_blocking = True
+        command_reason_codes.append(run.reason.value)
+        evidence_parts.append(
+            f"$ proof {run.target} (runner={run.runner})\n"
+            f"outcome={run.outcome.value} reason={run.reason.value} — {run.detail}\n{_truncate(run.output_tail)}"
         )
     # HAR-005 provenance: BACKEND_DEV_LOOP_COMMANDS is already bound to
     # sys.executable at the source (no separate binding step needed — see
@@ -262,9 +488,10 @@ def run_developer_loop(dry_run: bool) -> GateResult:
     status = "pass" if all_passed else "fail"
     return GateResult(
         status=status,
-        evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * len(commands)),
+        evidence=_truncate("\n\n".join(evidence_parts), EVIDENCE_LIMIT * max(1, len(commands) + len(proofs))),
         command=command_desc,
         reason_code=_worst_reason_code(command_reason_codes),
+        scope=scope,
     )
 
 
@@ -438,7 +665,72 @@ def _e2e_run_id() -> str:
     return secrets.token_hex(4)
 
 
-def run_browser_qa(dry_run: bool) -> GateResult:
+async def _resolve_database_identity(dsn: str) -> str | None:
+    """The SAME query + hash `PostgresIdentityProvider.identity()`
+    (`api/routes/health.py`) runs, computed once here so gate.py hands the
+    Playwright subprocess an identity it does not need to re-derive.
+    Returns `None` (never a fallback value) when the connection or query
+    fails — `E2E_DATABASE_IDENTITY` is then simply absent from the
+    subprocess env, and the suite's own preflight (which independently
+    computes its own identity against whatever DSN it resolves) is what
+    actually refuses the run; this function's job is only to hand over a
+    value when one is genuinely available, never to paper over one that
+    is not."""
+    try:
+        import asyncpg
+    except ImportError:  # pragma: no cover - asyncpg is a project dep
+        return None
+    try:
+        connection = await asyncpg.connect(dsn, timeout=5)
+    except Exception:
+        return None
+    try:
+        return await fetch_database_identity(connection)
+    except Exception:
+        return None
+    finally:
+        await connection.close()
+
+
+def _preserve_browser_qa_failure_artifacts(
+    task_id: str, run_id: str, stdout_text: str, e2e_dir: Path
+) -> dict[str, Any]:
+    """Fix 18-A: `browser_qa.evidence` truncates to EVIDENCE_LIMIT chars
+    each side (see `_truncate`), and `e2e/test-results/` (Playwright
+    traces, retain-on-failure) is silently overwritten by the very next
+    run — so a one-off failure (TASK-0007 this session: a spec failed in
+    322ms) leaves nothing anyone can diagnose after the fact.
+
+    Copies the FULL, untruncated stdout+stderr and the entire
+    `test-results/` tree into a durable, gitignored
+    `.harness/evidence/<task_id>-<run_id>/` directory (see root
+    `.gitignore`'s `.harness/evidence/` entry — untracked so `tree_clean`
+    never reads false because of it). Called ONLY on a genuine FAIL
+    (`run_browser_qa` gates the call on `status == "fail"`); a PASS copies
+    nothing — doubling disk usage on the common case buys nothing a
+    passing gate already proves.
+
+    `REPO_ROOT` is read as the module global at call time (not bound at
+    import), the same pattern every other REPO_ROOT-relative path in this
+    file uses — tests that `monkeypatch.setattr(gate, "REPO_ROOT", ...)`
+    redirect this too."""
+    dest = REPO_ROOT / ".harness" / "evidence" / f"{task_id}-{run_id}"
+    dest.mkdir(parents=True, exist_ok=True)
+    write_text_atomic(dest / "stdout.txt", stdout_text)
+
+    test_results_src = e2e_dir / "test-results"
+    if test_results_src.is_dir():
+        shutil.copytree(test_results_src, dest / "test-results", dirs_exist_ok=True)
+
+    file_count = sum(1 for p in dest.rglob("*") if p.is_file())
+    return {
+        "path": str(dest.relative_to(REPO_ROOT)),
+        "sha256_of_stdout": hashlib.sha256(stdout_text.encode("utf-8")).hexdigest(),
+        "file_count": file_count,
+    }
+
+
+def run_browser_qa(dry_run: bool, task_id: str | None = None) -> GateResult:
     e2e_dir = REPO_ROOT / "e2e"
     if not e2e_dir.exists():
         reason = f"e2e/ does not exist at {e2e_dir}; no Playwright suite to run."
@@ -446,10 +738,28 @@ def run_browser_qa(dry_run: bool) -> GateResult:
 
     run_id = _e2e_run_id()
     api_base_url = os.environ.get("E2E_API_BASE_URL", "http://localhost:8000")
+    # Fix P2-033 (TASK-0006): resolve the database ONCE, through Settings —
+    # the one authoritative resolver — and hand the Playwright subprocess
+    # the resolved DSN and its instance identity EXPLICITLY, rather than
+    # letting the subprocess re-derive both from ambient os.environ with
+    # its own (TypeScript-side) precedence rules. See
+    # .harness/tasks/TASK-0006.analysis.yaml `why`.
+    settings = Settings()
+    assert settings.database_url is not None, "Settings().database_url unset after validation"
+    resolved_dsn = settings.database_url
     # gate.py sets E2E_RUN_ID explicitly (never lets the Playwright process
     # invent its own) so the namespace fixtures.ts names agents with and the
-    # run id recorded in conditions below always agree.
-    subprocess_env = {**os.environ, "E2E_RUN_ID": run_id}
+    # run id recorded in conditions below always agree. E2E_DATABASE_URL is
+    # the same idea applied to the database itself (level 1 of fixtures.ts's
+    # precedence — always wins for a gate-launched run).
+    subprocess_env: dict[str, str] = {**os.environ, "E2E_RUN_ID": run_id, "E2E_DATABASE_URL": resolved_dsn}
+    resolved_identity: str | None = None
+    if not dry_run:
+        import asyncio
+
+        resolved_identity = asyncio.run(_resolve_database_identity(resolved_dsn))
+        if resolved_identity is not None:
+            subprocess_env["E2E_DATABASE_IDENTITY"] = resolved_identity
 
     npx = shutil.which("npx")
     base = ["npx", "playwright", "test"] if npx else ["playwright", "test"]
@@ -468,11 +778,26 @@ def run_browser_qa(dry_run: bool) -> GateResult:
 
     status = "pass" if returncode == 0 else "fail"
     evidence = _truncate(output) + "\n\n" + _describe_conditions(before, after)
+    evidence_artifacts: dict[str, Any] | None = None
+    if status == "fail" and task_id:
+        evidence_artifacts = _preserve_browser_qa_failure_artifacts(task_id, run_id, output, e2e_dir)
     return GateResult(
         status=status,
         evidence=evidence,
         command=command_desc,
-        conditions={"before": before, "after": after, "run_id": run_id, "api_base_url": api_base_url},
+        evidence_artifacts=evidence_artifacts,
+        conditions={
+            "before": before,
+            "after": after,
+            "run_id": run_id,
+            "api_base_url": api_base_url,
+            # TASK-0006 (P2-033): the identity gate.py itself resolved and
+            # handed the Playwright subprocess via E2E_DATABASE_IDENTITY —
+            # None when it could not be computed (unreachable/refused
+            # query), never a fallback guess. Non-secret by construction
+            # (database_identity.py), safe in a committed evidence block.
+            "database_identity": resolved_identity,
+        },
     )
 
 
@@ -493,10 +818,16 @@ def run_gates_for_task(
     dev/agentic/browser-qa gates themselves still run against THIS repo's
     actual code (REPO_ROOT) regardless — a fixture harness relocates the
     LEDGER, not the codebase being gated."""
+    # Fix 16 U10: the task's OWN record (tier / commits / risk) decides
+    # whether developer_loop is localized. Read only if it exists — a
+    # missing record keeps its existing failure mode (FileNotFoundError
+    # from _write_results, non-dry-run only) and gates the full loop.
+    task_path = (tasks_dir or TASKS_DIR) / f"{task_id}.yaml"
+    task: dict[str, Any] | None = load_yaml(task_path) if task_path.exists() else None
     results = {
-        "developer_loop": run_developer_loop(dry_run),
+        "developer_loop": run_developer_loop(dry_run, task=task, tasks_dir=tasks_dir or TASKS_DIR),
         "agentic_loop": run_agentic_loop(dry_run),
-        "browser_qa": run_browser_qa(dry_run),
+        "browser_qa": run_browser_qa(dry_run, task_id=task_id),
     }
     if not dry_run:
         _write_results(task_id, results, tasks_dir=tasks_dir)
@@ -578,6 +909,12 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
             "implementer": implementer,
             "ran_at": now,
         }
+        if gate_name == "browser_qa" and result.evidence_artifacts:
+            # Fix 18-A: present ONLY when a FAIL actually preserved
+            # artifacts — omitted entirely (never written as null) on a
+            # pass, matching SCHEMA.yaml's own "omit until it runs"
+            # convention for optional blocks like `reconciliation`.
+            task["gates"][gate_name]["evidence_artifacts"] = result.evidence_artifacts
         if gate_name == "developer_loop":
             # Fix 15: SCHEMA.yaml declares reason_code on developer_loop
             # ONLY (the WORST of run_developer_loop's per-command
@@ -589,6 +926,13 @@ def _write_results(task_id: str, results: dict[str, GateResult], *, tasks_dir: P
             # an always-None key there would just be schema noise for a
             # field the schema doesn't put on that block).
             task["gates"][gate_name]["reason_code"] = result.reason_code
+            if result.scope is not None:
+                # Fix 16 U10: `scope` is written ONLY when the loop actually
+                # ran narrower (SCHEMA.yaml: absent means full; never
+                # hand-written). A full run writes no key — not `full`, not
+                # null — so a pre-U10 block and a full-scope block read the
+                # same.
+                task["gates"][gate_name]["scope"] = result.scope
     task["updated_at"] = now
     dump_roundtrip(task_path, task)
 

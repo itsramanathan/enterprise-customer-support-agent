@@ -1,0 +1,93 @@
+id: EXP-0016
+scope:
+  repo: enterprise-customer-support-agent
+  area: git-worktree-execution-environment-differs-from-the-main-checkout
+  files:
+  - .harness/tasks/TASK-0013.yaml
+  - e2e/tests/knowledge-file-journey-steps.ts
+  - tests/invariants/test_e2e_screenshot_dir_outside_repo.py
+  - tests/harness/test_record_preservation.py
+  - tools/harness/_yaml.py
+  - pyproject.toml
+trigger:
+  when:
+  - work happens in a `git worktree` while the editable install (`pip install -e .`) was
+    performed once, from the main checkout
+  - a test suite in a worktree fails on imports, or on database connection, and the 
+    failure is reported as "pre-existing"
+  - a ledger YAML under .harness/ is edited by hand, by an editor or by sed, rather than
+    through load_roundtrip/dump_roundtrip
+  - a YAML value is a path containing `[`, `]`, `(` or `)` — Next.js route groups and 
+    dynamic segments both produce them
+  - a browser/e2e run writes screenshots, traces or videos to a path relative to the 
+    repo
+mistake: >
+  Five distinct worktree traps in one task, each initially misread as a defect in the code
+  under test: (1) `import enterprise_support_agent` in the worktree resolved to `src/` in
+  the MAIN checkout, because the editable install's path entry points there — tests ran
+  against code the worktree had not changed until every command was prefixed
+  `PYTHONPATH=src`; (2) `.env` is gitignored, so it does not exist in a fresh worktree, and
+  every database-touching test failed on the compose defaults while the agent reported the
+  failures as pre-existing rather than as a missing file; (3) hand-edited ledger YAML
+  turned `tests/harness/test_record_preservation.py` red, because the record no longer
+  round-tripped byte-identically through dump_roundtrip; (4) `predicted_files` entries such
+  as `frontend/src/app/(dashboard)/agents/[agentId]/…` written as bare flow-list items were
+  parsed by the strict loader as YAML flow sequences/mappings and refused; (5) the
+  file-journey Playwright steps defaulted their screenshot directory inside the repository,
+  so a headed run left the worktree dirty and the next `git status` looked like uncommitted
+  work.
+root_cause: >
+  A worktree is a second checkout sharing one object store — but not sharing the
+  environment the tooling silently assumes: the interpreter's path entry, the untracked
+  files, the writers of a file, and the working tree's cleanliness are all per-checkout
+  facts that the main checkout satisfied incidentally. Every one of these failures is an
+  ambient dependency that was never declared, so in the checkout where it happened to hold
+  nobody noticed it existed, and in the worktree it presented as a mysterious failure in
+  unrelated code.
+correct_rule: >
+  Treat a worktree as a distinct environment and declare what it needs: run every Python
+  command as `PYTHONPATH=src python3 -m …` (never rely on the editable install resolving to
+  the checkout you are editing); copy or generate `.env` before running anything that
+  touches Postgres, and never classify a DB failure as pre-existing until the resolved DSN
+  has been printed; write ledger YAML only through `load_roundtrip` → mutate →
+  `dump_roundtrip`, and run test_record_preservation.py before committing any hand edit;
+  quote every path value containing `[` or `(` and prefer block lists over flow lists in
+  ledger records; and default all e2e artifact directories OUTSIDE the repository (env-
+  overridable), with a static invariant pinning that default so an in-repo path cannot be
+  reintroduced.
+required_check: >
+  tests/harness/test_record_preservation.py stays green after every ledger commit;
+  tests/invariants/test_e2e_screenshot_dir_outside_repo.py stays green (it pins the
+  file-journey steps' screenshot default outside the working tree, paired with a real
+  Playwright run); and `git status --short` is empty after a headed e2e run.
+example_fix: "91b483e (normalize the task record to round-trip bytes after a hand edit) and
+  ba532bc (default the file-journey screenshots outside the repository, pinned by tests/invariants/test_e2e_screenshot_dir_outside_repo.py)
+  — TASK-0013, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- tasks are executed in `../wt/TASK-NNNN` git worktrees while the package was `pip 
+  install -e`'d once from the main checkout
+- "`.env` is gitignored and the compose stack's ports differ from the code defaults"
+- ledger YAML has two writers — harness tools and, occasionally, a human/agent hand edit
+not_applicable_when:
+- work happens directly in the main checkout, where the editable install and `.env` 
+  already resolve correctly
+- the project moves to a per-worktree virtualenv bootstrap (or `uv sync` per worktree) 
+  that reinstalls the package against the worktree it runs in
+expires_when:
+- a worktree bootstrap script exists that installs the package, materializes `.env`, and
+  is required by the kickoff checklist
+- the strict loader accepts bracketed paths in flow lists, or ledger YAML acquires a 
+  single mechanical writer with hand edits refused
+last_verified_sha: 8077c32
+risk_tags:
+- deploy-env
+- worktree
+- tooling
+- seed-fixture
+- review-method
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

@@ -1,0 +1,88 @@
+id: EXP-0013
+scope:
+  repo: enterprise-customer-support-agent
+  area: time-and-clock-coupled-tests-under-live-services
+  files:
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/tenancy.py
+  - src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+  - src/enterprise_support_agent/knowledge/ingestion_worker.py
+  - migrations/versions/0009_knowledge_files_and_blobs.py
+  - tests/api/test_blob_reconciler.py
+  - tests/api/test_tenancy.py
+trigger:
+  when:
+  - a test pins a calendar `NOW` for one side of a signed/expiring artefact (cookie, 
+    lease, reservation) while production code reads the wall clock for the other side
+  - a test makes a row look old by backdating a timestamp while a live service (worker, 
+    reconciler, scheduler) sweeps the same table by wall-clock age
+  - a uniqueness rule is global (kind-only) while producers are partitioned (queue) and 
+    a live producer runs against the shared database
+  - a reviewer runs the suite in the shared checkout while an implementer is mid-edit, 
+    or in a git worktree without pointing PYTHONPATH at that worktree's src
+mistake: >
+  Four failures in one task were each first read as the implementer's regression
+  or as "flakiness": (1) 45 route tests went red at 2026-08-29T00:00Z because
+  their cookies were issued at a pinned NOW of 2026-08-22 and the 7-day session
+  TTL expired against wall-clock verification — the reviewer's "1225 passed"
+  and the implementer's "45 failed" were both true, minutes apart; (2)
+  reconciler tests backdated `created_at` to simulate age, so the live compose
+  reconciler (real clock, every 300 s) swept the fixtures mid-test; (3) the
+  one-open-reconcile-row index was on `kind` alone while every test used its
+  own queue, so the scheduler's real row collided with test enqueues; (4) the
+  reviewer's own RED proofs reported false greens (worktree pytest resolved the
+  editable install's main-checkout src) and false reds (a full-suite run raced
+  the implementer's dirty tree — `inspect.getsource` misaligned to a
+  `SyntaxError`).
+root_cause: >
+  Time and process identity were implicit in every case: a fixture pinned one
+  clock while the system used another; a live service shared the table and
+  the clock with the tests; a uniqueness key ignored the partition the rest of
+  the design relied on; and the review environment shared the implementer's
+  files and the installed package's path. Each held by coincidence until a
+  boundary (midnight, a sweep interval, a scheduler tick, a concurrent edit)
+  crossed it.
+correct_rule: >
+  Make the clock an explicit seam and inject the SAME one on both sides: the
+  app exposes one clock (`create_app(now=)` -> `app.state.now`) that session
+  verification reads, and tests that pin NOW build the app with it; jobs and
+  sweeps take `now` as a parameter (`run_blob_reconcile(now=)`,
+  `run_once(now=)`, `list_stale_unfinalized_blobs(now=)`) and tests create
+  fresh rows and advance `now`, never `created_at`. Every uniqueness rule over
+  a partitioned table includes the partition key (`(kind, queue)`), so a live
+  producer and a test never share a row. Review at a commit, in a scratchpad
+  worktree with `PYTHONPATH=<worktree>/src`, only when `git status --short`
+  is empty in the shared tree; when a number disagrees with a report, first
+  ask what changed between the two runs (time, a live service, a dirty tree)
+  before assigning blame.
+required_check: >
+  tests/api/test_tenancy.py::test_a_pinned_session_expires_once_the_apps_shared_clock_advances_past_the_ttl
+  stays green; `grep -rn backdate tests/api` stays empty;
+  tests/api/test_knowledge_blobs.py::test_two_open_reconcile_rows_on_different_queues_coexist_but_not_on_the_same_queue
+  (infra) stays green with the compose reconciler and scheduler running; the
+  reviewer's RED proofs print the worktree's `enterprise_support_agent.__file__`
+  before the pytest line.
+example_fix: "clock seam c35c2a2; reconciler now 7ce34e6 + f9b1760/38e24b6; index (kind, queue)
+  aabf864/b6cf562 (TASK-0011, 2026-08-29)"
+confidence: high
+times_prevented: 0
+preconditions:
+- tests run against the shared compose database while its worker, scheduler and 
+  reconciler are live
+- artefacts with expiries (sessions, leases, reservations) are issued in tests
+not_applicable_when:
+- the suite runs against a throwaway database with every background service stopped, and
+  no test pins a calendar date
+expires_when:
+- every background sweep and every expiring artefact reads one injected application 
+  clock (then only the review-environment half of this record remains)
+last_verified_sha: 2e39ef4
+risk_tags:
+- time
+- test-isolation
+- concurrency
+- review-method
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

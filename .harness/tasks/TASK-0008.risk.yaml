@@ -1,0 +1,94 @@
+# TASK-0008.risk.yaml — P2-037 remediation, written at proposal time
+# (2026-08-28). Every proof is null until the RED/GREEN pairs land.
+task: TASK-0008
+
+surfaces:
+- id: ingestion-failure-boundary
+  route: "adapters/knowledge/ingestion_runner.py run() -> repository.mark_job_failed(error=...)
+    -> GET /knowledge/jobs/{id} and Source.latest_job.error -> frontend source-error"
+
+  property_framing:
+    property_author: "phase2-defects-planner (fable-5, session b237b9c3)"
+    authored_at: "2026-08-28T06:30:00Z"
+    independent_approver: {}
+    implementation_started_at: '2026-08-28T08:00:00Z'
+
+  actors:
+    matrix:
+    - role: builder
+      allowed: true
+      expect: "sees a stable user message with a support code, never internal text"
+    - role: operator
+      allowed: true
+      expect: "finds the full diagnostic in the log by the support code"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "ingestion_jobs.error — user-facing text only"
+    before: "error carries str(exc), including env-var names and exception text"
+    after: "error carries a message from a closed translation table plus the request id"
+    illegal_transitions:
+    - "internal text persisted as error (env var names, exception classes, tracebacks, DSNs)"
+
+  atomicity:
+    mechanism: "none"
+    midway_failure: "translation is pure; a failure to translate falls to the generic message,
+      never to raw text"
+
+  concurrency:
+    contended: []
+    interleavings: []
+    accepted_race:
+
+  trust:
+    inputs:
+    - field: exception
+      required: true
+      supplied_by: "pipeline stage"
+      on_missing: "n/a — every path that marks a job failed passes through the translator"
+    below_ui_reachable: false
+
+  evidence:
+  - claim: "a builder sees a stable user message with a support code for every failure class
+      (injected failure, provider failure, unprocessable content, activation lost, unknown)
+      and the persisted error never contains internal text — env var names, exception classes,
+      tracebacks or DSNs"
+    proof: 
+      tests/adapters/test_ingestion_runner.py::test_failed_job_error_is_a_translated_message_with_support_code_never_raw_exception_text
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
+  - claim: "an operator finds the full diagnostic in the log by the support code: the runner
+      logs the exception with the request id at the moment it marks the job failed"
+    proof: 
+      tests/api/test_logging_correlation.py::test_configured_handler_renders_the_request_id_for_a_record_carrying_one
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
+  - claim: "every code path that calls mark_job_failed passes through the translator — a static
+      check over src/ that discovers the call sites (asserted non-empty) and refuses a raw
+      str(exc) argument"
+    proof: 
+      tests/invariants/test_job_errors_are_translated.py::test_every_mark_job_failed_call_site_routes_error_through_translate
+    kind: unit
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
+  - claim: "the browser shows the translated message and support code after an injected failure,
+      previous version still serving (existing knowledge-activation journey re-proven against
+      the new text)"
+    proof: e2e/tests/knowledge-activation.spec.ts::a transport failure injected 
+      mid-train surfaces as a failed job with a visible error; the previous version 
+      keeps serving
+    kind: e2e
+    disposition: blocking
+    required_by: developer-preview
+    verified_sha: ca5168741363365059d810ba6687ef0dd0eba467
+
+production_impacting: true
+
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T07:26:41.441276+00:00"

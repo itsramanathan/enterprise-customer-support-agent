@@ -1,0 +1,343 @@
+id: TASK-0011
+tier: full
+kind: feature
+# Analysis-before-change for TASK-0011 (fix 16, tier full, kind feature).
+# Authored 2026-08-28 by the Phase 2 remaining-work orchestrator (fable-5,
+# session 013KFAVk) BEFORE the task's first non-attestation commit.
+# reviewer_attestation stays null: only review.py --attest-analysis (fix 16
+# U6, unbuilt) may write it.
+why:
+  statement: "Slice 1 stores knowledge only as text the caller pastes into a JSON body: source_type
+    is text|qa, a version's content column IS the content, and nothing in the system can hold,
+    meter, serve back or clean up a file. The plan's files slice (TASK-0011–0013) needs raw
+    bytes that must never enter Postgres, a workspace quota that two concurrent uploads cannot
+    both slip under, a download path that cannot be turned into a content-sniffing or symlink-following
+    vector, and — because a filesystem write cannot join a Postgres transaction — a ledger
+    that records every object's lifecycle so a crash between the streamed write and the finalize
+    is repaired by a job rather than leaking storage or serving a half-written file. The plan's
+    external review (R2, R7, R10) asked for exactly this: reservation row + row-locked quota
+    + temp keys + finalize + reconciler; two storage scopes; download hardening and a filename
+    policy. TASK-0012 (parsing/scanning) and TASK-0013 (the upload UI) build on this foundation
+    and cannot start without it."
+  evidence:
+  - "docs/phase2-remaining-plan.md §3 (TASK-0011 domain, consistency protocol, ports, routes,
+    filename policy, retention), §1 (ownership table: amendment + migration 0009), §10 R2/R7/R10"
+  - "docs/specs/phase2-contracts.md §1 (source_type closed enum text|qa; content is the content;
+    sanitize before persist), §11 (job row is the unit of durability; queue column; system
+    actor) — the shapes this task extends"
+  - "ADR 0038 §2.2/§2.4 (Postgres is the queue; per-consumer queues anticipated; enqueue-only
+    edges) — the reconciler is one more job kind on its own queue, not a new executor"
+  - "migrations/versions/0006_knowledge_sources_versions_jobs.py: the immutability trigger
+    enumerates columns explicitly (id, source_id, version, content_sha256, content, qa, created_by,
+    created_at) — new file columns are mutable unless 0009 extends the function"
+  - "migrations/versions/0008_ingestion_jobs_durable.py: kind CHECK is train|source_sync|agent_sync;
+    source_id NOT NULL from 0006; the claim statement INNER JOINs knowledge_sources — a source-less
+    reconcile row needs all three relaxed"
+  - "src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py::SUPPORTED_JOB_KINDS
+    = ('train',): a new kind is failed unsupported_job_kind unless dispatched"
+  - "pyproject.toml [project.dependencies] lacks python-multipart — the docker image cannot
+    parse multipart today; the local anaconda env having it is not evidence"
+  - "EXP-0010 (derived rows must exist for the pointer's target) — why train on a file source
+    is 409 until TASK-0012's parse feeds finalize"
+  - "EXP-0012 (a second consumer needs an explicit partition key) — why the reconciler gets
+    its own queue and compose service"
+  reproduction:
+class: "A durable record that owns an external object must carry the object's lifecycle as
+  explicit states with one owner per transition, reserve its cost before the object exists
+  under the same lock that meters it, expose the object only in its terminal-good state, and
+  repair every non-terminal state with an idempotent job rather than trusting the writer to
+  finish. Instances: file blobs (this task); TASK-0012's scan/parse results (state on the
+  same version row); TASK-0015's crawl snapshots (page versions whose fetch may die mid-way).
+  The prior instance of the shape is TASK-0010's job row: the lease is the ownership token,
+  the claim predicate is the repair path — here the blob row's state is the ownership token
+  and the reconciler is the repair path."
+impact:
+  sites:
+  # --- migration: file enum member, version file columns + trigger, blob ledger,
+  #     workspace_storage, reconcile job kind (source_id nullable, partial index) ---
+  - path: migrations/versions/0009_knowledge_files_and_blobs.py
+    role: primary
+    in_scope: true
+  - path: tests/harness/test_migration_immutability.py
+    role: sibling
+    in_scope: true
+  # --- port + local adapter + reconciler stages + filename policy ---
+  - path: src/enterprise_support_agent/ports/blob_store.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/blob_store_local.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/blob_reconciler.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/filenames.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/errors.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/sanitizer.py
+    role: sibling
+    in_scope: false
+    reason: "the scrubber is reused as-is on file names; its pattern set is the single seam
+      and is not widened here"
+  # --- enqueue edges: CLI + scheduler extension; worker unchanged in shape ---
+  - path: src/enterprise_support_agent/knowledge/blob_reconcile.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/sync_scheduler.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/ingestion_worker.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/sync_due.py
+    role: sibling
+    in_scope: false
+    reason: "source_sync enqueue is untouched; the reconcile enqueue is its own module so
+      INV-KNOW-0004's import inspection sees one more scheduled-work module, not a changed
+      one"
+  # --- repository / domain / API ---
+  - path: src/enterprise_support_agent/api/repository.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/domain/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/routes/v1.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/config.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/main.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/seed.py
+    role: sibling
+    in_scope: false
+    reason: "the system user already exists (TASK-0010 b2); the reconcile enqueue reuses SYSTEM_USER_ID"
+  - path: src/enterprise_support_agent/ports/knowledge_ingestion.py
+    role: sibling
+    in_scope: false
+    reason: "the ingestion port is unchanged; blob storage is a new port"
+  # --- deployment + packaging ---
+  - path: docker-compose.yml
+    role: primary
+    in_scope: true
+  - path: docker/app.Dockerfile
+    role: sibling
+    in_scope: false
+    reason: "the image installs the project from pyproject; adding python-multipart to [project.dependencies]
+      and rebuilding is sufficient — verified by reading the Dockerfile"
+  - path: pyproject.toml
+    role: primary
+    in_scope: true
+  - path: .env.example
+    role: sibling
+    in_scope: true
+  # --- tests: RED-first for every group ---
+  - path: tests/api/test_knowledge_migration_infra.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_blobs.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_upload_download.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_storage.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_blob_reconciler.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_sources.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_config_fields.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_config_defaults_drift.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_ingestion_worker.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/_knowledge_fake_repository.py
+    role: sibling
+    in_scope: true
+  - path: tests/adapters/test_blob_store_local.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_filenames.py
+    role: primary
+    in_scope: true
+  # --- invariants + discovery ---
+  - path: tests/invariants/_discovery.py
+    role: sibling
+    in_scope: false
+    reason: no rule change was needed — persistent_entities already parses op.execute 
+      CREATE TABLE; scheduled_work deliberately does not see blob_reconcile.py 
+      (INV-KNOW-0004 names it explicitly)
+  - path: tests/invariants/test_knowledge_raw_bytes_boundary.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_knowledge_pii_persistence_boundary.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_knowledge_api_never_executes_jobs.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_discovery_matches_declaration.py
+    role: sibling
+    in_scope: false
+    reason: "it reads index.yaml; the declaration flip is the change, not the test"
+  - path: .harness/learned/repo-model/index.yaml
+    role: sibling
+    in_scope: true
+  # --- frontend: Source.file shape only (upload UI is TASK-0013) ---
+  - path: frontend/src/lib/api-client.ts
+    role: sibling
+    in_scope: false
+    reason: the Source type lives in frontend/src/lib/types.ts (predicted path was 
+      wrong; corrected in the sites list)
+  - path: frontend/src/lib/knowledge-source-display.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.test.ts
+    role: sibling
+    in_scope: true
+  # --- e2e: API-driven upload journey (browser UI is TASK-0013) ---
+  - path: e2e/tests/knowledge-files.spec.ts
+    role: primary
+    in_scope: true
+  - path: e2e/tests/helpers.ts
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/multipart_stream.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/errors.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/api/tenancy.py
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/types.ts
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_tenancy.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agent_config_and_lifecycle.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_routes.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_pagination.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_pagination_authz.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_agents_pagination_interleaving.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_train_failure_injection.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_retrieval_preview.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_sync_due.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_discovery_categories_fix02b.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_knowledge_job_stages_idempotent.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_persistent_entities_workspace_scoped.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_pool_size_config_boundary.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_provider_adapters_reachable_conform.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_authz.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_indistinguishability.py
+    role: sibling
+    in_scope: true
+  contracts:
+  - "docs/specs/phase2-contracts.md §12 (new dated amendment; the plan's §9)"
+  - "KnowledgeSource.source_type: text|qa -> text|qa|file (additive)"
+  - "Source JSON: + file {name, mime_type, byte_size, scan_status, blob_state} | null"
+  - "ingestion_jobs.kind: + blob_reconcile; source_id nullable for that kind"
+  - "POST .../train: 409 for source_type=file until TASK-0012"
+  - "New routes: POST .../knowledge/sources/upload, PUT .../knowledge/sources/{sid}/upload,
+    GET .../knowledge/sources/{sid}/versions/{vid}/download, GET .../knowledge/storage, GET
+    /api/v1/workspaces/{ws}/storage"
+  invariants_affected:
+  - "INV-KNOW-0002 (single CAS write site — untouched; the file path adds no activation)"
+  - "INV-KNOW-0003 (lease-guarded writes — the reconciler's job-row writes reuse the covered
+    methods; its blob writes are new idempotent stages the same static proof must see)"
+  - "INV-KNOW-0004 (enqueue-only edges — one more scheduled-work module and one more compose
+    service must be covered)"
+  - "INV-DATA-0002 (persistent entities workspace-scoped — knowledge_blobs and workspace_storage
+    must be discovered and carry workspace_id)"
+  - "INV-DB-0001 (0008 immutable; 0009 is new with a real downgrade)"
+  - "INV-AUTHZ-0001 / INV-AUDIT-0001 (five new routes; upload/download/refused audited)"
+  - "PII persistence boundary (tests/invariants/test_knowledge_pii_persistence_boundary.py)
+    — restated to cover every DB row derived from content with the raw blob as the recorded
+    exception; new invariant: raw bytes never read after extraction"
+  adrs:
+  - ADR 0037 (retrieval store and ingestion port — unchanged)
+  - ADR 0038 (durable jobs — the reconciler is a job kind on its own queue per 
+    §2.2/§2.4)
+  - ADR 0039 (new — blob ledger and storage posture; deployment owns backups/encryption)
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Close the class structurally: (1) migration 0009 gives the object a ledger row
+  with a CHECK-constrained state (reserved|written|finalized|orphaned|deleted), a workspace_storage
+  row that is the single quota counter, file columns on the version row folded into the existing
+  immutability trigger (scan columns deliberately left mutable for TASK-0012), the file enum
+  member, and a blob_reconcile job kind with source_id nullable for that kind only plus a
+  partial unique index for at-most-one open reconcile row. (2) One streaming BlobStore port
+  with no bytes-returning API and a local adapter (0700 root, UUID-derived opaque keys, O_NOFOLLOW
+  + realpath containment, atomic rename) so raw bytes have exactly one home. (3) The upload
+  protocol is reserve (row lock, quota check, reservation) -> stream to a temp key from request.stream()
+  through a multipart parser with mid-stream refusal -> written -> finalize (one transaction:
+  rename, version row, audit, state, used_bytes); every refusal releases in one transaction
+  and audits without filename/content. (4) The reconciler is a job kind executed only by a
+  worker on its own queue (compose service reconciler), enqueued by the scheduler every K
+  seconds and by a CLI on demand through one function as the system user; every stage is per-row
+  transactional and idempotent, young reservations are never touched, finalized objects are
+  never deleted. (5) Downloads serve only finalized rows, streamed, with attachment + RFC
+  5987 + nosniff from one header builder. (6) Two read-only storage routes with the two scopes
+  and their roles. (7) Every limit is Settings/env with fail-closed validation and drift-pinned
+  defaults; train on a file source is refused 409 until TASK-0012. (8) Invariants: raw bytes
+  never read after extraction (static), PII boundary restated for every derived row, discovery
+  sees the two tables and the new scheduled-work module, INV-KNOW-0004's compose parse covers
+  the reconciler service. Each dispatch group is RED then GREEN in separate commits; Fable
+  re-runs every RED at its parent and greps test names against every claim."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: '2026-08-28T22:06:24.625619+00:00'
+updated_at: '2026-08-29T02:10:00Z'

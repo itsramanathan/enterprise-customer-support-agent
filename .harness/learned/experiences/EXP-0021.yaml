@@ -1,0 +1,83 @@
+id: EXP-0021
+scope:
+  repo: enterprise-customer-support-agent
+  area: the-operators-exported-environment-leaks-into-gate-subprocesses
+  files:
+  - tools/harness/gate.py
+  - tests/api/test_file_processing_settings.py
+  - src/enterprise_support_agent/api/config.py
+trigger:
+  when:
+  - a gate, CI step or test runner launches its subprocesses with `{**os.environ, ...}` 
+    or with no `env=` at all
+  - a test asserts a setting's DEFAULT — that an unset variable resolves to the value 
+    .env.example / config.py declares (a "config drift" test)
+  - the same command is green in one terminal and red in another, on the same commit and
+    the same clean tree
+  - a debugging session earlier in the day exported a service variable 
+    (KNOWLEDGE_CLAMD_HOST, POSTGRES_PORT, an API base URL) to reproduce something
+  - a gate is re-run "to confirm" and produces a different verdict than the run that 
+    produced the recorded evidence
+mistake: >
+  gate.py builds its subprocess environment as `{**os.environ, ...}` (see the
+  browser_qa/E2E_RUN_ID path around tools/harness/gate.py:546), so whatever the operator
+  has exported in the invoking shell is inherited by the gated pytest run. With
+  KNOWLEDGE_CLAMD_HOST exported from an earlier debugging session, the config-drift test
+  in tests/api/test_file_processing_settings.py — whose whole premise is that an UNSET
+  variable resolves to the declared default — read the exported value instead and
+  failed. Nothing in the tree, the commit, or the test was wrong: the gate verdict was a
+  function of the shell it was launched from, which no part of the evidence record shows.
+root_cause: >
+  Full environment inheritance makes ambient shell state an undeclared input to the
+  gate's verdict, and the gate's evidence block records the command and its output but
+  not the environment it ran under — so a run is not reproducible from the record, and a
+  failure caused by an exported variable is indistinguishable from a real regression. It
+  is the same class EXP-0017 records inside the tests (a second resolver / an inherited
+  subprocess env); this instance is one layer up, in the harness that RUNS them, where no
+  test can see it.
+correct_rule: >
+  Run gates from a clean shell — a fresh terminal or `env -i` plus only what the tooling
+  needs (PATH, HOME) — and never export a service variable into the shell you gate from;
+  put it in `.env` (which the config layer owns and dotenv semantics let the process
+  environment override) or pass it inline to the one command that needs it. When a gate
+  fails on a config-drift or default-resolution test, check the ambient environment
+  BEFORE touching the code: `env | grep -i <SETTING_PREFIX>`. The durable fix is for
+  gate.py to construct its subprocess env by SUBTRACTION from os.environ (dropping every
+  key the application's Settings owns) rather than inheriting wholesale — not done yet,
+  so this record is the mitigation.
+required_check: >
+  tests/api/test_file_processing_settings.py stays green when run with the setting
+  variables UNSET — it is the canary: a green run in a polluted shell is not evidence,
+  so re-run it from a clean shell before trusting a gate verdict that turns on default
+  resolution.
+example_fix: "no code fix yet — observed during TASK-0014's gate loop with KNOWLEDGE_CLAMD_HOST
+  exported from an earlier clamd debugging session; the gate was re-run from a clean shell
+  and passed unchanged at 1d10074. The structural fix (subtractive env in gate.py, mirroring
+  EXP-0017's _run_one_spec) is not implemented — TASK-0014, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- gate.py inherits os.environ into the commands it runs, and its evidence block does not
+  record the environment
+- api/config.py's Settings resolves process environment ahead of the repo-root .env, so 
+  an exported variable outranks the file every time
+not_applicable_when:
+- the test's subject IS the ambient environment (asserting what an operator's exported 
+  variable does), where inheritance is the point — same carve-out as EXP-0017
+- the gate runs in CI from a fixed, declared environment, where nothing unexpected is 
+  exported in the first place
+expires_when:
+- gate.py builds its subprocess env by subtraction (or records the environment in the 
+  evidence block), making the clean-shell discipline mechanical rather than remembered
+- config-drift tests resolve defaults through a path that ignores the process 
+  environment entirely
+last_verified_sha: 1d10074
+risk_tags:
+- deploy-env
+- config-resolution
+- evidence
+- harness
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

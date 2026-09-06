@@ -1,0 +1,38 @@
+# Which projects the Dark Factory control plane observes
+# (docs/controlplane/design.md §2). Hand-written; the ONLY reader is
+# tools/controlplane/. Nothing under tools/harness/ reads or writes this file.
+#
+# `root` is resolved against the repository that OWNS this .harness directory
+# (i.e. this file's parent's parent), so `root: .` means the repo root — read
+# literally as "relative to factory.yaml" it would mean `.harness/`, giving a
+# ledger path of `.harness/.harness`.
+#
+# If this file is absent the control plane treats the repo it is run in as a
+# single project, deriving the id from basename(root), and shows the
+# limitation `factory.yaml absent — single-project mode`.
+#
+# NOTE: this path matches neither the `.harness/tasks/TASK-NNNN.yaml` floor in
+# tools/harness/_gate_provenance.py nor any pattern in
+# .harness/attestation-paths.yaml, so a commit touching it stales every gate
+# recorded before it — the same as any other non-attestation file. That is the
+# declared behaviour, not an oversight; widening the allowlist is an owner
+# decision, not one this file may make for itself.
+#
+# `worktrees:` (optional, per project) — sibling checkouts the panel also
+# reads: `[{path: ../wt/TASK-0013, branch: task/0013-file-journey}]`, `path`
+# resolved against this project's `root`. For a task id present only in a
+# listed worktree, or whose main-checkout record is still `status: proposed`
+# while the worktree's is further along, the panel takes that task's record
+# — and ALL git queries for it (commits, ancestry, freshness) — from the
+# worktree instead. See docs/controlplane/subtasks.md for the sidecar
+# convention worktree tasks commonly carry alongside them.
+version: 1
+projects:
+- id: enterprise-support-agent
+  name: Enterprise Customer Support Agent
+  root: .
+  default_branch: dev
+  ledger: .harness
+  # 2026-09-05: TASK-0016's worktree was removed after its merge (18db460);
+  # no task worktree is active between Phase 2 close and Phase 3 entry.
+  worktrees: []

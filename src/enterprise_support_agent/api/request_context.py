@@ -41,8 +41,17 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
 
 class RequestIdLogFilter(logging.Filter):
     """Attaches the current request id to every log record so it shows up
-    in the log line, per §8 ("request ID ... on every log line")."""
+    in the log line, per §8 ("request ID ... on every log line"). Only
+    fills in a DEFAULT — never overwrites a `request_id` a caller already
+    set explicitly via `logger.exception(..., extra={"request_id": ...})`
+    (e.g. `InlineIngestionRunner`'s single catch, `adapters/knowledge/
+    ingestion_runner.py`): that caller's own id is the correct one to log
+    even when there is no live request contextvar (any offline/background
+    caller), and an unconditional overwrite here used to silently replace
+    it with "-" (P2-037 follow-up, TASK-0008 —
+    `tests/api/test_logging_correlation.py::test_filter_does_not_clobber_an_explicit_request_id_passed_via_extra`)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.request_id = _request_id_var.get() or "-"
+        if not hasattr(record, "request_id"):
+            record.request_id = _request_id_var.get() or "-"
         return True

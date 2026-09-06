@@ -1,0 +1,86 @@
+id: EXP-0015
+scope:
+  repo: enterprise-customer-support-agent
+  area: react-server-component-boundary-and-what-only-a-browser-can-prove
+  files:
+  - "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx"
+  - "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/DataSourcesBoardClient.tsx"
+  - "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx"
+  - "frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/UploadControl.tsx"
+  - e2e/tests/knowledge-file-journey.spec.ts
+  - e2e/tests/knowledge-file-journey-steps.ts
+trigger:
+  when:
+  - a server component (no "use client") passes a prop whose value is a function into a 
+    component marked "use client" — a render prop, a slot factory, an onX callback, a 
+    formatter
+  - a client component's prop type is widened to accept `(ctx) => ReactNode` and the 
+    only call site is a server page
+  - a page renders green under vitest/jsdom, `tsc --noEmit` and eslint, and has never 
+    been loaded in a real browser
+  - a Next.js route returns 500 with only a `digest` and no readable stack in the 
+    response
+  - a task's acceptance is a user journey ("an editor uploads a file and sees …") and 
+    the proposed evidence is component unit tests
+mistake: >
+  page.tsx (a server component) rendered SourcesBoard — a "use client" component — with
+  `fileActionsSlot={(ctx) => <VersionDownloadLink ctx={ctx} … />}`. A function is not
+  serializable across the RSC boundary, so Next 16 refused to render and the entire
+  /agents/{id}/build/data-sources route 500'd with digest 2749476798 — not a degraded
+  widget, the whole page. Every non-browser gate was green: vitest passed (the client
+  component was unit-tested in jsdom, where nothing enforces the boundary), `tsc --noEmit`
+  passed (the prop type is a perfectly valid TypeScript function type), eslint passed. The
+  crash surfaced only when 0013.5's headed Playwright spec (caf89f0) navigated to the page
+  in a real browser, several subtasks after the code had been written and reviewed.
+root_cause: >
+  The RSC serialization boundary is a runtime contract that no static tool in this stack
+  models: the type system types the function, the unit-test renderer never crosses the
+  boundary, and the linter has no rule for it. So the layer with the most expensive failure
+  mode (whole-route 500) is the layer with the least mechanical coverage. Compounding it,
+  the render-prop shape itself was avoidable — the closure existed only to bind
+  `workspaceId`/`agentId`/`canMutate` into a child, which is data the client component
+  could have received as three serializable props and closed over itself.
+correct_rule: >
+  Never let a function cross server→client: render props, slot factories and callbacks are
+  composed INSIDE a "use client" wrapper, which receives only serializable props from the
+  server page. When a server page needs to inject a subtree, hand the client wrapper the
+  data (ids, flags, plain objects) and let it build the closure, or pass an already-rendered
+  element as `children`/a slot element — an element is serializable, a function is not. And
+  treat "renders at all in a browser" as a claim only a headed run can settle: any task
+  whose user_outcome is a journey carries at least one headed Playwright proof that
+  navigates to every page it touches, and that proof runs BEFORE the subtask is called done
+  — vitest/tsc/eslint green is evidence about units, never about the page.
+required_check: >
+  e2e/tests/knowledge-file-journey.spec.ts (with e2e/tests/knowledge-file-journey-steps.ts)
+  stays green headed — it navigates the real /agents/{id}/build/data-sources route, so a
+  reintroduced function prop 500s the spec rather than passing every static gate; run it
+  against the live docker-compose stack, not only in CI's headless default.
+example_fix: "2abca07 — DataSourcesBoardClient.tsx (new \"use client\" wrapper) builds the
+  fileActionsSlot closure client-side; page.tsx passes agentId/workspaceId/mutable and element
+  slots only. RED was 0013.5's headed spec at caf89f0 — TASK-0013, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- the frontend is Next.js App Router with server components by default and explicit "use
+  client" boundaries
+- component unit tests run in jsdom via vitest, which does not model the RSC boundary
+not_applicable_when:
+- the whole subtree is client-rendered (a "use client" component composing another) — a 
+  function prop between two client components is ordinary React and perfectly fine
+- the framework moves to a runtime that serializes functions across the boundary, or 
+  adds a lint/type rule that rejects them at build time
+expires_when:
+- eslint or the Next build fails on a function prop crossing server→client, making the 
+  headed run redundant for this specific class
+- the dashboard stops using server components for page shells
+last_verified_sha: 8077c32
+risk_tags:
+- rsc-boundary
+- serialization
+- browser-only-defect
+- review-method
+- deploy-env
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

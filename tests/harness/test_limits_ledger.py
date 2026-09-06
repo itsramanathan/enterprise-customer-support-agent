@@ -90,17 +90,18 @@ def _findings_by_check_id(findings: list, check_id: str) -> list:
 # --- version -----------------------------------------------------------------
 
 
-def test_version_1_is_refused() -> None:
+def test_version_1_is_refused(tmp_path: Path) -> None:
     findings = check_module.check_limitations(
-        {}, repo_root=_v1_repo_dir()
+        {}, repo_root=_v1_repo_dir(tmp_path)
     )
     assert any(f.check_id == "sanctioned.version" and f.blocking for f in findings), findings
 
 
-def _v1_repo_dir() -> Path:
-    import tempfile
-
-    tmp = Path(tempfile.mkdtemp())
+def _v1_repo_dir(tmp_path: Path) -> Path:
+    # Under pytest's tmp_path, never a bare mkdtemp(): TMPDIR can be the
+    # checkout itself (batch integration R-K; tests/harness/test_temp_dir_hygiene.py).
+    tmp = tmp_path / "v1-repo"
+    tmp.mkdir()
     _init_repo(tmp)
     _write(tmp / ".harness" / "sanctioned-exceptions.yaml", "exceptions: []\n")
     _commit_all(tmp, "base")

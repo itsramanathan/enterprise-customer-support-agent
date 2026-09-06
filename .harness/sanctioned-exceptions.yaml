@@ -180,3 +180,111 @@ limitations:
     reason: "doc-hygiene pass, not yet done; do it in one sitting rather than piecemeal"
     review_by: "2026-12-01"
   recorded_at: "2026-08-27"
+- id: LIM-knowledge-cross-tenant-reverse-leg
+  title: 'The reverse cross-tenant leg for knowledge (a workspace-B MEMBER requesting workspace-A
+    sources/preview, and an identical corpus trained in B via the API) is not browser-proven:
+    seed.py gives OTHER_WORKSPACE_ID zero members by design (cross-tenant.spec.ts depends
+    on that absence). Proven directions: A-member probing B agent -> identical 404 (API +
+    browser, knowledge-cross-tenant.spec.ts); query-side isolation for an identical corpus
+    (tests/api/test_retrieval_preview.py::test_another_workspaces_chunks_are_never_returned_for_an_identical_query,
+    infra).'
+  owner: repo-owner — closing it means seeding a member of the other workspace (a seed +
+    identity change with its own RED/GREEN) and extending knowledge-cross-tenant.spec.ts
+    with the B-member journey.
+  disposition:
+    kind: accepted
+    reason: 'TASK-0004 slice 1 (2026-08-28): API-level isolation is proven in both directions
+      the query shape allows; the missing leg is a fixture gap, not a product gap. Must close
+      before any shared-staging deploy (same trigger as the seeded identity provider limitation).'
+    review_by: '2026-11-30'
+  recorded_at: '2026-08-28'
+  identifiers:
+  - e2e/tests/knowledge-cross-tenant.spec.ts
+- id: LIM-e2e-builder-journey-flake-2026-08-28
+  title: 'One unexplained browser_qa failure: e2e/tests/knowledge-sources.spec.ts builder
+    journey failed in 322ms (pre-assertion exception) during the TASK-0007 gate of the defect-batch
+    re-gate (ran_at 2026-08-28T06:38:36Z, head fb299f2), then passed 9 consecutive full-suite
+    runs and 3 standalone runs. App/postgres logs for the window show no 5xx and only expected
+    401/403/404 from other specs; the gate evidence block truncates Playwright output at ~4
+    KB and test-results were overwritten, so the exception text was lost.'
+  owner: 'repo-owner — closes when a recurrence is captured with artifacts (fix 18: gate preserves
+    full browser output + Playwright traces on failure) and root-caused, or when 30 further
+    gate runs pass without recurrence.'
+  disposition:
+    kind: accepted
+    reason: Cannot fix an unobserved cause without manufacturing one; the failure is 
+      preserved in ledger history (7369df2) rather than laundered, and fix 18 makes the 
+      next occurrence diagnosable.
+    review_by: '2026-11-30'
+  recorded_at: '2026-08-28'
+  identifiers:
+  - 'e2e/tests/knowledge-sources.spec.ts::builder: add, train, preview with provenance, edit-then-preview-unchanged-until-retrain,
+    and Q&A variant'
+- id: LIM-url-kernel-reviewer-advisories
+  title: >-
+    Three fail-closed reviewer advisories on the URL security kernel, none
+    of which opens a bypass and none of which is mechanically detectable:
+    (1) §14.10's KNOWLEDGE_CRAWL_CONTACT requirement is enforced at
+    SafeHttpFetcher construction rather than at Settings load, so a
+    misconfigured deployment fails on first fetch instead of at startup;
+    (2) the robots per-host admission helper `_domain_admitted` does not
+    rstrip('.') before comparing, so a trailing-dot host is admitted only
+    because admission upstream already normalises it — the helper is not
+    self-sufficient; (3) the seed fetch is not counted against max_fetches,
+    so a crawl's true ceiling is max_fetches + 1. All three fail closed or
+    conservative; recorded so they are not rediscovered as defects.
+  owner: >-
+    repo-owner — advisory-only findings from TASK-0014's review round.
+    Closing them means moving the contact check into Settings validation,
+    making `_domain_admitted` normalise its own input, and deciding whether
+    the seed counts against the budget (a contract question for §14.9, not
+    a bug fix) — each with its own RED/GREEN, none urgent because none
+    admits a URL the policy would otherwise refuse.
+  disposition:
+    kind: accepted
+    reason: >-
+      advisory, fail-closed only: §14.10 contact enforced at fetcher
+      construction; robots `_domain_admitted` lacks rstrip('.'); seed fetch
+      not counted in max_fetches
+    review_by: "2026-09-30"
+  recorded_at: "2026-08-29"
+- id: LIM-live-stack-test-races
+  title: >-
+    4 infra flakes out of 27 gate runs in the 2026-08-30 re-gate batch:
+    a Postgres SSL-upgrade refusal, a blob reconciler row race, a
+    fixture-disposal concurrency failure, and one Playwright 30s
+    timeout. Root cause corrected by TASK-0015 subtask .7 (see its brief's
+    "Evidence and residual"): all four recorded shapes are one shape, not
+    three or four — a momentary postmaster refusal to accept a new
+    connection's SSL upgrade (`rejected SSL upgrade`, i.e. an ErrorResponse
+    to `SSLRequest` per asyncpg's `TLSUpgradeProto.data_received`), raised
+    inside the failing test's own connect path. It is NOT shared-DB row
+    contention with the live `reconciler`/`worker` containers, and NOT
+    connection-pool saturation — measured against the stack, Postgres held
+    only 3 client backends against `max_connections=100` at failure time,
+    and forcing genuine saturation (250 concurrent connects) raises a
+    distinct `TooManyConnectionsError`. The host-level forcing function
+    behind the momentary refusal is unidentified, most likely Docker
+    Desktop resource pressure outside this repo's control.
+  owner: >-
+    repo-owner — delivered fix (TASK-0015 subtask .7): a bounded, logged
+    retry on connection *establishment only* in `tests/api/conftest.py`,
+    guarded by `tests/api/test_transient_connect_refusal.py`. A separate
+    database for infra tests was considered and dropped by orchestrator
+    ruling — it would sit behind the same postmaster socket and prevent
+    none of the four recorded failures.
+  disposition:
+    kind: accepted
+    reason: >-
+      infra-only flakes from a momentary postmaster connect refusal, not
+      shared-DB row contention or connection saturation; logs preserved at
+      .harness/evidence/regate-2026-08-30/ (gitignored); fix delivered as
+      TASK-0015 subtask .7 (bounded connect-establishment retry + guard
+      test). Residual, left open deliberately: one observed genuine
+      shared-table row race, distinct from the four recorded shapes —
+      `tests/api/test_ingestion_worker.py::test_run_once_returns_false_on_an_empty_queue`
+      failed once in 3 runs under `tests/api -m infra`. Database isolation
+      retains independent merit for that residual; it is not a fix for the
+      four recorded flakes.
+    review_by: "2026-09-30"
+  recorded_at: "2026-08-30"

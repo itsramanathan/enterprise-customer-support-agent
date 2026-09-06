@@ -1,7 +1,6 @@
 """Direct tests of `AsyncpgWorkspaceAgentRepository` against a fake
-`asyncpg` connection (monkeypatching `asyncpg.connect`, mirroring
-`tests/api/test_seed.py`'s style) — offline, no network, no live
-database. `_FakeRepository` in `tests/api/test_agent_config_and_lifecycle.py`
+`asyncpg` connection — offline, no network, no live database.
+`_FakeRepository` in `tests/api/test_agent_config_and_lifecycle.py`
 never reproduces the bug this file exists for: it stores
 `AgentConfigVersionRow` objects with `guardrails` as an actual Python
 dict, so it can't exhibit the JSON-string-vs-dict asymmetry a real
@@ -9,6 +8,12 @@ asyncpg connection produces (jsonb columns come back as `str` without a
 custom codec, which `_config_row` already accounts for on read — the
 gap was that `upsert_draft_config`'s audit `before` snapshot skipped
 that same parsing).
+
+TASK-0004: the fake seam sits at the POOL boundary now (`_FakePool`
+below), not `asyncpg.connect` — `AsyncpgWorkspaceAgentRepository` takes a
+`pool` (`api/main.py`'s lifespan-managed `asyncpg.Pool` in production),
+and a fake pool handing back the same fake connection on every
+`acquire()` is the correct double for it, no monkeypatching needed.
 """
 from __future__ import annotations
 
@@ -18,7 +23,6 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from enterprise_support_agent.api.config import Settings
 from enterprise_support_agent.api.repository import AsyncpgWorkspaceAgentRepository
 
 WORKSPACE_ID = uuid.uuid4()
@@ -26,8 +30,6 @@ AGENT_ID = uuid.uuid4()
 DRAFT_ID = uuid.uuid4()
 ACTOR_ID = uuid.uuid4()
 NOW = datetime(2026, 8, 22, tzinfo=timezone.utc)
-
-SETTINGS = Settings(session_secret="a" * 32)
 
 
 class _NullTransaction:
@@ -44,8 +46,21 @@ class _FakeAsyncpgConnection:
     methods under test — real asyncpg.Record supports `record["col"]`,
     which a plain dict does too."""
 
-    def __init__(self, fetchrow_results: list[dict[str, object] | None]) -> None:
+    def __init__(
+        self,
+        fetchrow_results: list[dict[str, object] | None],
+        execute_results: list[str] | None = None,
+    ) -> None:
         self._fetchrow_results = list(fetchrow_results)
+        # TASK-0012 (a): `record_parse_result`/`record_scan_result` are
+        # lease-guarded CAS writes that branch on asyncpg's `execute()`
+        # status string ("UPDATE 1" / "UPDATE 0"), exactly like
+        # `activate_version`'s existing `job_result == "UPDATE 0"` check
+        # (api/repository.py). Defaulted to `None` (-> every `execute()`
+        # keeps returning `None`, unchanged for every pre-existing test in
+        # this file) so only the new tests that need a specific status
+        # string opt in.
+        self._execute_results = list(execute_results) if execute_results is not None else None
         self.executed: list[tuple[str, tuple[object, ...]]] = []
 
     def transaction(self) -> _NullTransaction:
@@ -57,14 +72,34 @@ class _FakeAsyncpgConnection:
     async def fetchval(self, query: str, *args: object) -> object:
         return 1
 
-    async def execute(self, query: str, *args: object) -> None:
+    async def execute(self, query: str, *args: object) -> str | None:
         self.executed.append((" ".join(query.split()), args))
+        if self._execute_results is not None:
+            return self._execute_results.pop(0)
+        return None
 
     async def close(self) -> None:
         return None
 
 
-def test_upsert_draft_config_audit_before_guardrails_is_a_dict_not_double_encoded(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+class _FakePool:
+    """TASK-0004: the fake seam moved to the pool boundary — a fake
+    `acquire()`/`release()` pair standing in for `self.pool`, instead of
+    monkeypatching `asyncpg.connect`. Always hands back the SAME
+    `_FakeAsyncpgConnection`, matching a real pool serving one logical
+    caller across acquire/release within a single method call."""
+
+    def __init__(self, connection: _FakeAsyncpgConnection) -> None:
+        self._connection = connection
+
+    async def acquire(self) -> _FakeAsyncpgConnection:
+        return self._connection
+
+    async def release(self, connection: object) -> None:
+        return None
+
+
+def test_upsert_draft_config_audit_before_guardrails_is_a_dict_not_double_encoded() -> None:
     # asyncpg returns a jsonb column as a raw JSON string when no custom
     # codec is registered — exactly what `_config_row` already parses on
     # read. `existing["guardrails"]` in upsert_draft_config's UPDATE branch
@@ -95,11 +130,7 @@ def test_upsert_draft_config_audit_before_guardrails_is_a_dict_not_double_encode
     }
     connection = _FakeAsyncpgConnection([existing_row, updated_row])
 
-    async def _fake_connect(dsn: str) -> _FakeAsyncpgConnection:
-        return connection
-
-    monkeypatch.setattr("enterprise_support_agent.api.repository.asyncpg.connect", _fake_connect)
-    repository = AsyncpgWorkspaceAgentRepository(settings=SETTINGS)
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
 
     result = asyncio.run(
         repository.upsert_draft_config(
@@ -128,7 +159,7 @@ def test_upsert_draft_config_audit_before_guardrails_is_a_dict_not_double_encode
     assert after["guardrails"] == {"pii": True}
 
 
-def test_publish_draft_config_refuses_when_agent_is_archived_at_lock_time(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_publish_draft_config_refuses_when_agent_is_archived_at_lock_time() -> None:
     # Round-3 review finding (FIX A): admin A's route reads the agent as
     # status='draft' on one connection; admin B archives it before A's
     # publish call acquires the row lock on a second connection. The old
@@ -141,11 +172,7 @@ def test_publish_draft_config_refuses_when_agent_is_archived_at_lock_time(monkey
     # it would either IndexError or show up in `executed`.
     connection = _FakeAsyncpgConnection([{"status": "archived"}])
 
-    async def _fake_connect(dsn: str) -> _FakeAsyncpgConnection:
-        return connection
-
-    monkeypatch.setattr("enterprise_support_agent.api.repository.asyncpg.connect", _fake_connect)
-    repository = AsyncpgWorkspaceAgentRepository(settings=SETTINGS)
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
 
     result = asyncio.run(
         repository.publish_draft_config(
@@ -157,7 +184,7 @@ def test_publish_draft_config_refuses_when_agent_is_archived_at_lock_time(monkey
     assert connection.executed == []
 
 
-def test_set_agent_status_refuses_when_agent_status_changed_concurrently(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_set_agent_status_refuses_when_agent_status_changed_concurrently() -> None:
     # The route validated an archive/restore transition against a status
     # it read earlier, which can be stale by the time this transaction
     # acquires the row lock. Only ONE fetchrow result is queued (the lock
@@ -166,11 +193,7 @@ def test_set_agent_status_refuses_when_agent_status_changed_concurrently(monkeyp
     # second row or show up in `executed`.
     connection = _FakeAsyncpgConnection([{"status": "archived"}])
 
-    async def _fake_connect(dsn: str) -> _FakeAsyncpgConnection:
-        return connection
-
-    monkeypatch.setattr("enterprise_support_agent.api.repository.asyncpg.connect", _fake_connect)
-    repository = AsyncpgWorkspaceAgentRepository(settings=SETTINGS)
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
 
     result = asyncio.run(
         repository.set_agent_status(
@@ -187,3 +210,105 @@ def test_set_agent_status_refuses_when_agent_status_changed_concurrently(monkeyp
 
     assert result is None
     assert connection.executed == []
+
+
+# --- TASK-0012 (a), contracts §13.2: the one-shot content write ------------
+# Real lease-guard/CAS row-count behavior against live Postgres is proven in
+# tests/api/test_knowledge_file_processing.py (@pytest.mark.infra). These
+# two are the SQL-shape sanity checks a fake connection can demonstrate
+# offline: the exact predicate clauses are present in the statement text,
+# and the method's return value tracks asyncpg's status string exactly like
+# `activate_version`'s existing `job_result == "UPDATE 0"` branch does.
+
+VERSION_ID = uuid.uuid4()
+JOB_ID = uuid.uuid4()
+
+
+def test_record_parse_result_issues_the_cas_with_every_guard_clause_and_reports_one_row_updated() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 1"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_parse_result(
+            VERSION_ID,
+            content="extracted, sanitized text",
+            content_sha256="a" * 64,
+            job_id=JOB_ID,
+            lease_owner="worker-1",
+            now=NOW,
+        )
+    )
+
+    assert result is True
+    assert len(connection.executed) == 1
+    query, args = connection.executed[0]
+    assert "UPDATE knowledge_source_versions" in query
+    assert "content = '' " in query or "content = ''" in query
+    assert "status = 'staged'" in query
+    assert "blob_id IS NOT NULL" in query
+    assert "lease_owner" in query
+    assert "status = 'running'" in query
+    assert args == ("extracted, sanitized text", "a" * 64, VERSION_ID, JOB_ID, "worker-1")
+
+
+def test_record_parse_result_reports_zero_rows_updated_as_false() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 0"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_parse_result(
+            VERSION_ID,
+            content="x",
+            content_sha256="b" * 64,
+            job_id=JOB_ID,
+            lease_owner="worker-1",
+            now=NOW,
+        )
+    )
+
+    assert result is False
+
+
+def test_record_scan_result_writes_exactly_the_four_scan_columns_under_the_lease_guard() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 1"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_scan_result(
+            VERSION_ID,
+            scan_status="clean",
+            scan_engine="clamd",
+            scan_signature_version="27000",
+            scanned_at=NOW,
+            job_id=JOB_ID,
+            lease_owner="worker-1",
+        )
+    )
+
+    assert result is True
+    query, args = connection.executed[0]
+    assert "scan_status" in query and "scan_engine" in query
+    assert "scan_signature_version" in query and "scanned_at" in query
+    # Never the content columns — this is not the one-shot CAS.
+    assert "SET content" not in query
+    assert "lease_owner" in query and "status = 'running'" in query
+    assert args == ("clean", "clamd", "27000", NOW, VERSION_ID, JOB_ID, "worker-1")
+
+
+def test_record_scan_result_reports_zero_rows_updated_as_false() -> None:
+    connection = _FakeAsyncpgConnection([], execute_results=["UPDATE 0"])
+    repository = AsyncpgWorkspaceAgentRepository(pool=_FakePool(connection))
+
+    result = asyncio.run(
+        repository.record_scan_result(
+            VERSION_ID,
+            scan_status="flagged",
+            scan_engine="clamd",
+            scan_signature_version="27000",
+            scanned_at=NOW,
+            job_id=JOB_ID,
+            lease_owner="a-lease-that-was-lost",
+        )
+    )
+
+    assert result is False

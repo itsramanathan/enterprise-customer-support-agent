@@ -11,17 +11,31 @@ on:
   # Every commit in this project has gone directly to dev/main, never
   # through a PR — so without this trigger the browser gate has never
   # actually executed for any of this work (docs/harness-fix-plan.md M3,
-  # D20). Added last, in its own commit, after harness-check.yml's
-  # sanctioned-exceptions property test (the enforcing check — see that
-  # file's header) was confirmed green at HEAD.
+  # D20). Added last, in its own commit, after harness-check.yml's gate
+  # (check.py itself — see that file's header) was confirmed green at HEAD.
   push:
     branches: [main, dev]
+  # Run by hand against any ref (harness batch P-CI): the gate has never
+  # executed for work on phase-2 because no PR was ever opened from it.
+  workflow_dispatch:
+
+# Every `run:` step fails CLOSED (CI wave 2 [CI-F];
+# tests/harness/test_ci_run_steps_fail_closed.py pins this on all four
+# workflows). Without an explicit shell GitHub runs `bash -e {0}` — no
+# pipefail — so a step whose last command is a pipeline reports the LAST
+# command's status: python-ci's `pytest | tee` went green on `1 failed`
+# (probe run 33979657237). `shell: bash` selects
+# `bash --noprofile --norc -eo pipefail {0}` for every step at once.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   # Fast ledger gate (docs/harness-fix-plan.md M3/U6) — runs first, no
   # browser/compose, so a broken harness ledger fails before the expensive
-  # compose-stack + Playwright job below even starts. See harness-check.yml
-  # for the enforcement-vs-report split.
+  # compose-stack + Playwright job below even starts. See harness-check.yml's
+  # header: check.py itself is the gate there, with the browser proof
+  # delegated to THIS workflow's browser-qa job.
   harness-check:
     uses: ./.github/workflows/harness-check.yml
 
@@ -29,8 +43,17 @@ jobs:
     needs: harness-check
     runs-on: ubuntu-latest
     steps:
+      # Full history at the PR head, the same shape as harness-check.yml's
+      # checkout (see its header) — pinned across every caller workflow by
+      # tests/harness/test_python_ci_stack_parity.py (CI wave [CI-A]).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      # These two stack-up steps are the canonical recipe: python-ci.yml's
+      # test-and-typecheck carries byte-identical copies, and
+      # tests/harness/test_python_ci_stack_parity.py fails if they drift.
       - name: Start the compose stack
         run: docker compose up -d --build
 
@@ -75,6 +98,9 @@ jobs:
         working-directory: e2e
         env:
           E2E_BASE_URL: http://localhost:3000
+          # One known location on the runner for every spec's screenshots (the specs'
+          # own fallback is os.tmpdir(); see e2e/tests/screenshot-dir.ts).
+          E2E_SCREENSHOT_DIR: ${{ runner.temp }}/esa-e2e-screenshots
         run: xvfb-run -a npx playwright test --headed --workers=1
 
       - name: Upload Playwright report

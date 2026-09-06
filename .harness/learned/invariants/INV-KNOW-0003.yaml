@@ -1,0 +1,49 @@
+id: INV-KNOW-0003
+statement: 'A durable job consumer can never clobber another claimant''s work or diverge on
+  re-run: every chunk-stage write the ingestion pipeline performs (`stage_chunks`, `copy_chunks`)
+  is idempotent by `ON CONFLICT (source_version_id, ordinal) DO NOTHING`, and every post-claim
+  write in a lease-owning repository method (`activate_version`''s job-success UPDATE, `mark_job_failed`,
+  `heartbeat_job`, since TASK-0011 `mark_job_succeeded`, and since TASK-0012 the scan/parse
+  stage writes `record_scan_result` and `record_parse_result` — the latter additionally a
+  CAS on `content = ''''`) is guarded by `lease_owner = … AND status = ''running''`, and every
+  per-row write the blob reconciler performs (`mark_blob_deleted_and_release`, `mark_blob_orphaned`)
+  re-checks the ledger row''s state under `FOR UPDATE` or as a single-statement CAS before
+  writing — so a claimant that lost its lease writes nothing, a recovering claimant''s re-run
+  of a half-staged version yields the identical chunk set, a reconciler re-run over the same
+  ledger rows changes nothing the second time, and activation stays exactly-once.
+
+  '
+severity: critical
+covers:
+- queue_consumers
+derived_from: []
+origin: 'TASK-0010 groups (a)/(b)/(d) (docs/specs/phase2-contracts.md §11.2, ADR 0038 §2.2–2.3):
+  `api/repository.py::claim_next_job` claims with `FOR UPDATE SKIP LOCKED`, which flipped
+  the `queue_consumers` discovery category to present (the discovery rule was extended in
+  the same group to see a Postgres-table consumer, fix-02b shape). Proof is the static half
+  here (SQL-string inspection over the discovered stage-write and lease-guarded methods, with
+  non-empty discovery and negative fixtures); the live half — a worker killed after a partial
+  `stage_chunks` is re-claimed after lease expiry and ends with the identical chunk set; a
+  lost lease makes the first worker write nothing — is `tests/api/test_ingestion_worker.py`
+  under `@pytest.mark.infra`, referenced by TASK-0010.risk.yaml''s ingestion-job-lease surface
+  rather than duplicated as a second proof here. Extended 2026-08-29 by TASK-0011 groups (b)/(d)
+  (contracts §12.4, ADR 0039 §2.4): the `blob_reconcile` job kind landed with a second lease-guarded
+  success path (`mark_job_succeeded`) and per-row ledger writes; the proof file gained the
+  state-recheck discovery set and its negative fixture. The live half for those — a reconciler
+  run twice changes nothing; a lost lease stops the success write — is `tests/api/test_blob_reconciler.py`
+  (`@pytest.mark.infra`), referenced by TASK-0011.risk.yaml''s blob-reconcile-job surface.
+
+  '
+proof:
+  path: tests/invariants/test_knowledge_job_stages_idempotent.py
+  command: python3 -m pytest -q tests/invariants/test_knowledge_job_stages_idempotent.py
+proof_kind: static
+quantification: universal
+proof_status: passing
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
+last_verified_sha: 37588e4b2c489b0b691fb8e3985244e99c3b8502
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

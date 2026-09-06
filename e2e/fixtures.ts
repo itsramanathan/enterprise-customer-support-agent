@@ -59,8 +59,37 @@ export const RUN_ID = process.env.E2E_RUN_ID ?? randomRunId();
 const POSTGRES_PORT = process.env.POSTGRES_PORT ?? "5432";
 const DEFAULT_DATABASE_URL = `postgresql://support_agent:support_agent_dev_only@localhost:${POSTGRES_PORT}/support_agent`;
 
+// TASK-0006 (P2-033) — the precedence itself is unchanged (documented
+// workflows depend on it, per gate.py's docstring on Settings), but it is
+// now NAMED: `resolveDatabaseUrl()` returns which level actually produced
+// the DSN, so global-setup.ts's preflight can print it and a developer
+// debugging a mismatch does not have to reverse-engineer which of four
+// env vars won. `E2E_DATABASE_URL` is what gate.py now hands off
+// explicitly (tools/harness/gate.py `run_browser_qa`) — a gate-launched
+// run always resolves at this level, never re-deriving from
+// POSTGRES_PORT/DATABASE_URL itself.
+export type DatabaseUrlLevel = "E2E_DATABASE_URL" | "DATABASE_URL" | "POSTGRES_PORT-derived" | "compose default";
+
+export interface ResolvedDatabaseUrl {
+  url: string;
+  level: DatabaseUrlLevel;
+}
+
+export function resolveDatabaseUrl(): ResolvedDatabaseUrl {
+  if (process.env.E2E_DATABASE_URL) {
+    return { url: process.env.E2E_DATABASE_URL, level: "E2E_DATABASE_URL" };
+  }
+  if (process.env.DATABASE_URL) {
+    return { url: process.env.DATABASE_URL, level: "DATABASE_URL" };
+  }
+  if (process.env.POSTGRES_PORT) {
+    return { url: DEFAULT_DATABASE_URL, level: "POSTGRES_PORT-derived" };
+  }
+  return { url: DEFAULT_DATABASE_URL, level: "compose default" };
+}
+
 export function databaseUrl(): string {
-  return process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
+  return resolveDatabaseUrl().url;
 }
 
 // Same algorithm as Settings.database_fingerprint (fix 08,
@@ -82,8 +111,10 @@ export function databaseFingerprint(): string {
 // to /agents itself. (Moved here from tests/helpers.ts — this is now the only place in the
 // repo allowed to touch these selectors; see CREATION_MARKERS in
 // tests/invariants/test_e2e_fixture_disposal.py.)
-const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
-const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
+// Exported for global-teardown.ts's knowledge prune ([P-E2E]), which scopes
+// its hard delete to this one workspace by id, never by name.
+export const WORKSPACE_ID = "00000000-0000-0000-0000-000000000001";
+export const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
 
 // Ask the API which agent this name belongs to, rather than reading an id off a
 // rendered card.

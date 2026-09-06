@@ -1,0 +1,68 @@
+# Analysis-before-change for TASK-0007 (P2-034). kind: defect -> tier full.
+# Authored 2026-08-28 by the orchestrator (fable-5, session b237b9c3).
+id: TASK-0007
+tier: full
+kind: defect
+why:
+  statement: "docker-compose.yml publishes postgres, redis, app and frontend as `${VAR:-port}:port`
+    with no host interface, so Docker binds them on 0.0.0.0 and every device on the developer's
+    network can reach the development database and cache with the dev credentials that are
+    committed to the repo. The exposure was never chosen; it is the Docker default arrived
+    at by omission, and nothing in the test suite reads the compose file's port entries at
+    all."
+  evidence:
+  - "release handoff 2026-08-28, P2-034"
+  - "docker-compose.yml:17 `${POSTGRES_PORT:-5432}:5432`, :28 `${REDIS_PORT:-6379}:6379`,
+    :82 `${APP_PORT:-8000}:8000`, :112 `${FRONTEND_PORT:-3000}:3000`"
+  - "tests/invariants/test_e2e_fixture_disposal.py parses compose for POSTGRES_PORT only;
+    no test inspects host interfaces"
+  reproduction: "tests/invariants/test_compose_ports_bind_loopback.py::test_every_published_port_names_a_host_interface_defaulting_to_loopback"
+class: "A network boundary decided by a tool's default instead of by the repository: any `ports:`
+  publish (present and future services) that omits the host interface widens exposure silently.
+  The instance is the four current services; the class is every published port, which is why
+  the fix is an invariant over discovered `ports:` entries plus a per-service bind variable,
+  not four edited lines."
+impact:
+  sites:
+  - path: docker-compose.yml
+    role: primary
+    in_scope: true
+  - path: .env.example
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_compose_ports_bind_loopback.py
+    role: primary
+    in_scope: true
+  - path: .github/workflows/harness-gate.yml
+    role: sibling
+    in_scope: false
+    reason: "CI reaches the stack via localhost (E2E_BASE_URL http://localhost:3000); loopback
+      binding changes nothing there — verified by reading the workflow"
+  - path: e2e/fixtures.ts
+    role: sibling
+    in_scope: false
+    reason: "connects to localhost:${POSTGRES_PORT}; unaffected by the host-interface change"
+  contracts: []
+  invariants_affected:
+  - INV-QA-0002 (browser suite reaches the stack on loopback — unchanged behaviour, 
+    re-proven)
+  adrs:
+  - ADR 0034 (platform engineering — Kubernetes is the production posture; compose is 
+    dev-only) — referenced, not edited
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Bind every published port to a per-service host interface variable defaulting to
+  127.0.0.1 (`${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432` and the same shape
+  for redis/app/frontend), document the four variables in .env.example as an explicit operator
+  decision, and add an invariant that parses docker-compose.yml, asserts the discovered `ports:`
+  set is non-empty, and fails on any entry without a host interface or whose default is not
+  loopback. RED first (the invariant fails on the current file), GREEN second (compose edit).
+  Prove liveness by bringing the stack up and running the readiness probe and the browser
+  suite on loopback."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: "2026-08-28T06:30:00Z"
+updated_at: "2026-08-28T06:30:00Z"

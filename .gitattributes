@@ -1,0 +1,4 @@
+# TASK-0012: test fixtures are opaque bytes (PDF/DOCX/ZIP/UTF-16/polyglots) — never diffed as text.
+# git does not auto-detect every one (encrypted.pdf decoded as text and broke review.py's range diff).
+tests/fixtures/files/** -diff
+tests/fixtures/poison/** -diff

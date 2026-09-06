@@ -6,10 +6,23 @@
 # on it — it never writes it.
 
 project: enterprise-customer-support-agent
-updated: "2026-08-25"
+updated: "2026-09-05"
 
 git:
-  branch: dev
+  # 2026-09-05: harness batch (fix16 U2–U10, CI proof delegation, M1–M3
+  # mechanisms, R3, e2e run cleanup, CI hardening) merged into phase-2.
+  # A batch re-gate of all 15 live tasks follows this commit; the re-gated
+  # sha is recorded in .harness/checkpoints.md (checkpoint 006), NOT here —
+  # writing this file after a re-gate stales every gate (kickoff.yaml is a
+  # forbidden attestation path; that is what cc6b44b did).
+  # 2026-08-29: all Phase 2 work lands on `phase-2` (dev stays the baseline
+  # at ab5d8a0; publish is an owner decision). TASK-0004..0014 are `complete`
+  # on this branch; re-gated at 3b9e9a5 (2026-08-30); the batch re-gate of all 15 live
+  # tasks ran at final HEAD: check exit 0, 0 blocking at 04eab00 (2026-08-31) (advisor-recommended
+  # deviation under the owner's one-session instruction (2026-08-30) from
+  # phase2-close-plan step 2 .9 — both tasks land in one session, so an
+  # intermediate batch would be re-staled immediately).
+  branch: phase-2
   # No commit is currently verified (see phases 0/1 notes below): U12 re-ran
   # developer_loop/browser_qa for real on TASK-0001 and TASK-0002 (2026-08-25)
   # and retired both tasks' unprovenanced agentic_loop `pass` verdicts to
@@ -21,7 +34,7 @@ git:
   # ddd0c2d (the prior value here) was never a verified commit either; not
   # advancing this to a sha that still isn't verified — leaving unset until
   # a real verified state exists.
-  last_verified_commit: 6830694
+  last_verified_commit: 04eab00
 
 # One entry per phase 0-7 from .harness/product_build_memory.md §6. Phase 0
 # is the only phase with a completion record; it lives in the task ledger
@@ -65,6 +78,13 @@ phases:
     # reports (kickoff.contradiction). TASK-0004, the knowledge slice this
     # phase is actually about, has NOT started — its contracts are not yet
     # frozen into docs/specs/phase2-contracts.md.
+    # 2026-08-29: superseded — TASK-0004 (slice 1), TASK-0006..0009
+    # (hardening), TASK-0010 (durable jobs), TASK-0011 (file storage),
+    # TASK-0012 (secure processing), TASK-0013 (file journey UI) and
+    # TASK-0014 (URL security kernel, contracts §14) are all `complete`.
+    # Remaining: TASK-0015 (URL snapshots/sync, migration 0011, carries the
+    # DEC-04 openai_compatible embedding adapter as a subtask) and TASK-0016
+    # (URL corpus UI). See docs/phase2-remaining-plan.md.
   status: in-progress
 - id: 3
   name: "Playground and grounded conversation runtime"
@@ -102,7 +122,13 @@ open_decisions:
   question: "First supported model providers and whether local models are a first-release
     requirement."
   blocks: [3]
-  status: open
+    # 2026-08-29 owner decision (Option A): reference deployment default is an
+    # OpenAI-compatible remote provider selected by
+    # KNOWLEDGE_EMBEDDING_PROVIDER=openai_compatible with base URL + model id
+    # from env (covers hosted APIs and local servers such as Ollama/vLLM);
+    # `deterministic` stays the development/test default. Adapter lands as a
+    # TASK-0015 subtask; "unset in production → refuse" is added then.
+  status: resolved
 - id: DEC-05
   question: "Data retention defaults and regulated-industry target for 1.0."
     # Phase 5 needs the redaction and export machinery to exist, which can be
@@ -146,5 +172,16 @@ active_tasks:
   # it is not a closed record either.
 - .harness/tasks/TASK-0001.yaml
 - .harness/tasks/TASK-0002.yaml
+  # 2026-08-29: the two most recently closed records; TASK-0015 has no record
+  # yet (proposed next). The control panel (python3 -m tools.controlplane)
+  # is the live view of this list.
+- .harness/tasks/TASK-0013.yaml
+- .harness/tasks/TASK-0014.yaml
+  # 2026-08-30: TASK-0015 (URL snapshot model and synchronisation) merged at
+  # b7044de. TASK-0016 (URL corpus UI) merged 2026-08-31 (18db460); Phase 2
+  # is complete. 2026-09-05: no task is active — the harness batch is
+  # between-tasks work; the next task is Phase 3 entry (TASK-0017+), gated
+  # on PR #1 phase-2 → dev being merged (fast-forward only).
+- .harness/tasks/TASK-0016.yaml
 
 last_checkpoint: .harness/checkpoints.md

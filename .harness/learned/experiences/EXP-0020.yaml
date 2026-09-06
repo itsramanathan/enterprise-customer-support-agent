@@ -1,0 +1,81 @@
+id: EXP-0020
+scope:
+  repo: enterprise-customer-support-agent
+  area: structural-ast-tests-need-a-behavioural-sibling-planned-up-front
+  files:
+  - tests/invariants/test_outbound_fetch_single_egress.py
+  - tests/harness/test_structural_tests_are_paired.py
+  - src/enterprise_support_agent/knowledge/url/canonical.py
+trigger:
+  when:
+  - a new test parses source with `ast`, walks the filesystem, or reads a file's text 
+    and asserts on its SHAPE without calling the code under test
+  - an invariant is stated as "no module under src/ does X" and the only proof is a 
+    detector over source
+  - a detector needs an exception list ("urllib.parse is string work, not egress") — the
+    exception encodes a behavioural claim the structural test cannot check
+  - a subtask plans "add a static invariant" with no runtime test named beside it
+  - fix 12b's pairing test starts failing on a test that was green when it was written
+mistake: >
+  test_urllib_parse_is_not_mistaken_for_an_egress_import was written as a purely
+  structural test: it feeds a fixture tree to the same module's `_egress_sites` helper
+  and asserts the detector does not flag `urllib.parse`. It called no product behaviour,
+  so tests/harness/test_structural_tests_are_paired.py (fix 12b) refused it at gate time
+  — every source-reading test needs a behavioural sibling sharing a subject token, or a
+  `structural-only:` docstring marker admitting no runtime path exists. The marker would
+  have been FALSE here: `canonical.resolve_relative` is the one URL-kernel function that
+  actually calls `urllib.parse.urljoin`, and it is real, offline-callable code. The
+  pairing test had to be discharged after the fact, at the end of the task, on work that
+  should have been planned as a pair from the start.
+root_cause: >
+  A structural test proves a claim about the SOURCE and then leans on an unstated claim
+  about RUNTIME — here, "urljoin does not egress" — which nothing executes. That gap is
+  invisible while writing the detector (its own assertions all pass) and only surfaces at
+  gate time, when the pairing rule asks for the runtime half. The cost is entirely in
+  the ordering: written together, the sibling is a short test against code already in
+  hand; written after the gate objects, it is rework at the point where the task is
+  supposed to be closing.
+correct_rule: >
+  Whenever a subtask plans a structural/AST invariant, plan its behavioural sibling in
+  the same breath and write them in the same commit: the structural half proves the
+  detector's rule, the behavioural half executes the real function the rule rests on and
+  proves the claim at runtime (replace every documented egress primitive with a raiser
+  and assert the operation still completes — a raiser fails loudly at the call site,
+  which a mock's call-count assertion does not). Name them to share a subject token so
+  the pairing is discharged by pairing. Use the `structural-only:` marker ONLY when no
+  runtime path exists to test against; if a real, offline-callable function exercises the
+  claim, the marker is a false statement, not a shortcut.
+required_check: >
+  tests/harness/test_structural_tests_are_paired.py stays green — it is the mechanical
+  enforcement: any source-reading test function without a token-sharing behavioural
+  sibling or a `structural-only:` docstring line fails it, so a structural invariant
+  added alone is caught at gate time rather than shipping as an unproven runtime claim.
+example_fix: "1d10074 — test_resolve_relative_urljoin_does_no_egress_at_runtime added beside
+  the structural detector test: socket/create_connection/getaddrinfo/gethostbyname are monkeypatched
+  to raisers and RFC 3986 §5.3 resolution is asserted to complete, sharing the 'egress' subject
+  token so the pair is discharged by pairing, not by marker — TASK-0014, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- fix 12b's pairing test is present and runs in developer_loop, so the omission is 
+  caught mechanically rather than by review
+- the structural rule's underlying claim has a real, offline-callable runtime path in 
+  this repo
+not_applicable_when:
+- the rule genuinely has no runtime surface (a filesystem/naming convention, a 
+  compose-file shape, a declaration that exists only as text) — that is exactly what the
+  `structural-only:` marker is for
+- the test already calls behaviour as part of its assertions, in which case it is not a 
+  structural test at all
+expires_when:
+- the pairing rule is replaced by something that derives behavioural coverage 
+  automatically, or the repo stops using AST detectors as invariant proofs
+last_verified_sha: 1d10074
+risk_tags:
+- evidence
+- review-method
+- harness
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

@@ -370,3 +370,139 @@ def test_sync_reports_diff_of_added_and_removed_paths(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "tools/harness/review.py" in out
     assert "tools/harness/old_stale.py" in out
+
+
+# --- review round 2: impact.sites[].path type is never trusted -----------------
+
+
+def test_in_scope_paths_always_returns_strings():
+    """An unquoted `path: 123` parses as an int; every reader sorts / joins
+    the result, so `in_scope_paths` coerces (keeps the site visible, so the
+    downstream rules stay fail-closed) rather than crashing or dropping it."""
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"] = [
+        {"path": 123, "role": "primary", "in_scope": True},
+        {"path": "src/x.py", "role": "sibling", "in_scope": True},
+    ]
+    paths = analysis.in_scope_paths(doc)
+    assert all(isinstance(p, str) for p in paths), paths
+    assert sorted(paths) == ["123", "src/x.py"]
+
+
+def test_lint_non_string_site_path_is_a_finding():
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"].append({"path": 123, "role": "primary", "in_scope": True})
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "site_path_not_string" for f in findings), [str(f) for f in findings]
+
+
+def test_lint_blank_site_path_is_a_finding():
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"].append({"path": "  ", "role": "primary", "in_scope": True})
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "site_path_not_string" for f in findings), [str(f) for f in findings]
+
+
+# --- review round 3: no reader trusts a container's SHAPE ------------------------
+
+
+def _codes(findings) -> list[str]:
+    return [f.code for f in findings]
+
+
+def test_shape_findings_name_every_non_mapping_container_and_never_raise():
+    """Review round 3: `impact: 5` / `reviewer_attestation: yes` / `why: x`
+    raised AttributeError out of lint_analysis and in_scope_paths — and,
+    since S3/S4/S5 run under run_all with no try/except, out of the whole
+    check (fix 03's failure mode). ONE walker (`shape_findings`) names
+    every shape defect; `lint_analysis` includes its findings."""
+    doc = _valid_full_analysis()
+    doc["why"] = "x"
+    doc["impact"] = 5
+    doc["reviewer_attestation"] = "yes"
+    shape = analysis.shape_findings(doc)
+    assert [f.code for f in shape] == ["field_not_mapping"] * 3, [str(f) for f in shape]
+    assert [f.message.split(" ", 1)[0] for f in shape] == ["why", "impact", "reviewer_attestation"]
+    lint = analysis.lint_analysis(doc)
+    assert all(f in lint for f in shape), [str(f) for f in lint]
+
+
+def test_shape_findings_cover_sites_list_and_site_entries_and_lists_inside_impact():
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"] = "src/x.py"
+    doc["impact"]["adrs"] = "ADR-0001"
+    doc["impact"]["contracts"] = 7
+    messages = [f.message for f in analysis.shape_findings(doc)]
+    assert [m.split(" ", 1)[0] for m in messages] == ["impact.sites", "impact.contracts", "impact.adrs"]
+    assert all(f.code == "field_not_list" for f in analysis.shape_findings(doc))
+
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"] = [1, {"path": "src/x.py", "role": "primary", "in_scope": True}]
+    shape = analysis.shape_findings(doc)
+    assert [(f.code, f.message.split(" ", 1)[0]) for f in shape] == [("field_not_mapping", "impact.sites[0]")]
+
+
+def test_shape_findings_treat_null_as_absent_but_falsy_non_null_as_defects():
+    for value in (0, "", [], False):
+        doc = _valid_full_analysis()
+        doc["impact"] = value
+        assert _codes(analysis.shape_findings(doc)) == ["field_not_mapping"], value
+    doc = _valid_full_analysis()
+    doc["impact"] = None
+    assert analysis.shape_findings(doc) == []
+
+
+def test_shape_findings_and_lint_report_a_non_mapping_document():
+    assert _codes(analysis.shape_findings(["a"])) == ["document_not_mapping"]
+    assert _codes(analysis.shape_findings("a")) == ["document_not_mapping"]
+    assert "document_not_mapping" in _codes(analysis.lint_analysis(["a"]))
+
+
+def test_an_empty_document_is_a_finding_not_absent():
+    """An empty / whitespace-only analysis file loads as None. At FIELD
+    level null means absent (the skeleton writes nulls); at the ROOT it
+    means a file that exists but holds nothing — a shape defect, or the
+    task would be silently exempt from S4/S5."""
+    shape = analysis.shape_findings(None)
+    assert _codes(shape) == ["document_not_mapping"], [str(f) for f in shape]
+    assert "empty" in shape[0].message
+    assert "document_not_mapping" in _codes(analysis.lint_analysis(None))
+    assert analysis.in_scope_paths(None) == []
+
+
+def test_in_scope_paths_tolerates_every_non_mapping_shape():
+    for impact in (5, "x", [1], 0, ""):
+        doc = _valid_full_analysis()
+        doc["impact"] = impact
+        assert analysis.in_scope_paths(doc) == [], impact
+    doc = _valid_full_analysis()
+    doc["impact"]["sites"] = "src/x.py"
+    assert analysis.in_scope_paths(doc) == []
+    doc["impact"]["sites"] = [1, "src/y.py", {"path": "src/x.py", "role": "primary", "in_scope": True}]
+    assert analysis.in_scope_paths(doc) == ["src/x.py"]
+    assert analysis.in_scope_paths(["a"]) == []
+
+
+def test_lint_tier_that_carries_no_file_is_a_finding():
+    """`new` refuses exempt/cosmetic (no analysis file by design); lint
+    used to accept such a file silently, so the two readers disagreed on
+    what an `tier: exempt` analysis file means (review round 3 NB-6)."""
+    for tier in analysis.NO_FILE_TIERS:
+        doc = _valid_full_analysis()
+        doc["tier"] = tier
+        assert "tier_carries_no_file" in _codes(analysis.lint_analysis(doc)), tier
+
+
+def test_lint_never_raises_when_nested_blocks_are_not_mappings():
+    """The docstring promise — "never raises on a structurally short
+    document" — must hold for the WRONG-shaped document too: `why`,
+    `impact`, `reviewer_attestation` given as scalars or lists report as
+    findings, not as AttributeError."""
+    doc = _valid_full_analysis()
+    doc["why"] = "just a string"
+    doc["impact"] = [1]
+    doc["reviewer_attestation"] = "y"
+    findings = analysis.lint_analysis(doc)
+    assert any(f.code == "empty_block" and "why.statement" in f.message for f in findings)
+    assert any(f.code == "sites_empty" for f in findings)
+    assert analysis.in_scope_paths(doc) == []

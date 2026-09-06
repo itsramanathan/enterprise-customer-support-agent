@@ -1,0 +1,224 @@
+id: TASK-0014
+tier: full
+kind: feature
+# Analysis-before-change for TASK-0014 (fix 16, tier full, kind feature).
+# Authored 2026-08-29 by subtask 0014.1 (opus st-0014-1, orchestrated by
+# fable-5) BEFORE the task's first non-attestation commit — fix 16 U1.
+# reviewer_attestation stays null: only review.py --attest-analysis (fix 16
+# U6, unbuilt) may write it.
+why:
+  statement: "TASK-0015 will let a tenant name a URL and have the service fetch it. That one
+    sentence adds a capability the system has never had — an outbound one. Every knowledge
+    source so far was inbound: text pasted, Q&A typed, a file uploaded (ADR 0039) whose bytes
+    stay inert until a sacrificial child parses them (ADR 0041). With a URL source, an authenticated
+    editor decides which host the server opens a socket to, and the server's network position
+    is the asset: it sits in a compose network beside Postgres and, in any real deployment,
+    beside a metadata endpoint at 169.254.169.254 that hands credentials to whoever asks from
+    the right network. Server-Side Request Forgery is not one bug but a class that has defeated
+    each obvious defence in turn: a hostname blocklist is beaten by an IP literal; an IP-literal
+    check by a name that resolves to a forbidden address; a resolve-then-check-then-connect
+    sequence by DNS rebinding, where the check and the connect are two separate lookups and
+    the attacker answers the first publicly and the second with 127.0.0.1; a first-URL check
+    by a redirect; a correct policy by an ambient HTTP_PROXY; and a range check by spelling
+    (2130706433, 0177.0.0.1, 127.1, [::ffff:127.0.0.1], fe80::1%eth0). The question this task
+    must decide is therefore NOT 'how do we validate a URL' — a validation predicate is the
+    wrong shape, because between the predicate returning true and the socket opening there
+    is a second lookup to poison. It is 'what component owns egress, and what does it guarantee'.
+    The plan's revision 1 additionally proposed two escape hatches: an env allowlist bypassing
+    the policy in development, and a per-source respect_robots: false override that the external
+    review found to contradict the same document's own robots section. Both must be decided,
+    not inherited."
+  evidence:
+  - "docs/phase2-remaining-plan.md §6 (TASK-0014: one trusted boundary owning resolve AND
+    connect, the forbidden-range list, no runtime bypass, the canonicaliser, robots and sitemap
+    rules), §8.1 (the crawl_config shape TASK-0016 will persist and validate), §1 ownership
+    table lines 53 and 68"
+  - "docs/specs/phase2-contracts.md §14 (this task's amendment — §14.1 one trusted boundary,
+    §14.2 address policy and the closed FORBIDDEN_REASONS vocabulary, §14.3 connection pinning
+    with Host/SNI/certificate on the original hostname, §14.4 redirects, §14.5 admission,
+    §14.6 canonical form and the closed tracking deny list, §14.7 robots, §14.8 sitemaps,
+    §14.9 crawl_config, §14.10 Settings, §14.11 proofs)"
+  - "ADR/0040-outbound-fetch-and-url-security-posture.md (new — decisions 1-13). The plan's
+    §6 line 273 calls this 'ADR 0039', which is stale: ADR/0039 is TASK-0011's blob ledger
+    and has been Accepted since 2026-08-28. ADR 0041's own preamble and TASK-0012.analysis.yaml
+    both already reserved 0040 for this kernel"
+  - "docs/specs/phase2-contracts.md §13.6 / api/config.py:389: KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES
+    already exists as TASK-0012's decompression bound. §14.8 REUSES it for gzipped sitemaps
+    rather than declaring a second knob — a gzip bomb in a sitemap and one in an uploaded
+    archive are the same defect with the same bound, and two independently-tunable caps for
+    one class is how one of them ends up unset"
+  - "src/enterprise_support_agent/adapters/knowledge/parser_sandbox.py (TASK-0012): the precedent
+    for proving an isolation posture STRUCTURALLY — subprocess/multiprocessing/ resource imports
+    are pinned to one module by a static invariant. The single-egress claim here takes the
+    identical shape: no module under src/ opens an outbound socket outside the connector adapter"
+  - ".harness/learned/experiences EXP-0005 (never edit an applied revision): TASK-0014 adds
+    NO migration at all. The plan's §1 table line 69 assigns 0011_knowledge_pages to TASK-0015,
+    and 0010 is applied and immutable"
+  - "tests/api/conftest.py docstring: no pytest-asyncio in this repo — every test is def test_...()
+    with asyncio.run(...) inside. The two injected seams (Resolver, Connector) are what make
+    an SSRF policy testable under that constraint, offline"
+  - "tests/invariants/_discovery.py: status_enums must stay absent — the closed FORBIDDEN_REASONS
+    and canonicalisation-kind vocabularies are string-constant namespaces / frozensets, never
+    enum.Enum"
+  reproduction:
+class: "An attacker-controlled name that must become a connection: a value supplied by a tenant
+  (a seed host, a crawl_config domain) or by a remote peer (a Location header) is resolved
+  to a network identity and then acted on. The class-defining hazard is that RESOLUTION AND
+  USE ARE TWO EVENTS: any design that checks the resolved identity and then performs the action
+  through a second, independent resolution is defeated by whoever controls the answer between
+  them — regardless of how complete the check itself is. The same shape recurs wherever a
+  name is validated then re-resolved at use (a redirect hop, a proxy env var, a second DNS
+  lookup by the HTTP library). Closing it structurally means the component that classifies
+  is the component that acts, on the same value, with no API through which a caller could
+  separate the two."
+impact:
+  sites:
+  # --- .2: the pure canonicaliser (no socket, no policy) ---
+  - path: src/enterprise_support_agent/knowledge/url/__init__.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/knowledge/url/canonical.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_url_canonical.py
+    role: primary
+    in_scope: true
+  # --- .3: the address policy (pure classification of literals) ---
+  - path: src/enterprise_support_agent/knowledge/url/address_policy.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_url_address_policy.py
+    role: primary
+    in_scope: true
+  # --- .4: the fetcher, its two injected seams, and config ---
+  - path: src/enterprise_support_agent/ports/url_fetch.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/url_resolver_system.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/url_connector_socket.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/safe_http_fetcher.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/errors.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/api/config.py
+    role: primary
+    in_scope: true
+  - path: pyproject.toml
+    role: primary
+    in_scope: true
+  - path: tests/api/test_safe_http_fetcher.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_url_fetch_settings.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_outbound_fetch_single_egress.py
+    role: primary
+    in_scope: true
+  # --- .5: robots and sitemap, layered on the fetcher only ---
+  - path: src/enterprise_support_agent/adapters/knowledge/robots.py
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/sitemap.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_robots_and_sitemap.py
+    role: primary
+    in_scope: true
+  # --- .1: the records themselves ---
+  - path: docs/specs/phase2-contracts.md
+    role: primary
+    in_scope: true
+  - path: ADR/0040-outbound-fetch-and-url-security-posture.md
+    role: primary
+    in_scope: true
+  # --- siblings: the same class lives here, deliberately not touched now ---
+  - path: src/enterprise_support_agent/adapters/knowledge/ingestion_pipeline.py
+    role: sibling
+    in_scope: false
+    reason: "the crawl loop that will CALL this kernel is TASK-0015 (plan §7, migration 0011_knowledge_pages);
+      TASK-0014 ships the kernel with no caller so the policy is proven before anything depends
+      on it"
+  - path: src/enterprise_support_agent/api/routes/knowledge.py
+    role: sibling
+    in_scope: false
+    reason: "crawl_config persistence and its route validation are TASK-0016 (plan §8.1);
+      §14.9 fixes only the SHAPE here"
+  - path: src/enterprise_support_agent/adapters/knowledge/malware_scanner_clamd.py
+    role: sibling
+    in_scope: false
+    reason: "the other outbound socket under src/ — it dials clamd on an operator-configured
+      host, not a tenant-named one, so it is not in this class (no attacker-controlled name).
+      It IS the reason the single-egress invariant must allowlist by module rather than assert
+      'no sockets at all'; recorded here so .4 does not discover it as a surprise failure"
+  - path: migrations/
+    role: sibling
+    in_scope: false
+    reason: "TASK-0014 adds NO schema (EXP-0005: never edit an applied revision). 0011_knowledge_pages
+      belongs to TASK-0015"
+  contracts:
+  - "docs/specs/phase2-contracts.md §14 (new dated amendment — fetch posture, address policy,
+    connection pinning, redirects, admission, canonical form, robots, sitemaps, crawl_config
+    shape, Settings, proofs)"
+  invariants_affected:
+  - "NEW: single outbound egress — no module under src/ opens an outbound socket outside the
+    connector adapter (static, tests/invariants/test_outbound_fetch_single_egress.py)"
+  - "tests/invariants status_enums: the closed FORBIDDEN_REASONS and canonicalisation-kind
+    vocabularies must be frozensets / string constants, never enum.Enum"
+  adrs:
+  - "ADR 0040 (new — outbound fetch and URL security posture; the plan's §6 label 'ADR 0039'
+    is stale, 0040 was reserved for this kernel by ADR 0041's preamble and TASK-0012.analysis.yaml)"
+  - "ADR 0039 (blob ledger — unchanged and NOT superseded by this task; §14 may reference
+    it but does not rewrite it)"
+  - "ADR 0041 (isolated parser — its KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES cap is reused
+    by §14.8 for gzipped sitemaps rather than duplicated)"
+  sole_instance: false
+  sole_instance_reason:
+strategy: "Close the class structurally, in four layers that can be proven from the inside
+  out. (1) A pure canonicaliser (knowledge/url/canonical.py) with no socket and no policy:
+  eight ordered rules, a CLOSED enumerated tracking-parameter deny list rather than a utm_*
+  pattern (a pattern cannot be asserted complete and would silently swallow a future meaningful
+  parameter), dedupe by canonical form, and refusal — never best-effort repair — for a URL
+  that cannot be canonicalised. (2) A pure address policy (knowledge/url/address_policy.py)
+  classifying ONE literal at a time against a closed FORBIDDEN_REASONS vocabulary, plus all_allowed()
+  implementing any-forbidden-rejects. Both are pure, so the >=40-case adversarial table and
+  the canonical table run as fast offline unit tests rather than through a socket. (3) SafeHttpFetcher,
+  the ONLY egress component, owning resolve AND connect: it resolves through an injected Resolver,
+  classifies every candidate, and opens the socket through an injected Connector to the address
+  it approved — the same value the policy classified, so no second lookup exists to poison.
+  There is deliberately NO public 'is this URL safe?' predicate: that shape IS the rebinding
+  defect, and a contract permitting it cannot be made safe by care at the call sites. Host,
+  SNI and certificate verification keep the original hostname so pinning is invisible to TLS;
+  trust_env=False so no proxy or .netrc can add a second egress path; each of at most five
+  redirect hops is canonicalised and then re-runs admission, resolution, classification and
+  pinning IN FULL and must land inside allowed_domains. (4) robots and sitemap layered on
+  that fetcher only — .5 imports neither httpx nor socket nor ssl — with robots fetched once
+  per host per sync under a fixed contactable User-Agent, respect_robots always true (revision
+  1's override withdrawn as the self-contradiction the review found), sitemap recursion <=2
+  and gzip bounded by TASK-0012's existing decompression cap. Revision 1's env allowlist is
+  withdrawn: a bypass makes the production path the untested path. Instead the success path
+  is proven by INJECTING a resolver returning a public address and a connector reaching a
+  local test server — the policy code path is byte-for-byte production's, only the two dependencies
+  differ — and the refusal path is proven with nothing injected, by the real resolver against
+  a host that resolves to loopback. Every limit is env-backed and fail-closed, refused outside
+  its range rather than clamped. The single-egress guarantee is worth only what enforces it,
+  so a static invariant asserts no module under src/ opens an outbound socket outside the
+  connector adapter (allowlisting the clamd dialer, which connects to an operator-configured
+  host, not a tenant-named one). Subtasks: .1 records (this file, §14, ADR 0040, risk); .2
+  and .3 are genuinely independent pure modules and run in parallel; .4 needs .3 and .2; .5
+  needs .4. Each subtask is RED then GREEN in separate commits, and the proof node ids are
+  frozen in .harness/briefs/TASK-0014.overview.md §4 so risk.py verify's narrowness rule holds
+  across all five."
+reviewer_attestation:
+  reviewer:
+  head_sha:
+  agreed:
+  notes:
+created_at: "2026-08-29T16:20:00Z"
+updated_at: "2026-08-29T16:20:00Z"

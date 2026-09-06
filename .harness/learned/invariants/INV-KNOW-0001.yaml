@@ -1,0 +1,37 @@
+id: INV-KNOW-0001
+statement: 'Every knowledge artefact derived from user content carries provenance back to
+  the immutable version it came from, and that lineage cannot be rewritten: `knowledge_chunks`
+  rows carry NOT NULL `workspace_id`, `agent_id`, `source_id`, `source_version_id` (all FK-enforced,
+  migration 0007), `knowledge_source_versions` rows are immutable on every non-status column
+  and may only move `staged -> active`, `active -> superseded`, `staged -> failed` (trigger,
+  migration 0006), and a version can never exist for a source that does not (FK). A retrieval
+  result therefore always names exactly which source version produced it, and that version''s
+  content is what was ingested — not something edited afterwards.
+
+  '
+severity: high
+covers:
+- provenance_flows
+derived_from: []
+origin: 'TASK-0004 group (b) (docs/specs/phase2-contracts.md §1/§2, ADR 0037): `domain.knowledge.ChunkProvenance`
+  landed and flipped the `provenance_flows` discovery category to present. Provenance is only
+  worth carrying if the thing it points at cannot change underneath it, so the invariant binds
+  the chunk lineage columns to the version-immutability trigger. Proof is `infra` because
+  the guarantee lives in Postgres (trigger + FKs), not in Python — a fake-backed test would
+  prove nothing about it (RISK-SCHEMA infra rule). Groups (c)/(d) extend this with the retrieval-side
+  half (active-version join, workspace isolation) once the store adapter exists.
+
+  '
+proof:
+  path: tests/api/test_knowledge_migration_infra.py
+  command: python3 -m pytest -q tests/api/test_knowledge_migration_infra.py
+proof_kind: infra
+quantification: universal
+proof_status: passing
+created_at: 2026-08-28
+last_verified: 2026-08-28
+superseded_by:
+state: ACTIVE
+last_verified_sha: 37588e4b2c489b0b691fb8e3985244e99c3b8502
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

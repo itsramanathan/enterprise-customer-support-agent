@@ -58,8 +58,21 @@ def test_every_workspace_scoped_route_at_head_has_a_membership_dependency() -> N
     # -> vacuously passes": the plan's verified-feasibility count (V11) is
     # 17 routes total, 10 workspace-scoped. If either count drifts, the
     # enumeration mechanism itself needs eyes before trusting the result.
-    assert len(routes) == 17, f"expected 17 total APIRoutes at HEAD, found {len(routes)}: {[route_id(r) for r in routes]}"
-    assert len(scoped) == 10, f"expected 10 workspace-scoped routes at HEAD, found {len(scoped)}: {[route_id(r) for r in scoped]}"
+    # TASK-0011 group (c) added 5 workspace-scoped routes (POST/PUT
+    # .../sources/upload, GET .../sources/{sid}/versions/{vid}/download,
+    # GET .../knowledge/storage, GET .../storage): 25 -> 30 total,
+    # 18 -> 23 workspace-scoped.
+    # TASK-0012 (§13.5) added 1 more workspace-scoped route (POST
+    # .../versions/{version_id}/rescan): 30 -> 31 total, 23 -> 24
+    # workspace-scoped. TASK-0013 adds one more (GET .../knowledge/sources/
+    # {source_id}/preview): 31 -> 32 total, 24 -> 25 workspace-scoped.
+    # TASK-0015 (§15.6) adds one more (POST .../knowledge/sync, the ADR
+    # 0003 rule-4 endpoint): 32 -> 33 total, 25 -> 26 workspace-scoped.
+    # TASK-0016.3 (§16.4/§16.5) adds two, both in the new module
+    # `routes/knowledge_bulk.py` (POST .../sources/{source_id}/enable and
+    # POST .../sources:bulk): 33 -> 35 total, 26 -> 28 workspace-scoped.
+    assert len(routes) == 35, f"expected 35 total APIRoutes at HEAD (TASK-0016.3 added 2), found {len(routes)}: {[route_id(r) for r in routes]}"
+    assert len(scoped) == 28, f"expected 28 workspace-scoped routes at HEAD (TASK-0016.3 added 2), found {len(scoped)}: {[route_id(r) for r in scoped]}"
 
     assert not violations, (
         "Route(s) with {workspace_id} in their path but no require_membership "

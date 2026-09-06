@@ -1,0 +1,458 @@
+# TASK-0006 — P2-033 (release handoff 2026-08-28, "Browser environment
+# configuration is not reliably applied"). Root-cause analysis in
+# TASK-0006.analysis.yaml (kind: defect, tier: full). Sibling remediation
+# tasks from the same handoff: TASK-0007 (P2-034 ports), TASK-0008 (P2-037
+# error boundary), TASK-0009 (P2-038 styling). One combined re-gate of all
+# eight tasks at the end, then clean-environment re-verification
+# (docker compose down -v -> rebuild -> reseed -> gates), as the handoff
+# requires.
+id: TASK-0006
+phase: 2
+title: "P2-033 — one resolved environment for the browser stack, with a database-instance
+  identity check between the suite and the API"
+status: complete
+user_outcome: "A developer or CI job that points the browser suite at a database that the
+  running API is not using is refused before any spec runs, with a message naming both identities
+  and which configuration level produced each. Every process in the browser stack (gate.py,
+  Playwright preflight, fixtures, the API under test) reports the same resolved database identity,
+  and an unreachable or mismatched target can never be silently replaced by a default or a
+  stale value."
+contracts_touched:
+- readiness endpoint payload — additive, non-secret database_identity
+- e2e preflight contract — refuses on identity mismatch
+- gate.py browser_qa environment handoff (E2E_DATABASE_URL, E2E_DATABASE_IDENTITY)
+predicted_files:      # derived by `analysis.py sync` from the analysis record's in-scope sites
+- tools/harness/gate.py
+- e2e/playwright.config.ts
+- e2e/global-setup.ts
+- e2e/fixtures.ts
+- src/enterprise_support_agent/api/routes/health.py
+- src/enterprise_support_agent/api/config.py
+- e2e/tests/environment-identity.spec.ts
+- tests/api/test_ready_database_identity.py
+- tests/harness/test_gate_browser_env_handoff.py
+- tests/invariants/test_database_resolver_parity.py
+- tests/invariants/test_e2e_fixture_disposal.py
+- src/enterprise_support_agent/api/database_identity.py
+- e2e/lib/databaseIdentity.ts
+- tests/invariants/test_e2e_environment_identity.py
+- tests/invariants/test_database_identity_parity.py
+- tests/api/test_ready.py
+- tests/harness/test_gate_e2e_run_namespace.py
+risk: TASK-0006.risk.yaml
+retrieval:
+  experiences:
+  - EXP-0007
+  - EXP-0003
+  invariants:
+  - INV-QA-0002
+  - INV-SEC-0001
+  skills:
+  - verify-a-user-outcome
+worktree:
+agent: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by fable-5
+gates:
+  developer_loop:
+    status: pass
+    base_sha: 033929aa129e75b9126381b6c3f8c72e5e291c5b
+    head_sha: 033929aa129e75b9126381b6c3f8c72e5e291c5b
+    tree_clean: true
+    command: /opt/anaconda3/bin/python3 -m pytest -q; /opt/anaconda3/bin/python3 -m mypy
+      src tools/harness tools/controlplane tests; npm run lint; npm run typecheck; npm 
+      run test
+    evidence: "$ /opt/anaconda3/bin/python3 -m pytest -q (cwd=.)\nexit=0\n........................................................................
+      [  2%]\n........................................................................ [ \
+      \ 5%]\n........................................................................ [  7%]\n\
+      ........................................................................ [ 10%]\n........................................................................
+      [ 13%]\n........................................................................ [ 15%]\n\
+      ........................................................................ [ 18%]\n........................................................................
+      [ 20%]\n........................................................................ [ 23%]\n\
+      ........................................................................ [ 26%]\n..............................................s.........................
+      [ 28%]\n........................................................................ [ 31%]\n\
+      ........................................................................ [ 33%]\n........................................................................
+      [ 36%]\n........................................................................ [ 39%]\n\
+      ........................................................................ [ 41%]\n........................................................................
+      [ 44%]\n........................................................................ [ 46%]\n\
+      ........................................................................ [ 49%]\n........................................................................
+      [ 52%]\n........................................................................ [ 54%]\n\
+      ........................................................................ [ 57%]\n........................................................................
+      [ 59%]\n........................................................................ [ 62%]\n\
+      ........................................................................ [ 65%]\n........................................................................
+      [ 67%]\n........................................................................ [ 70%]\n\
+      ........................................................................ [ 72%]\n........................................................................
+      [ 75%]\n........................................................................ [ 78%]\n\
+      ........................................................................ [ 80%]\n........................................................................
+      [ 83%]\n........................................................................ [ 85%]\n\
+      ........................................................................ [ 88%]\n........................................................................
+      [ 91%]\n........................................................................ [ 93%]\n\
+      ........................................................................ [ 96%]\n........................................................................
+      [ 99%]\n...........................                                              [100%]\n\
+      =============================== warnings summary ===============================\n../../../../../../opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning:
+      Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.\n\
+      \    from starlette.testclient import TestClient as TestClient  # noqa\n\ntests/api/test_agent_config_and_lifecycle.py:
+      11 warnings\ntests/api/test_agents_pagination.py: 6 warnings\ntests/api/test_auth_routes.py:
+      4 warnings\ntests/api/test_crawl_config_bounds_contract.py: 8 warnings\ntests/api/test_crawl_config_validation.py:
+      18 warnings\ntests/api/test_knowledge_source_preview.py: 2 warnings\ntests/api/test_knowledge_source_preview_proofs.py:
+      1 warning\ntests/api/test_knowledge_sources.py: 9 warnings\ntests/api/test_knowledge_train_failure_injection.py:
+      2 warnings\ntests/api/test_retrieval_preview.py: 4 warnings\ntests/api/test_source_list_filters.py:
+      3 warnings\ntests/api/test_sources_bulk_route.py: 2 warnings\ntests/api/test_url_source_crud.py:
+      2 warnings\n  /opt/anaconda3/lib/python3.14/site-packages/starlette/_exception_handler.py:59:
+      StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT'
+      instead.\n    response = await handler(conn, exc)  # type: ignore[arg-type]\n\ntests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_with_non_uuid_user_id_is_401_not_500\n\
+      tests/api/test_auth_malformed_session_payload.py::test_validly_signed_cookie_over_non_json_payload_is_401_pin\n\
+      \  /opt/anaconda3/lib/python3.14/site-packages/starlette/testclient.py:454: DeprecationWarning:
+      Setting per-request cookies=<...> is being deprecated, because the expected behaviour
+      on cookie persistence is ambiguous. Set cookies directly on the client instance instead.\n\
+      \    return super().request(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n\
+      2762 passed, 1 skipped, 75 warnings in 227.96s (0:03:47)\n\n\n$ /opt/anaconda3/bin/python3
+      -m mypy src tools/harness tools/controlplane tests (cwd=.)\nexit=0\ntests/invariants/test_frontend_classnames_have_rules.py:74:
+      note: By default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_hermetic_binding.py:46: note: By
+      default the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\ntests/harness/test_gate_fail_closed.py:289: note: By default
+      the bodies of untyped functions are not checked, consider using --check-untyped-defs\
+      \  [annotation-unchecked]\nSuccess: no issues found in 378 source files\n\n\n$ npm run
+      lint (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 lint\n> eslint\n\n\n\n$ npm run typecheck
+      (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 typecheck\n> tsc --noEmit\n\n\n\n$ npm run
+      test (cwd=frontend)\nexit=0\n\n> frontend@0.1.0 test\n> vitest run\n\n\n RUN  v4.1.11
+      /Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/frontend\n\
+      \n\n Test Files  20 passed (20)\n      Tests  257 passed (257)\n   Start at  11:48:41\n\
+      \   Duration  269ms (transform 562ms, setup 0ms, import 852ms, tests 198ms, environment
+      1ms)\n\n\n\ninterpreter: /opt/anaconda3/bin/python3 (python 3.14.6)"
+    evidence_digest: 5f433b4a73df6c93b67d8c3b789c920de6339a8d2eb91869d9c42fbdc670028c
+    conditions:
+    reviewer:
+    implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
+      fable-5
+    ran_at: '2026-09-05T18:50:50.572960+00:00'
+    reason_code: proof_passed
+  agentic_loop:
+    status: pass
+    base_sha: 8f07f5d4071244136c111d99a3048a266db8b6de
+    head_sha: 830e293aaf17b8b97901b444accd1af49f996b63
+    tree_clean: true
+    command: review.py TASK-0006 --verdict pass --range 
+      8f07f5d4071244136c111d99a3048a266db8b6de..830e293aaf17b8b97901b444accd1af49f996b63
+      --reviewer fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    evidence: Re-verdict at batch HEAD 830e293aaf17b8b97901b444accd1af49f996b63 after 
+      the 2026-09-04 harness batch (fix16 U2-U10, CI delegation, M1-M3 mechanisms, R3, 
+      e2e cleanup). Task diff unchanged; independent Fable reviews of every batch unit 
+      recorded in .harness/evidence/regate-2026-09-05/. Prior opus verdict stands.
+    evidence_digest: 58b445a734c8d2437179bb72b4aa28248dea5af3c4b94f17d7f134e2c757f4b3
+    diff_sha256: 66027a5afea85f1a7a6254180ac5fad51e1d82cda4d54dc78873ac47872ffa21
+    reviewer: fable regate-batch-2026-09-05 (re-verdict at batch HEAD after harness 
+      batch; prior opus verdict stands)
+    implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
+      fable-5
+    ran_at: '2026-09-05T18:10:28.729429+00:00'
+  browser_qa:
+    status: pass
+    base_sha: 033929aa129e75b9126381b6c3f8c72e5e291c5b
+    head_sha: 033929aa129e75b9126381b6c3f8c72e5e291c5b
+    tree_clean: true
+    command: npx playwright test --headed --workers=1 
+      (cwd=/Users/Ramanathan_1/Projects/AI-Career/Antern/enterprise-customer-support-agent/e2e,
+      E2E_RUN_ID=4109dacb)
+    evidence: "◇ injected env (3) from ../.env // tip: ⌘ multiple files { path: ['.env.local',
+      '.env'] }\ne2e preflight: connected to localhost:55432/support_agent#b4e0c9c4 (DSN resolved
+      via E2E_DATABASE_URL)\ne2e preflight: this run's namespace is e2e-4109dacb-*\ne2e preflight:
+      1 agent(s) from other run(s) already present (a concurrent run, or a past interrupted
+      run — set E2E_SWEEP_STALE_HOURS=<n> to let this run's own teardown sweep ones older
+      than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482 (Sat
+      Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\ne2e preflight: database identity
+      2e25233347baca85 matches the API's (resolved via E2E_DATABASE_URL)\n\nRunning 69 tests
+      using 1 worker\n\n◇ injected env (0) from ../.env // tip: ⌘ suppress logs { quiet: true
+      }\n  ✓   1 [chromium] › tests/adversarial-publish.spec.ts:21:7 › adversarial: publish
+      surface › publishing with an unsaved edit in the form publishes the last-saved draft,
+      not the dirty value (2.8s)\n  ✓   2 [chromium] › tests/adversarial-publish.spec.ts:72:7
+      › adversarial: publish surface › navigating away mid-edit and back never lies about
+      the active published version (1.7s)\n  ✓   3 [chromium] › tests/adversarial-publish.spec.ts:140:7
+      › adversarial: publish surface › archiving a published agent: the agents-list card and
+      Playground Overview agree nothing is live (1.7s)\n  ✓   4 [chromium] › tests/agents-list.spec.ts:14:5
+      › a freshly created agent card renders with correct text and non-collapsed layout (646ms)\n\
+      \  ✓   5 [chromium] › tests/agents-pagination.spec.ts:32:5 › a newly created agent is
+      visible on the default page even when the workspace holds more agents than fit on one
+      page (10.2s)\n  ✓   6 [chromium] › tests/agents-pagination.spec.ts:89:5 › a viewer can
+      reach the next page using only the keyboard (11.5s)\n  ✓   7 [chromium] › tests/agents-pagination.spec.ts:162:5
+      › paging through the list reaches every agent this test created, exactly once (10.9s)\n\
+      \  ✓   8 [chromium] › tests/build-coming-next.spec.ts:11:5 › Build > Suggestions renders
+      its phase-labelled coming-next card (687ms)\n  ✓   9 [chromium] › tests/config-versioning.spec.ts:18:5
+      › saving a draft never moves the active published version; publishing does (924ms)\n\
+      \  ✓  10 [chromium] › tests/cross-tenant.spec.ts:22:5 › a cross-tenant agent request
+      renders the not-found surface, not the agent's data (318ms)\n  ✓  11 [chromium] › tests/environment-identity.spec.ts:18:5
+      › this suite's database instance still matches the API's at spec-run time (23ms)\n \
+      \ ✓  12 [chromium] › tests/fixture-disposal.spec.ts:34:7 › an agent created by a spec
+      does not outlive the test that created it › creates an agent, which exists while its
+      owning test runs (603ms)\n  ✓  13 [chromium] › tests/fixture-disposal.spec.ts:51:7 ›
+      an agent created by a spec does not outlive the test that created it › and is gone from
+      the API once that test has ended (293ms)\n  ✓  14 [chromium] › tests/forged-cookie.spec.ts:14:5
+      › a forged session cookie is rejected in a single redirect hop, not a loop (513ms)\n\
+      \  ✓  15 [chromium] › tests/knowledge-activation.spec.ts:22:5 › a transport failure
+      injected mid-train surfaces as a failed job with a visible error; the previous version
+      keeps serving (3.6s)\n  ✓  16 [chromium] › tests/knowledge-cross-tenant.spec.ts:28:5
+      › API: every knowledge verb on another workspace's agent 404s identically to a nonexistent
+      agent (336ms)\n  ✓  17 [chromium] › tests/knowledge-cross-tenant.spec.ts:65:5 › browser:
+      navigating to another workspace's data-sources page renders the not-found surface, never
+      its data (335ms)\n[TASK-0010 f] job a8e534c7-870e-4fe7-9999-20539846e010: status immediately
+      after health returned was \"succeeded\"; the worker actually claimed it AFTER the restart
+      (started_at=2026-09-05T18:49:31.779489+00:00, restart issued at=2026-09-05T18:49:31.099Z)
+      — both interleavings are valid proofs of the same claim (the row, not the API process,
+      is what the worker's claim depends on), but only this comparison actually distinguishes
+      them.\n... [truncated, 5317 more chars — keeping the first 4000 and last 4000] ...\n\
+      › tests/knowledge-poisoned-render.spec.ts:9:5 › crawled page text reaches the DOM as
+      a text node and never as markup (2.0s)\n  ✓  49 [chromium] › tests/knowledge-sources-visual.spec.ts:33:5
+      › builder: data sources renders styled states with resolved backgrounds, at 1280px and
+      390px (3.0s)\n  ✓  50 [chromium] › tests/knowledge-sources-visual.spec.ts:155:5 › keyboard-user:
+      source-card action buttons show a visible focus ring; viewer: mutating controls absent,
+      no layout gaps (1.5s)\n  ✓  51 [chromium] › tests/knowledge-sources.spec.ts:17:5 › builder:
+      add, train, preview with provenance, edit-then-preview-unchanged-until-retrain, and
+      Q&A variant (5.4s)\n  ✓  52 [chromium] › tests/knowledge-sources.spec.ts:86:5 › viewer:
+      data-sources renders read-only (no mutating controls), and a direct API POST is refused
+      403 (1.5s)\n  ✓  53 [chromium] › tests/knowledge-sources.spec.ts:141:5 › disable confirmation:
+      keyboard-only cancel path leaves the source active, keyboard-only confirm path disables
+      it (2.3s)\n  ✓  54 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:16:5 › the
+      typed count confirmation is reachable by keyboard and its accessible name states the
+      action and the count (1.6s)\n  ✓  55 [chromium] › tests/knowledge-url-journey-a11y.spec.ts:23:5
+      › the bulk header checkbox accessible name says on this page (892ms)\n  ✓  56 [chromium]
+      › tests/knowledge-url-journey.spec.ts:29:5 › a viewer cannot bulk disable or enable
+      and a non-member sees the tenancy 404 (1.5s)\n  ✓  57 [chromium] › tests/knowledge-url-journey.spec.ts:36:5
+      › a transport failure on the bulk call is reported and disables nothing (1.3s)\n  ✓\
+      \  58 [chromium] › tests/knowledge-url-journey.spec.ts:40:5 › the must train again notice
+      survives a reload and names its source row (1.8s)\n  ✓  59 [chromium] › tests/knowledge-url-journey.spec.ts:44:5
+      › already queued sources are reported as a normal outcome and not as a failure (796ms)\n\
+      \  ✓  60 [chromium] › tests/knowledge-url-journey.spec.ts:57:5 › the corpus journey
+      completes at 1280 with the config edit keeping the agent live (2.1s)\n  ✓  61 [chromium]
+      › tests/knowledge-url-journey.spec.ts:64:5 › the corpus journey completes at 390 with
+      no sideways scroll (2.0s)\n  ✓  62 [chromium] › tests/knowledge-url-sync.spec.ts:29:5
+      › POST .../knowledge/sync enqueues a queued job, dedupes a concurrent re-POST, and a
+      policy-refused run never clobbers the pre-existing active snapshot (1.7s)\n  ✓  63 [chromium]
+      › tests/knowledge-url-sync.spec.ts:36:5 › the retrieval-preview API carries page provenance
+      for a URL chunk; the preview UI shows the chunk text, source, and now the canonical
+      URL as text (1.2s)\n  ✓  64 [chromium] › tests/login-wall.spec.ts:6:5 › unauthenticated
+      /agents redirects to /login, and signing in reaches /agents (617ms)\n  ✓  65 [chromium]
+      › tests/playground-empty-state.spec.ts:13:5 › Playground Overview shows the no-published-configuration
+      empty state (718ms)\n  ✓  66 [chromium] › tests/seed-dependence.spec.ts:15:5 › an agent
+      the fixture creates is named within this run's namespace (656ms)\n  ✓  67 [chromium]
+      › tests/seed-dependence.spec.ts:47:5 › a declared requiresSeed mismatch throws, naming
+      the seed and the mismatch, before any test body could run (680ms)\n  ✓  68 [chromium]
+      › tests/seed-dependence.spec.ts:66:5 › a declared requiresSeed for a nonexistent id
+      throws, naming the seed (10ms)\n  ✓  69 [chromium] › tests/seed-dependence.spec.ts:72:5
+      › an interrupted run's leaked agent is recovered by the sweep (297ms)\ne2e teardown:
+      prune_e2e: run_id=4109dacb sources=4 blobs=4 released_bytes=12288\ne2e teardown: run
+      4109dacb left 0 knowledge sources behind under the seeded workspace\ne2e teardown: run
+      4109dacb left nothing behind (0 leaked)\ne2e teardown: 1 agent(s) from other run(s)
+      still present (a concurrent run, or a past interrupted run — set E2E_SWEEP_STALE_HOURS=<n>
+      to sweep ones older than n hours): e2e-46a47033-QA file processing oversized zip 1788619205901-41482
+      (Sat Sep 05 2026 07:40:05 GMT-0700 (Pacific Daylight Time))\n\n  69 passed (2.1m)\n\n\
+      \n[conditions] row counts before -> after\n  tables observed: 16\n  CHANGED BY THIS
+      RUN (a suite that owns its fixtures leaves these equal):\n    audit_events: 82692 ->
+      82916\n    ingestion_jobs: 5216 -> 5217"
+    evidence_digest: 37ddc5ee40cd574e006f0f6014b66abb76d5728e5ff27e7a7a47180b9e698bc5
+    conditions:
+      before:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 82692
+          ingestion_jobs: 5216
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      after:
+        available: true
+        dsn: postgresql://***@localhost:55432/support_agent
+        row_counts:
+          agent_config_versions: 1
+          agents: 4
+          alembic_version: 1
+          audit_events: 82916
+          ingestion_jobs: 5217
+          knowledge_blobs: 37
+          knowledge_chunks: 2
+          knowledge_page_versions: 0
+          knowledge_pages: 0
+          knowledge_source_version_pages: 0
+          knowledge_source_versions: 38
+          knowledge_sources: 38
+          users: 8
+          workspace_memberships: 2
+          workspace_storage: 1
+          workspaces: 4
+        fingerprint: localhost:55432/support_agent#b4e0c9c4
+      run_id: 4109dacb
+      api_base_url: http://localhost:8000
+      database_identity: 2e25233347baca85
+    reviewer:
+    implementer: sonnet implementer t6-p2-033 (session b237b9c3), orchestrated by 
+      fable-5
+    ran_at: '2026-09-05T18:50:50.572960+00:00'
+commits:
+- 2b2fbec
+- ab08a2f
+- 0e5c022
+- 9a51ad2
+- b21950f
+- a9915c3
+pr:
+learned: []
+created_at: "2026-08-28T06:00:00Z"
+updated_at: "2026-09-05T18:50:50.572960+00:00"
+reconciliation:
+  predicted_files:
+  - tools/harness/gate.py
+  - e2e/playwright.config.ts
+  - e2e/global-setup.ts
+  - e2e/fixtures.ts
+  - src/enterprise_support_agent/api/routes/health.py
+  - src/enterprise_support_agent/api/config.py
+  - e2e/tests/environment-identity.spec.ts
+  - tests/api/test_ready_database_identity.py
+  - tests/harness/test_gate_browser_env_handoff.py
+  - tests/invariants/test_database_resolver_parity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - src/enterprise_support_agent/api/database_identity.py
+  - e2e/lib/databaseIdentity.ts
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_database_identity_parity.py
+  - tests/api/test_ready.py
+  - tests/harness/test_gate_e2e_run_namespace.py
+  actual_files:
+  - .env.example
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/sanctioned-exceptions.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0004.risk.yaml
+  - .harness/tasks/TASK-0004.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - .harness/tasks/TASK-0006.analysis.yaml
+  - .harness/tasks/TASK-0006.risk.yaml
+  - .harness/tasks/TASK-0006.yaml
+  - .harness/tasks/TASK-0007.analysis.yaml
+  - .harness/tasks/TASK-0007.risk.yaml
+  - .harness/tasks/TASK-0007.yaml
+  - .harness/tasks/TASK-0008.analysis.yaml
+  - .harness/tasks/TASK-0008.risk.yaml
+  - .harness/tasks/TASK-0008.yaml
+  - .harness/tasks/TASK-0009.analysis.yaml
+  - .harness/tasks/TASK-0009.risk.yaml
+  - .harness/tasks/TASK-0009.yaml
+  - docker-compose.yml
+  - docs/specs/phase2-contracts.md
+  - e2e/fixtures.ts
+  - e2e/global-setup.ts
+  - e2e/lib/databaseIdentity.ts
+  - e2e/tests/environment-identity.spec.ts
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/database_identity.py
+  - src/enterprise_support_agent/api/logging_config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/request_context.py
+  - src/enterprise_support_agent/api/routes/health.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_logging_correlation.py
+  - tests/api/test_ready.py
+  - tests/api/test_ready_database_identity.py
+  - tests/harness/test_check.py
+  - tests/harness/test_gate_browser_env_handoff.py
+  - tests/harness/test_gate_e2e_run_namespace.py
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_compose_ports_bind_loopback.py
+  - tests/invariants/test_database_identity_parity.py
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - tools/harness/check.py
+  - tools/harness/gate.py
+  unpredicted:
+  - .env.example
+  - .harness/learned/invariants/INV-API-0001.yaml
+  - .harness/learned/invariants/INV-AUDIT-0001.yaml
+  - .harness/learned/invariants/INV-AUTHZ-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0001.yaml
+  - .harness/learned/invariants/INV-DATA-0002.yaml
+  - .harness/learned/invariants/INV-DB-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0001.yaml
+  - .harness/learned/invariants/INV-KNOW-0002.yaml
+  - .harness/learned/invariants/INV-PROVIDER-0001.yaml
+  - .harness/learned/invariants/INV-QA-0001.yaml
+  - .harness/learned/invariants/INV-QA-0002.yaml
+  - .harness/learned/invariants/INV-SEC-0001.yaml
+  - .harness/sanctioned-exceptions.yaml
+  - .harness/tasks/TASK-0001.yaml
+  - .harness/tasks/TASK-0002.yaml
+  - .harness/tasks/TASK-0004.risk.yaml
+  - .harness/tasks/TASK-0004.yaml
+  - .harness/tasks/TASK-0005.yaml
+  - .harness/tasks/TASK-0006.analysis.yaml
+  - .harness/tasks/TASK-0006.risk.yaml
+  - .harness/tasks/TASK-0006.yaml
+  - .harness/tasks/TASK-0007.analysis.yaml
+  - .harness/tasks/TASK-0007.risk.yaml
+  - .harness/tasks/TASK-0007.yaml
+  - .harness/tasks/TASK-0008.analysis.yaml
+  - .harness/tasks/TASK-0008.risk.yaml
+  - .harness/tasks/TASK-0008.yaml
+  - .harness/tasks/TASK-0009.analysis.yaml
+  - .harness/tasks/TASK-0009.risk.yaml
+  - .harness/tasks/TASK-0009.yaml
+  - docker-compose.yml
+  - docs/specs/phase2-contracts.md
+  - e2e/tests/knowledge-activation.spec.ts
+  - e2e/tests/knowledge-sources-visual.spec.ts
+  - frontend/src/app/globals.css
+  - src/enterprise_support_agent/adapters/knowledge/errors.py
+  - src/enterprise_support_agent/adapters/knowledge/ingestion_runner.py
+  - src/enterprise_support_agent/api/logging_config.py
+  - src/enterprise_support_agent/api/main.py
+  - src/enterprise_support_agent/api/request_context.py
+  - tests/adapters/test_ingestion_runner.py
+  - tests/api/test_ingestion_activation.py
+  - tests/api/test_logging_correlation.py
+  - tests/harness/test_check.py
+  - tests/invariants/_frontend_discovery.py
+  - tests/invariants/test_compose_ports_bind_loopback.py
+  - tests/invariants/test_frontend_classnames_have_rules.py
+  - tests/invariants/test_job_errors_are_translated.py
+  - tools/harness/check.py
+  predicted_contracts:
+  - readiness endpoint payload — additive, non-secret database_identity
+  - e2e preflight contract — refuses on identity mismatch
+  - gate.py browser_qa environment handoff (E2E_DATABASE_URL, E2E_DATABASE_IDENTITY)
+  actual_contracts: []
+  unpredicted_contracts: []
+  ran_at: '2026-08-28T07:03:25.984893+00:00'
+analysis_disposition:
+  kind: predates
+  reason: landed before fix16 U3 (2026-09-04); analysis exists but retroactive 
+    attestation at an ancestor of the first impl commit is impossible by construction

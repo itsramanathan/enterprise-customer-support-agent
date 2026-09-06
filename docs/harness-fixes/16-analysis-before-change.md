@@ -1,6 +1,7 @@
 # Fix 16 — Analysis before change (root cause + impact, for every task)
 
-Status: PLAN, awaiting owner approval. Nothing implemented.
+Status: APPROVED 2026-08-27; building in the harness batch of 2026-09-04 — see
+the Status table at the end.
 
 ## Problem in one sentence
 
@@ -69,6 +70,45 @@ reviewer-attested analysis exists at an ancestor sha.**
 Everything needed already exists:
 - "non-attestation commit" — fix 01's classifier (`attestation-paths.yaml`).
 - "ancestor sha" / ordering — fix 04's commit anchors.
+
+**Definition — "first implementation commit" (batch-plan A3, 2026-09-04).**
+`.harness/tasks/TASK-NNNN.analysis.yaml` is deliberately NOT on the
+attestation allowlist, so committing the analysis is itself a
+non-attestation change — read literally, fix 01's classifier would make
+the analysis commit the commit that needs a prior attested analysis
+(self-refusal). The rule therefore anchors on the task's own record set
+instead: the first implementation commit is **the first entry in the
+task's `commits:` list (fix 04's order) whose touched files include
+anything outside `.harness/tasks/TASK-NNNN.*`** — the task record, its
+`.risk.yaml`, `.analysis.yaml`, `.subtasks.yaml` sidecars are the only
+paths that do not count. Each entry is enumerated against its FIRST
+parent (`git diff-tree --root --diff-merges=first-parent`, the same side
+fix 04's `first^..last` range reads), so a merge commit's diff is what the
+merge brought onto the mainline and a root commit's is its whole tree — a
+task that records only its merge commit anchors on that merge rather than
+slipping past the rule (review round 2, 2026-09-04). A commit git cannot
+enumerate is blocking `analysis.no_impl_anchor`, never a silent skip: an
+absent diff is not evidence of an empty one (`--diff-merges=first-parent`
+needs git >= 2.31; on an older git every task with commits is loudly
+`no_impl_anchor`, never quietly exempt). Consequences the check
+(`check.py check_analysis_attested_before_impl`, U3) spells out in its
+message: an analysis committed in the SAME commit as the first source
+change has no ancestor carrying it and is refused; the analysis must be
+committed, then attested, in earlier commits. The analysis is read AT
+the ancestor sha (`git show`), never from the working tree, and lints
+with the one shape rule (`attestation.hand_written`, batch integration
+R-A): a `reviewer_attestation` block is clean when it is null (the
+skeleton) or in exactly the shape `review.py --attest-analysis` writes —
+non-blank reviewer, full 40/64-hex `head_sha`, bool `agreed`, str-or-null
+`notes`, exactly those four keys; anything else is hand-typed. There is no
+longer a `attestation_must_be_null` switch — the same lint judges the
+file at every point of its life. (A block hand-typed in exactly the
+writer's shape is undetectable by design; that is what identity-binding
+and the git history are for.) The analysis is judged as it stands at
+`first^`, the parent of the first implementation commit — the latest
+state the implementer could have worked from — not at "any qualifying
+ancestor": attest at A, rewrite or delete at B, implement at C fails
+(review round 2, 2026-09-04).
 - "complete" — `compile_experience.py`'s placeholder detection, extended:
   every `>` block non-empty, no `PLACEHOLDER`, `sites` non-empty unless
   `sole_instance: true` with `reason`, every `in_scope: false` has `reason`.
@@ -81,12 +121,25 @@ commits (fix 04 already computes this) ⊇ in-scope paths. Miss one → check.py
 FAIL `analysis.site_untouched`. This is the check that catches "you said the
 class lives in four places, your diff touched one."
 
+**A malformed analysis is a finding on its task, never a traceback.** Every
+reader of an analysis document — `lint_analysis`, `in_scope_paths`, the U3/
+U4/U5 rules, `retrieve.py reconcile` — goes through ONE shape walker
+(`analysis.AnalysisShape`): a non-mapping `why` / `impact` / `impact.sites[i]`
+/ `reviewer_attestation`, a non-list `impact.sites` / `contracts` / `adrs`,
+or a list-shaped document is `field_not_mapping <path>` / `field_not_list
+<path>` / `document_not_mapping` (a list-shaped OR empty file) from lint,
+blocking `analysis.malformed <TASK>` from U5 (the one reporter; U4 reads
+the same coerced document), and `unattested_before_impl` (lints dirty) from U3 —
+and the check goes on to the next task. Before this (review round 3,
+2026-09-04) one `impact: 5` aborted `check.py` with an AttributeError and
+hid every other task's findings — fix 03's failure mode.
+
 ### 3. Proportionality tiers (so cost tracks impact, not activity)
 
 | Tier | Applies to | Required |
 |---|---|---|
 | `exempt` | attestation-only commits (ledger, dreams, docs under allowlist) | nothing — fix 01 already exempts them |
-| `cosmetic` | typos, spelling, comments, docstrings, wording in markdown / UI copy strings; **no behaviour change** | no analysis file. Task record carries `tier: cosmetic`. Testing is localized: gate runs only the proofs whose `path` is in the diff (plus lint/typecheck); the full suite is not required. |
+| `cosmetic` | typos, spelling, comments, docstrings, wording in markdown / JSX text nodes (not string literals — R-H); **no behaviour change** | no analysis file. Task record carries `tier: cosmetic`. Testing is localized: gate runs only the proofs whose `path` is in the diff (plus lint/typecheck); the full suite is not required. |
 | `light` | ≤ 2 files, no contract/ADR/migration/schema touched, no `defect` kind | `why.statement`, `class`, `sole_instance` or ≥1 sibling, reviewer attestation. No `strategy`, no ADR list. |
 | `full` | everything else; every `kind: defect` regardless of size | all fields |
 
@@ -99,14 +152,29 @@ amendment 2026-08-27 — "we don't want to waste time unnecessarily"):
 - Python files: `ast.dump` of before and after, with docstrings stripped,
   must be identical (comments and docstrings are not in the AST; any
   identifier, literal, or structure change breaks equality).
-- `.ts`/`.tsx`: diff must be confined to comment lines, JSX/string-literal
-  text, or whitespace — checked by tokenizing both sides and comparing the
-  non-comment, non-string-literal token stream.
+- `.ts`/`.tsx`: diff must be confined to comments, whitespace, or JSX text
+  nodes — checked by tokenizing both sides and comparing the token stream
+  with comments dropped and JSX text collapsed. A change INSIDE a string or
+  template literal is NOT cosmetic (owner decision R-H, 2026-09-04,
+  fail-closed: a URL, a key, a user-visible message are behaviour; literal
+  tokens are compared verbatim, so a quote-style change is not cosmetic
+  either). A JSX attribute value is a string literal, not a text node.
+  Two disclosed costs, ACCEPTED by the owner (2026-09-05) as fail-closed
+  refusals — both measured at 0 tracked files: (1) a valid division followed
+  by a `//` line comment on the SAME line (`a / b; // note`) is refused; (2) a
+  regex literal whose body contains two adjacent slashes (`/[//]/`) is
+  refused on any line. Either reads as "not proven cosmetic", never as a pass.
 - `.md`/`.yaml` under docs, `frontend/**/*.md`, `ADR/`: always cosmetic-eligible,
   EXCEPT `.harness/**/SCHEMA*.yaml`, `.harness/attestation-paths.yaml`,
   `.harness/sanctioned-exceptions.yaml`, `docker-compose*.yml`, `pyproject.toml`,
   `package.json`, `*.config.*` — never cosmetic.
 - Migrations, `src/contracts/`, `e2e/`, `tests/`: never cosmetic.
+- Attestation-only ride-alongs are EXEMPT from the cosmetic verdict (owner
+  ruling 2026-09-05, S9 deviation (a)): paths accepted by
+  `_is_attestation_path` — the fix 01 `LEDGER_TASK_RECORD_RE` floor plus the
+  `.harness/attestation-paths.yaml` allowlist, exactly the set fix 04 already
+  calls "not evidence" — are skipped, so a task's own gate stamp in its own
+  commit is not behaviour; an unloadable allowlist exempts only the floor.
 Any file failing its rule → FAIL `analysis.tier_understated` naming the
 file and the first differing token. Fail-closed: an unclassifiable file
 type is never cosmetic.
@@ -143,17 +211,54 @@ and risk claims. A fourth file list would drift. Resolution:
 
 ### 6. Loop change (IMPLEMENTATION_LOOP.md)
 
-Step 1 Propose → **new step 1b Analyse** (`analysis.py new TASK-NNNN`,
-author fills, `analysis.py lint`) → **new step 1c Attest** (`review.py
-TASK-NNNN --attest-analysis --reviewer X`) → step 2 Retrieve (now reads
+Step 1 Propose → **new step 1b Analyse** (`python3 -m tools.harness.analysis
+new TASK-NNNN --tier light|full --kind feature|defect|design_change`, author
+fills, `analysis lint`, `analysis sync`) → **new step 1c Attest** (`python3
+-m tools.harness.review TASK-NNNN --attest-analysis --reviewer <id>
+[--agreed | --disagree --notes "..."]`) → step 2 Retrieve (now reads
 `impact`) → step 3 Risk → step 4 RED/GREEN (gated by §2) → … → step 8
 Reconcile (now against sites) → step 10 Learn (auto-drafted for defects).
+Landed in IMPLEMENTATION_LOOP.md by U8 (batch S10, 2026-09-04) with the
+flags as argparse actually spells them;
+`tests/harness/test_docs_track_check_finding_ids_and_cli_flags.py` holds
+every flag that document names to the CLIs' `--help`.
 
-### 7. Grandfathering
+### 7. Grandfathering (widened 2026-09-04, batch-plan D3)
 
-TASK-0001/0002/0005 get `analysis_disposition: {kind: predates}` on the task
-record (fix 04's `commits_disposition` pattern). Not retrofitted. TASK-0004 is
-the first task under the new cycle; TASK-0003 tombstone is exempt.
+Every task that landed before U3 existed — **TASK-0001, 0002, 0004..0016** —
+carries on its task record:
+
+```yaml
+analysis_disposition:
+  kind: predates
+  reason: "landed before fix16 U3 (2026-09-04); analysis exists but retroactive
+    attestation at an ancestor of the first impl commit is impossible by construction"
+```
+
+(fix 04's `commits_disposition` pattern; SCHEMA.yaml `vocabularies.
+analysis_disposition_kind`). The original plan grandfathered only
+0001/0002/0005 and named TASK-0004 the first task under the new cycle; the
+cliff that made that impossible: twelve analyses (0004, 0006–0016) were
+written, but `reviewer_attestation` is null on all of them and the attesting
+writer (`review.py --attest-analysis`, U6) did not exist when their first
+implementation commits landed — an attestation at an ANCESTOR of a commit
+already in history cannot be produced after the fact, by construction. Two
+of them (TASK-0014, TASK-0016) are also live A3 cases: their analysis first
+appears in the first implementation commit itself. The disposition waives
+U3's entailment plus U4's `site_untouched`/`tier_understated` and U5's
+`predicted_files_drift` for those records; check.py prints a non-blocking
+`analysis.predates` for each, every run. No task proposed after U3 may
+carry it — U3 bites on every future task. Stated limit (integration
+review, 2026-09-04): because every fix-16 rule skips a `predates` task, a
+grandfathered analysis file's CONTENT is never shape-checked by check.py —
+a list-root or empty `TASK-NNNN.analysis.yaml` under the disposition
+produces only the WARN. `analysis.py lint TASK-NNNN` still judges it on
+demand; the twelve grandfathered files lint clean at the batch's tip.
+
+TASK-0003 (tombstone, `abandoned`, `commits: []`) carries no disposition:
+the rule already exempts a task with no commits, and "landed before" would
+be false — it never landed. U2's "no analysis file" rule must account for
+it (abandoned tasks have nothing to analyse).
 
 ### 8. What this cannot do — stated plainly
 
@@ -180,6 +285,22 @@ identity-bound and refusable. Same limit as every other gate in this harness.
 
 Status: APPROVED by owner 2026-08-27 with the cosmetic amendment. Roles:
 Fable plans and reviews, Sonnet implements, one implementer at a time.
+(Amended 2026-09-04: Fable in every seat for the harness batch.)
+
+### Status (per unit)
+
+| Unit | Status | Where |
+|---|---|---|
+| U1 | done | `fccd49c` — `analysis.py` new/lint/sync, `ANALYSIS-SCHEMA.yaml` |
+| U2 | done | batch unit S2, merged to `batch/integration` (`harness(S2): GREEN — check.py analysis.incomplete / analysis.placeholder; one shared placeholder predicate`); R-E narrowed "no analysis file" to tasks with commits or a work-claiming status |
+| U3 | done | batch unit S3 (branch `batch/S3-S4-S5`, `harness(S3): GREEN — analysis.unattested_before_impl rule, SCHEMA tier/analysis_disposition/scope vocab, 15 predates dispositions`; first-parent enumeration + `analysis.no_impl_anchor`; judged at `first^`) |
+| U4 | done | batch unit S4 (`harness(S4): GREEN — analysis.site_untouched per in-scope path outside the task diff; analysis.tier_understated for light`); R-B made `check_analysis_tier_understated` the ONE emitter (light bounds, defect below full, cosmetic verdict) |
+| U5 | done | batch unit S5 (`harness(S5): GREEN — analysis.predicted_files_drift; reconcile reports unpredicted_sites / untouched_sites`); the one reporter of `analysis.malformed` via `AnalysisShape` |
+| U6 | done | batch unit P-U6 (`harness(P-U6): GREEN — review.py --attest-analysis mode writes reviewer_attestation via round-trip; one independence helper for both modes`); R-A replaced the null-switch with the shape rule |
+| U7 | done | batch unit S6 (`harness(S6): GREEN — check_analysis_defects (reproduction nodeid at a RED sha, defect tier forced full); compile_experience seeds from the defect analysis`) |
+| U8 | done | schema vocab + §7 dispositions in S3; IMPLEMENTATION_LOOP.md steps 1b/1c + real flags, SCHEMA.yaml cross-references, `docs/harness-fix-plan.md` §8 finding-id table (66 ids, held to check.py's AST by test), this table — batch unit S10 (wave 2) |
+| U9 | done | batch units P-U9 (`tools/harness/_cosmetic.py`, round 6 — no grammar classification, every non-comment `/` re-lexed by the differential guard) and S9 (`harness(S9): GREEN` — the cosmetic verdict is a reason on `check_analysis_tier_understated`, attestation-only ride-alongs exempt); merged to `batch/integration` 2026-09-05 |
+| U10 | done | batch unit P-U10 (`harness(P-U10): GREEN` — gate.py localized developer_loop for `tier: cosmetic`, proofs from the task's own risk sidecar, gate `scope: localized`); gate.py trusts the DECLARED tier and reads no ledger — check.py's `analysis.tier_understated` is the backstop (integration X4 test); merged to `batch/integration` 2026-09-05 |
 
 Plus a per-unit **sibling sweep** step in my review: before accepting a
 unit, grep for every other call site of the class it touches. This is the

@@ -1,0 +1,792 @@
+# TASK-0012.risk.yaml — secure file processing, written at PROPOSAL time
+# (2026-08-29) before any implementation commit. Every evidence row is
+# honestly `proof: null`: no code exists, so `risk.py verify` MUST fail on
+# this file today. Claims are not laundered into accepted-risk/deferred to
+# quiet verify.
+#
+# property_framing is authored NOW by the planning session with
+# implementation_started_at null. BINDING DUTY: stamp
+# implementation_started_at on every surface when its code starts (launch
+# prompt step 3) — verify's ordering check is what makes this framing an
+# oracle rather than a post-hoc rationalisation.
+#
+# TOOL QUIRK (TASK-0004 note, still open): `risk verify` re-dumps this file
+# through yaml.safe_dump and strips comments. Copy the file first, restore
+# comments and copy verified_sha back after a verify.
+#
+# Role vocabulary is api/tenancy.py's ROLE_LEVELS (viewer < editor < admin
+# < owner) plus non-member; "raw-API-caller", "compose-env" and
+# "hostile-file" are supplied_by/actor labels echoed verbatim into claims.
+task: TASK-0012
+
+surfaces:
+  # -------------------------------------------------------------------------
+  # Surface 1: train on a file source — the worker's scan -> parse -> sanitize
+  # stages before chunk (plan §4; contracts §13.1–§13.4)
+  # -------------------------------------------------------------------------
+- id: knowledge-file-train-processing
+  route: "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/train on a source_type=file
+    source (enqueue) + the worker's train job stages scan -> parse -> sanitize -> chunk ->
+    embed -> stage -> activate for that kind of source"
+
+  property_framing:
+    property_author: "phase2-remaining-planner (fable-5, TASK-0012 proposal)"
+    authored_at: "2026-08-29T05:30:00Z"
+    independent_approver: {}
+    implementation_started_at: '2026-08-29T05:50:00Z'
+
+  actors:
+    matrix:
+    - role: editor
+      allowed: true
+      expect: 202       # a job row on the train queue; the TASK-0011 409 is withdrawn
+    - role: viewer
+      allowed: false
+      expect: 403
+    - role: non-member
+      allowed: false
+      expect: 404       # identical to a nonexistent agent
+    - role: hostile-file
+      allowed: false
+      expect: "the job FAILS with a translated failure kind (content_type_mismatch, unsupported_media_type,
+        content_encrypted, parse_limit_exceeded, parse_timeout, malware_flagged, scanner_unavailable
+        or empty_extraction) and the version stays staged with content ''; the previously
+        active version keeps serving; no chunk row exists for the failed version"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "knowledge_source_versions.(scan_status, scan_engine, scan_signature_version, scanned_at)
+      — written by record_scan_result under the job's lease guard; the four mutable columns"
+    - "knowledge_source_versions.(content, content_sha256) — written ONCE by record_parse_result:
+      trigger allowance '' -> non-empty only while blob_id IS NOT NULL and status = 'staged';
+      content is the sanitized extracted text, content_sha256 over that text"
+    - "knowledge_chunks — staged from the extracted text by the existing stage_chunks path"
+    - "knowledge_sources.active_version_id — flipped only by activate_version's CAS, only
+      after parse produced non-empty text"
+    - "ingestion_jobs.(status, failure_kind, error) — every stage failure crosses translate"
+    - "audit_events — knowledge.train on activation (unchanged); knowledge_source.scan_flagged
+      {version_id, scan_engine, scan_signature_version} when the scanner flags"
+    before: "a file source exists with a finalized blob and a staged version whose content
+      is '' and scan_status 'pending' (TASK-0011's finalize); an older text|qa|file version
+      may be active"
+    after: "on success: the same version row carries the sanitized extracted text, content_sha256
+      over it, scan_status clean|skipped with engine/signature/scanned_at, its chunks are
+      staged and it is active. On any stage failure: the job is failed with a translated kind,
+      the version stays staged (content '' if parse never wrote, scan columns as far as scanning
+      got), no chunk rows exist for it, the previously active version is untouched"
+    illegal_transitions:
+    - "API request -> parse (no route calls the parser: parse_in_child and process_file_bytes_for_version
+      have no call site outside file_processing.py/ingestion_pipeline.py, and the API reaches
+      stages only through the execution-mode-guarded InlineIngestionRunner — INV-KNOW-0004;
+      parsing runs only inside a claimed job)"
+    - "parser child -> exception object or bytes in the parent (the IPC value is str | ParseError,
+      a frozen dataclass with a failure kind and no message text; a child crash, kill or rlimit
+      breach surfaces as ParseError(parse_timeout|parse_limit_exceeded|internal))"
+    - "empty extraction -> activated (a parse that yields no text after sanitize fails the
+      job as empty_extraction before chunking; a chunkless version is never active — EXP-0010)"
+    - "content '' -> text twice, or text -> other text (the trigger allows exactly one ''
+      -> non-empty transition; record_parse_result is a CAS on content = ''; a second claimant
+      or re-claim after a lost lease finds content populated and skips parse)"
+    - "flagged version -> parsed (scan runs before parse; a flagged result fails the job as
+      malware_flagged and the bytes are never handed to the parser)"
+    - "raw bytes -> any Postgres row (file_processing.py buffers at most byte_size bytes in
+      worker memory to feed the scanner port and the parser child — the recorded bounded exception
+      to the streaming posture — and hands the repository only the sanitized str)"
+    - "unsanitized extracted text -> persisted (the parser's str crosses sanitize before record_parse_result;
+      chunks derive from the persisted sanitized content)"
+    - "declared MIME trusted (magic bytes must agree with the declared type and the declared
+      type must be in the allow-list; a polyglot or a lie is content_type_mismatch, an unknown
+      type unsupported_media_type)"
+    - "nested archive or oversized decompression -> extracted (ZIP member sizes are summed
+      against KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES before any extraction; nested archives
+      are refused; limits are refused, never clamped)"
+    - "XML/HTML entity expansion or external entity -> resolved (the parser disables entity
+      expansion and forbids external entities; extracted text is data only)"
+
+  atomicity:
+    mechanism: "compare-and-set WHERE"
+    midway_failure: "scan and parse are separate lease-guarded writes on the version row,
+      each a single statement. A crash after record_scan_result but before record_parse_result
+      leaves scan columns written and content '': a re-claim re-runs scan (idempotent rewrite
+      of the same columns) and parses. A crash after record_parse_result leaves content populated:
+      a re-claim skips parse (CAS finds content <> '') and proceeds to chunk from the stored
+      text — the identical chunk set (INV-KNOW-0003). A crash mid-parse kills the child with
+      the parent; nothing was written. Activation stays activate_version's single CAS transaction"
+
+  concurrency:
+    contended:
+    - "knowledge_source_versions.(id, content)"
+    - "knowledge_source_versions.(id, scan_status)"
+    - "knowledge_sources.(id, active_version_id)"
+    interleavings:
+    - "train || train on one source (0008's one-open-job-per-source index refuses a second
+      open row; supersession of a queued row is unchanged; a re-claim after a lost lease converges
+      because parse is a CAS on content = '')"
+    - "train || rescan on one version (mutually exclusive by the same kind-blind index; whichever
+      is open makes the other's enqueue 409 — recorded, not raced)"
+    - "train || download of the same version (download reads scan_status at request time;
+      a version flagged by the train's scan stage is refused from that statement's commit
+      onward)"
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default (200 MiB); must be positive (fail-closed at Settings
+        construction)"
+    - env: KNOWLEDGE_PARSE_MAX_PAGES
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default (500); must be positive (fail-closed)"
+    - env: KNOWLEDGE_PARSE_MAX_CHARS
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default (2,000,000); must be positive and <= KNOWLEDGE_MAX_CONTENT_CHARS
+        or the persisted content would exceed the text-source cap (fail-closed)"
+    - env: KNOWLEDGE_PARSE_TIMEOUT_S
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default (60); must be positive and < KNOWLEDGE_JOB_LEASE_SECONDS
+        so a lease cannot expire mid-parse (fail-closed)"
+    - env: KNOWLEDGE_PARSE_MEMORY_MB
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default (512); must be positive (fail-closed)"
+    - env: KNOWLEDGE_MALWARE_SCANNER
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default none; must be one of none|clamd (fail-closed)"
+    - env: KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default refuse; none|clamd-unreachable outside development|test
+        fails the job scanner_unavailable unless this is explicitly skip (fail-closed)"
+    - field: mime_type
+      required: true
+      supplied_by: "hostile-file"
+      on_missing: "the version row's declared MIME (stored at upload); absent or outside the
+        allow-list is unsupported_media_type; disagreement with magic bytes is content_type_mismatch"
+    - cookie: session
+      required: true
+      supplied_by: "UI"
+      on_missing: "401 fail-closed on the train route"
+      # The hostile-file actor supplies the bytes; nothing it controls reaches
+      # a row unsanitized or a process unbounded. The UI (TASK-0013) only
+      # presses Train; the worker is the only parser host.
+    below_ui_reachable: true
+
+  evidence:
+  - claim: "an editor gets 202 from POST train on a source_type=file source (the TASK-0011
+      409 is withdrawn); a viewer gets 403; a non-member gets the identical 404 a nonexistent
+      agent returns; a missing session cookie is 401 fail-closed"
+    proof: 
+      tests/api/test_knowledge_sources.py::test_train_on_a_file_source_is_202_for_editor_403_viewer_404_non_member_401_no_cookie
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across (d) 70655eb (train on a file source is 202) and the (d) 
+        follow-up 28cab72/d731cf0 (job JSON exposes failure_kind); scenarios were added,
+        none removed or loosened
+      direction: strengthened
+  - claim: "the worker's train job on a file source runs scan -> parse -> sanitize -> chunk
+      -> embed -> stage -> activate: after it succeeds the same version row carries the sanitized
+      extracted text and content_sha256 over it, scan_status clean|skipped with scan_engine,
+      scan_signature_version and scanned_at, its chunks are staged and it is active — content
+      '' -> text happened exactly once (knowledge_source_versions.(id, content) written by
+      record_parse_result only, under the lease guard, as a CAS on content = '')"
+    proof: 
+      tests/api/test_knowledge_file_processing.py::test_worker_train_on_a_file_source_scans_parses_sanitizes_chunks_and_activates_writing_content_once
+    kind: infra
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
+  - claim: "hostile-file: a declared mime_type outside the allow-list fails the job unsupported_media_type;
+      magic bytes disagreeing with the declared mime_type (a polyglot or a lie) fail it content_type_mismatch
+      — declared MIME trusted is impossible; an encrypted PDF or DOCX fails content_encrypted;
+      a nested archive or ZIP whose summed member sizes exceed KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES
+      fails parse_limit_exceeded before any extraction (nested archive or oversized decompression
+      -> extracted is impossible; limits are refused, never clamped); in every case the version
+      stays staged with content '' and no chunk row exists"
+    proof: 
+      tests/api/test_parser_policy.py::test_allow_list_and_magic_agreement_refuse_unknown_and_polyglot_types
+    kind: unit
+    disposition: accepted-risk
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    accepted_risk:
+      owner: fable-5 orchestrator (session 01S1F3b9)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_parser_policy.py carries an in-task rewrite the amendment
+        classifier reads as a weakening (395a412 moved the PDF page-count/encryption checks
+        into the isolated child after review found pypdf running in the parent, so test_pages_over_max_are_parse_limit_exceeded's
+        parent-side 'ok is None' branch is gone — a strengthening of the boundary, but a removal
+        event on the file). Bookkeeping only: the identical behaviour is re-proposed on the
+        clean file tests/api/test_parser_policy_proofs.py (the TASK-0011 group (g) precedent);
+        this row is kept as the record of the original proof and its history"
+  - claim: "hostile-file: a declared mime_type outside the allow-list fails the job unsupported_media_type;
+      magic bytes disagreeing with the declared mime_type (a polyglot or a lie) fail it content_type_mismatch
+      — declared MIME trusted is impossible; an encrypted PDF or DOCX fails content_encrypted;
+      a nested archive or ZIP whose summed member sizes exceed KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES
+      fails parse_limit_exceeded before any extraction (nested archive or oversized decompression
+      -> extracted is impossible; limits are refused, never clamped); in every case the version
+      stays staged with content '' and no chunk row exists"
+    proof: 
+      tests/api/test_parser_policy_proofs.py::test_allow_list_and_magic_agreement_refuse_unknown_and_polyglot_types_and_encrypted_and_zip_limits
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "hostile-file: a document over KNOWLEDGE_PARSE_MAX_PAGES or whose text exceeds
+      KNOWLEDGE_PARSE_MAX_CHARS fails parse_limit_exceeded; a parse exceeding KNOWLEDGE_PARSE_TIMEOUT_S
+      is killed and fails parse_timeout; a MemoryError inside the child maps to parse_limit_exceeded
+      (unit, everywhere) and the RLIMIT ceiling from KNOWLEDGE_PARSE_MEMORY_MB is enforced
+      where the host can install it (infra-gated by a real probe — §13.7 memory enforcement
+      policy, in-task revision 2026-08-29: Darwin cannot) — the parent receives only str |
+      ParseError (parser child -> exception object or bytes in the parent is impossible) and
+      the worker process survives every one of these"
+    proof: 
+      tests/api/test_parser_sandbox.py::test_a_looping_child_is_killed_at_the_wall_clock_and_yields_parse_timeout_with_no_orphan
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "hostile-file: an XML/HTML document with an entity-expansion bomb or an external
+      entity yields no expansion and no fetch (XML/HTML entity expansion or external entity
+      -> resolved is impossible) — the extracted text is data only; a text file in a non-UTF-8
+      encoding is detected with a bounded detector and re-encoded UTF-8"
+    proof: 
+      tests/api/test_parser_policy.py::test_xml_entity_bomb_and_external_entity_are_inert
+    kind: unit
+    disposition: accepted-risk
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    accepted_risk:
+      owner: fable-5 orchestrator (session 01S1F3b9)
+      date: '2026-08-29'
+      reason: "proof file tests/api/test_parser_policy.py carries an in-task rewrite the amendment
+        classifier reads as a weakening (395a412 moved the PDF page-count/encryption checks
+        into the isolated child after review found pypdf running in the parent, so test_pages_over_max_are_parse_limit_exceeded's
+        parent-side 'ok is None' branch is gone — a strengthening of the boundary, but a removal
+        event on the file). Bookkeeping only: the identical behaviour is re-proposed on the
+        clean file tests/api/test_parser_policy_proofs.py (the TASK-0011 group (g) precedent);
+        this row is kept as the record of the original proof and its history"
+  - claim: "hostile-file: an XML/HTML document with an entity-expansion bomb or an external
+      entity yields no expansion and no fetch (XML/HTML entity expansion or external entity
+      -> resolved is impossible) — the extracted text is data only; a text file in a non-UTF-8
+      encoding is detected with a bounded detector and re-encoded UTF-8"
+    proof: 
+      tests/api/test_parser_policy_proofs.py::test_xml_entity_bomb_and_external_entity_are_inert_and_non_utf8_text_is_reencoded
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "a parse that yields no text after sanitize fails the job empty_extraction before
+      chunking and activate_version is never called (empty extraction -> activated is impossible;
+      the previously active version keeps serving — EXP-0010)"
+    proof: 
+      tests/api/test_knowledge_file_processing.py::test_empty_extraction_fails_the_job_before_activation_and_the_previous_version_keeps_serving
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
+  - claim: "the scanner runs before the parser: a file the scanner flags fails the job malware_flagged,
+      the parser never receives its bytes (flagged version -> parsed is impossible), scan_status
+      is flagged with engine/signature/scanned_at, and knowledge_source.scan_flagged {version_id,
+      scan_engine, scan_signature_version} is audited; with KNOWLEDGE_MALWARE_SCANNER=none
+      scan_status is skipped with scan_engine none"
+    proof: 
+      tests/api/test_knowledge_file_processing.py::test_flagged_scan_fails_malware_flagged_never_parses_and_audits_scan_flagged
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
+  - claim: "the clamd adapter streams the bytes over INSTREAM and records clean|flagged with
+      the engine's signature version; an unreachable clamd fails the job scanner_unavailable
+      unless KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip, in which case scan_status is skipped"
+    proof: 
+      tests/api/test_malware_scanner.py::test_live_clamd_flags_eicar_and_clears_a_clean_file
+    kind: infra
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "API request -> parse is impossible: parse_in_child and process_file_bytes_for_version
+      have no call site under src/ outside file_processing.py and ingestion_pipeline.py respectively
+      (static, AST), every InlineIngestionRunner construction in api/ is dominated by the
+      execution-mode guard (INV-KNOW-0004), and every subprocess/multiprocessing/resource
+      import under adapters/knowledge lives in parser_sandbox.py alone"
+    proof: 
+      tests/invariants/test_knowledge_poisoned_content_boundary.py::test_parser_is_called_only_from_the_pipeline_stage_never_from_a_route
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "raw bytes -> any Postgres row and unsanitized extracted text -> persisted are
+      impossible: file_processing.py is the only open_read caller besides the download route
+      (INV-KNOW-0005's allowlist extended in the same group), it buffers at most byte_size
+      bytes and rejects a longer stream, no repository insert or update takes a bytes parameter,
+      and the parser's str crosses sanitize before record_parse_result"
+    proof: 
+      tests/api/test_file_processing.py::test_processing_buffers_at_most_byte_size_and_rejects_a_longer_stream
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "content '' -> text twice, or text -> other text is impossible: the 0010 trigger
+      permits exactly one '' -> non-empty change of content/content_sha256 together while
+      blob_id IS NOT NULL and status = 'staged' and rejects a second change, a change on a
+      text|qa version, and a change on an active version (infra); record_parse_result is the
+      ONLY UPDATE site of knowledge_source_versions.content under src/ and is CAS-shaped (static)"
+    proof: 
+      tests/api/test_knowledge_file_processing.py::test_trigger_rejects_a_second_content_change_a_change_on_a_text_version_and_a_change_on_an_active_version
+    kind: infra
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
+  - claim: "train || train on one source: a re-claim after a lost lease converges — record_scan_result
+      and record_parse_result are lease-guarded (lease_owner = … AND status = 'running'),
+      a claimant that lost its lease writes nothing, and a recovering claimant whose predecessor
+      already wrote content skips parse and stages the identical chunk set"
+    proof: 
+      tests/api/test_knowledge_file_processing.py::test_reclaim_after_parse_skips_parse_and_stages_the_identical_chunk_set
+    kind: infra
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across groups (a) 8dd5384 (migration/repository tests), (d) 
+        70655eb (pipeline, rescan and flagged-download scenarios) and the (d) follow-up 
+        97adf05 (re-claim never re-spawns the parser); scenarios were added, none 
+        removed or loosened
+      direction: strengthened
+  - claim: "train || rescan on one version: with a train job open for the source the rescan
+      enqueue is 409 and with a rescan open the train enqueue is 409 — never a supersession,
+      never two open rows; train || download of the same version: a version the train's scan
+      stage flags is refused by download from that statement's commit onward while a pending
+      version downloads until then"
+    proof: 
+      tests/api/test_knowledge_rescan.py::test_rescan_is_409_while_any_job_is_open_and_train_is_409_while_a_rescan_is_open
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "compose-env: Settings refuses KNOWLEDGE_PARSE_MAX_DECOMPRESSED_BYTES, KNOWLEDGE_PARSE_MAX_PAGES,
+      KNOWLEDGE_PARSE_MAX_CHARS, KNOWLEDGE_PARSE_TIMEOUT_S or KNOWLEDGE_PARSE_MEMORY_MB that
+      is not positive, KNOWLEDGE_PARSE_MAX_CHARS > KNOWLEDGE_MAX_CONTENT_CHARS, KNOWLEDGE_PARSE_TIMEOUT_S
+      >= KNOWLEDGE_JOB_LEASE_SECONDS, KNOWLEDGE_MALWARE_SCANNER outside none|clamd, and KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY
+      outside refuse|skip; KNOWLEDGE_MALWARE_SCANNER=none outside development|test is refused
+      unless KNOWLEDGE_MALWARE_UNAVAILABLE_POLICY=skip is explicit; no limit is a literal
+      at a call site (drift test)"
+    proof: 
+      tests/api/test_file_processing_settings.py::test_scanner_none_is_refused_outside_development_and_test_unless_policy_is_skip
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: file grew across (b) c323493 (parse/scanner Settings refusals + drift), 
+        the (b) follow-up 3bd76aa (timeout default 30 per §13.7 revision), (c) b7dc13c 
+        (KNOWLEDGE_PARSE_MEMORY_ENFORCEMENT refusal per §13.7 revision) and 70b6ea2 (the
+        defaults-drift test constructs Settings(_env_file=None) so an operator .env 
+        override is not read as drift — found by the first gate run on a host whose .env
+        points clamd at loopback); assertions were added or tightened to the amended 
+        contract, none removed or loosened
+      direction: strengthened
+  - claim: "every new mark_job_failed site in the scan/parse stages crosses translate, and
+      the eight new kinds are members of the closed IngestionFailureKind set with static user-visible
+      messages (the persisted error never carries a parser message, a path or a traceback)"
+    proof: 
+      tests/invariants/test_job_errors_are_translated.py::test_every_mark_job_failed_call_site_routes_error_through_translate
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "UI: in a real browser session, an API-driven upload of a plain-text and a PDF
+      fixture followed by Train yields, after the compose worker finishes, an active source
+      whose job carries a null failure_kind and whose retrieval preview returns chunk text
+      extracted from the file, rendered as a text node (headless via INV-QA-0002's exact command
+      and headed); an encrypted, an oversized-decompression and a polyglot fixture each end
+      with a failed job carrying the translated failure_kind and no preview chunks. (In-task
+      narrowing 2026-08-29: malware flagging is not a browser journey — the compose stack
+      runs the none adapter by design and every other spec asserts `skipped` — it is proven
+      at the API level by the scanner-before-parser claim above and live at the adapter level
+      by the clamd claim; the scan-status block itself is TASK-0013's UI.)"
+    proof: 'e2e/tests/knowledge-file-processing.spec.ts::plain-text fixture: API upload ->
+      train -> succeeded -> preview returns extracted chunk text; browser renders it as a
+      text node'
+    kind: e2e
+    disposition: blocking
+    required_by: production
+
+  # -------------------------------------------------------------------------
+  # Surface 2: rescan — admin-only enqueue route + the worker's rescan job
+  # (plan §4 "rescan job kind"; contracts §13.5)
+  # -------------------------------------------------------------------------
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: 'spec grew in the (d) follow-up d731cf0: the three failure scenarios additionally
+        assert job.failure_kind directly (the message regex kept), the success scenarios assert
+        it is null; nothing removed'
+      direction: strengthened
+- id: knowledge-version-rescan
+  route: "POST /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/rescan
+    (enqueue-only) + the worker's rescan job (scan stage only)"
+
+  property_framing:
+    property_author: "phase2-remaining-planner (fable-5, TASK-0012 proposal)"
+    authored_at: "2026-08-29T05:30:00Z"
+    independent_approver: {}
+    implementation_started_at: '2026-08-29T05:50:00Z'
+
+  actors:
+    matrix:
+    - role: admin
+      allowed: true
+      expect: 202       # a kind=rescan job row naming source and version, on the train queue
+    - role: editor
+      allowed: false
+      expect: 403       # editors train; rescans follow signature updates and are an admin act
+    - role: non-member
+      allowed: false
+      expect: 404
+    - role: raw-API-caller
+      allowed: false
+      expect: "409 conflict while any job is open (queued|running) for the source — 0008's
+        one-open-job-per-source index is kind-blind, so a rescan never supersedes or races
+        a train; 404 for a version that does not belong to the source/agent/workspace or is
+        not a file version; no job row is created in either case"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "ingestion_jobs — one kind=rescan row (source_id, source_version_id, requested_by =
+      the admin, queue = KNOWLEDGE_JOB_QUEUE)"
+    - "knowledge_source_versions.(scan_status, scan_engine, scan_signature_version, scanned_at)
+      — rewritten by record_scan_result under the job's lease guard; content/content_sha256/status
+      untouched"
+    - "audit_events — knowledge_source.rescan_requested {version_id} at enqueue; knowledge_source.scan_flagged
+      {version_id, scan_engine, scan_signature_version} when the rescan flags; knowledge.rescan
+      {version_id, scan_status} on job success"
+    before: "a file version exists (any status: staged, active or superseded) with any scan_status;
+      no open job for its source"
+    after: "on success: the version's four scan columns reflect the new scan; its status,
+      content and chunks are unchanged; an active version that is now flagged STAYS active
+      (no automatic deactivation — recorded decision; the operator acts through TASK-0013/later)
+      but its bytes can no longer be downloaded. On failure: the scan columns are unchanged
+      and the job carries a translated kind"
+    illegal_transitions:
+    - "rescan -> content, content_sha256, status or chunks changed (the rescan job runs the
+      scan stage only; the trigger's one-shot allowance is not reachable because content is
+      already non-empty or the version is not staged)"
+    - "rescan enqueued by a non-admin (admin+ via require_membership; editor is 403)"
+    - "rescan job executed by the API process (enqueue-only route; INV-KNOW-0004's shape)"
+    - "two open jobs for one source (train and rescan share the kind-blind index; the second
+      enqueue is 409, never a supersession)"
+
+  atomicity:
+    mechanism: "idempotency key"
+    midway_failure: "enqueue is one INSERT under the partial unique index plus the audit row
+      in one transaction — a conflict rolls both back and the route answers 409. The job's
+      scan write is one lease-guarded statement; a crash before it leaves the old scan columns
+      and a re-claim re-scans; a crash after it and before mark_job_succeeded leaves the new
+      columns and a re-claim rewrites them identically"
+
+  concurrency:
+    contended:
+    - "ingestion_jobs.(source_id) open rows"
+    - "knowledge_source_versions.(id, scan_status)"
+    interleavings:
+    - "rescan || train on one source (mutually exclusive under the kind-blind index; the later
+      enqueue is 409)"
+    - "rescan || download of the same version (download reads scan_status at request time;
+      a version flagged by the rescan is refused from that statement's commit onward)"
+    accepted_race:
+
+  trust:
+    inputs:
+    - cookie: session
+      required: true
+      supplied_by: "UI"
+      on_missing: "401 fail-closed"
+    - env: KNOWLEDGE_MALWARE_SCANNER
+      required: false
+      supplied_by: "compose-env"
+      on_missing: "documented default none; a rescan under none records skipped (and is refused
+        outside development|test unless the policy is explicitly skip)"
+    below_ui_reachable: true
+
+  evidence:
+  - claim: "an admin gets 202 from POST rescan with a kind=rescan job row naming the source
+      and version; an editor gets 403; a non-member gets the identical 404 a nonexistent agent
+      returns; a missing session cookie is 401 fail-closed; knowledge_source.rescan_requested
+      {version_id} is audited"
+    proof: 
+      tests/api/test_knowledge_rescan.py::test_admin_202_editor_403_non_member_404_no_cookie_401_and_rescan_requested_audited
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "raw-API-caller: while any job is open (queued|running) for the source the rescan
+      enqueue is 409 conflict and no job row is created (two open jobs for one source is impossible;
+      rescan || train on one source resolves to a 409 for the later enqueue); a version outside
+      the source/agent/workspace or a non-file version is 404"
+    proof: 
+      tests/api/test_knowledge_rescan.py::test_rescan_is_409_while_any_job_is_open_and_train_is_409_while_a_rescan_is_open
+    kind: api
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "the worker runs a rescan job as the scan stage only: the version's four scan columns
+      are rewritten under the lease guard and its content, content_sha256, status and chunks
+      are byte-identical afterwards (rescan -> content, content_sha256, status or chunks changed
+      is impossible); knowledge.rescan {version_id, scan_status} is audited on success; a
+      flagged active version stays active and is audited knowledge_source.scan_flagged; rescan
+      || download of the same version: the version's download is refused from the flagging
+      statement's commit onward"
+    proof: 
+      tests/api/test_knowledge_rescan.py::test_worker_rescan_rewrites_only_scan_columns_and_a_flagged_active_version_stays_active
+    kind: infra
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "the rescan route enqueues only — rescan job executed by the API process is impossible
+      (the route module imports no stage code; INV-KNOW-0004's static proof covers it) and
+      rescan enqueued by a non-admin is impossible (require_membership('admin'))"
+    proof: 
+      tests/invariants/test_knowledge_api_never_executes_jobs.py::test_inline_runner_construction_is_dominated_by_the_execution_mode_guard
+    kind: unit
+    disposition: blocking
+    required_by: production
+
+  # -------------------------------------------------------------------------
+  # Surface 3: download refuses a flagged version (plan §10 R10; contracts §13.6)
+  # -------------------------------------------------------------------------
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+- id: knowledge-file-download-flagged
+  route: "GET /api/v1/workspaces/{ws}/agents/{aid}/knowledge/sources/{sid}/versions/{vid}/download
+    when the version's scan_status is flagged"
+
+  property_framing:
+    property_author: "phase2-remaining-planner (fable-5, TASK-0012 proposal)"
+    authored_at: "2026-08-29T05:30:00Z"
+    independent_approver: {}
+    implementation_started_at: '2026-08-29T05:50:00Z'
+
+  actors:
+    matrix:
+    - role: editor
+      allowed: false
+      expect: "409 blob_not_available for a flagged version; 200 with the identical bytes
+        for pending|clean|skipped (TASK-0011's download proofs are unchanged)"
+    - role: viewer
+      allowed: false
+      expect: 403
+    - role: non-member
+      allowed: false
+      expect: 404
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "audit_events — knowledge_source.download is NOT written for a refused flagged download;
+      knowledge_source.download_refused {version_id, reason_kind: malware_flagged} is"
+    before: "a finalized blob whose version is flagged by a train scan or a rescan"
+    after: "no stream started; one download_refused audit row; nothing else changes"
+    illegal_transitions:
+    - "flagged bytes -> streamed (the state check reads scan_status with the blob row in the
+      same FOR SHARE transaction that TASK-0011 introduced; flagged is refused before any
+      byte is read)"
+
+  atomicity:
+    mechanism: "single transaction"
+    midway_failure: "the check and the refused audit are one transaction before any stream;
+      a crash leaves no partial response"
+
+  concurrency:
+    contended:
+    - "knowledge_source_versions.(id, scan_status)"
+    interleavings:
+    - "download || rescan flagging the same version (whichever commits first wins; a stream
+      already started is not interrupted — the recorded accepted race)"
+    accepted_race: "a download whose FOR SHARE read committed before a rescan flagged the
+      version streams to completion; the window is one request's duration and the next request
+      is refused"
+
+  trust:
+    inputs:
+    - cookie: session
+      required: true
+      supplied_by: "UI"
+      on_missing: "401 fail-closed"
+    below_ui_reachable: true
+
+  evidence:
+  - claim: "an editor downloading a flagged version gets 409 blob_not_available with no bytes
+      streamed and a knowledge_source.download_refused {version_id, reason_kind: malware_flagged}
+      audit row (flagged bytes -> streamed is impossible), while pending|clean|skipped versions
+      still download byte-identical with TASK-0011's headers; a viewer gets 403; a non-member
+      gets 404; a missing session cookie is 401 fail-closed; download || rescan flagging the
+      same version: a download whose FOR SHARE read committed first streams to completion
+      and the next request is refused (the recorded accepted race)"
+    proof: 
+      tests/api/test_knowledge_upload_download.py::test_download_of_a_flagged_version_is_409_with_download_refused_audit_and_pending_still_downloads
+    kind: api
+    disposition: blocking
+    required_by: production
+
+  # -------------------------------------------------------------------------
+  # Surface 4: the parser sandbox as a component — child-process isolation,
+  # limits and IPC shape (plan §4, §8.3 (1); contracts §13.3; ADR 0041).
+  # Not an API surface; the actors are the processes involved.
+  # -------------------------------------------------------------------------
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+- id: parser-sandbox-isolation
+  route: "adapters/knowledge/parser_sandbox.py::parse_in_child(bytes, mime_type, limits) ->
+    str | ParseError (a component, not a route)"
+
+  property_framing:
+    property_author: "phase2-remaining-planner (fable-5, TASK-0012 proposal)"
+    authored_at: "2026-08-29T05:30:00Z"
+    independent_approver: {}
+    implementation_started_at: '2026-08-29T05:50:00Z'
+
+  actors:
+    matrix:
+    - role: worker-process
+      allowed: true
+      expect: "spawns one child per parse (multiprocessing spawn context, never fork), applies
+        resource.setrlimit RLIMIT_AS = KNOWLEDGE_PARSE_MEMORY_MB and RLIMIT_CPU = KNOWLEDGE_PARSE_TIMEOUT_S
+        in the child before any parser import, joins with KNOWLEDGE_PARSE_TIMEOUT_S wall-clock,
+        kills and reaps on expiry, reads at most KNOWLEDGE_PARSE_MAX_CHARS from the pipe"
+    - role: parser-child
+      allowed: false
+      expect: "never receives a blob key, a BlobStore, a database URL or Settings — only bytes,
+        the MIME type and the numeric limits; its only output is str or ParseError; it never
+        opens a network socket or a file outside its own temp directory"
+    - role: hostile-file
+      allowed: false
+      expect: "at worst kills or exhausts the child; the parent classifies the outcome as
+        parse_timeout or parse_limit_exceeded or internal, and the worker continues to the
+        next job"
+    equivalent_verbs: []
+
+  state:
+    persists:
+    - "nothing — the sandbox is pure; every write is the caller's (file_processing.py -> repository)"
+    before: "bytes of at most KNOWLEDGE_UPLOAD_MAX_BYTES in the parent's memory"
+    after: "a str of at most KNOWLEDGE_PARSE_MAX_CHARS or a ParseError; the child is reaped"
+    illegal_transitions:
+    - "child -> long-lived or orphaned (every code path joins or kills and reaps the child,
+      including the parent's own cancellation)"
+    - "child -> inherits the parent's state (spawn, never fork: no inherited DB connections,
+      sockets or Settings)"
+    - "subprocess, multiprocessing or resource imported outside parser_sandbox.py under adapters/knowledge
+      or api/ (static invariant — plan §8.3 (3))"
+    - "ParseError -> carries a message string (the dataclass carries kind and an integer detail
+      only; the parser library's exception text never leaves the child)"
+
+  atomicity:
+    mechanism: "single transaction"
+    midway_failure: "no state — a killed child produces ParseError(parse_timeout); a crashed
+      child (non-zero exit, no value on the pipe) produces ParseError(internal); the parent
+      never blocks past the wall-clock"
+
+  concurrency:
+    contended:
+    - "worker-process.(one child at a time per claimed job)"
+    interleavings:
+    - "parse || parse (two workers each spawn their own child; nothing is shared)"
+    accepted_race:
+
+  trust:
+    inputs:
+    - env: KNOWLEDGE_PARSE_TIMEOUT_S
+      required: true
+      supplied_by: "compose-env"
+      on_missing: "parse_in_child takes limits as required keyword parameters — never defaulted
+        at the call site; the caller reads Settings"
+    - env: KNOWLEDGE_PARSE_MEMORY_MB
+      required: true
+      supplied_by: "compose-env"
+      on_missing: "as above — a required parameter of the sandbox function"
+    - env: KNOWLEDGE_PARSE_MAX_CHARS
+      required: true
+      supplied_by: "compose-env"
+      on_missing: "as above — the output cap is a required parameter"
+    below_ui_reachable: false
+
+  evidence:
+  - claim: "worker-process: parse_in_child spawns a child (spawn context), applies RLIMIT_CPU
+      and — under memory_enforcement=rlimit — RLIMIT_AS falling back to RLIMIT_DATA from KNOWLEDGE_PARSE_MEMORY_MB
+      and KNOWLEDGE_PARSE_TIMEOUT_S in the child before the parser imports, kills and reaps
+      on wall-clock expiry (child -> long-lived or orphaned is impossible: no child pid survives
+      the call, including under the caller's cancellation), and a parser-child that loops
+      forever, raises MemoryError or exits non-zero yields ParseError(parse_timeout|parse_limit_exceeded|internal)
+      with no message string (ParseError -> carries a message string is impossible) while
+      the parent survives; a hostile-file never escapes the child. (In-task revision 2026-08-29,
+      §13.7: the OS memory ceiling is proven only where probe_memory_enforcement() is True
+      — Linux/compose — and the policy `none` is refused outside development|test.)"
+    proof: 
+      tests/api/test_parser_sandbox.py::test_a_looping_child_is_killed_at_the_wall_clock_and_yields_parse_timeout_with_no_orphan
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "parse_in_child's KNOWLEDGE_PARSE_TIMEOUT_S, KNOWLEDGE_PARSE_MEMORY_MB and KNOWLEDGE_PARSE_MAX_CHARS
+      are required keyword parameters with no default, and file_processing.py passes them
+      from Settings (static)"
+    proof: 
+      tests/api/test_parser_sandbox.py::test_limits_are_required_keyword_parameters_with_no_defaults
+    kind: unit
+    disposition: blocking
+    required_by: production
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+  - claim: "subprocess, multiprocessing or resource imported outside parser_sandbox.py under
+      adapters/knowledge or api/ is impossible (static, AST over src/ with a synthetic negative
+      fixture); the parser-child module imports no BlobStore, repository, asyncpg or Settings
+      (child -> inherits the parent's state is impossible: spawn context asserted, and the
+      child entry point's import graph is pinned)"
+    proof: 
+      tests/invariants/test_knowledge_parser_isolation.py::test_subprocess_multiprocessing_resource_only_in_parser_sandbox
+    kind: unit
+    disposition: blocking
+    required_by: production
+
+    verified_sha: 9f2129347a893bc7cb37c4456cb9fcb9a028aa93
+    proof_amended:
+      reason: 'file grew in (c) 01c89e6: test_parser_libraries_are_imported_only_in_the_child_entry_point
+        added after review found pypdf/defusedxml running in the parent; nothing removed or
+        loosened'
+      direction: strengthened
+production_impacting: true
+
+created_at: "2026-08-29T05:30:00Z"
+updated_at: "2026-08-29T09:17:38.884260+00:00"

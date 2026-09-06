@@ -335,3 +335,119 @@ checkpoint. Gap persists; not invented here.
   subagent's pushback.
   Applies when: a subagent pushes back on a factual premise, count, or causal claim the
   orchestrator asserted, rather than complying with the resulting instruction.
+
+## Checkpoint 003 — 2026-08-29
+
+State at the end of the control-plane + TASK-0013/0014 session (branch `phase-2`, local only, not pushed).
+
+- Control plane: `tools/controlplane/` (FastAPI + stdlib HTML, `python3 -m tools.controlplane --root .`), read-only observer over `.harness/` + git; derived state machine, claim/observed/verified split, worktree awareness, subtask sidecars (`TASK-NNNN.subtasks.yaml` + `.harness/briefs/`), plain-language column, stall detector. Design: `docs/controlplane/design.md`; map: `docs/controlplane/architecture-map.md`.
+- TASK-0013 (file journey UI) and TASK-0014 (URL security kernel, contracts §14, ADR 0040) `complete` on their task branches, merged at f27f7dc and 44be292. Each ran as six subtasks in its own worktree, every subtask independently reviewed (Opus) before acceptance; reviews found and fixed real defects (RSC render-prop 500, octal-literal DNS bypass, chunked-body cap, relay traversal, sitemap fan-out).
+- Learned: EXP-0015..0021, INV-NET-0001 (single egress), LIM-url-kernel-reviewer-advisories; attestation allowlist widened to docs/learning, docs/controlplane (owner decision).
+- Owed next: batch re-gate of TASK-0001..0014 at HEAD (all stale from non-attestation commits), then TASK-0015 (incl. DEC-04 `openai_compatible` subtask), TASK-0016.
+- Process lessons: silent subagents are not progress (poll worktrees after ~30 min; endgame-0014 stalled ~4 h with an uncommitted gate record); worktrees need `PYTHONPATH=src`, `.env`, npm install, shifted compose ports + distinct project name, `--profile clamd down`; gates run from a clean shell (gate.py spreads os.environ).
+  Applies when: resuming Phase 2 work, or orchestrating subtasks across worktrees.
+
+## Checkpoint 004 — 2026-08-30
+
+State at the end of the TASK-0015 session (branch `phase-2`, local only, not pushed). 15 of
+16 Phase 2 tasks now `complete`; gates for all tasks are stale by design, pending ONE final
+batch re-gate after TASK-0016 merges.
+
+- TASK-0015 (URL snapshot model and synchronisation, contracts §15 + §14.12, ADR 0042,
+  migration `0011_knowledge_pages`) `complete`, merged to `phase-2` at `b7044de`. Gates pass
+  at `9c4373f`, agentic pass `697a13a`. Ran as eight subtasks (`.1`–`.8`) in worktree
+  `../wt/TASK-0015` (branch `task/0015-url-sync`, ports frontend 3400 / api 8400 / postgres
+  55832 / redis 6779 / e2e 3710), each independently reviewed before acceptance; review
+  found and forced a fix for the mutation-surface check being silently inert with an empty
+  `commits` list, and the recorded flake root cause (`LIM-live-stack-test-races`) was
+  overturned by measurement mid-task and its scoped architectural fix dropped by orchestrator
+  ruling.
+- Learned: `EXP-0022..0026` (secret's two escape routes, dev-only dependency invisible to
+  every dev check, bulk `git add` misattributing another subtask's files in a shared
+  worktree, a recorded flake cause overturned by measurement, filling `commits` arming a
+  mutation-surface check an earlier verify pass didn't see).
+- TASK-0016 prepared, not started: worktree `../wt/TASK-0016` (branch `task/0016-url-ui`,
+  ports frontend 3500 / api 8500 / postgres 55932, clamd port 3410, redis 6879) exists with
+  `.env`/npm installed; briefs `.harness/briefs/TASK-0016.*` and sidecar
+  `.harness/tasks/TASK-0016.subtasks.yaml` installed; kickoff/factory point at 0016. Trimmed
+  2026-08-30 (owner decision): `.6` (poisoned-content text-node proof) merged into `.7`
+  verbatim, and `.7`'s accessibility scope narrowed to the existing accessible-name/keyboard/
+  announced-state precedent (`knowledge-file-journey-a11y.spec.ts`) — no new a11y library.
+  Planned wave order: `.1` alone first, then `(.2, .3)`, then `(.4, .5)`, then `.7`, then `.8`
+  endgame.
+- Open items: 80 stale-gate findings recorded at `921e69c` still unresolved, folded into the
+  final batch re-gate; the retrieval-preview panel never renders `page:` provenance — first
+  job of TASK-0016.4; a port-parity flake and the parked accepted-risk rows' doubles on a
+  mutation surface remain open against the final re-gate; push to GitHub remains an owner
+  decision, unmade.
+- Next-session trigger, verbatim from `docs/phase2-close-plan.md` §0:
+  > Resume Phase 2: execute docs/phase2-close-plan.md step 3 (trimmed 2026-08-30: .6 merged
+  > into .7 verbatim; a11y = existing file-journey precedent). Start TASK-0016 in
+  > ../wt/TASK-0016 — briefs installed; dispatch .1 (opus).
+  Applies when: resuming Phase 2 work after TASK-0015, or orchestrating TASK-0016's subtasks.
+
+## Checkpoint 005 — 2026-08-31 — TASK-0016 complete, phase-wide re-gate green
+
+- Batch re-gate of all 15 live tasks complete at `04eab00`: `python3 -m
+  tools.harness.check` exits 0 — **0 blocking findings, 11 warnings** (the
+  warnings are the accepted LIM/limitation records). All gates
+  (developer_loop, agentic_loop, browser_qa) pass per task at their
+  re-stamped heads; evidence in `.harness/evidence/regate-2026-08-31/`.
+- Flake tax, recorded honestly: full-suite browser rolls failed ~1 random
+  spec per roll (durable-jobs api-restart, url-journey 1280 — both the
+  recorded LIM-live-stack-test-races shapes). TASK-0015's gate needed 3
+  rolls, TASK-0016's 4. Three background driver runs were reaped by the
+  environment; the batch finished as chunked foreground runs.
+- **Correction:** commit `04eab00`'s message credits a pre-run prune of
+  leaked infra-test knowledge_sources. That prune transaction ROLLED BACK
+  (knowledge_blobs FK violation, `DELETE 0`) — the attempt-4 pass was
+  ordinary roll variance. The leaked `e2e file upload` / `e2e storage
+  summary` sources (~720) are still in the compose DB; pruning them needs
+  a blobs-first delete order and is left for step 4 / a hygiene task.
+- Step 4 (owner): release notes rev 9, progress overview, kickoff.yaml
+  `last_verified_commit` update + EXP records (that doc batch re-stales
+  gates by design — `04eab00` stays the point-in-time proof), then push +
+  PR `phase-2 → dev`.
+
+## Checkpoint 006 — 2026-09-05 — harness batch (Sessions A+B) landed, phase-wide re-gate green
+
+- Batch re-gate of all 15 live tasks complete at `79176ac`: `python3 -m
+  tools.harness.check` exits 0 — **0 blocking findings, 34 warnings**
+  (9 accepted LIM records, 15 `analysis.predates` grandfather dispositions,
+  8 `commits.chain_unverified` reports, 2 pre-existing `commits.*`).
+  Evidence in `.harness/evidence/regate-2026-09-05/` (gitignored).
+- What the batch landed (phase-2 `64ef3d8` → `37588e4`, then ledger-only
+  commits): fix 16 U2–U10 (analysis completeness/placeholder, first-impl-
+  commit attestation entailment with `analysis_disposition: predates` on
+  all 15 live tasks, sites-touched, tier understated, predicted_files drift,
+  defect reproduction + EXP auto-draft, `review.py --attest-analysis`,
+  `_cosmetic.py` behaviour-preserving classifier with a differential
+  slash guard, `gate.py` localized developer_loop); `check.py
+  --delegate-proof-kinds infra,browser` for CI; M1 frozen-proof-id
+  cross-check, M2 fake↔Protocol invariant (INV-API-0002), M3 `commits:`
+  chain report; R3 `allowed_ports` bound (§16.10); e2e run cleanup
+  (`maintenance.prune_e2e`, Playwright globalTeardown); P-HK test renames;
+  CI hardening from three probe runs: python-ci runs against the compose
+  stack with full history, `defaults.run.shell: bash` (the old
+  `pytest | tee` step was fail-open), screenshot dirs resolve via one helper
+  (macOS-only literals removed), parser-sandbox platform pin, Python ≤3.12
+  IDNA case bug in `url/canonical.py`, relative perf assertion, storage-bar
+  sub-pixel fill (`storage-bar__fill--nonzero`), retrieval-preview hydration
+  race. Every unit: RED→GREEN separate commits, independent Fable review.
+- CI evidence at `37588e4` (probe #3, throwaway branch, deleted):
+  harness-gate/browser-qa 69/69 green (first ever), frontend-ci green,
+  python-ci 2760 passed with the harness-check job red only on the
+  then-stale gates — this re-gate clears that.
+- Flake tax this roll: TASK-0004 attempt 1 (browser_qa), TASK-0015 attempt 1
+  (CAS-activation infra test + url-journey 390) — both recorded
+  LIM-live-stack-test-races shapes; every task passed on the next attempt.
+  Background driver chunks are killed for low memory on this host; the
+  batch ran one task per foreground call.
+- `kickoff.yaml` was written BEFORE this re-gate (commit `c12bbed`) and
+  must not be touched now: the re-gated proof sha is `79176ac` and lives
+  here, not there (cc6b44b's mistake, not repeated).
+- Next: push `phase-2`, PR #1 checks; owner merges with
+  `git checkout dev && git merge --ff-only phase-2 && git push origin dev`
+  (a GitHub squash/merge/rebase mints a new sha and stales every gate).
+  Then Phase 3 entry (TASK-0017+, HARNESSED_LOOP design) — see
+  docs/phase2-close-plan.md §5 session C.

@@ -1,6 +1,7 @@
 """Ledger self-check: validate the harness's own records against reality.
 
     python3 -m tools.harness.check [--harness-dir PATH] [--write]
+                                   [--delegate-proof-kinds infra,browser]
 
 This is M1 from docs/harness-fix-plan.md — the mechanism that closes RC1,
 "the ledger believes what it is told." Every check below re-derives a fact
@@ -30,7 +31,14 @@ check closes):
                                requires the compose Postgres service; if
                                it's unreachable this reports
                                SKIPPED-BLOCKING rather than silently
-                               passing.
+                               passing. `--delegate-proof-kinds infra,browser`
+                               (CI's harness-check job, which has neither a
+                               compose Postgres nor Playwright) skips
+                               executing those kinds and emits a non-blocking
+                               `proof.delegated` naming the CI job that
+                               proves each (DELEGATABLE_PROOF_KINDS); only
+                               those two kinds are legal, and the flag is
+                               refused together with --write.
   4. quantification mismatch - `quantification: per-instance` recorded next
                                to a universally-phrased `statement` — the
                                proof is weaker than the claim, and that gap
@@ -48,12 +56,19 @@ check closes):
   8. kickoff/ledger contradiction - kickoff.yaml marks a phase `next` (not
                                started) while a task in that phase already
                                has a passing gate.
+  9. analysis completeness   - (fix 16 U2) a task owing a
+                               `TASK-NNNN.analysis.yaml` (tier light/full,
+                               no `predates` disposition) has none, or has
+                               one that `analysis.py lint` finds incomplete,
+                               or one with a skeleton PLACEHOLDER left in
+                               any field.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -68,12 +83,15 @@ from tools.harness._gate_provenance import (
     gate_is_valid_pass,
     load_attestation_allowlist,
 )
+from tools.harness._cli_ids import normalize_identity, same_identity
+from tools.harness._cosmetic import classify_diff
 from tools.harness._hermetic_exec import (
     HERMETIC_PYTHON_TOOLS,
     bind_to_interpreter,
     interpreter_provenance,
 )
-from tools.harness._proof_runner import Outcome, run_proof
+from tools.harness._placeholder import PLACEHOLDER_MARK, placeholder_paths
+from tools.harness._proof_runner import Outcome, _proof_file, _proof_nodeid, run_proof
 from tools.harness._store import (
     DEFAULT_HARNESS_DIR,
     REPO_ROOT,
@@ -82,7 +100,8 @@ from tools.harness._store import (
     load_yaml,
     write_yaml_atomic,
 )
-from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict_file
+from tools.harness._yaml import DuplicateKeyError, dump_roundtrip, load_roundtrip, load_strict, load_strict_file
+from tools.harness.analysis import NO_FILE_TIERS, AnalysisShape, in_scope_paths, lint_analysis
 
 # A statement using one of these words reads as a system-wide property, not
 # a scoped one — see docs check_quantification_mismatch's docstring.
@@ -450,6 +469,255 @@ def check_record_id_mismatch(harness_dir: Path) -> list[Finding]:
     return findings
 
 
+# --- [S7] frozen proof-id cross-check ---------------------------------------
+
+CONTRACTS_DOC_REL = Path("docs/specs/phase2-contracts.md")
+
+# A proof id as the ledger and the contracts write them: a path under
+# tests/, e2e/ or frontend/, optionally followed by `::<nodeid or title>`.
+# Anything else on a fenced line (prose, a shell command, a docs path) is
+# not an id and is ignored.
+_PROOF_ID_RE = re.compile(r"^(?:tests|e2e|frontend)/\S+")
+# Only FILE-level lines carry a strippable trailing annotation (§16.8:
+# `frontend/.../x.test.ts   (extended, not rewritten)`). A Playwright or
+# vitest title may legitimately end in a parenthetical (`... (end to end)`
+# in TASK-0013's risk) and is kept whole; a `.py` node id is cut at its
+# first whitespace instead (see _parse_proof_id).
+_FILE_LEVEL_ANNOTATION_RE = re.compile(r"\s+\([^()]*\)\s*$")
+_FENCED_BLOCK_RE = re.compile(r"^```[^\n]*\n(.*?)^```", re.S | re.M)
+_PROOFS_HEADING_RE = re.compile(r"^### \d+\.\d+ Proofs this amendment binds", re.M)
+
+
+def _parse_proof_id(value: Any) -> str | None:
+    """`value` as a proof id, or None if it is not one."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    match = _PROOF_ID_RE.match(text)
+    if match is None:
+        return None
+    if "::" not in text:
+        return _FILE_LEVEL_ANNOTATION_RE.sub("", text)
+    # A pytest node id never contains whitespace, so on a `.py` path the id
+    # is the first token and anything after it is evidence prose (a sidecar
+    # line `tests/x.py::test_a -> 3 passed` means test_a). Playwright and
+    # vitest titles DO carry spaces and are kept whole; so is a parametrised
+    # pytest id (`[...]`), whose bracketed part may legitimately hold spaces.
+    head = match.group(0)
+    if head.split("::", 1)[0].endswith(".py") and "[" not in head:
+        return head
+    return text
+
+
+def _frozen_proof_ids(contracts_text: str, task_id: str) -> set[str] | None:
+    """The ids the contracts doc froze for `task_id`, or None when there is
+    nothing parseable to compare against.
+
+    Located structurally, not by a citation: every amendment is headed `## N.
+    Amendment (YYYY-MM-DD, TASK-NNNN): ...`, so the amendment is the heading
+    whose parenthetical is exactly one prefix (the date) followed by `, TASK-
+    NNNN` — nothing else in it. That shape is what stops an earlier heading
+    of another task that merely mentions this one (`(2026-08-29, TASK-0013,
+    after TASK-0016)`) from being taken as its amendment; a heading naming
+    two tasks matches neither, which is the prose-only silence and not a
+    misattribution. The body ends at the next `## `, and the
+    frozen list is that body's `### N.M Proofs this amendment binds`
+    subsection, ending at the next heading of depth 2 or more. Only
+    fenced-block lines inside that subsection count — §16.9's addendum and
+    other tasks' sections may carry fences of their own.
+
+    Known silences, by design (A1: the rule may not fire on §11.5–§15.12,
+    which are prose): an `#### ` h4 inside the Proofs subsection ends it
+    early, and an unterminated fence contributes no lines. Both look exactly
+    like a prose-only section and yield None."""
+    heading = re.search(
+        r"^## \d+\. Amendment \([^,()]*, " + re.escape(task_id) + r"\):.*$", contracts_text, re.M
+    )
+    if heading is None:
+        return None
+    body_end = re.search(r"^## ", contracts_text[heading.end() :], re.M)
+    body = contracts_text[heading.end() : heading.end() + body_end.start() if body_end else len(contracts_text)]
+    sub = _PROOFS_HEADING_RE.search(body)
+    if sub is None:
+        return None
+    sub_end = re.search(r"^##+ ", body[sub.end() :], re.M)
+    section = body[sub.end() : sub.end() + sub_end.start() if sub_end else len(body)]
+    ids: set[str] = set()
+    for block in _FENCED_BLOCK_RE.findall(section):
+        for line in block.splitlines():
+            parsed = _parse_proof_id(line)
+            if parsed is not None:
+                ids.add(parsed)
+    return ids or None
+
+
+def _risk_proof_ids(risk: Any) -> set[str]:
+    ids: set[str] = set()
+    if not isinstance(risk, dict):
+        return ids
+    for surface in risk.get("surfaces") or []:
+        if not isinstance(surface, dict):
+            continue
+        for row in surface.get("evidence") or []:
+            if not isinstance(row, dict):
+                continue
+            proof = row.get("proof")
+            for value in proof if isinstance(proof, list) else [proof]:
+                parsed = _parse_proof_id(value)
+                if parsed is not None:
+                    ids.add(parsed)
+    return ids
+
+
+def _sidecar_proof_ids(sidecar: Any) -> set[str]:
+    ids: set[str] = set()
+    if not isinstance(sidecar, dict):
+        return ids
+    for subtask in sidecar.get("subtasks") or []:
+        if not isinstance(subtask, dict):
+            continue
+        proof = subtask.get("proof")
+        for value in proof if isinstance(proof, list) else [proof]:
+            parsed = _parse_proof_id(value)
+            if parsed is not None:
+                ids.add(parsed)
+    return ids
+
+
+def check_proof_ids_mismatch(harness_dir: Path, repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """[S7] M1: the frozen proof ids a task restates must agree across the
+    restatements that are machine-readable.
+
+    Origin: `.harness/briefs/TASK-0016.endgame-carryforwards.md` item 8.
+    TASK-0016's frozen proof ids were restated in four places and subtask
+    .1 found a real duplicate BY HAND — one claim written as two risk rows
+    under two different Playwright titles, only one of them in contracts
+    §16.8. `risk.py verify` compares risk ↔ CODE (the cited test collects
+    and passes), so a test that exists under an unfrozen title passes
+    verify; nothing compared the restatements to each other. Same class as
+    evals/README drift and record.id_mismatch: duplicated authority with no
+    reconciliation.
+
+    What is compared, derived from the records as they exist (not from a
+    field none of them carry):
+
+    * Scope: tasks with BOTH `TASK-NNNN.risk.yaml` and
+      `TASK-NNNN.subtasks.yaml` sidecars (the unit's scope; the sidecar is
+      what makes a task multi-writer and so most exposed to drift).
+    * The frozen list is the task's amendment in
+      `docs/specs/phase2-contracts.md` — found by the `## N. Amendment
+      (..., TASK-NNNN)` heading, since risk files cite no section — and its
+      `### N.M Proofs this amendment binds` subsection's fenced lines.
+      Only §16.8 is written that way today; §11.5–§15.12 are prose, and a
+      prose-only section means there is NOTHING to compare against, so the
+      rule emits nothing for that task rather than inventing a comparison
+      (a sidecar ↔ risk fallback was rejected: on TASK-0013/0014/0015 the
+      sidecar carries prose, bare files, or extra tests a subtask wrote —
+      none of which is a drifted restatement).
+    * Risk leg, `surfaces[].evidence[].proof` (null on deferred rows is
+      skipped): the test-level (`::`) ids must EQUAL the frozen test-level
+      ids — `risk-only` and `frozen-only` buckets. A frozen FILE-level entry
+      (§16.8 freezes vitest proofs as files, "reported by the developer_loop
+      gate rather than as pytest node ids") binds any `file::title` cited in
+      risk and is itself owed no risk row.
+    * Sidecar leg, `subtasks[].proof`: a mixed evidence log (nodeids, bare
+      files, prose), never a full restatement — it does not list e2e titles
+      (the browser_qa gate record is that evidence) and a subtask may prove
+      more than was frozen (TASK-0016.4's api-client.test.ts). So only its
+      test-level ids are held to the frozen list, as a SUBSET —
+      `sidecar-unfrozen` bucket; bare-file and prose entries are not
+      compared.
+    * The overview brief (§5) is prose and is not compared.
+
+    One blocking finding per task, record = TASK-NNNN, message listing the
+    three buckets sorted. Unreadable sidecars/risk files are skipped here —
+    load_ledger already reported them (fix 03 §6).
+
+    The contracts doc is this rule's own failure surface. Nothing else in
+    check.py points at it (AUTHORITATIVE_DOC_POINTERS names CLAUDE.md and
+    IMPLEMENTATION_LOOP.md only), so with at least one sidecar+risk task in
+    scope its absence is blocking `proof_ids.contracts_missing` and a file
+    that cannot be decoded is blocking `proof_ids.contracts_unreadable` —
+    record = the doc's path — rather than an exception out of run_all or a
+    silently disabled rule. With no task in scope the doc is not consulted."""
+    findings: list[Finding] = []
+    tasks_dir = harness_dir / "tasks"
+    if not tasks_dir.is_dir():
+        return findings
+
+    scoped: list[tuple[str, Any, Any]] = []
+    for sidecar_path in sorted(tasks_dir.glob("TASK-[0-9][0-9][0-9][0-9].subtasks.yaml")):
+        task_id = sidecar_path.name[: -len(".subtasks.yaml")]
+        risk_path = tasks_dir / f"{task_id}.risk.yaml"
+        if not risk_path.is_file():
+            continue
+        try:
+            risk = load_strict_file(risk_path)
+            sidecar = load_strict_file(sidecar_path)
+        except Exception:
+            continue  # reported by load_ledger as record.duplicate_key / record.unparseable
+        scoped.append((task_id, risk, sidecar))
+    if not scoped:
+        return findings
+
+    contracts_path = repo_root / CONTRACTS_DOC_REL
+    scoped_ids = ", ".join(t for t, _, _ in scoped)
+    if not contracts_path.is_file():
+        findings.append(
+            Finding(
+                True,
+                "proof_ids.contracts_missing",
+                str(CONTRACTS_DOC_REL),
+                f"{scoped_ids} carry risk and subtasks sidecars whose frozen proof ids are reconciled "
+                f"against this doc, but it does not exist — the proof_ids.mismatch rule cannot run",
+            )
+        )
+        return findings
+    try:
+        contracts_text = contracts_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        findings.append(
+            Finding(
+                True,
+                "proof_ids.contracts_unreadable",
+                str(CONTRACTS_DOC_REL),
+                f"{scoped_ids} carry risk and subtasks sidecars whose frozen proof ids are reconciled "
+                f"against this doc, but it cannot be read as UTF-8 text ({exc}) — the "
+                f"proof_ids.mismatch rule cannot run",
+            )
+        )
+        return findings
+
+    for task_id, risk, sidecar in scoped:
+        frozen = _frozen_proof_ids(contracts_text, task_id)
+        if frozen is None:
+            continue
+        frozen_files = {f for f in frozen if "::" not in f}
+        frozen_tests = frozen - frozen_files
+
+        def bound(proof_id: str) -> bool:
+            return proof_id in frozen or proof_id.split("::", 1)[0] in frozen_files
+
+        risk_tests = {p for p in _risk_proof_ids(risk) if "::" in p}
+        sidecar_tests = {p for p in _sidecar_proof_ids(sidecar) if "::" in p}
+        risk_only = sorted(p for p in risk_tests if not bound(p))
+        frozen_only = sorted(frozen_tests - risk_tests)
+        sidecar_unfrozen = sorted(p for p in sidecar_tests if not bound(p))
+        if not (risk_only or frozen_only or sidecar_unfrozen):
+            continue
+        findings.append(
+            Finding(
+                True,
+                "proof_ids.mismatch",
+                task_id,
+                f"frozen proof ids disagree across {task_id}.risk.yaml, {task_id}.subtasks.yaml and "
+                f"{CONTRACTS_DOC_REL} 'Proofs this amendment binds' — "
+                f"risk-only={risk_only} frozen-only={frozen_only} sidecar-unfrozen={sidecar_unfrozen}",
+            )
+        )
+    return findings
+
+
 def apply_sanctioned_exceptions(
     findings: list[Finding], sanctioned: dict[tuple[str, str], str]
 ) -> list[Finding]:
@@ -572,6 +840,17 @@ def load_ledger(harness_dir: Path) -> tuple[dict[str, Any], list[Finding]]:
         "invariants": _records(harness_dir / "learned" / "invariants", "INV-*.yaml"),
         "experiences": _records(harness_dir / "learned" / "experiences", "EXP-*.yaml"),
         "kickoff": _dict_or_default(harness_dir / "kickoff.yaml", {}),
+        # Fix 16 U2: `TASK-NNNN.analysis.yaml` keyed by task id (the filename
+        # before its first '.', the same key tools/controlplane/ledger.py
+        # uses). Only files loading as a mapping are present — an
+        # unparseable one is already a `record.*` finding above.
+        "analyses": {
+            path.name.split(".", 1)[0]: loaded[path]
+            for path in sorted((harness_dir / "tasks").glob("TASK-[0-9][0-9][0-9][0-9].analysis.yaml"))
+            if isinstance(loaded.get(path), dict)
+        }
+        if (harness_dir / "tasks").is_dir()
+        else {},
     }
     return records, findings
 
@@ -618,13 +897,19 @@ def _commit_touches_only_attestation_paths(sha: str, repo_root: Path, allowlist_
     files = [line for line in out.splitlines() if line]
     if not files:
         return False
-    for path in files:
-        if LEDGER_TASK_RECORD_RE.match(path):
-            continue
-        if any(pattern.match(path) for pattern in allowlist_patterns):
-            continue
-        return False
-    return True
+    return all(_is_attestation_path(path, allowlist_patterns) for path in files)
+
+
+def _is_attestation_path(path: str, allowlist_patterns: tuple) -> bool:
+    """The ONE reading of "this path is a ledger write, not evidence": the
+    fix 01 floor (`LEDGER_TASK_RECORD_RE`) or a pattern of the loaded
+    attestation allowlist. Shared by fix 04's per-commit rule above and the
+    cosmetic-tier verdict (`_cosmetic_understatement_reasons`, S9), so the
+    two can never disagree about which ride-along files a task commit may
+    carry. An unloadable allowlist has no patterns — the floor alone."""
+    if LEDGER_TASK_RECORD_RE.match(path):
+        return True
+    return any(pattern.match(path) for pattern in allowlist_patterns)
 
 
 def _validate_commits_disposition(disposition: Any) -> tuple[bool, str]:
@@ -761,8 +1046,7 @@ def check_commit_anchors(
 
         declared = _declared_file_set(task)
         if declared:
-            rc, out = _run_shell(f"git diff {resolved[0]}^..{resolved[-1]} --name-only", repo_root)
-            diff_files = set(out.splitlines()) if rc == 0 else set()
+            diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
             if not (diff_files & declared):
                 findings.append(
                     Finding(
@@ -794,6 +1078,661 @@ def check_commit_anchors(
                 )
             )
 
+    return findings
+
+
+# --- fix 16: analysis-before-change (U3 entailment, U4 sites, U5 drift) -------
+
+TIER_VOCAB_DEFAULT = "full"
+NO_ANALYSIS_TIERS = ("exempt", "cosmetic")
+ANALYSIS_DISPOSITION_KINDS = ("predates",)
+
+
+def _validate_analysis_disposition(disposition: Any, kinds: set[str]) -> tuple[bool, str]:
+    """Mirror of `_validate_commits_disposition` (fix 04) for fix 16's
+    `analysis_disposition: {kind: predates, reason}`."""
+    if not isinstance(disposition, dict):
+        return False, "analysis_disposition is not a mapping"
+    kind = disposition.get("kind")
+    if kind not in kinds:
+        return False, f"analysis_disposition.kind={kind!r} is not in SCHEMA.yaml vocabularies.analysis_disposition_kind {sorted(kinds)}"
+    reason = disposition.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return False, "analysis_disposition.reason is missing or empty"
+    return True, ""
+
+
+def _analysis_predates(task: dict[str, Any]) -> bool:
+    disposition = task.get("analysis_disposition")
+    return isinstance(disposition, dict) and disposition.get("kind") == "predates"
+
+
+def _declared_tier(value: Any) -> Any:
+    """The ONE reading of a `tier` value shared by `check_schema_conformance`
+    and `_effective_tier`: a stripped non-empty string; None when the key
+    is null/blank (SCHEMA.yaml's bare `tier:` template line writes null) —
+    "absent", which the rules read as `full`; any OTHER value (`3`,
+    `[light]`, `true`, `{a: 1}`) passed through unchanged so the schema
+    check can refuse it (spec: unknown values are flagged) while
+    `_effective_tier` reads it as `full` — fail closed, never raise. Both
+    readers must agree, or a record can be refused by the schema for a
+    value the rules happily consume (review round 2/3, 2026-09-04)."""
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+def _effective_tier(task: dict[str, Any], analysis: dict[str, Any] | None = None) -> str:
+    """Task-record `tier` (SCHEMA.yaml, the vocabulary owner) wins; an
+    analysis file's own `tier` (written by `analysis.py new`) is the
+    fallback for a task record that never declared one; `full` otherwise
+    (SCHEMA.yaml: default full when absent — `_declared_tier`)."""
+    for value in (task.get("tier"), (analysis or {}).get("tier")):
+        tier = _declared_tier(value)
+        if tier is None:
+            continue
+        # A non-string declaration is not a tier at all: schema conformance
+        # refuses it; the rules read it as the default, never as a bypass.
+        # Case-folded (S6): `Light` is still light — the schema check refuses
+        # the spelling, the rules still enforce the tier it names.
+        return tier.lower() if isinstance(tier, str) else TIER_VOCAB_DEFAULT
+    return TIER_VOCAB_DEFAULT
+
+
+def _analysis_rel_path(harness_dir: Path, repo_root: Path, task_id: str) -> str | None:
+    """Repo-relative POSIX path of the task's analysis file, for `git show
+    <sha>:<path>` / `git log -- <path>`. None when harness_dir is not
+    under repo_root (a fixture layout git cannot address)."""
+    try:
+        rel = harness_dir.resolve().relative_to(repo_root.resolve())
+    except ValueError:
+        return None
+    return (rel / "tasks" / f"{task_id}.analysis.yaml").as_posix()
+
+
+def _load_analysis_docs(harness_dir: Path) -> dict[str, Any]:
+    """{task_id: analysis doc} for every loadable `TASK-NNNN.analysis.yaml`.
+    Unloadable files are skipped here — `load_ledger` already reports them
+    as `record.duplicate_key` / `record.unparseable`. A loadable document
+    of the WRONG shape (a list, a scalar) is kept, not dropped: the rules
+    report it as `analysis.malformed` via `_analysis_shape` (review round
+    3) — silently forgetting it would exempt the task."""
+    tasks_dir = harness_dir / "tasks"
+    docs: dict[str, Any] = {}
+    if not tasks_dir.is_dir():
+        return docs
+    for path in sorted(tasks_dir.glob("TASK-[0-9][0-9][0-9][0-9].analysis.yaml")):
+        try:
+            docs[path.name[: -len(".analysis.yaml")]] = load_strict_file(path)
+        except Exception:
+            continue
+    return docs
+
+
+def _analysis_shape(tid: str, analysis: Any) -> tuple[list[Finding], dict[str, Any]]:
+    """(findings, doc): blocking `analysis.malformed <TASK>` for every
+    container in the analysis that is not the type its readers expect
+    (`analysis.AnalysisShape` — the ONE walker every reader goes through),
+    plus the coerced document to keep reading. A malformed file is a
+    finding on ITS task; the rules go on to the next task instead of the
+    check dying with a traceback and hiding every other finding (review
+    round 3, fix 03's failure mode). `check_predicted_files_drift` is the
+    one caller that REPORTS the findings; `check_analysis_sites_touched`
+    takes only the document."""
+    shape = AnalysisShape(analysis)
+    findings = [
+        Finding(True, "analysis.malformed", tid, f"{f.code}: {f.message} — .harness/tasks/{tid}.analysis.yaml")
+        for f in shape.findings
+    ]
+    return findings, shape.doc
+
+
+def _resolve_task_commits(task: dict[str, Any], repo_root: Path) -> list[str] | None:
+    """The task's `commits:` as full shas in recorded order, or None when any
+    entry fails to resolve or the list is out of topological order — those
+    are fix 04's findings (`check_commit_anchors`), reported there once, so
+    the fix 16 rules skip such a task rather than double-report it."""
+    resolved: list[str] = []
+    for entry in task.get("commits") or []:
+        full = _resolve_commit(entry, repo_root)
+        if full is None:
+            return None
+        resolved.append(full)
+    for i in range(len(resolved) - 1):
+        if resolved[i] == resolved[i + 1] or not _is_ancestor(resolved[i], resolved[i + 1], repo_root):
+            return None
+    return resolved
+
+
+def _task_range_files(first: str, last: str, repo_root: Path) -> set[str]:
+    """Fix 04's task-diff enumeration — `git diff first^..last --name-only`
+    — in one place, shared by `check_commit_anchors` and the fix 16 rules.
+    `core.quotepath=off` (here and in `_commit_files`): git otherwise
+    octal-escapes and quotes any non-ASCII path, so a touched
+    `src/ünïcode.py` site would never match its declared name."""
+    rc, out = _run_shell(f"git -c core.quotepath=off diff {first}^..{last} --name-only", repo_root)
+    return {line for line in out.splitlines() if line} if rc == 0 else set()
+
+
+def _commit_files(sha: str, repo_root: Path) -> list[str] | None:
+    """Files one commit changes against its FIRST parent (`--diff-merges=
+    first-parent`, git >= 2.31) — the same side of history fix 04's
+    `first^..last` range reads, so a merge commit's diff is what the merge
+    brought onto the mainline, not nothing. `--root` makes a root commit
+    list its whole tree instead of nothing. None when git cannot enumerate
+    (rc != 0): the caller must fail closed — an absent diff is not evidence
+    of an empty one (fix 04's `_commit_touches_only_attestation_paths`
+    rule, review round 2 finding 1)."""
+    rc, out = _run_shell(
+        f"git -c core.quotepath=off diff-tree --no-commit-id --name-only -r --root --diff-merges=first-parent {sha}",
+        repo_root,
+    )
+    if rc != 0:
+        return None
+    return [line for line in out.splitlines() if line]
+
+
+class _UnenumerableCommit(Exception):
+    """`git diff-tree` failed for a resolved commit — see `_commit_files`."""
+
+    def __init__(self, sha: str) -> None:
+        super().__init__(sha)
+        self.sha = sha
+
+
+def _first_impl_commit(task_id: str, resolved: list[str], repo_root: Path) -> str | None:
+    """Batch-plan A3: the first `commits:` entry touching anything OUTSIDE
+    `.harness/tasks/TASK-NNNN.*` (the task's own record and sidecars —
+    including its analysis file, which is NOT an attestation path). Merge
+    and root commits are enumerated against the first parent / the empty
+    tree (`_commit_files`), so a task that records only its merge commit
+    anchors on that merge. Raises `_UnenumerableCommit` when git cannot
+    list a commit's files — the rule reports that, never skips."""
+    own = re.compile(rf"^\.harness/tasks/{re.escape(task_id)}\.")
+    for sha in resolved:
+        files = _commit_files(sha, repo_root)
+        if files is None:
+            raise _UnenumerableCommit(sha)
+        if any(not own.match(path) for path in files):
+            return sha
+    return None
+
+
+def _attested_analysis_at(
+    sha: str, rel_path: str, repo_root: Path, agent: str | None
+) -> tuple[bool, str]:
+    """(qualifies, reason): does the analysis AS COMMITTED at `sha` lint
+    clean and carry an independent `agreed: true` attestation? Reads via
+    `git show`, never the working tree."""
+    rc, text = _run_shell(f"git show {sha}:{rel_path}", repo_root)
+    if rc != 0:
+        return False, f"analysis not present at {sha[:12]}"
+    try:
+        doc = load_strict(text)
+    except Exception as exc:
+        return False, f"analysis at {sha[:12]} does not parse: {exc}"
+    if not isinstance(doc, dict):
+        return False, f"analysis at {sha[:12]} is not a mapping"
+    lint = lint_analysis(doc)
+    if lint:
+        # Shape defects (`field_not_mapping reviewer_attestation ...`) and a
+        # hand-typed block (`attestation.hand_written`, R-A's shape
+        # predicate) are lint findings too, so both land here.
+        return False, f"analysis at {sha[:12]} lints dirty: " + "; ".join(str(f) for f in lint)
+    attestation = AnalysisShape(doc).attestation
+    agreed = attestation.get("agreed")
+    if agreed is not True:
+        return False, f"analysis at {sha[:12]} has reviewer_attestation.agreed={agreed!r}, not true"
+    # Fix 14's identity rule, through the SAME helpers review.py uses
+    # (`_cli_ids.normalize_identity` / `same_identity`: strip + casefold —
+    # batch integration R-F), so the writer and this reader agree.
+    reviewer = normalize_identity(attestation.get("reviewer"))
+    if not reviewer:
+        return False, f"analysis at {sha[:12]} has a blank reviewer_attestation.reviewer"
+    if not normalize_identity(agent):
+        return False, f"analysis at {sha[:12]} is attested but task.agent is unset — independence cannot be established"
+    if same_identity(reviewer, agent):
+        return False, f"analysis at {sha[:12]} is self-attested: reviewer {reviewer!r} is the task's agent"
+    return True, ""
+
+
+def check_analysis_attested_before_impl(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 §2 rule 1 (U3): a task's first implementation commit (A3,
+    `_first_impl_commit`) must be preceded by an ANCESTOR commit at which
+    `TASK-NNNN.analysis.yaml` exists, lints clean (`analysis.lint_analysis`
+    over the authored content), and carries `reviewer_attestation.agreed:
+    true` from a reviewer who is not the task's `agent` (fix 14's
+    stripped-string identity rule). The analysis is judged AS IT STANDS at
+    `first^` (the parent of the first implementation commit) — the latest
+    state the implementer could have worked from; an attestation an
+    earlier ancestor once carried does not survive a later rewrite or
+    deletion. Blocking `analysis.unattested_before_impl` otherwise; blocking
+    `analysis.no_impl_anchor` when git cannot enumerate a recorded
+    commit's files (the anchor is then unknowable — fail closed).
+
+    Exempt: `analysis_disposition.kind: predates` (non-blocking
+    `analysis.predates` printed every run, mirroring `commits.migrated` —
+    a disposition never goes quiet); task `tier` exempt/cosmetic (no
+    analysis file by design); tasks with no commits yet. A task whose
+    `commits:` fail fix 04's resolution/ordering is left to
+    `check_commit_anchors` — not double-reported here."""
+    findings: list[Finding] = []
+    for task in tasks:
+        tid = task.get("id", "?")
+        if _analysis_predates(task):
+            findings.append(
+                Finding(
+                    False,
+                    "analysis.predates",
+                    tid,
+                    "analysis-before-change entailment waived via analysis_disposition "
+                    f"(kind='predates'): {(task.get('analysis_disposition') or {}).get('reason')}",
+                )
+            )
+            continue
+        if _effective_tier(task) in NO_ANALYSIS_TIERS:
+            continue
+        if not (task.get("commits") or []):
+            continue
+        resolved = _resolve_task_commits(task, repo_root)
+        if not resolved:
+            continue
+        rel_path = _analysis_rel_path(harness_dir, repo_root, tid)
+        if rel_path is None:
+            findings.append(
+                Finding(False, "analysis.unaddressable", tid, "harness dir is not under the repo root; cannot read the analysis at an ancestor sha")
+            )
+            continue
+        try:
+            first = _first_impl_commit(tid, resolved, repo_root)
+        except _UnenumerableCommit as exc:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.no_impl_anchor",
+                    tid,
+                    f"git cannot enumerate the files of recorded commit {exc.sha[:12]} — the first "
+                    "implementation commit cannot be established, so the analysis entailment cannot be proven",
+                )
+            )
+            continue
+        if first is None:
+            continue
+
+        # The analysis AS IT STANDS at first^ — the latest state the
+        # implementer could have worked from. Not "any ancestor": attest
+        # at A, rewrite or delete at B, implement at C must fail (review
+        # round 2, 2026-09-04).
+        parent = _resolve_commit(f"{first}^", repo_root)
+        present = parent is not None and _run_shell(f"git cat-file -e {parent}:{rel_path}", repo_root)[0] == 0
+        if not present:
+            if rel_path in (_commit_files(first, repo_root) or []):
+                detail = (
+                    f"the analysis first appears IN the first implementation commit {first[:12]} itself "
+                    "(A3: committing the analysis is itself a non-attestation change) — it must be "
+                    "committed and reviewer-attested in an earlier commit"
+                )
+            else:
+                detail = (
+                    f"{rel_path} is not present at {first[:12]}^, the parent of the first implementation "
+                    "commit — the analysis must be committed and reviewer-attested in an earlier commit "
+                    "and still be there when implementation starts"
+                )
+            findings.append(Finding(True, "analysis.unattested_before_impl", tid, detail))
+            continue
+        assert parent is not None
+        ok, reason = _attested_analysis_at(parent, rel_path, repo_root, task.get("agent"))
+        if ok:
+            continue
+        findings.append(
+            Finding(
+                True,
+                "analysis.unattested_before_impl",
+                tid,
+                f"the analysis as committed at {first[:12]}^ (the parent of the first implementation "
+                f"commit) is not a clean, independently agreed analysis: {reason}",
+            )
+        )
+    return findings
+
+
+# Fix 16 §3: a `light` task may touch at most this many files and none of
+# these paths — a contract, a migration, an ADR, or the task schema is
+# never a light change, whatever its line count.
+LIGHT_TIER_MAX_FILES = 2
+LIGHT_TIER_HEAVY_PREFIXES: tuple[str, ...] = ("docs/specs/", "migrations/", "ADR/")
+LIGHT_TIER_HEAVY_EXACT: tuple[str, ...] = (".harness/tasks/SCHEMA.yaml",)
+
+
+def _tier_understatement_reasons(
+    tier: str,
+    analysis: dict[str, Any],
+    diff_files: set[str] | None,
+    cosmetic_reasons: list[str] | None = None,
+) -> list[str]:
+    """Every reason `tier` understates this analysis/diff (empty = it holds).
+    A defect is full-tier unconditionally (fix 16 §3/§5), so ANY lower tier
+    — light, cosmetic, exempt — is understated; the size/path bounds apply
+    to `light` only and need the task diff (None when the task has no
+    resolvable commits yet); `cosmetic_reasons` (S9,
+    `_cosmetic_understatement_reasons`) are the non-cosmetic verdicts of the
+    task diff and apply to `cosmetic` only."""
+    reasons: list[str] = []
+    if analysis.get("kind") == "defect" and tier != TIER_VOCAB_DEFAULT:
+        reasons.append(
+            f"analysis kind is defect — every defect is full-tier (fix 16 §3/§5), not {tier} "
+            "(the same cause as analysis.incomplete: defect_tier_not_full on the analysis file)"
+        )
+    if tier == "light" and diff_files is not None:
+        heavy = sorted(
+            p
+            for p in diff_files
+            if p in LIGHT_TIER_HEAVY_EXACT or any(p.startswith(prefix) for prefix in LIGHT_TIER_HEAVY_PREFIXES)
+        )
+        if heavy:
+            reasons.append("task diff touches contract/migration/ADR/schema path(s): " + ", ".join(heavy))
+        if len(diff_files) > LIGHT_TIER_MAX_FILES:
+            reasons.append(f"task diff touches {len(diff_files)} files (light allows at most {LIGHT_TIER_MAX_FILES})")
+    if tier == "cosmetic" and cosmetic_reasons:
+        reasons.extend(cosmetic_reasons)
+    return reasons
+
+
+def _cosmetic_understatement_reasons(resolved: list[str], repo_root: Path, allowlist_patterns: tuple) -> list[str]:
+    """Fix 16 §3 (U9, wired by S9): `cosmetic` promises NO behaviour change,
+    checked mechanically — every path fix 04's task range
+    (`commits[0]^..commits[-1]`, the same span `_task_range_files` reads)
+    touches must be behaviour-preserving per `_cosmetic.classify_diff` (AST
+    minus docstrings for .py, comment/whitespace/JSX-text-only token streams
+    for .ts/.tsx, doc paths always, migrations/tests/contracts/config never,
+    unknown types never). One reason per non-cosmetic path:
+    `<path>: <first differing token, else the rule that refused it>`.
+
+    Exempt: paths `_is_attestation_path` accepts — the task's own record
+    (`LEDGER_TASK_RECORD_RE`) and the attestation allowlist — because
+    `classify` fails closed on `.harness/**` and every task commit carries
+    its gate stamp; fix 04 already calls exactly that set "not evidence".
+    Fail closed: a range git cannot enumerate (`classify_diff` raises — a
+    root commit has no `^`, a sha may be unreachable) is a reason, never
+    silence — an absent diff is not evidence of an empty one."""
+    try:
+        verdicts = classify_diff(repo_root, f"{resolved[0]}^", resolved[-1])
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        return [f"task diff {resolved[0][:12]}^..{resolved[-1][:12]} could not be enumerated for the cosmetic verdict: {exc}"]
+    reasons: list[str] = []
+    for verdict in verdicts:
+        if verdict.ok or _is_attestation_path(verdict.path, allowlist_patterns):
+            continue
+        detail = verdict.reason if verdict.first_difference is None else f"{verdict.reason} — {verdict.first_difference}"
+        reasons.append(f"{verdict.path}: {detail}")
+    return reasons
+
+
+def check_analysis_tier_understated(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 §3/§5 — the ONE emitter of blocking `analysis.tier_understated
+    <TASK>` (batch integration R-B; S4 and S6 each used to emit it, so a
+    light defect was reported twice and a cosmetic/exempt defect never).
+    One finding per task, its message listing every reason
+    (`_tier_understatement_reasons`):
+
+    - the analysis is `kind: defect` and the effective tier
+      (`_effective_tier`: task record, else the analysis's own `tier`,
+      else full) is anything but `full` — any task status, commits or not;
+    - the effective tier is `light` and, for a `verified`/`complete` task
+      with resolvable commits, the task diff (fix 04's range enumeration,
+      `_task_range_files`) touches more than LIGHT_TIER_MAX_FILES files or
+      any path under docs/specs/, migrations/, ADR/, or
+      `.harness/tasks/SCHEMA.yaml`;
+    - the effective tier is `cosmetic` and, at ANY status with resolvable
+      commits, the same range has a path `_cosmetic.classify_diff` refuses
+      (`_cosmetic_understatement_reasons`, S9) — a non-cosmetic verdict is
+      monotone (it never becomes cosmetic as the diff grows), so unlike the
+      light bounds it need not wait for `verified`.
+
+    Every task is visited, with or without an analysis file — `cosmetic` and
+    `exempt` owe none (NO_ANALYSIS_TIERS), and the cosmetic verdict is
+    exactly the check that replaces the file. `analysis_disposition:
+    predates` skips the task (S3 prints the waiver). A task whose
+    `commits:` fix 04 refuses gets only the defect reason."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    allowlist = load_attestation_allowlist(repo_root)
+    for task in tasks:
+        tid = task.get("id", "?")
+        if _analysis_predates(task):
+            continue
+        analysis: dict[str, Any] = {}
+        if tid in analyses:
+            _, analysis = _analysis_shape(tid, analyses[tid])
+        tier = _effective_tier(task, analysis)
+        resolved = _resolve_task_commits(task, repo_root) or []
+        diff_files: set[str] | None = None
+        if resolved and task.get("status") in ("verified", "complete"):
+            diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
+        cosmetic_reasons: list[str] | None = None
+        if resolved and tier == "cosmetic":
+            cosmetic_reasons = _cosmetic_understatement_reasons(resolved, repo_root, allowlist.patterns)
+        reasons = _tier_understatement_reasons(tier, analysis, diff_files, cosmetic_reasons)
+        if reasons:
+            findings.append(
+                Finding(True, "analysis.tier_understated", tid, f"declared tier: {tier}, but " + "; ".join(reasons))
+            )
+    return findings
+
+
+def check_analysis_sites_touched(
+    tasks: list[dict[str, Any]], harness_dir: Path, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 §2 rule 2 + §3 (U4). For a `verified`/`complete` task that has
+    a `TASK-NNNN.analysis.yaml`:
+
+    - blocking `analysis.site_untouched <TASK>: <path> ...` for every
+      `impact.sites[].in_scope: true` path NOT in the union of files the
+      task's commits touched — fix 04's own range enumeration
+      (`_task_range_files`, `git diff commits[0]^..commits[-1]`), so this
+      rule and `commits.range_disjoint` judge the same set. Exact-string
+      path match: a directory- or fragment-shaped site is not a file the
+      diff can name. `in_scope: false` sites are ignored (they carry a
+      `reason`, which analysis.lint_analysis enforces).
+
+    (`analysis.tier_understated` — the light-tier size/path bounds this rule
+    once emitted too — is `check_analysis_tier_understated`'s alone since
+    batch integration R-B; it reads the same diff.)
+
+    `analysis_disposition: predates` skips the task (S3 already prints the
+    waiver). A task whose `commits:` fix 04 refuses is left to
+    `check_commit_anchors`."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        if task.get("status") not in ("verified", "complete"):
+            continue
+        tid = task.get("id", "?")
+        if tid not in analyses or _analysis_predates(task):
+            continue
+        # The coerced document only: `check_predicted_files_drift` (every
+        # task with an analysis file, not just verified/complete) is the
+        # ONE reporter of `analysis.malformed` — one finding, one owner.
+        _, analysis = _analysis_shape(tid, analyses[tid])
+        resolved = _resolve_task_commits(task, repo_root)
+        if not resolved:
+            continue
+        diff_files = _task_range_files(resolved[0], resolved[-1], repo_root)
+
+        for path in in_scope_paths(analysis):
+            if path not in diff_files:
+                findings.append(
+                    Finding(
+                        True,
+                        "analysis.site_untouched",
+                        tid,
+                        f"{path} is declared impact.sites in_scope: true but no commit of this task "
+                        f"touches it (git diff {resolved[0][:12]}^..{resolved[-1][:12]})",
+                    )
+                )
+    return findings
+
+
+def check_predicted_files_drift(tasks: list[dict[str, Any]], harness_dir: Path) -> list[Finding]:
+    """Fix 16 §4 (U5): `impact.sites` is authoritative and `predicted_files`
+    is DERIVED from it (`analysis.py sync`). For any task that has a
+    `TASK-NNNN.analysis.yaml`, blocking `analysis.predicted_files_drift`
+    when `sorted(predicted_files) != sorted(in_scope_paths(analysis))` —
+    the message lists what the task predicts that no in-scope site
+    declares, and which in-scope sites it fails to predict. Order does
+    not matter; duplicates do. `analysis_disposition: predates` skips
+    (the historical lists were hand-written before sites existed)."""
+    findings: list[Finding] = []
+    analyses = _load_analysis_docs(harness_dir)
+    for task in tasks:
+        tid = task.get("id", "?")
+        if tid not in analyses or _analysis_predates(task):
+            continue
+        shape_findings, analysis = _analysis_shape(tid, analyses[tid])
+        findings += shape_findings
+        raw_predicted = task.get("predicted_files")
+        if raw_predicted is not None and not isinstance(raw_predicted, list):
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.predicted_files_drift",
+                    tid,
+                    f"predicted_files is {type(raw_predicted).__name__}, not a list — it must be the list "
+                    "derived from impact.sites[in_scope: true] (run `analysis.py sync`)",
+                )
+            )
+            continue
+        predicted = sorted(str(p) for p in (raw_predicted or []))
+        derived = sorted(in_scope_paths(analysis))
+        if predicted == derived:
+            continue
+        extra = sorted(set(predicted) - set(derived))
+        missing = sorted(set(derived) - set(predicted))
+        parts: list[str] = []
+        if extra:
+            parts.append("predicted but no in-scope site: " + ", ".join(extra))
+        if missing:
+            parts.append("in-scope site not predicted: " + ", ".join(missing))
+        if not parts:
+            parts.append("same set, different multiplicity (duplicate entries)")
+        findings.append(
+            Finding(
+                True,
+                "analysis.predicted_files_drift",
+                tid,
+                "predicted_files != impact.sites[in_scope: true] — " + "; ".join(parts) + " (run `analysis.py sync`)",
+            )
+        )
+    return findings
+
+
+def _first_parent_files(sha: str, repo_root: Path) -> set[str]:
+    """Paths a commit changes against its FIRST parent (a merge commit
+    therefore reports what the merge brought in; a root commit reports
+    everything it created)."""
+    rc, out = _run_shell(f"git diff --name-only {sha}^ {sha}", repo_root)
+    if rc != 0:
+        rc, out = _run_shell(f"git diff-tree --no-commit-id --name-only -r --root {sha}", repo_root)
+    return {line for line in out.splitlines() if line} if rc == 0 else set()
+
+
+def check_commit_chain(tasks: list[dict[str, Any]], repo_root: Path = REPO_ROOT) -> list[Finding]:
+    """S8 / M3 — `commits:` is hand-maintained; report, never enforce, the
+    commits a task's own span holds that its list omits.
+
+    WHY THIS IS A WARN, NOT A FAIL (the derivation, 2026-09-04 at 64ef3d8,
+    over the 15 live task records; repeated here because the finding's
+    message cannot carry it): the unit's precondition for a blocking
+    `commits.chain_mismatch` was ONE mechanical rule reproducing every
+    historical list. None does —
+      * `rev-list [--first-parent] agentic_loop.base_sha..head_sha` never
+        matches: head_sha is the 2026-08-31 re-gate HEAD for every task and
+        base_sha is commits[0]^ for only 6 of 13, so the gate range is the
+        re-gate span, not the task's;
+      * the task's own span `rev-list commits[0]^..commits[-1]` reproduces
+        exactly the six contiguous lists (0001, 0005-0009) and none of the
+        other seven;
+      * no filter over that span works either: 0004 and 0010-0015 OMIT
+        ledger-only commits while 0005/0014 INCLUDE a ledger-only proposal
+        commit and 0016 INCLUDES nine merge commits and seven further
+        sidecar/ledger-only commits;
+        0013-0015 record side-branch RED/GREEN commits directly where 0016
+        records the merges instead; "subject names TASK-NNNN" holds for
+        0013 only (0001/0004/0005 have zero such subjects); "touches the
+        declared file set" over-includes on every non-contiguous task.
+    A rule that cannot reproduce history would either fail eight closed
+    tasks or, as a writer, invent it. So: no blocking finding, no
+    `--sync-commits`. What CAN be said mechanically is which commits sit
+    inside the task's own span and are not recorded — that is this WARN,
+    with the non-ledger omissions (the actionable ones) named first.
+
+    Scope mirrors fix 04: `verified`/`complete` tasks with a non-empty
+    list and no `commits_disposition`. Entries that do not resolve or are
+    out of order are left to `check_commit_anchors`' blocking findings —
+    no span can be derived from them and a second finding would be noise.
+    A list equal to its own span produces nothing."""
+    findings: list[Finding] = []
+    for task in tasks:
+        if task.get("status") not in ("verified", "complete"):
+            continue
+        commits = task.get("commits") or []
+        if not commits or task.get("commits_disposition") is not None:
+            continue
+        tid = task.get("id", "?")
+
+        resolved: list[str] = []
+        for entry in commits:
+            full = _resolve_commit(entry, repo_root)
+            if full is None:
+                break
+            resolved.append(full)
+        if len(resolved) != len(commits):
+            continue
+        first, last = resolved[0], resolved[-1]
+        if first != last and not _is_ancestor(first, last, repo_root):
+            continue
+
+        rc, out = _run_shell(f"git rev-list --reverse {first}^..{last}", repo_root)
+        if rc != 0:  # commits[0] is a root commit: its span is everything up to commits[-1]
+            rc, out = _run_shell(f"git rev-list --reverse {last}", repo_root)
+        if rc != 0:
+            continue
+        span = [line for line in out.splitlines() if line]
+        recorded = set(resolved)
+        omitted = [sha for sha in span if sha not in recorded]
+        if not omitted:
+            continue
+
+        ledger_only: list[str] = []
+        non_ledger: list[str] = []
+        for sha in omitted:
+            files = _first_parent_files(sha, repo_root)
+            (ledger_only if files and all(f.startswith(".harness/") for f in files) else non_ledger).append(sha)
+
+        def _name(shas: list[str], cap: int = 5) -> str:
+            shown = ", ".join(s[:12] for s in shas[:cap])
+            return shown + (f", …and {len(shas) - cap} more" if len(shas) > cap else "")
+
+        parts = []
+        if non_ledger:
+            parts.append(f"{len(non_ledger)} non-ledger: {_name(non_ledger)}")
+        if ledger_only:
+            parts.append(f"{len(ledger_only)} ledger-only: {_name(ledger_only)}")
+        findings.append(
+            Finding(
+                False,
+                "commits.chain_unverified",
+                tid,
+                f"{len(omitted)} of {len(span)} commits in the list's own span "
+                f"{first[:12]}^..{last[:12]} are not recorded ({'; '.join(parts)}) — "
+                "commits: is hand-maintained and no mechanical rule reproduces the ledger's "
+                "historical lists (see check_commit_chain), so the chain is reported, not enforced",
+            )
+        )
     return findings
 
 
@@ -852,7 +1791,13 @@ def _run_shell(command: str, cwd: Path, timeout: int = 600) -> tuple[int, str]:
     implicit here)."""
     try:
         proc = subprocess.run(
-            command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout
+            command,
+            shell=True,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            errors="replace",  # `git show <sha>:<path>` may pipe non-UTF-8 file bytes
+            timeout=timeout,
         )
         return proc.returncode, proc.stdout + proc.stderr
     except subprocess.TimeoutExpired as exc:
@@ -896,6 +1841,27 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
         )
         return findings
 
+    # Fix 16 (U3/U8 schema): three more vocabularies — task `tier`, gate
+    # provenance `scope`, `analysis_disposition.kind`. All three fields are
+    # OPTIONAL on a record (absent tier = full, absent scope = full, no
+    # disposition = rule applies), so an absent vocabulary is only vacuous
+    # once some record actually uses the field — then it is flagged the
+    # same way as an empty status vocabulary above, rather than the field
+    # silently passing against nothing.
+    tier_vocab = set(vocab.get("tier") or [])
+    gate_scope_vocab = set(vocab.get("gate_scope") or [])
+    disposition_kinds = set(vocab.get("analysis_disposition_kind") or [])
+
+    def _vacuous(name: str) -> Finding:
+        return Finding(
+            True,
+            "discovery.vacuous",
+            "SCHEMA.yaml",
+            f"vocabularies.{name} is empty or missing while a task record uses the field it governs",
+        )
+
+    vacuous_reported: set[str] = set()
+
     for task in tasks:
         tid = task.get("id", "?")
         status = task.get("status")
@@ -908,6 +1874,32 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                     f"status={status!r} is not in SCHEMA.yaml vocabularies.status {sorted(status_vocab)}",
                 )
             )
+        # `_declared_tier`: null/blank is "absent" (-> full), exactly as
+        # `_effective_tier` reads it; a padded value is compared stripped.
+        declared_tier = _declared_tier(task.get("tier"))
+        if declared_tier is not None:
+            if not tier_vocab:
+                if "tier" not in vacuous_reported:
+                    vacuous_reported.add("tier")
+                    findings.append(_vacuous("tier"))
+            elif not isinstance(declared_tier, str) or declared_tier not in tier_vocab:
+                findings.append(
+                    Finding(
+                        True,
+                        "schema.tier",
+                        tid,
+                        f"tier={task.get('tier')!r} is not in SCHEMA.yaml vocabularies.tier {sorted(tier_vocab)}",
+                    )
+                )
+        if "analysis_disposition" in task:
+            if not disposition_kinds:
+                if "analysis_disposition_kind" not in vacuous_reported:
+                    vacuous_reported.add("analysis_disposition_kind")
+                    findings.append(_vacuous("analysis_disposition_kind"))
+            else:
+                ok, reason = _validate_analysis_disposition(task.get("analysis_disposition"), disposition_kinds)
+                if not ok:
+                    findings.append(Finding(True, "schema.analysis_disposition", tid, reason))
         for gate_name, gate in (task.get("gates") or {}).items():
             gstatus = (gate or {}).get("status")
             if gstatus not in gate_status_vocab:
@@ -920,20 +1912,168 @@ def check_schema_conformance(schema: dict[str, Any], tasks: list[dict[str, Any]]
                         f"{sorted(gate_status_vocab)}",
                     )
                 )
+            if isinstance(gate, dict) and "scope" in gate:
+                if not gate_scope_vocab:
+                    if "gate_scope" not in vacuous_reported:
+                        vacuous_reported.add("gate_scope")
+                        findings.append(_vacuous("gate_scope"))
+                elif gate.get("scope") not in gate_scope_vocab:
+                    findings.append(
+                        Finding(
+                            True,
+                            "schema.gate_scope",
+                            f"{tid}.{gate_name}",
+                            f"scope={gate.get('scope')!r} is not in SCHEMA.yaml vocabularies.gate_scope "
+                            f"{sorted(gate_scope_vocab)}",
+                        )
+                    )
+        # Fix 18-B: SCHEMA.yaml declares contracts_touched as a list of
+        # strings. An unquoted "- key: value" list item parses as a
+        # one-key YAML mapping, not a string — exactly the shape that
+        # crashed retrieve.py reconcile with `TypeError: cannot use
+        # 'ruamel.yaml.comments.CommentedMap' as a set element`
+        # (TASK-0006, this session). Catching it here means a lint failure
+        # here, before reconcile ever runs on the record.
+        contracts_touched = task.get("contracts_touched")
+        if contracts_touched is not None and (
+            not isinstance(contracts_touched, list)
+            or any(not isinstance(element, str) for element in contracts_touched)
+        ):
+            findings.append(
+                Finding(
+                    True,
+                    "schema.contracts_touched_shape",
+                    tid,
+                    f"contracts_touched must be a list of strings, got {contracts_touched!r} — an "
+                    "unquoted '- key: value' list item parses as a one-key mapping, not a string",
+                )
+            )
     return findings
 
 
 # --- 2. status-gate entailment ----------------------------------------------
 
 
+# A task record whose status says work has not started (or never landed)
+# and whose `commits:` is empty has changed nothing — it owes no analysis
+# file YET (batch integration R-E; S3's first-impl-commit rule exempts the
+# same no-commit tasks). Any other status claims work happened, and is held
+# to the rule commits or not.
+NO_COMMITS_OWES_NOTHING_STATUSES = ("proposed", "abandoned")
+
+
+def check_analysis_completeness(
+    tasks: list[dict[str, Any]], analyses: dict[str, dict[str, Any]], harness_dir: Path | None = None
+) -> list[Finding]:
+    """Fix 16 U2 (docs/harness-fixes/16-analysis-before-change.md §2
+    "complete"): every task that must carry a `TASK-NNNN.analysis.yaml`
+    carries a COMPLETE one. Until this check, `analysis.py lint` was the
+    only reader of that record and nothing ran it — a skeleton left
+    untouched, or a task with no analysis at all, was invisible to the
+    ledger self-check.
+
+    The rules are `analysis.lint_analysis`'s, not re-implemented here:
+    each lint finding is wrapped as blocking `analysis.incomplete
+    <TASK>: <code>: <message>`. On top of lint (which reads only the
+    prose fields it knows), every string leaf anywhere in the document
+    still holding the skeleton mark (`_placeholder.placeholder_paths`) is
+    blocking `analysis.placeholder <TASK>: <dotted.path> ...` — a
+    site's `reason`, an evidence entry, a note.
+
+    A task with NO analysis file is `analysis.incomplete <TASK>: no
+    analysis file` unless its record says one is not owed (yet):
+      - `commits: []` with status `proposed` or `abandoned`
+        (NO_COMMITS_OWES_NOTHING_STATUSES): nothing has changed under this
+        task — a proposal not yet started, or a tombstone that never
+        landed anything (TASK-0003's shape). One commit, or any status
+        that claims work happened, and the file is owed (batch
+        integration R-E; S3's entailment exempts the same no-commit
+        tasks, so the two rules agree on "changed nothing, owes nothing").
+      - the file EXISTS but is not in `analyses` (`harness_dir` given
+        and the path is on disk): either it did not parse — `load_ledger`
+        has already reported `record.unparseable` / `record.duplicate_key`
+        — or it parsed to a non-mapping (a list root, an empty file),
+        which `load_ledger` drops silently and `_analysis_shape` reports
+        as blocking `analysis.malformed`. Either way a file is right
+        there, and claiming "no analysis file" would be a second, false
+        line.
+      - `tier: exempt` or `tier: cosmetic` (no file by design —
+        ANALYSIS-SCHEMA.yaml "Applicability"; `analysis new` refuses to
+        write one). `tier` absent means `full` (SCHEMA default), so every
+        pre-fix-16 record is held to the rule, not silently excused.
+        The tier is read through `_effective_tier` (record level only),
+        which casefolds and strips, so ` Cosmetic ` is cosmetic; a value
+        outside the vocabulary is `schema.tier`'s finding (spelling is
+        owned there) and is read here as `full` — still owing a file.
+      - `analysis_disposition: {kind: predates, ...}` — the grandfather
+        disposition for tasks that landed before fix 16 U3 (the field is
+        optional and its shape is SCHEMA.yaml's business; only that exact
+        kind exempts, any other kind does not).
+    Both exemptions skip the task entirely, file or no file.
+    """
+    findings: list[Finding] = []
+    for task in tasks:
+        task_id = str(task.get("id") or "")
+        disposition = task.get("analysis_disposition")
+        if isinstance(disposition, dict) and disposition.get("kind") == "predates":
+            continue
+        # X1 (batch integration 2026-09-05): the ONE tier reader. Record-level
+        # only — an analysis file's own `tier: cosmetic` cannot exempt the
+        # record from owing the file (the file is what is being exempted);
+        # `Cosmetic`/` exempt ` read as the tier they name (schema.tier owns
+        # the spelling), a non-string reads as full.
+        tier = _effective_tier(task)
+        if tier in NO_FILE_TIERS:
+            continue
+
+        doc = analyses.get(task_id)
+        if doc is None:
+            if harness_dir is not None and (harness_dir / "tasks" / f"{task_id}.analysis.yaml").exists():
+                continue  # exists but unloadable — load_ledger's record.* finding owns it
+            if not (task.get("commits") or []) and task.get("status") in NO_COMMITS_OWES_NOTHING_STATUSES:
+                continue  # changed nothing yet — owes nothing yet
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.incomplete",
+                    task_id,
+                    f"no analysis file (.harness/tasks/{task_id}.analysis.yaml) — tier {tier!r} "
+                    "requires one; write it with `python3 -m tools.harness.analysis new "
+                    f"{task_id} --tier {tier}` (or set tier: exempt|cosmetic if no analysis is owed)",
+                )
+            )
+            continue
+
+        for lint_finding in lint_analysis(doc):
+            findings.append(
+                Finding(True, "analysis.incomplete", task_id, f"{lint_finding.code}: {lint_finding.message}")
+            )
+        for path in placeholder_paths(doc):
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.placeholder",
+                    task_id,
+                    f"{path} still holds the skeleton {PLACEHOLDER_MARK} text — fill it in or remove it",
+                )
+            )
+    return findings
+
+
 def check_status_gate_entailment(
     tasks: list[dict[str, Any]], current_head: str | None, repo_root: Path = REPO_ROOT
 ) -> list[Finding]:
     """Status is derived from gate reality — see SCHEMA.yaml's entailment
-    rule. Only `verified` is checked here: `gated` is the honest
-    intermediate state SCHEMA.yaml defines for "ran but not all pass", and
-    `complete`'s additional reconciliation requirement belongs to M6
-    (retrieve.py --reconcile), not this unit.
+    rule. `verified` and `complete` are both checked here: SCHEMA.yaml says
+    `complete` requires everything `verified` requires PLUS a
+    `reconciliation` block, so `complete` is a strict superset of
+    `verified`'s obligations, not a separately-deferred concern. (An
+    earlier version of this docstring deferred `complete`'s reconciliation
+    requirement to "M6" — M6, retrieve.py --reconcile, landed long ago, so
+    that deferral had gone stale and left every `complete` task's gates and
+    reconciliation block unchecked. `gated` is still the honest
+    intermediate state SCHEMA.yaml defines for "ran but not all pass", so
+    it is still skipped here.)
 
     Delegates the actual pass/freshness judgment to
     tools/harness/_gate_provenance.gate_is_valid_pass (U2's shared module,
@@ -946,21 +2086,34 @@ def check_status_gate_entailment(
     scrutinize as hard. One implementation, imported twice, closes that."""
     findings: list[Finding] = []
     for task in tasks:
-        if task.get("status") != "verified":
+        status = task.get("status")
+        if status not in ("verified", "complete"):
             continue
         tid = task.get("id", "?")
         gates = task.get("gates") or {}
+        check_id = "entailment.verified" if status == "verified" else "entailment.complete"
         for gate_name in REQUIRED_GATES:
             ok, reason = gate_is_valid_pass(gate_name, gates.get(gate_name) or {}, current_head, repo_root)
             if not ok:
                 findings.append(
                     Finding(
                         True,
-                        "entailment.verified",
+                        check_id,
                         f"{tid}.{gate_name}",
-                        f"status=verified requires a provenance-complete pass, but: {reason}",
+                        f"status={status} requires a provenance-complete pass, but: {reason}",
                     )
                 )
+        if status == "complete" and not task.get("reconciliation"):
+            findings.append(
+                Finding(
+                    True,
+                    "entailment.complete_reconciliation",
+                    tid,
+                    "status=complete requires a reconciliation block (SCHEMA.yaml: "
+                    "'check.py exits 1 on a complete task with no reconciliation block'), "
+                    "but none is present",
+                )
+            )
     return findings
 
 
@@ -1075,6 +2228,68 @@ def _infer_proof_kind(command: str) -> str:
     return "unit"
 
 
+def _effective_proof_kind(inv: dict[str, Any]) -> str:
+    """The ONE resolution of an invariant's proof kind: an explicit
+    `proof_kind` wins, else it is inferred from proof.command. Every
+    consumer in check.py (proof liveness, delegation, stale-memory's
+    restamp caution) goes through here so the inference is never forked."""
+    return str(inv.get("proof_kind") or _infer_proof_kind((inv.get("proof") or {}).get("command") or ""))
+
+
+# Harness batch S1 (batch-plan D2): the proof kinds a caller may DELEGATE to
+# another CI job, mapped to the job that actually proves them. The
+# harness-check job has neither a compose Postgres nor Playwright, so
+# re-running an infra/browser proof there can only be red; python-ci /
+# test-and-typecheck runs the infra suite against the compose stack (the
+# same environment gate.py's developer_loop runs against — CI wave [CI-A])
+# and asserts no SKIPPED-BLOCKING, and harness-gate / browser-qa runs the
+# Playwright suite. Fail-closed: this mapping IS the legal set — nothing
+# else can be delegated, and delegation never stamps proof_status (see
+# run_all / main).
+DELEGATABLE_PROOF_KINDS: dict[str, str] = {
+    "infra": "python-ci / test-and-typecheck",
+    "browser": "harness-gate / browser-qa",
+}
+
+# The `proof.delegated` message, `.format(proof_kind=..., job=...)`. One
+# definition so the CI parity test (P-CI) and any other consumer import the
+# shape rather than retype it.
+PROOF_DELEGATED_MESSAGE = "proof_kind={proof_kind} not run here — delegated to {job}"
+
+
+class _AccumulateProofKinds(argparse.Action):
+    """`--delegate-proof-kinds` may be repeated; every occurrence is UNIONED
+    (argparse's `store` would keep only the last one, so
+    `--delegate-proof-kinds infra --delegate-proof-kinds browser` silently
+    un-delegated infra — batch integration R-D, S1 review NB-3). The
+    `type=` function has already validated each token."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        current = getattr(namespace, self.dest, None) or frozenset()
+        setattr(namespace, self.dest, frozenset(current) | frozenset(values))
+
+
+def parse_delegate_proof_kinds(raw: str) -> frozenset[str]:
+    """argparse `type=` for --delegate-proof-kinds: a comma list whose every
+    token must be a key of DELEGATABLE_PROOF_KINDS. Raises
+    argparse.ArgumentTypeError (→ exit 2) on anything else, empty tokens
+    included — a typo must never silently delegate nothing."""
+    tokens = [t.strip() for t in raw.split(",")]
+    legal = ", ".join(DELEGATABLE_PROOF_KINDS)
+    for token in tokens:
+        if token not in DELEGATABLE_PROOF_KINDS:
+            raise argparse.ArgumentTypeError(
+                f"illegal proof kind {token!r}: only {legal} may be delegated (each has a CI job that proves it)"
+            )
+    return frozenset(tokens)
+
+
 def _infra_available(repo_root: Path) -> bool:
     """True if the compose Postgres service looks reachable. Best-effort: a
     missing docker binary or a stack that isn't up both count as
@@ -1125,6 +2340,7 @@ def check_proof_liveness(
     *,
     write: bool,
     repo_root: Path = REPO_ROOT,
+    delegate_proof_kinds: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     findings: list[Finding] = []
     active_count = 0
@@ -1144,7 +2360,26 @@ def check_proof_liveness(
                 _stamp_invariant(harness_dir, iid, proof_status="broken")
             continue
 
-        proof_kind = inv.get("proof_kind") or _infer_proof_kind(command)
+        proof_kind = _effective_proof_kind(inv)
+
+        if proof_kind in delegate_proof_kinds:
+            # S1 / D2: this caller has declared it cannot host this proof
+            # kind and that another CI job proves it. Hand off EXECUTION
+            # only — dead_path above still fires (a missing proof file is
+            # a ledger defect observable from anywhere), and nothing is
+            # stamped (run_all refuses write+delegation). Placed before the
+            # infra-availability probe so a delegated infra proof does not
+            # even shell out to docker. Non-blocking by design: the finding
+            # is the audit trail that says WHICH job carries the proof.
+            findings.append(
+                Finding(
+                    False,
+                    "proof.delegated",
+                    iid,
+                    PROOF_DELEGATED_MESSAGE.format(proof_kind=proof_kind, job=DELEGATABLE_PROOF_KINDS[proof_kind]),
+                )
+            )
+            continue
 
         if proof_kind == "infra" and not _infra_available(repo_root):
             findings.append(
@@ -1511,9 +2746,7 @@ def check_stale_memory(
             if write and harness_dir is not None:
                 _stamp_invariant(harness_dir, iid, stale=True, stale_reason=reason)
         elif write and harness_dir is not None and inv.get("stale") is True:
-            proof_kind = inv.get("proof_kind") or _infer_proof_kind(
-                (inv.get("proof") or {}).get("command") or ""
-            )
+            proof_kind = _effective_proof_kind(inv)
             if proof_kind in ("browser", "infra") and inv.get("proof_status") != "passing":
                 continue
             _stamp_invariant(harness_dir, iid, stale=False, stale_reason=None)
@@ -1777,6 +3010,175 @@ def check_kickoff_consistency(
     return findings
 
 
+# --- fix 16 U7: defect analyses — reproduction nodeid + forced full tier -------
+
+# A RED commit, as this repo has actually written them (every defect task's
+# history: `harness(TASK-0006-A): RED — …`, `harness(TASK-0007): RED — …`,
+# `test(frontend): RED — …`, and fix-doc commits `harness(fix04): RED — …`):
+# the word RED opens the subject, after an OPTIONAL conventional-commit
+# prefix `type(scope): `. Nothing else in tools/ classified RED before this
+# (check_commit_anchors orders commits, it does not name them), so this is
+# the single definition — S8's commits-chain derivation should reuse it
+# rather than grow a second regex. `\b` keeps REDIRECT/REDO out; a RED
+# mentioned mid-subject (`GREEN — makes the RED test pass`) is not a RED
+# commit.
+_RED_SUBJECT_RE = re.compile(r"^(?:[\w./-]+(?:\([^)]*\))?:\s*)?RED\b")
+
+
+def _is_red_subject(subject: str) -> bool:
+    return bool(_RED_SUBJECT_RE.match(subject.strip()))
+
+
+def _commit_subject(sha: str, repo_root: Path) -> str:
+    rc, out = _run_shell(f"git log -1 --format=%s {sha}", repo_root)
+    return out.strip() if rc == 0 else ""
+
+
+def _red_commits(task: dict[str, Any], repo_root: Path) -> list[str]:
+    """Every `commits:` entry of the task whose subject is RED-classified,
+    in recorded order, resolved to full shas. Unresolvable entries are
+    skipped here — check_commit_anchors already reports those."""
+    reds: list[str] = []
+    for entry in task.get("commits") or []:
+        full = _resolve_commit(entry, repo_root)
+        if full is not None and _is_red_subject(_commit_subject(full, repo_root)):
+            reds.append(full)
+    return reds
+
+
+# `path::[Class::]test_name[params]` — the last `::` segment, minus any
+# pytest parametrize suffix, is the function whose `def` must exist.
+_NODEID_PARAM_SUFFIX_RE = re.compile(r"\[.*\]$")
+
+
+def _nodeid_def_present_at(sha: str, nodeid: str, repo_root: Path) -> tuple[bool, str]:
+    """Static resolution of a pytest nodeid at one commit: `(True, "")`
+    when `git show <sha>:<path>` succeeds AND the content contains a
+    `def <test_name>(` (sync or async, any indentation — class-based
+    tests qualify), else `(False, <why>)`. Never executes the test:
+    check.py must stay a reader of history, not a runner of it."""
+    path = _proof_file(nodeid)
+    tail = _proof_nodeid(nodeid)
+    if not tail:
+        return False, f"{nodeid!r} carries no `::test_name` segment"
+    # Strip the parametrize suffix BEFORE splitting on `::` — a param id may
+    # itself contain `::` (`test_ok[a::b]`), which would otherwise resolve
+    # to the function name `b]`.
+    test_name = _NODEID_PARAM_SUFFIX_RE.sub("", tail).split("::")[-1].strip()
+    if not test_name:
+        return False, f"{nodeid!r} carries no `::test_name` segment"
+    rc, content = _run_shell(f"git show {sha}:{shlex.quote(path)}", repo_root)
+    if rc != 0:
+        return False, f"{path} does not exist at {sha[:12]}"
+    if not re.search(rf"^\s*(?:async\s+)?def\s+{re.escape(test_name)}\s*\(", content, re.MULTILINE):
+        return False, f"{path} at {sha[:12]} defines no `def {test_name}`"
+    return True, ""
+
+
+def check_analysis_defects(
+    tasks: list[dict[str, Any]], harness_dir: Path, *, repo_root: Path = REPO_ROOT
+) -> list[Finding]:
+    """Fix 16 U7 (docs/harness-fixes/16-analysis-before-change.md §5): a
+    `kind: defect` analysis is only evidence that the defect was
+    REPRODUCED before it was fixed if `why.reproduction` names a test that
+    really existed at a RED commit of the task. One blocking finding:
+
+      analysis.reproduction_missing  - `why.reproduction` absent/blank; or
+                                       the task has commits but none is
+                                       RED-classified (`_is_red_subject`);
+                                       or the nodeid does not resolve
+                                       (`_nodeid_def_present_at`) at ANY
+                                       RED commit of the task. "Any",
+                                       deliberately: a multi-slice defect
+                                       (TASK-0006: three RED/GREEN pairs)
+                                       has no single "the RED sha", and
+                                       the reproduction legitimately lives
+                                       in whichever slice reproduced it.
+
+    (A defect declared below `full` is `analysis.tier_understated` — emitted
+    ONLY by `check_analysis_tier_understated` since batch integration R-B.
+    `analysis_disposition.kind: predates` silences that; the reproduction
+    rule here is NOT silenced by it: a static fact about the commits, not
+    about attestation timing.)
+
+    Tasks without an analysis file, or whose analysis is not `kind:
+    defect`, are not checked. A task with no commits yet (proposed) gets
+    only the blank-field check — there is nothing to resolve against."""
+    findings: list[Finding] = []
+    tasks_dir = harness_dir / "tasks"
+    for task in tasks:
+        tid = str(task.get("id", "?"))
+        analysis_path = tasks_dir / f"{tid}.analysis.yaml"
+        if not analysis_path.exists():
+            continue
+        try:
+            analysis = load_yaml(analysis_path)
+        except Exception:  # noqa: BLE001 — load_ledger owns this file's parse failure
+            # load_ledger has ALREADY reported this file as record.duplicate_key /
+            # record.unparseable (its own `except Exception`); a re-reader must
+            # honour that contract — a finding, never a traceback — and the
+            # parser's own exception classes are not ValueError subclasses.
+            continue
+        if analysis.get("kind") != "defect":
+            continue
+        # `why:` written as a scalar/list is a shape defect of the record, not a
+        # reason to abort run_all: it simply carries no reproduction.
+        why_raw = analysis.get("why")
+        why: dict[str, Any] = why_raw if isinstance(why_raw, dict) else {}
+
+        reproduction = why.get("reproduction")
+        if not isinstance(reproduction, str) or not reproduction.strip():
+            shape = (
+                f"why is not a mapping ({type(why_raw).__name__})"
+                if why_raw is not None and not isinstance(why_raw, dict)
+                else "why.reproduction is absent/blank"
+            )
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.reproduction_missing",
+                    tid,
+                    f"kind: defect but {shape} — the RED test nodeid that "
+                    "reproduced the defect must be recorded under why.reproduction",
+                )
+            )
+            continue
+        nodeid = reproduction.strip()
+
+        if not (task.get("commits") or []):
+            continue
+        reds = _red_commits(task, repo_root)
+        if not reds:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.reproduction_missing",
+                    tid,
+                    f"why.reproduction={nodeid!r} but no RED-classified commit among the task's "
+                    "commits (subject must open with `RED` after an optional `type(scope):` prefix) "
+                    "— nothing to resolve the reproduction against",
+                )
+            )
+            continue
+        reasons: list[str] = []
+        for sha in reds:
+            ok, reason = _nodeid_def_present_at(sha, nodeid, repo_root)
+            if ok:
+                break
+            reasons.append(reason)
+        else:
+            findings.append(
+                Finding(
+                    True,
+                    "analysis.reproduction_missing",
+                    tid,
+                    f"why.reproduction={nodeid!r} does not resolve at any RED commit of the task: "
+                    + "; ".join(reasons),
+                )
+            )
+    return findings
+
+
 # --- orchestration -------------------------------------------------------------
 
 
@@ -1786,7 +3188,20 @@ def run_all(
     write: bool = False,
     repo_root: Path = REPO_ROOT,
     doc_pointers: tuple[tuple[str, str], ...] = AUTHORITATIVE_DOC_POINTERS,
+    delegate_proof_kinds: frozenset[str] = frozenset(),
 ) -> list[Finding]:
+    if write and delegate_proof_kinds:
+        # Enforced at the engine boundary, not only in argparse:
+        # tools/controlplane and tests call run_all directly. A delegated
+        # proof was not run here, so nothing here may claim to know its
+        # proof_status.
+        raise ValueError(
+            "--delegate-proof-kinds cannot be combined with --write: a delegated proof is not run "
+            "here, so this run must never stamp its proof_status"
+        )
+    unknown = delegate_proof_kinds - DELEGATABLE_PROOF_KINDS.keys()
+    if unknown:
+        raise ValueError(f"illegal delegated proof kind(s) {sorted(unknown)}: only {sorted(DELEGATABLE_PROOF_KINDS)}")
     # Fix 03 §6: one call, per-file error handling — a corrupt file anywhere
     # under .harness/ becomes a finding (below) instead of aborting every
     # other check. Replaces the old load_yaml(SCHEMA.yaml) / load_tasks /
@@ -1806,14 +3221,31 @@ def run_all(
     # block has already been discarded.
     findings += strict_findings
     findings += check_schema_conformance(schema, tasks)
+    findings += check_analysis_completeness(tasks, ledger["analyses"], harness_dir)
     findings += check_commit_anchors(tasks, current_head, repo_root=repo_root)
+    findings += check_commit_chain(tasks, repo_root=repo_root)
+    # Fix 16 (analysis-before-change) — after commit anchors, deliberately:
+    # these rules skip a task whose `commits:` fix 04 already refused, so
+    # the anchors findings are the ones that explain the silence.
+    findings += check_analysis_attested_before_impl(tasks, harness_dir, repo_root=repo_root)
+    findings += check_analysis_sites_touched(tasks, harness_dir, repo_root=repo_root)
+    findings += check_predicted_files_drift(tasks, harness_dir)
+    findings += check_analysis_defects(tasks, harness_dir, repo_root=repo_root)
+    findings += check_analysis_tier_understated(tasks, harness_dir, repo_root=repo_root)
     findings += check_status_gate_entailment(tasks, current_head, repo_root=repo_root)
     findings += check_gate_unprovenanced_pass(tasks, current_head, repo_root=repo_root)
     findings += check_attestation_allowlist(repo_root=repo_root)
     findings += check_discovery_declaration(harness_dir, repo_root=repo_root)
     findings += check_discovery_coverage(invariants, harness_dir, repo_root=repo_root)
     findings += check_proof_command_hermetic(invariants)
-    findings += check_proof_liveness(harness_dir, invariants, current_head, write=write, repo_root=repo_root)
+    findings += check_proof_liveness(
+        harness_dir,
+        invariants,
+        current_head,
+        write=write,
+        repo_root=repo_root,
+        delegate_proof_kinds=delegate_proof_kinds,
+    )
 
     if write:
         # Ordering artifact (team-lead finding): check_proof_liveness may
@@ -1834,6 +3266,7 @@ def run_all(
     findings += check_doc_pointers(repo_root=repo_root, pointers=doc_pointers)
     findings += check_kickoff_consistency(kickoff, tasks)
     findings += check_record_id_mismatch(harness_dir)
+    findings += check_proof_ids_mismatch(harness_dir, repo_root=repo_root)
     # Fix 09: check_sanctioned_exceptions_shape's version/malformed-entry
     # findings are real findings like any other, so they go through
     # apply_sanctioned_exceptions below too (a sanctioned.malformed finding
@@ -1902,10 +3335,34 @@ def main(argv: list[str] | None = None) -> int:
         help="Repo root proof.command/doc pointers resolve against (default: this repo). "
         "Exists mainly so tests can point check.py at a fixture tree.",
     )
+    parser.add_argument(
+        "--delegate-proof-kinds",
+        type=parse_delegate_proof_kinds,
+        action=_AccumulateProofKinds,
+        default=frozenset(),
+        metavar="KINDS",
+        help="Comma list of proof kinds NOT to run here because another CI job proves them "
+        f"({'; '.join(f'{k} -> {v}' for k, v in DELEGATABLE_PROOF_KINDS.items())}). Each delegated "
+        "invariant emits a non-blocking proof.delegated finding naming that job. Only these kinds "
+        "are legal; may be repeated (occurrences accumulate); incompatible with --write.",
+    )
     args = parser.parse_args(argv)
 
+    if args.write and args.delegate_proof_kinds:
+        # parser.error → exit 2, before run_all's own ValueError (which main
+        # would otherwise report as exit 1 — a ledger-load failure code).
+        parser.error(
+            "--delegate-proof-kinds cannot be combined with --write: delegation must never stamp "
+            "proof_status for a proof this run did not execute"
+        )
+
     try:
-        findings = run_all(args.harness_dir, write=args.write, repo_root=args.repo_root)
+        findings = run_all(
+            args.harness_dir,
+            write=args.write,
+            repo_root=args.repo_root,
+            delegate_proof_kinds=args.delegate_proof_kinds,
+        )
     except (FileNotFoundError, ValueError) as exc:
         print(f"check.py: could not load the ledger: {exc}", file=sys.stderr)
         return 1

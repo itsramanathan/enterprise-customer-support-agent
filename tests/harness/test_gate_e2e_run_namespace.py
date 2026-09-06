@@ -50,6 +50,15 @@ def test_run_browser_qa_passes_e2e_run_id_to_the_playwright_subprocess(monkeypat
         "observe_conditions",
         lambda *a, **k: {"available": True, "row_counts": {}, "fingerprint": "x"},
     )
+    # TASK-0006: run_browser_qa now also resolves a database identity over a
+    # real connection. Stubbed here (as _run/observe_conditions already are)
+    # so this stays an offline unit test — the real query is proven in
+    # tests/harness/test_gate_browser_env_handoff.py and
+    # tests/api/test_ready_database_identity.py's infra test.
+    async def _fake_identity(dsn: str) -> str:
+        return "deadbeefcafef00d"
+
+    monkeypatch.setattr(gate_module, "_resolve_database_identity", _fake_identity)
 
     result = gate_module.run_browser_qa(dry_run=False)
 
@@ -72,6 +81,15 @@ def test_run_browser_qa_records_run_id_and_api_base_url_in_conditions(monkeypatc
         "observe_conditions",
         lambda *a, **k: {"available": True, "row_counts": {}, "fingerprint": "x"},
     )
+    # TASK-0006: run_browser_qa now also resolves a database identity over a
+    # real connection. Stubbed here (as _run/observe_conditions already are)
+    # so this stays an offline unit test — the real query is proven in
+    # tests/harness/test_gate_browser_env_handoff.py and
+    # tests/api/test_ready_database_identity.py's infra test.
+    async def _fake_identity(dsn: str) -> str:
+        return "deadbeefcafef00d"
+
+    monkeypatch.setattr(gate_module, "_resolve_database_identity", _fake_identity)
 
     result = gate_module.run_browser_qa(dry_run=False)
 

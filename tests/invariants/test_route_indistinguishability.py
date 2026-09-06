@@ -127,7 +127,15 @@ def find_distinguishable_routes(routes: list[APIRoute], client_factory: ClientFa
 def test_every_workspace_scoped_route_is_indistinguishable_at_head() -> None:
     app = create_app(_APP_SETTINGS)
     routes = [r for r in iter_api_routes(app) if is_workspace_scoped(r)]
-    assert len(routes) == 10, f"expected 10 workspace-scoped routes at HEAD, found {len(routes)}"
+    # TASK-0011 group (c) added 5 workspace-scoped routes (POST/PUT
+    # .../sources/upload, GET .../sources/{sid}/versions/{vid}/download,
+    # GET .../knowledge/storage, GET .../storage).
+    # TASK-0012 (§13.5) added 1 more workspace-scoped route (POST
+    # .../versions/{version_id}/rescan): 23 -> 24.
+    # TASK-0015 (§15.6) adds one more (POST .../knowledge/sync): 25 -> 26.
+    # TASK-0016.3 (§16.4/§16.5) adds two (POST .../sources/{source_id}/enable
+    # and POST .../sources:bulk, both in routes/knowledge_bulk.py): 26 -> 28.
+    assert len(routes) == 28, f"expected 28 workspace-scoped routes at HEAD (TASK-0016.3 added 2), found {len(routes)}"
 
     mismatches = find_distinguishable_routes(routes, _real_app_client_factory)
 

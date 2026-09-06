@@ -1,0 +1,86 @@
+id: EXP-0017
+scope:
+  repo: enterprise-customer-support-agent
+  area: ambient-vs-explicit-environment-in-paired-invariant-tests
+  files:
+  - tests/invariants/test_e2e_environment_identity.py
+  - tests/invariants/test_e2e_fixture_disposal.py
+  - tests/invariants/test_postgres_port_resolution_parity.py
+  - src/enterprise_support_agent/api/config.py
+  - e2e/playwright.config.ts
+trigger:
+  when:
+  - two tests read the same setting through different paths — one via the application's 
+    config object, the other via `os.environ.get(NAME, "<literal default>")`
+  - a test writes a temporary `.env` (or any dotenv file) and expects a subprocess to 
+    pick its value up
+  - a subprocess is launched with inherited environment (`subprocess.run(...)` with no 
+    `env=`) while the test's premise is that a particular variable is unset or different
+  - a pair of invariants is described as "positive leg / negative leg" over the same 
+    resource
+  - the compose stack is brought up on a shifted port (a second worktree, a parallel 
+    run) and previously-green invariants start contradicting each other
+mistake: >
+  test_e2e_environment_identity.py resolved the database endpoint as
+  `os.environ.get("POSTGRES_PORT", "55432")` — a hardcoded second resolver for a setting
+  api/config.py contracts as having exactly one. test_e2e_fixture_disposal.py's negative
+  leg wrote a temporary `.env` naming port 1 and then launched Playwright with the
+  INHERITED environment. Under the worktree's shifted stack (55632) the two contradicted
+  each other: the identity test pointed at a different database instance than the API under
+  test, and dotenv — which never overrides an already-set variable — let the exported
+  POSTGRES_PORT defeat the temp `.env` entirely, so the negative leg's preflight reached
+  the real database and failed its "port 1" assertion for a reason unrelated to the
+  invariant it was proving.
+root_cause: >
+  Ambient environment was doing load-bearing work that neither test declared. One test
+  resolved a setting through a path the application does not use; the other depended on a
+  variable being ABSENT from a subprocess it launched with full inheritance. Both are
+  invisible while the ambient value happens to equal the assumed one — the defect only
+  becomes observable when the two paths diverge, which is exactly when a second stack
+  shifts the port. A literal default is not a convenience; it is a competing source of
+  truth for a value the config layer already owns.
+correct_rule: >
+  Resolve every setting through the ONE authoritative path the application itself uses —
+  `Settings()` (process env, then repo-root `.env`, then compose defaults) — never
+  `os.environ.get(NAME, literal)`; a literal fallback in a test is a second resolver and
+  must be treated as a defect in the test, not a shortcut. And when a subprocess's premise
+  is that a variable is unset or differs, pass an EXPLICIT `env=` built by SUBTRACTION from
+  `os.environ` (remove POSTGRES_PORT, DATABASE_URL, E2E_DATABASE_URL — every key that
+  outranks it in the resolution order), not a fresh dict: the child still needs PATH to
+  find npx and HOME for the npm/playwright caches. Fix the class in every reader at once,
+  and pair the two legs with a parity test that fails if they ever resolve differently.
+required_check: >
+  tests/invariants/test_postgres_port_resolution_parity.py stays green — it is the repro,
+  and it fails if either tests/invariants/test_e2e_environment_identity.py or
+  tests/invariants/test_e2e_fixture_disposal.py reintroduces a literal port default or an
+  inherited-env subprocess launch; run it with POSTGRES_PORT both exported and unexported.
+example_fix: "ef86b87 — REAL_PORT/real_port become str(Settings().postgres_port) in both invariants,
+  and _run_one_spec passes an explicit env built by subtraction; GREEN for the RED at 5807029
+  — TASK-0013, 2026-08-29"
+confidence: high
+times_prevented: 0
+preconditions:
+- api/config.py's `Settings` is the single declared resolver for database endpoint 
+  settings
+- e2e runs read configuration through playwright.config.ts's loadEnv (dotenv semantics —
+  an already-set process variable wins over the file)
+- more than one compose stack can be up at once, on different host ports
+not_applicable_when:
+- the test's subject IS the ambient environment (a test asserting what an operator's 
+  exported variable does), where inheriting it is the point
+- a setting genuinely has no config-layer owner and the test is the only reader
+expires_when:
+- a lint or invariant rejects `os.environ.get` with a literal default for any setting 
+  `Settings` owns, making this rule mechanically enforced rather than remembered
+- e2e configuration stops flowing through dotenv, removing the override-precedence trap
+last_verified_sha: 8077c32
+risk_tags:
+- deploy-env
+- test-isolation
+- config-resolution
+- concurrency
+- review-method
+created_at: 2026-08-29
+last_verified: 2026-08-29
+superseded_by:
+state: ACTIVE

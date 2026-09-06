@@ -107,7 +107,7 @@ impact:
   - path: tests/invariants/test_knowledge_path_offline.py
     role: primary
     in_scope: true
-  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/sources/page.tsx
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/page.tsx
     role: primary
     in_scope: true
   - path: frontend/src/lib/api-client.ts
@@ -147,9 +147,152 @@ impact:
       here"
   - path: docker-compose.yml
     role: sibling
-    in_scope: false
-    reason: "loopback binding for Postgres/Redis is one-line compose hygiene tracked in plan
-      §4; done as its own cosmetic-tier change, not inside this task's diff"
+    in_scope: true
+  - path: src/enterprise_support_agent/api/tenancy.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/_discovery.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_auth_malformed_session_payload.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_connection_pool_boundary.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_config_pool_size.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_pool_size_config_boundary.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_infra_semantics.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_repository_asyncpg.py
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_seed.py
+    role: sibling
+    in_scope: true
+  - path: .env.example
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_embedding_dimensions_drift.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_migration_infra.py
+    role: primary
+    in_scope: true
+  - path: tests/domain/test_knowledge_domain_status.py
+    role: primary
+    in_scope: true
+  - path: tests/domain/test_knowledge_ingestion_port_shape.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_persistent_entities_workspace_scoped.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_discovery_categories_fix02b.py
+    role: sibling
+    in_scope: true
+  - path: tests/harness/test_migration_immutability.py
+    role: sibling
+    in_scope: true
+  - path: .harness/learned/repo-model/index.yaml
+    role: sibling
+    in_scope: true
+  - path: .harness/learned/invariants/INV-KNOW-0001.yaml
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_sanitizer.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_chunking_fixed_window.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_embedding_deterministic.py
+    role: primary
+    in_scope: true
+  - path: tests/adapters/test_ingestion_runner.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_config_fields.py
+    role: primary
+    in_scope: true
+  - path: tests/api/test_knowledge_failure_injection_config.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_provider_adapters_reachable_conform.py
+    role: sibling
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/knowledge/__init__.py
+    role: primary
+    in_scope: true
+  - path: .harness/learned/invariants/INV-KNOW-0002.yaml
+    role: primary
+    in_scope: true
+  - path: tests/api/_knowledge_fake_repository.py
+    role: primary
+    in_scope: true
+  - path: tests/invariants/test_route_authz.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_route_indistinguishability.py
+    role: sibling
+    in_scope: true
+  - path: tests/invariants/test_mutating_routes_audited.py
+    role: sibling
+    in_scope: true
+  - path: frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/actions.ts
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourcesBoard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceCard.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/SourceForm.tsx
+    role: primary
+    in_scope: true
+  - path: 
+      frontend/src/app/(dashboard)/agents/[agentId]/build/data-sources/RetrievalPreviewPanel.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/components/states/ConfirmDialog.tsx
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/types.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/api-client.test.ts
+    role: sibling
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-source-display.test.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-form.ts
+    role: primary
+    in_scope: true
+  - path: frontend/src/lib/knowledge-form.test.ts
+    role: primary
+    in_scope: true
+  - path: src/enterprise_support_agent/adapters/platform/identity.py
+    role: sibling
+    in_scope: true
+  - path: e2e/tests/helpers.ts
+    role: sibling
+    in_scope: true
+  - path: tests/api/test_knowledge_train_failure_injection.py
+    role: primary
+    in_scope: true
   contracts:
   - docs/specs/phase1-contracts.md (unchanged — must not break)
   - docs/specs/phase2-contracts.md (new, frozen before implementation)
@@ -188,4 +331,4 @@ reviewer_attestation:
   agreed:
   notes:
 created_at: '2026-08-28T01:26:41.892333+00:00'
-updated_at: '2026-08-28T01:26:41.892333+00:00'
+updated_at: '2026-08-28T04:30:00Z'

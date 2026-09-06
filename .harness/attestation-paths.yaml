@@ -12,6 +12,11 @@ patterns:
 - '^docs/dreams/[^/]+\.md$'
 - '^docs/harness-[^/]+\.md$'                      # defects, design, assessments
 - '^docs/harness-fixes/[^/]+\.md$'
+- '^docs/learning/[^/]+\.md$'                     # owner decision 2026-08-29: documentation cannot invalidate proofs
+- '^docs/controlplane/[^/]+\.md$'                 # owner decision 2026-08-29: documentation cannot invalidate proofs
+- '^docs/releases/[^/]+\.md$'                     # owner decision 2026-08-30: release notes / progress / plans are documentation, not proof inputs
+- '^docs/progress-overview\.md$'
+- '^docs/phase2-close-plan\.md$'
 # NOT attestation, deliberately not listed above: docs/specs/*.md (frozen
 # capability contracts — a change there changes what a task's evidence is
 # evidence FOR, same reasoning as SCHEMA.yaml) and root-level docs like

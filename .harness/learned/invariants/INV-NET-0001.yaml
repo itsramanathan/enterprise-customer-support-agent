@@ -1,0 +1,46 @@
+id: INV-NET-0001
+statement: "No module under src/ opens an outbound socket except the two pinned URL-kernel
+  egress adapters (adapters/knowledge/url_connector_socket.py, adapters/knowledge/url_resolver_system.py)
+  and the two recorded exemptions (adapters/knowledge/malware_scanner_clamd.py, an operator-configured
+  infra socket; knowledge/ingestion_worker.py, gethostname()-only, pinned narrowly to that
+  attribute) and the one §14.12 contract exemption (adapters/knowledge/embedding_openai_compatible.py,
+  an operator-configured embeddings endpoint whose narrowness INV-NET-0002 pins) — TASK-0014
+  §14.11, amended by TASK-0015 §14.12.\n"
+severity: critical
+derived_from: []
+origin: 'TASK-0014 (docs/specs/phase2-contracts.md §14.1/§14.11, ADR 0040): the outbound-fetch/URL-security
+  posture claims exactly one egress point; this is the structural half of that claim, proven
+  by an AST scan over every module under src/ for network-primitive imports/calls, with a
+  non-vacuity check, the two exemptions pinned by name and reason, and a synthetic RED fixture
+  proving the detector actually flags a second egress path (including the urllib.request front
+  door, review defect D2). The test existed at TASK-0014 completion but was never registered
+  as an invariant record.'
+proof:
+  path: tests/invariants/test_outbound_fetch_single_egress.py
+  command: python3 -m pytest -q tests/invariants/test_outbound_fetch_single_egress.py
+proof_kind: static
+quantification: universal
+preconditions:
+- the URL security kernel (adapters/knowledge/url_connector_socket.py, 
+  url_resolver_system.py) remains the sole fetch path for tenant-supplied URLs under 
+  src/
+not_applicable_when:
+- a new operator-configured (non-tenant-input) infra integration needs a further 
+  exemption — add it to _LEGACY_EXEMPT (pre-existing) or _CONTRACT_EXEMPT (granted by a 
+  contract section, with its own narrowness invariant) with a stated reason, rather than
+  widening the kernel allowlist
+expires_when:
+- a third module needs to open an outbound socket for a reason other than the two 
+  recorded exemptions — the exemption set must be extended with a stated reason, not 
+  silently absorbed
+risk_tags:
+- ssrf
+- egress
+proof_status: passing
+created_at: '2026-08-29'
+last_verified: '2026-08-29'
+superseded_by:
+state: ACTIVE
+last_verified_sha: 37588e4b2c489b0b691fb8e3985244e99c3b8502
+interpreter: /opt/anaconda3/bin/python3
+python_version: 3.14.6

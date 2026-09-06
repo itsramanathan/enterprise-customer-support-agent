@@ -262,7 +262,7 @@ def test_the_suite_reads_the_same_env_file_docker_compose_does() -> None:
     # config source.
 
 
-def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
+def test_playwright_config_actually_applies_postgres_port_from_dotenv(tmp_path: Path) -> None:
     """The behavioural sibling to
     `test_the_suite_reads_the_same_env_file_docker_compose_does` above —
     fix 12's own named example of the class this fix closes (a string
@@ -301,7 +301,9 @@ def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
     import pytest
 
     def _run_one_spec(env_overrides: dict[str, str]) -> tuple[int, str]:
-        with tempfile.TemporaryDirectory() as tmp:
+        # dir=tmp_path: this tree becomes a subprocess cwd, and TMPDIR can be
+        # the checkout itself (batch integration R-K).
+        with tempfile.TemporaryDirectory(dir=tmp_path) as tmp:
             shadow_e2e = Path(tmp) / "e2e"
             shadow_e2e.mkdir()
             for entry in E2E_ROOT.iterdir():
@@ -312,11 +314,29 @@ def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
                 "\n".join(f"{k}={v}" for k, v in env_overrides.items()) + "\n", encoding="utf-8"
             )
             npx = shutil.which("npx") or "npx"
+            # EXPLICIT env, built by subtraction from os.environ. The whole
+            # point of the temp `.env` above is that ITS value is what
+            # reaches playwright.config.ts's loadEnv — and dotenv does not
+            # override a variable that is already set in the process
+            # environment. An inherited (exported) POSTGRES_PORT therefore
+            # silently defeats the negative leg below: the preflight would
+            # connect to the real database and the "port 1" assertion would
+            # fail for a reason that has nothing to do with the invariant.
+            # The DSN overrides are stripped for the same reason — either of
+            # them outranks POSTGRES_PORT in the resolution order. Subtraction
+            # rather than a fresh dict: the subprocess still needs PATH to
+            # find npx and HOME for the npm/playwright caches.
+            child_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("POSTGRES_PORT", "DATABASE_URL", "E2E_DATABASE_URL")
+            }
             proc = subprocess.run(
                 [npx, "playwright", "test", "--grep", "unauthenticated /agents redirects"],
                 cwd=shadow_e2e,
                 capture_output=True,
                 text=True,
+                env=child_env,
                 timeout=60,
             )
             return proc.returncode, proc.stdout + proc.stderr
@@ -337,7 +357,11 @@ def test_playwright_config_actually_applies_postgres_port_from_dotenv() -> None:
     # asserted on global-setup.ts's own success line, not the spec's exit
     # code, so this only needs Postgres reachable (not frontend/a browser
     # session actually completing the spec).
-    real_port = os.environ.get("POSTGRES_PORT", "55432")
+    # Resolved through `Settings`, the one authoritative path — same reasoning
+    # as test_e2e_environment_identity.py's REAL_PORT (TASK-0013 endgame FIX 1).
+    from enterprise_support_agent.api.config import Settings
+
+    real_port = str(Settings().postgres_port)
     _ok_rc, ok_out = _run_one_spec({"POSTGRES_PORT": real_port})
     if f"e2e preflight: connected to localhost:{real_port}/" not in ok_out:
         pytest.skip(

@@ -105,7 +105,7 @@ def _app_and_repo() -> tuple[FastAPI, _FakeRepository]:
     from enterprise_support_agent.api.routes.v1 import get_repository
 
     repository = _FakeRepository([DEMO_AGENT])
-    app = create_app(SETTINGS)
+    app = create_app(SETTINGS, now=lambda: _NOW)
     app.dependency_overrides[get_repository] = lambda: repository
     return app, repository
 

@@ -8,7 +8,7 @@ fake repository stands in for Postgres, no network, no live database."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -75,7 +75,7 @@ def _cookie_for(user_id: uuid.UUID) -> str:
 def _client_for_v1(repository: _FakeRepository) -> TestClient:
     from enterprise_support_agent.api.routes.v1 import get_repository
 
-    app = create_app(SETTINGS)
+    app = create_app(SETTINGS, now=lambda: NOW)
     app.dependency_overrides[get_repository] = lambda: repository
     return TestClient(app)
 
@@ -151,6 +151,7 @@ def test_viewer_is_refused_a_mutation() -> None:
     )
     app = FastAPI()
     app.state.settings = SETTINGS
+    app.state.now = lambda: NOW
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
@@ -176,6 +177,7 @@ def test_editor_passes_an_editor_gated_route() -> None:
     )
     app = FastAPI()
     app.state.settings = SETTINGS
+    app.state.now = lambda: NOW
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
     app.dependency_overrides[get_repository_for_tenancy] = lambda: repository
@@ -190,3 +192,45 @@ def test_editor_passes_an_editor_gated_route() -> None:
     response = client.post(f"/workspaces/{WORKSPACE_A}/mutate")
 
     assert response.status_code == 200
+
+
+# --- clock seam regression (TASK-0011 (c) fix, 2026-08-29) -----------------
+
+
+def test_a_pinned_session_expires_once_the_apps_shared_clock_advances_past_the_ttl() -> None:
+    """Proves the seam is real, not just quiet: a cookie issued at a
+    pinned `NOW` is valid against an app whose clock is pinned to that
+    SAME `NOW` (issuer and verifier agree), and correctly 401s once the
+    app's clock (still injected, never real wall-clock) is advanced past
+    `SESSION_TTL_SECONDS` — proving `create_app`'s `now=` parameter
+    actually reaches `require_session`'s verification path, not merely
+    that nothing crashes."""
+    repository = _FakeRepository(
+        memberships=[MembershipRow(workspace_id=WORKSPACE_A, workspace_name="A", user_id=MEMBER_USER, role="viewer")],
+        agents=[DEMO_AGENT],
+    )
+    cookie = auth.issue_session(user_id=MEMBER_USER, email="u@acme.com", settings=SETTINGS, now=lambda: NOW)
+
+    from enterprise_support_agent.api.routes.v1 import get_repository
+
+    # Same clock for issuance and verification -> still valid.
+    fresh_app = create_app(SETTINGS, now=lambda: NOW)
+    fresh_app.dependency_overrides[get_repository] = lambda: repository
+    fresh_client = TestClient(fresh_app)
+    fresh_client.cookies.set(auth.SESSION_COOKIE, cookie)
+    fresh_response = fresh_client.get(f"/api/v1/workspaces/{WORKSPACE_A}/agents")
+    assert fresh_response.status_code == 200, fresh_response.text
+
+    # The SAME cookie, but the app's shared clock has moved past the TTL
+    # -- this is what actually happened in real wall-clock time to every
+    # fixture that pinned NOW and let verification default to real time;
+    # reproduced here deterministically, with no dependency on what day
+    # this test happens to run.
+    later = NOW + timedelta(seconds=auth.SESSION_TTL_SECONDS + 1)
+    expired_app = create_app(SETTINGS, now=lambda: later)
+    expired_app.dependency_overrides[get_repository] = lambda: repository
+    expired_client = TestClient(expired_app)
+    expired_client.cookies.set(auth.SESSION_COOKIE, cookie)
+    expired_response = expired_client.get(f"/api/v1/workspaces/{WORKSPACE_A}/agents")
+    assert expired_response.status_code == 401, expired_response.text
+    assert expired_response.json()["code"] == "unauthenticated"

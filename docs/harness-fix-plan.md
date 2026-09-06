@@ -48,7 +48,7 @@ Levels per the amendment. "REFUSES" = machine behavior, phrased as what exits no
 - **REFUSES (today accepted):** `gate.py` exits 1 on pending/skipped required gates; refuses to count an agentic `pass` lacking provenance fields or whose `head_sha` ≠ HEAD; `review.py` refuses implementer-as-reviewer and dirty-tree verdicts.
 
 ### M3 — enforcement on every integration path
-- **Files:** `.github/workflows/harness-gate.yml` (add `push: branches: [main, dev]`), `python-ci.yml` + `frontend-ci.yml` (add a fast `harness-check` job: `python3 -m tools.harness.check`).
+- **Files:** `.github/workflows/harness-gate.yml` (add `push: branches: [main, dev]`), `python-ci.yml` + `frontend-ci.yml` (add a fast `harness-check` job: `python3 -m tools.harness.check`). Landed as its own workflow, `harness-check.yml`, whose Enforce step runs `python3 -m tools.harness.check --delegate-proof-kinds infra,browser` (batch S1/P-CI, 2026-09-04): the `infra` and `browser` proof kinds are not re-run in a job that has no compose Postgres and no Playwright — they are reported `proof.delegated` (WARN, §8) naming the CI job that does prove them (`python-ci / test-and-typecheck`, `harness-gate / browser-qa`).
 - **Closes:** D20 (with M2's local half).
 - **Level:** 2. **Type:** checklist. **Effort:** ~2 hours.
 - **REFUSES:** a direct push to dev/main that skips the browser gate or carries an invalid ledger — today V9's exact hole.
@@ -158,3 +158,104 @@ Currently-broken records: none are "fixed" before step 5, and each repair commit
 | 3 | U7 repairs + U6 CI | Turns local honesty into enforcement on every push (D20) |
 | 4 | U3 risk.py | RC2/RC3: claims, maturity, ancestry (D13–D15, D18, D19) |
 | 5 | U4 retrieval + U8 substrate | Context quality and substrate honesty (D8, D9, D16, D17) |
+
+---
+
+## 8. Finding ids — check.py's complete vocabulary
+
+Every `Finding(...)` check.py can emit, by id. **FAIL** counts toward exit 1;
+**WARN** is printed and informational. The emitter column names the function(s)
+in `tools/harness/check.py` that construct the finding. This table is held
+equal to the code by `tests/harness/test_docs_track_check_finding_ids_and_cli_flags.py`
+(id set, severity and emitter are all derived from check.py's AST at test time,
+so a new or renamed id fails the suite until this table follows). The prose
+column is the only hand-written part.
+
+The batch of 2026-09-04 (fix 16 units, S1, S7, S8 and their integration
+reconciliations) landed nineteen of these ids at once (every `analysis.*`,
+`proof_ids.*`, `proof.delegated`, `commits.chain_unverified`, `schema.tier`,
+`schema.gate_scope`, `schema.analysis_disposition` — the AST diff of check.py
+between `64ef3d8` and the batch tip); before this section existed only the
+three `schema.*` had a line anywhere but the code (SCHEMA.yaml's comments).
+
+| id | severity | emitter(s) | meaning |
+|---|---|---|---|
+| `analysis.incomplete` | FAIL | `check_analysis_completeness` | a task that owes `TASK-NNNN.analysis.yaml` has none, or `analysis.py lint` reports a finding on it (`<TASK>: <lint code>: ...`); no-commit `proposed`/`abandoned`, `tier: exempt|cosmetic`, and `analysis_disposition: predates` do not owe one (fix 16 U2, R-E) |
+| `analysis.malformed` | FAIL | `_analysis_shape` | the analysis file loads but has the wrong shape (scalar `impact`, list-shaped document, ...); reported once, by the shared `AnalysisShape` walker (fix 16 U5) |
+| `analysis.no_impl_anchor` | FAIL | `check_analysis_attested_before_impl` | git cannot enumerate a recorded commit's diff, so the first implementation commit cannot be found — never a silent skip (fix 16 U3) |
+| `analysis.placeholder` | FAIL | `check_analysis_completeness` | a string leaf anywhere in the analysis still carries the skeleton placeholder mark (fix 16 U2) |
+| `analysis.predates` | WARN | `check_analysis_attested_before_impl` | the task carries `analysis_disposition: {kind: predates}`; the U3/U4/U5 rules are waived for it, and this line says so every run (fix 16 §7) |
+| `analysis.predicted_files_drift` | FAIL | `check_predicted_files_drift` | `predicted_files` disagrees with the in-scope `impact.sites` the analysis declares (fix 16 U5) |
+| `analysis.reproduction_missing` | FAIL | `check_analysis_defects` | a `kind: defect` analysis names no `why.reproduction` pytest nodeid, or the nodeid does not exist at the task's RED commit (fix 16 U7) |
+| `analysis.site_untouched` | FAIL | `check_analysis_sites_touched` | an `in_scope: true` site path is absent from the diff over the task's commits (fix 16 U4) |
+| `analysis.tier_understated` | FAIL | `check_analysis_tier_understated` | the declared `tier` is below what the change is: a `light` task over the §3 size/path bounds, a defect below `full`, or a `cosmetic` task whose diff is not behaviour-preserving (fix 16 U4/U9, R-B — one emitter, every reason in one message) |
+| `analysis.unaddressable` | WARN | `check_analysis_attested_before_impl` | the task's commits cannot be resolved in this repository (a worktree or a pruned history), so the entailment could not be judged (fix 16 U3) |
+| `analysis.unattested_before_impl` | FAIL | `check_analysis_attested_before_impl` | at the parent of the first implementation commit there was no complete, reviewer-attested analysis — the one rule with teeth (fix 16 §2, U3) |
+| `attestation.allowlist_unloadable` | FAIL | `check_attestation_allowlist` | `.harness/attestation-paths.yaml` does not load; freshness falls back to the task-ledger floor (fix 01) |
+| `attestation.forbidden_pattern` | FAIL | `check_attestation_allowlist` | an attestation-paths pattern matches a forbidden probe path (src/, tests/, tools/, ...) and is excluded (fix 01) |
+| `commits.chain_unverified` | WARN | `check_commit_chain` | commits reachable inside a task's own span that its `commits:` list does not record — informational, the chain is derived, not enforced (M3, batch S8) |
+| `commits.disposition_invalid` | FAIL | `check_commit_anchors` | `commits_disposition` is malformed, or `retro_normalized` sits on a non-empty commits list (fix 04) |
+| `commits.empty` | FAIL | `check_commit_anchors` | a verified/complete task with `commits: []` and no `commits_disposition` (fix 04) |
+| `commits.files_undeclared` | FAIL | `check_commit_anchors` | no `reconciliation.actual_files` and no `predicted_files` to compare the commit range against (fix 04) |
+| `commits.metadata_only` | FAIL | `check_commit_anchors` | a recorded commit touches no non-attestation file — not a real implementation commit (fix 04, fix 01's classifier) |
+| `commits.migrated` | WARN | `check_commit_anchors` | the task carries a `commits_disposition`; printed every run so the waiver stays visible (fix 04) |
+| `commits.range_disjoint` | FAIL | `check_commit_anchors` | `git diff first^..last` shares no path with the task's declared file set (fix 04) |
+| `commits.retro_unanchored` | WARN | `check_commit_anchors` | `retro_normalized` with commits present but no declared file set (fix 04) |
+| `commits.unordered` | FAIL | `check_commit_anchors` | `commits[i]` is not an ancestor of `commits[i+1]` (fix 04) |
+| `commits.unreachable` | FAIL | `check_commit_anchors` | a recorded commit is not reachable from HEAD (fix 04) |
+| `commits.unresolvable` | FAIL | `check_commit_anchors` | a recorded commit sha does not resolve (fix 04) |
+| `discovery.category_undeclared` | FAIL | `check_discovery_declaration` | `repo-model/index.yaml` has no `discovery_categories` declaration, or a canonical category is missing from it (fix 02) |
+| `discovery.category_unknown` | FAIL | `check_discovery_coverage`, `check_discovery_declaration` | a declared or `covers:` category is not in `tests/invariants/_discovery.py`'s `CANONICAL_CATEGORIES` (fix 02) |
+| `discovery.covers_absent_category` | FAIL | `check_discovery_coverage` | an invariant `covers:` a category declared `present: false` — a proof over an empty set (fix 02) |
+| `discovery.uncovered_category` | FAIL | `check_discovery_coverage` | a category declared present with no ACTIVE invariant covering it (fix 02) |
+| `discovery.vacuous` | FAIL | `_execution_non_vacuous_finding`, `_vacuous`, `check_discovery_non_vacuous`, `check_schema_conformance` | the run would conclude over nothing: zero tasks, zero invariants, an empty SCHEMA vocabulary, zero proof executions (M1 D-vacuity rule) |
+| `doc.pointer` | FAIL | `check_doc_pointers` | a doc path named by CLAUDE.md (the `AUTHORITATIVE_DOC_POINTERS` registry) does not exist on disk (M1.5) |
+| `entailment.complete` | FAIL | `check_status_gate_entailment` | `status: complete` over a required gate that is not a provenance-complete, fresh `pass` (M1.1) |
+| `entailment.complete_reconciliation` | FAIL | `check_status_gate_entailment` | `status: complete` with no `reconciliation` block (fix 17) |
+| `entailment.verified` | FAIL | `check_status_gate_entailment` | `status: verified` over a required gate that is not a provenance-complete, fresh `pass` (M1.1) |
+| `evals.drift` | FAIL | `check_evals_drift` | `learned/evals/README.yaml` disagrees with the invariant records it is generated from (M1.3) |
+| `evals.missing` | FAIL | `check_evals_drift` | an invariant has no `learned/evals/README.yaml` entry (M1.3) |
+| `gate.unprovenanced_pass` | FAIL | `check_gate_unprovenanced_pass` | a gate says `pass` but `_gate_provenance` does not call it genuine (missing fields, stale `head_sha`, dirty tree, `diff_sha256` mismatch) (M2) |
+| `kickoff.contradiction` | FAIL | `check_kickoff_consistency` | `kickoff.yaml` disagrees with the task ledger (a not-started phase with a passing gate, `last_verified_commit` not an ancestor of HEAD, ...) (M1.4) |
+| `limitation.blocking` | FAIL | `check_limitations` | a sanctioned `limitations:` entry with `disposition.kind: blocking_now` (fix 09) |
+| `limitation.malformed` | FAIL | `check_limitations` | a `limitations:` entry missing its required fields (fix 09) |
+| `limitation.open` | WARN | `check_limitations` | an accepted limitation is still open — printed every run (fix 09) |
+| `limitation.overdue` | FAIL | `check_limitations` | a `before_phase` limitation whose phase has been reached (fix 09) |
+| `limitation.stale_fixed` | FAIL | `check_limitations` | a limitation's `regression_check` passes — the fix landed, remove the entry (fix 09) |
+| `memory.stale` | WARN | `check_stale_memory` | HEAD changed a learned record's referenced files since its `last_verified_sha` (M7) |
+| `memory.unverifiable_sha` | FAIL | `check_stale_memory` | a learned record's `last_verified_sha` does not resolve — neither stale nor current (M7) |
+| `proof.blocked` | FAIL | `check_proof_liveness` | the proof runner reports `BLOCKED` (fix 05 outcome model) |
+| `proof.broken` | FAIL | `check_proof_liveness` | the proof collects zero tests or fails at HEAD (M1.2, fix 05) |
+| `proof.dead_path` | FAIL | `check_proof_liveness` | `proof.path` does not exist (M1.2 — the INV-SEC-0001 specimen) |
+| `proof.delegated` | WARN | `check_proof_liveness` | `--delegate-proof-kinds` named this proof's kind: not run here, `proof_kind=<kind> not run here — delegated to <CI job>`; never combined with `--write` (batch S1) |
+| `proof.non_hermetic_command` | FAIL | `check_proof_command_hermetic` | `proof.command` starts with a bare `pytest`/`mypy`/... instead of `python3 -m` (HAR-005) |
+| `proof.skipped_blocking` | FAIL | `check_proof_liveness` | a `proof_kind: infra` proof whose infrastructure is unavailable — an unobserved condition is not a passing one (fix 05) |
+| `proof_ids.contracts_missing` | FAIL | `check_proof_ids_mismatch` | a sidecar+risk task is in scope but the contracts amendment doc is absent (M1 batch S7) |
+| `proof_ids.contracts_unreadable` | FAIL | `check_proof_ids_mismatch` | the contracts amendment doc cannot be read (batch S7) |
+| `proof_ids.mismatch` | FAIL | `check_proof_ids_mismatch` | frozen proof ids disagree across `TASK.risk.yaml`, `TASK.subtasks.yaml` and the contracts amendment heading (batch S7) |
+| `quantification.mismatch` | FAIL | `check_quantification_mismatch` | an invariant declared `per-instance` whose statement reads as a universal property (M4) |
+| `record.duplicate_key` | FAIL | `load_ledger` | a ledger YAML has a duplicate mapping key (fix 03 strict loading) |
+| `record.id_mismatch` | FAIL | `check_record_id_mismatch` | a record's `id:` disagrees with its filename stem (fix 06b) |
+| `record.unparseable` | FAIL | `load_ledger` | a ledger YAML does not parse (fix 03) |
+| `sanctioned.dead_entry` | FAIL | `apply_sanctioned_exceptions` | `sanctioned-exceptions.yaml` forgives a finding that is no longer raised (fix 09) |
+| `sanctioned.malformed` | FAIL | `check_sanctioned_exceptions_shape` | a sanctioned exception lacks `disposition`/owner fields (fix 09) |
+| `sanctioned.version` | FAIL | `_load_disposition_ledger` | `sanctioned-exceptions.yaml` is not the disposition-ledger version (fix 09) |
+| `schema.analysis_disposition` | FAIL | `check_schema_conformance` | `analysis_disposition` is malformed or its `kind` is outside `vocabularies.analysis_disposition_kind` (fix 16 §7) |
+| `schema.contracts_touched_shape` | FAIL | `check_schema_conformance` | `contracts_touched` is not a list of strings (fix 07) |
+| `schema.gate_scope` | FAIL | `check_schema_conformance` | a gate's `scope` is outside `vocabularies.gate_scope` (fix 16 §3 / U10) |
+| `schema.gate_status` | FAIL | `check_schema_conformance` | a `gates.*.status` outside `vocabularies.gate_status` (M1.1) |
+| `schema.status` | FAIL | `check_schema_conformance` | a task `status` outside `vocabularies.status` — TASK-0002's `done` (M1.1) |
+| `schema.tier` | FAIL | `check_schema_conformance` | a task `tier` outside `vocabularies.tier`, or not a string (fix 16 §3) |
+
+Two ids surface a second vocabulary inside their message: `analysis.incomplete`
+wraps every `analysis.py lint` code — `placeholder_field`, `empty_block`,
+`sites_empty`, `sole_instance_without_reason`, `site_out_of_scope_without_reason`,
+`site_path_not_string`, `site_in_scope_not_bool`, `document_not_mapping`,
+`field_not_mapping`, `field_not_list`, `tier_carries_no_file`,
+`defect_missing_reproduction`, `defect_tier_not_full`, `full_missing_adrs`,
+`full_missing_strategy`, and `attestation.hand_written` (since R-A a SHAPE
+rule: a `reviewer_attestation` block present but not in the exact shape
+`review.py --attest-analysis` writes — non-blank reviewer, full 40/64-hex
+`head_sha`, bool `agreed`, str-or-null `notes`, exactly those four keys) — and
+`gate.unprovenanced_pass` wraps `_gate_provenance`'s reason for refusing a
+`pass`.

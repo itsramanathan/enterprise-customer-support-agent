@@ -226,6 +226,30 @@ async def list_workspaces(
 MAX_PAGE_SIZE = 200
 
 
+def require_limit_when_offset_given(limit: int | None, offset: int | None, *, max_page_size: int = MAX_PAGE_SIZE) -> None:
+    """Shared "offset requires limit" guard (spec §6.1, amendment
+    2026-08-26 / DEC-0005-G), extracted here rather than duplicated so
+    `routes/knowledge.py`'s `GET .../knowledge/sources` (which "adopts
+    the agents-list amendment verbatim", phase2-contracts.md §6.1) shares
+    the exact same rejection shape `list_agents` below already proved
+    out, instead of a second hand-copied `RequestValidationError` that
+    could drift from it. See `list_agents`'s inline comment for why this
+    is rejected rather than defaulted."""
+    if limit is None and offset is not None:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", "limit"),
+                    "msg": (
+                        "`offset` requires `limit`; without one the response would be "
+                        f"unbounded. `limit` may be 1..{max_page_size}."
+                    ),
+                    "type": "value_error.missing",
+                }
+            ]
+        )
+
+
 @router.get("/workspaces/{workspace_id}/agents")
 async def list_agents(
     workspace_id: uuid.UUID,
@@ -256,23 +280,44 @@ async def list_agents(
     # reason an over-large limit is rejected rather than clamped (DEC-0005-B):
     # a caller handed a bounded page it never asked to be bounded has no way to
     # know it holds a fragment.
-    if limit is None:
-        raise RequestValidationError(
-            [
-                {
-                    "loc": ("query", "limit"),
-                    "msg": (
-                        "`offset` requires `limit`; without one the response would be "
-                        f"unbounded. `limit` may be 1..{MAX_PAGE_SIZE}."
-                    ),
-                    "type": "value_error.missing",
-                }
-            ]
-        )
+    require_limit_when_offset_given(limit, offset)
 
     agents = await repository.list_agents(workspace_id, limit=limit, offset=offset or 0)
     total = await repository.count_agents(workspace_id)
     return {"agents": [_serialize_agent(agent) for agent in agents], "total": total}
+
+
+@router.get("/workspaces/{workspace_id}/storage")
+async def workspace_storage(
+    workspace_id: uuid.UUID,
+    membership: MembershipRow = Depends(require_membership("admin")),
+    repository: WorkspaceAgentRepository = Depends(get_repository),
+) -> dict[str, object]:
+    """TASK-0011 (`docs/specs/phase2-contracts.md` §12.7 workspace
+    scope). `by_agent` is restricted to "agents the caller can read" —
+    this codebase has no per-agent membership narrower than the
+    workspace-level role `require_membership` already checked, so every
+    agent in the workspace is readable to any member who reached this
+    handler at all; `list_agents` (unpaginated, every row) is the
+    existing helper for that, the same one `GET .../agents` uses with no
+    pagination params."""
+    agents = await repository.list_agents(workspace_id)
+    summary = await repository.workspace_storage_summary(
+        workspace_id, readable_agent_ids=[agent.id for agent in agents]
+    )
+    return {
+        "used_bytes": summary.used_bytes,
+        "quota_bytes": summary.quota_bytes,
+        "finalized_bytes": summary.finalized_bytes,
+        "by_agent": [
+            {
+                "agent_id": str(entry.agent_id),
+                "finalized_bytes": entry.finalized_bytes,
+                "version_count": entry.version_count,
+            }
+            for entry in summary.by_agent
+        ],
+    }
 
 
 @router.get("/workspaces/{workspace_id}/agents/{agent_id}")
